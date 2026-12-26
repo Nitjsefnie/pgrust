@@ -69,7 +69,7 @@ with every row right. Replication, promotion and incremental backup run against 
 
 Every figure is a count of **instructions**, not a time: a count hardly changes with the load or the model of the machine, so a
 small difference shows. The work is general: 22 analytical queries over 6 million order lines, bulk loading and changing of
-rows, and short transactions. All servers ran with the same settings on ordinary row tables.
+rows, and short transactions, all on ordinary row tables.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/instructions-dark.svg">
@@ -142,8 +142,10 @@ A loss here is a place to gain, so these are next in line.
 <details>
 <summary>How it was measured, and how to repeat it</summary>
 
-One container a server, one after the other, with 4 CPUs, 6 GiB, `work_mem = 64MB`, autovacuum off and everything else at the
-image's defaults. Instructions are those of all the server's processes and threads, user and kernel, without the client. Memory
+One container a server, one after the other, with 4 CPUs, 6 GiB, `work_mem = 64MB`, autovacuum off and everything else as
+each image sets it. This repository's image sets three things differently from PostgreSQL's: `random_page_cost = 1.1` (4),
+`cpu_index_tuple_cost = 0.03` (0.005) and `hash_mem_multiplier = 5` (2). The last lets a hash table grow to 320 MiB here and to
+128 MiB there before it goes to disk, which costs memory and saves instructions, most of all in query 18. Instructions are those of all the server's processes and threads, user and kernel, without the client. Memory
 is anonymous and shared memory, without the page cache, at its highest while the item ran; a server that keeps memory from one
 item to the next shows it in the next one. Each query ran three times: the first runs, in which this server compiles its
 queries, are an item of their own, and the better of the other two counts. All three servers gave the same answers to
