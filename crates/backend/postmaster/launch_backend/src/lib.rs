@@ -1152,7 +1152,7 @@ pub mod wpool {
     //! never touch task N+1's bookkeeping. With retention off, threads rotate
     //! — one task per standby — exactly as phase 1 shipped.
 
-    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
     // PERMIT-S2 (F2, the SECOND spawn door): the standby handoff channels
     // and the pool registries are pgsync types. Native arm = the identical
@@ -1178,8 +1178,7 @@ pub mod wpool {
     }
 
     struct Standby {
-        // Lifecycle bookkeeping (standby child pid); kept for diagnostics, no reader yet.
-        #[allow(dead_code)]
+        // The standby's own name for itself: its spawn's pid, or its last task's once it parked again (`next_task`).
         pid: pid_t,
         tx: SyncSender<StandbyTask>,
         // Database the retained caches are pinned to; InvalidOid = fresh
@@ -1210,9 +1209,13 @@ pub mod wpool {
     // after a flush must not re-park itself into the drained pool (its GUC
     // prelude snapshot predates the reload; on crash the pool is dead).
     static FLUSH_EPOCH: AtomicU64 = AtomicU64::new(0);
-    // A parallel worker was asked for: the pool is kept from then on. Each parked standby holds 2 to 3 MiB, and a server
-    // whose plans run on the runtime's own workers never asks. (The sim's demos fill the pool by hand.)
-    static WANTED: AtomicBool = AtomicBool::new(cfg!(pgrust_sim));
+    // The standbys to keep, at most `max_parallel_workers`: one more for each worker asked for that found none parked,
+    // one less for each that waited `IDLE_EXIT` for a task. Each parked standby holds 1 to 3 MiB, and a server whose plans
+    // run on the runtime's own workers asks for a few at an index build or a VACUUM alone. (The sim's demos fill the pool
+    // by hand.)
+    static WANTED: AtomicI32 = AtomicI32::new(if cfg!(pgrust_sim) { i32::MAX } else { 0 });
+    /// How long a parked standby waits for a task before it leaves the pool (the sim's wait as long as it takes).
+    const IDLE_EXIT: std::time::Duration = std::time::Duration::from_secs(60);
 
     fn available() -> pgsync::MutexGuard<'static, Vec<Standby>> {
         AVAILABLE.lock().unwrap_or_else(|e| e.into_inner())
@@ -1225,10 +1228,33 @@ pub mod wpool {
     }
 
     fn target() -> i32 {
-        if !WANTED.load(Relaxed) || std::env::var_os("PGRUST_NO_WORKER_POOL").is_some() {
+        if std::env::var_os("PGRUST_NO_WORKER_POOL").is_some() {
             return 0;
         }
-        init_small::globals::max_parallel_workers()
+        init_small::globals::max_parallel_workers().min(WANTED.load(Relaxed))
+    }
+
+    /// The next task of the parked standby `pid`; None when it leaves the pool: retired, or idle past `idle`.
+    fn next_task(pid: pid_t, rx: &Receiver<StandbyTask>, idle: std::time::Duration) -> Option<StandbyTask> {
+        use pgsync::mpsc::RecvTimeoutError;
+        if cfg!(pgrust_sim) {
+            return rx.recv().ok();
+        }
+        match rx.recv_timeout(idle) {
+            Ok(task) => Some(task),
+            Err(RecvTimeoutError::Disconnected) => None,
+            Err(RecvTimeoutError::Timeout) => {
+                // Leave under the pool's lock; a dispatcher that already popped us has sent (or is sending) its task.
+                let mut avail = available();
+                let Some(i) = avail.iter().position(|s| s.pid == pid) else {
+                    drop(avail);
+                    return rx.recv().ok();
+                };
+                let _ = WANTED.fetch_update(Relaxed, Relaxed, |w| Some((w.min(POPULATION.load(Relaxed)) - 1).max(0)));
+                avail.swap_remove(i);
+                None
+            }
+        }
     }
 
     pub(super) fn mark_parked_announce(pid: pid_t) {
@@ -1449,6 +1475,21 @@ pub mod wpool {
         }
 
         #[test]
+        fn an_idle_standby_leaves_the_pool_and_makes_it_smaller() {
+            install();
+            let (pid, idle) = (i32::MAX - 7, std::time::Duration::from_millis(5));
+            let (tx, rx) = pgsync::mpsc::sync_channel(1);
+            let (_ack_tx, released) = pgsync::mpsc::sync_channel(1);
+            WANTED.store(3, Relaxed);
+            POPULATION.fetch_add(2, Relaxed);
+            available().push(Standby { pid, tx, db: InvalidOid, released });
+            assert!(next_task(pid, &rx, idle).is_none());
+            POPULATION.fetch_sub(2, Relaxed);
+            assert!(!available().iter().any(|s| s.pid == pid));
+            assert_eq!(WANTED.swap(0, Relaxed), 1, "no more than the standbys there were, less the one that left");
+        }
+
+        #[test]
         fn crash_retirement_preserves_teardown_gate() {
             install();
             std::thread::spawn(|| {
@@ -1474,8 +1515,8 @@ pub mod wpool {
         loop {
             // D4781 (`fold_on_park`): a standby waits here for its next task, its prelude's or last task's counts folded
             memledger::park_fold();
-            match rx.recv() {
-                Ok(task) => {
+            match next_task(thread_key, &rx, IDLE_EXIT) {
+                Some(task) => {
                     bgworker::gtrace("w.pool.task");
                     rekey_child_thread(thread_key, task.child_pid);
                     // PERMIT-S2 (F2): the model identity follows the task
@@ -1565,7 +1606,7 @@ pub mod wpool {
                     release_retained_identity(pre_crash);
                     break;
                 }
-                Err(_) => {
+                None => {
                     // DST-PMCHILD shutdown-drain RED fixture (sim-only,
                     // PGRUST_SIM_STUCKCHILD=1): the FIRST standby to be
                     // retired refuses to exit — it parks forever on hooked
@@ -1582,7 +1623,7 @@ pub mod wpool {
                         }
                     }
                     // Retired while parked (maintain shrink / reload flush /
-                    // cross-db miss) or never claimed: release any retained
+                    // cross-db miss / idle) or never claimed: release any retained
                     // identity, drop our reaper entry (nothing announced this
                     // wake), exit. The ack must follow the identity release —
                     // a cross-db miss blocks on it before deferring to the
@@ -1680,7 +1721,6 @@ pub mod wpool {
     }
 
     fn dispatch_inner(slot: i32, generation: u64, dboid: Oid) -> i32 {
-        WANTED.store(true, Relaxed);
         loop {
             // Fence snapshot for the push-back arm below: a standby popped
             // here holds a PRE-pop retained identity; it may only re-enter
@@ -1725,6 +1765,7 @@ pub mod wpool {
                             lmgr_proc::unreserve_bgworker_proc();
                         }
                         let Some(v) = avail.iter().position(|s| s.db != InvalidOid && s.db != dboid) else {
+                            WANTED.fetch_update(Relaxed, Relaxed, |w| Some(w.saturating_add(1))).ok();
                             return 0;
                         };
                         let Standby { tx, released, .. } = avail.swap_remove(v);
