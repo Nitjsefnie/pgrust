@@ -753,6 +753,25 @@ fn hashed_beside_sort(run: &PlannerRun<'_>, new_id: PathId, old_id: PathId) -> b
     hashed(a) && own_sort(b) || hashed(b) && own_sort(a)
 }
 
+/// Of two paths of one cost and order, one sorts hashed groups and the other groups the rows a Sort of its own ordered:
+/// whether `new_id` is the first (`None`: they are no such pair). Where as many groups as rows are expected the two cost
+/// the same but for rounding, and the sort of the groups never holds more rows than the sort of their input.
+fn sorts_hashed_groups(run: &PlannerRun<'_>, new_id: PathId, old_id: PathId) -> Option<bool> {
+    let groups = |id: PathId| match run.root.path(id) {
+        PathNode::SortPath(s) => s.subpath,
+        _ => None,
+    };
+    let pair = |sort: PathId, agg: PathId| {
+        groups(sort).is_some_and(|h| {
+            matches!(run.root.path(h), PathNode::AggPath(a) if a.aggstrategy == types_pathnodes::AGG_HASHED) && hashed_beside_sort(run, h, agg)
+        })
+    };
+    if pair(new_id, old_id) {
+        return Some(true);
+    }
+    pair(old_id, new_id).then_some(false)
+}
+
 pub fn add_path<'mcx>(run: &mut PlannerRun<'mcx>, rel_id: RelId, new_id: PathId) -> PathId {
     use types_pathnodes::relids::SubsetCmp;
     check_for_interrupts();
@@ -837,6 +856,9 @@ pub fn add_path<'mcx>(run: &mut PlannerRun<'mcx>, rel_id: RelId, new_id: PathId)
                                     remove_old = true;
                                 } else if new_path.rows > old_path.rows {
                                     accept_new = false;
+                                } else if let Some(new_sorts_groups) = sorts_hashed_groups(run, new_id, working[i]) {
+                                    remove_old = new_sorts_groups;
+                                    accept_new = new_sorts_groups;
                                 } else if compare_path_costs_fuzzily(
                                     new_costs,
                                     old_costs,

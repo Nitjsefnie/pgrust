@@ -402,3 +402,39 @@ fn a_hashed_aggregate_stays_beside_a_sort_made_for_grouping() {
     }
     assert_eq!(survivors_over(false, true, sorted, (AGG_HASHED, 1_030.0, false)), vec![AGG_SORTED]);
 }
+
+/// Of a sort of hashed groups and a grouping of sorted rows at one cost the first stays, in either insertion order and
+/// whichever is the cheaper by a hair; outside the fuzz the cost decides.
+#[test]
+fn a_sort_of_hashed_groups_wins_the_tie_with_a_grouping_of_sorted_rows() {
+    let kept = |sorted_groups: f64, sorts_groups_first: bool| -> bool {
+        let cx = MemoryContext::new_bump("group-tie");
+        let mcx = cx.mcx();
+        let mut run = types_pathnodes::run::PlannerRun::new(mcx);
+        let base = run.root.alloc_rel(types_pathnodes::RelOptInfo::new(mcx));
+        let ordered = run.root.alloc_rel(types_pathnodes::RelOptInfo::new(mcx));
+        let sort_over = |run: &mut types_pathnodes::run::PlannerRun<'_>, total: f64, subpath| {
+            let PathNode::AggPath(AggPath { path, .. }) = agg_path(mcx, ordered, AGG_SORTED, total, true) else { unreachable!() };
+            run.root.alloc_path(PathNode::SortPath(types_pathnodes::SortPath { path, subpath, gravity_rewrite: None }))
+        };
+        let hashed = run.root.alloc_path(agg_path(mcx, base, AGG_HASHED, 990.0, false));
+        let groups = sort_over(&mut run, sorted_groups, Some(hashed));
+        let rows = sort_over(&mut run, 990.0, None);
+        let mut grouping = agg_path(mcx, ordered, AGG_SORTED, 1_000.0, true);
+        if let PathNode::AggPath(a) = &mut grouping {
+            a.subpath = Some(rows);
+        }
+        let grouping = run.root.alloc_path(grouping);
+        for id in if sorts_groups_first { [groups, grouping] } else { [grouping, groups] } {
+            crate::pathnode::add_path(&mut run, ordered, id);
+        }
+        let left = &run.root.rel(ordered).pathlist;
+        assert_eq!(left.len(), 1);
+        let sorts_groups = matches!(run.root.path(left[0]), PathNode::SortPath(_));
+        sorts_groups
+    };
+    for first in [true, false] {
+        assert!(kept(1_000.1, first) && kept(999.9, first));
+        assert!(!kept(1_030.0, first));
+    }
+}
