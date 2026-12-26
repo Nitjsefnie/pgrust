@@ -65,6 +65,8 @@ mod t_facts_typefacts;
 mod t_facts_uniq_passenger;
 #[path = "facts_wide_group.rs"]
 mod t_facts_wide_group;
+#[path = "group_distinct_presort.rs"]
+mod t_group_distinct_presort;
 #[path = "hashjoin_keys.rs"]
 mod t_hashjoin_keys;
 #[path = "hashjoin_semi_unread.rs"]
