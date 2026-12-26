@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 274" width="100%" role="img" aria-label="Instructions for 22 analytical queries">
+<style>text{font:14px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#191919}.s{fill:#666666}.n{font-weight:600}.b{font-size:20px;font-weight:600}</style>
+<rect width="900" height="274" fill="#ffffff"/>
+<text x="16" y="28" class="b">The same 22 analytical queries, the same answers</text><text x="16" y="52" class="s">Instructions the server retires, user and kernel. Less is better.</text>
+<text x="16" y="88">PostgreSQL 18.7</text><path d="M16 97h674.0a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-674.0z" fill="#00b894"/><text x="704.0" y="113" class="n">258 billion</text><text x="16" y="150">pgrust v0.4-beta (upstream)</text><path d="M16 159h260.9a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-260.9z" fill="#f47230"/><text x="290.9" y="175" class="n">101 billion, 2.6× fewer</text><text x="16" y="212">pgrust v0.4-beta-fork.43 (this repository)</text><path d="M16 221h180.9a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-180.9z" fill="#257de0"/><text x="210.9" y="237" class="n">70 billion, 3.7× fewer</text>
+</svg>
