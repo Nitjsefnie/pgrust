@@ -314,6 +314,12 @@ generated as described under "Skeleton denylists". Regenerate a file when its qu
 every analytical denylist (the lint refuses to run, exit 2, if no denylist
 carries one).
 
+## The image's training run
+
+This repository's image is trained by [`docker/pgrust/pgo-train.sh`](../../docker/pgrust/pgo-train.sh) (build argument `PGO=1`,
+always set for a release) at `PGO_FIXTURE_EVENTS=1000000`. It runs the analytical statements twice: on the fixture as it is, and
+on the same fixture made of ordinary row tables with primary keys and two more indexes, so that both storages are trained.
+
 ## Running it
 
 ```sh
