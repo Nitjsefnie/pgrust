@@ -1,5 +1,5 @@
 # Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64 on every pushed branch and
-# tag v*. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
+# tag v*; a tag's build is trained (docker/pgrust/pgo-train.sh) and fully link-optimized. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
 # the image to ghcr.io/<owner>/pgrust as <tag> and latest. A manual run builds another cargo
 # profile of a branch (`profiling`: release codegen with symbols, for perf attribution).
 #
@@ -19,7 +19,7 @@ on:
         type: choice
         options: [release, profiling, fast-profile, dist]
         default: release
-      # a tag's image is always built this way
+      # a tag's image is always built this way, in the profile `dist`
       pgo:
         description: train the server on benchmarks/pgo and build it again with that profile
         type: boolean
@@ -63,7 +63,7 @@ jobs:
           file: docker/pgrust/Dockerfile
           build-args: |
             PGRUST_BUILD_ID=${{ env.BUILD_ID }}
-            CARGO_PROFILE=${{ inputs.cargo_profile || 'release' }}
+            CARGO_PROFILE=${{ github.ref_type == 'tag' && 'dist' || inputs.cargo_profile || 'release' }}
             PGO=${{ (inputs.pgo || github.ref_type == 'tag') && '1' || '0' }}
           tags: pgrust:built
           outputs: type=docker,dest=${{ runner.temp }}/pgrust-image.tar
