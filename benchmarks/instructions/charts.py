@@ -105,7 +105,7 @@ for theme in THEMES:
     (RESULT.parent / f"summary-{theme}.svg").write_text(summary(theme))
     (RESULT.parent / f"instructions-{theme}.svg").write_text(chart(
         theme, "How many times fewer instructions than PostgreSQL 18.7", "Right of the dashed line the server does the work in fewer instructions than PostgreSQL, left of it in more. Logarithmic scale.",
-        counted, lambda k: [(i, less(i, k)) for i in range(1, len(NAMES))], span, steps, True, lambda k: times(pg[k]["instructions"], last[k]["instructions"]) + "\u00d7"))
+        counted, lambda k: [(i, less(i, k)) for i in range(len(NAMES))], span, steps, True, lambda k: times(pg[k]["instructions"], last[k]["instructions"]) + "\u00d7"))
     (RESULT.parent / f"memory-{theme}.svg").write_text(chart(
         theme, "Peak memory of the server, MiB", "Anonymous and shared memory of all its processes, without the page cache. Further left is less.",
         list(pg), lambda k: [(i, ITEMS[n][k]["peak_mib"]) for i, n in enumerate(NAMES)], lambda v: v / most, mem, False, lambda k: f'{last[k]["peak_mib"]:,}'))
