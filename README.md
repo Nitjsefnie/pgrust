@@ -65,9 +65,9 @@ Before a release, thousands of statements run here and on real PostgreSQL, and t
 settings that force small memory, spills and unusual plans. The server is killed in the middle of writes and has to come back
 with every row right. Replication, promotion and incremental backup run against it. Then come more than 5,600 tests of its own.
 
-## The numbers, with the ones it loses
+## The numbers
 
-Every figure is a count of **instructions**, not a time: a count hardly changes with the load or the model of the machine, so a
+Work is counted in **instructions**, not in time: a count hardly changes with the load or the model of the machine, so a
 small difference shows. The work is general: 22 analytical queries over 6 million order lines, bulk loading and changing of
 rows, and short transactions, all on ordinary row tables.
 
@@ -75,17 +75,6 @@ rows, and short transactions, all on ordinary row tables.
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/instructions-dark.svg">
   <img alt="How many times fewer instructions than PostgreSQL 18.7 each item takes; every figure is in the table below" src="benchmarks/instructions/instructions-light.svg" width="100%">
 </picture>
-
-The 22 queries together take 258 billion instructions on PostgreSQL 18.7, 101 on upstream's v0.4-beta and 70 here,
-**3.7 times fewer than PostgreSQL**. Half of the queries gain 2.1 times or more. One query, number 18, gains 28.7 times and makes
-up 35% of PostgreSQL's total; without it the others together take 2.5 times fewer.
-
-**Where it is worse than PostgreSQL.** More instructions go into query 11 (4%). Peak memory is higher in 31 of the 33 items, typically 1.6 times PostgreSQL's; an idle server holds 31 MiB against 22. 
-
-**Where it is worse than upstream's v0.4-beta.** More instructions go into query 11 (17%), `COPY` (2%).
-Peak memory is higher in 9 of the 33 items and lower in the others.
-
-A loss here is a place to gain, so these are next in line.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/memory-dark.svg">
