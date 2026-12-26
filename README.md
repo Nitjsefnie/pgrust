@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="Postgres 18.7" src="https://img.shields.io/badge/Postgres-18.7-336791">
-  <img alt="Version: v0.4-beta-fork.43" src="https://img.shields.io/badge/version-v0.4--beta--fork.43-blue">
+  <img alt="Version: v0.4-beta-fork.44" src="https://img.shields.io/badge/version-v0.4--beta--fork.44-blue">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
 </p>
 
@@ -77,13 +77,13 @@ rows, and short transactions, all on ordinary row tables.
 </picture>
 
 The 22 queries together take 258 billion instructions on PostgreSQL 18.7, 101 on upstream's v0.4-beta and 70 here,
-**3.7 times fewer than PostgreSQL**. Half of the queries gain 2.0 times or more. One query, number 18, gains 26.9 times and makes
+**3.7 times fewer than PostgreSQL**. Half of the queries gain 2.1 times or more. One query, number 18, gains 28.7 times and makes
 up 35% of PostgreSQL's total; without it the others together take 2.5 times fewer.
 
-**Where it is worse than PostgreSQL.** More instructions go into building six indexes (8%) and read-write transactions (4%). Peak memory is higher in 32 of the 33 items, typically 2.0 times PostgreSQL's; an idle server holds 40 MiB against 22. 
+**Where it is worse than PostgreSQL.** More instructions go into query 11 (4%). Peak memory is higher in 31 of the 33 items, typically 1.6 times PostgreSQL's; an idle server holds 31 MiB against 22. 
 
-**Where it is worse than upstream's v0.4-beta.** More instructions go into building six indexes (19%), point reads over 50 connections (13%), `COPY` (7%), point reads (5%), read-write transactions (5%).
-Peak memory is higher in 17 of the 33 items and lower in the others.
+**Where it is worse than upstream's v0.4-beta.** More instructions go into query 11 (17%), `COPY` (2%).
+Peak memory is higher in 9 of the 33 items and lower in the others.
 
 A loss here is a place to gain, so these are next in line.
 
@@ -101,41 +101,41 @@ A loss here is a place to gain, so these are next in line.
 <details>
 <summary>Every figure</summary>
 
-| | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.43 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.43 (this repository), peak MiB |
+| | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.44 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.44 (this repository), peak MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| Idle, freshly started |  |  |  | 22 | 110 | 40 |
-| COPY lineitem | 131.88 | 121.16 | 130.05 | 113 | 208 | 140 |
-| build 6 indexes | 70.66 | 63.77 | 76.03 | 210 | 327 | 488 |
-| VACUUM ANALYZE | 24.14 | 26.07 | 14.29 | 138 | 263 | 483 |
-| all 22 queries together | 258.97 | 104.72 | 73.87 | 573 | 591 | 576 |
-| Query 1 | 47.57 | 7.65 | 5.46 | 163 | 263 | 357 |
-| Query 2 | 1.54 | 1.33 | 1.11 | 185 | 309 | 424 |
-| Query 3 | 6.36 | 3.07 | 1.80 | 194 | 316 | 432 |
-| Query 4 | 3.37 | 2.49 | 1.71 | 155 | 285 | 318 |
-| Query 5 | 6.18 | 6.60 | 4.65 | 156 | 284 | 349 |
-| Query 6 | 6.26 | 2.57 | 1.58 | 177 | 277 | 316 |
-| Query 7 | 7.68 | 7.77 | 5.36 | 155 | 288 | 323 |
-| Query 8 | 2.62 | 2.26 | 1.64 | 155 | 285 | 306 |
-| Query 9 | 22.69 | 23.72 | 18.18 | 187 | 596 | 556 |
-| Query 10 | 9.29 | 4.27 | 2.24 | 251 | 572 | 382 |
-| Query 11 | 0.39 | 0.35 | 0.35 | 160 | 354 | 322 |
-| Query 12 | 10.89 | 8.31 | 5.79 | 184 | 545 | 299 |
-| Query 13 | 5.90 | 3.54 | 3.14 | 169 | 360 | 423 |
-| Query 14 | 6.17 | 2.41 | 1.45 | 200 | 359 | 443 |
-| Query 15 | 6.35 | 2.45 | 1.49 | 193 | 361 | 443 |
-| Query 16 | 5.38 | 5.58 | 2.44 | 168 | 449 | 491 |
-| Query 17 | 6.30 | 3.17 | 1.89 | 178 | 431 | 486 |
-| Query 18 | 89.00 | 4.33 | 3.31 | 573 | 440 | 460 |
-| Query 19 | 0.49 | 0.34 | 0.26 | 154 | 315 | 270 |
-| Query 20 | 1.50 | 1.46 | 0.98 | 151 | 312 | 282 |
-| Query 21 | 10.33 | 6.46 | 4.97 | 181 | 309 | 274 |
-| Query 22 | 1.25 | 0.49 | 0.45 | 155 | 297 | 265 |
-| INSERT .. SELECT all orders | 35.89 | 31.73 | 15.91 | 151 | 296 | 279 |
-| UPDATE all orders | 99.36 | 80.90 | 80.81 | 150 | 289 | 269 |
-| DELETE half the orders | 5.68 | 5.17 | 5.02 | 150 | 289 | 265 |
-| point reads | 2.75 | 1.93 | 2.02 | 151 | 301 | 304 |
-| read-write | 4.53 | 4.50 | 4.70 | 151 | 298 | 281 |
-| point reads, 50 connections | 8.26 | 4.75 | 5.36 | 222 | 426 | 378 |
+| Idle, freshly started |  |  |  | 22 | 110 | 31 |
+| COPY lineitem | 131.88 | 121.16 | 124.09 | 113 | 208 | 136 |
+| build 6 indexes | 70.66 | 63.77 | 58.49 | 210 | 327 | 236 |
+| VACUUM ANALYZE | 24.14 | 26.07 | 11.46 | 138 | 263 | 208 |
+| all 22 queries together | 258.97 | 104.72 | 72.98 | 573 | 591 | 535 |
+| Query 1 | 47.57 | 7.65 | 5.39 | 163 | 263 | 216 |
+| Query 2 | 1.54 | 1.33 | 1.20 | 185 | 309 | 277 |
+| Query 3 | 6.36 | 3.07 | 1.66 | 194 | 316 | 285 |
+| Query 4 | 3.37 | 2.49 | 1.66 | 155 | 285 | 250 |
+| Query 5 | 6.18 | 6.60 | 4.74 | 156 | 284 | 283 |
+| Query 6 | 6.26 | 2.57 | 1.49 | 177 | 277 | 283 |
+| Query 7 | 7.68 | 7.77 | 5.24 | 155 | 288 | 290 |
+| Query 8 | 2.62 | 2.26 | 1.81 | 155 | 285 | 289 |
+| Query 9 | 22.69 | 23.72 | 18.41 | 187 | 596 | 513 |
+| Query 10 | 9.29 | 4.27 | 2.18 | 251 | 572 | 357 |
+| Query 11 | 0.39 | 0.35 | 0.41 | 160 | 354 | 290 |
+| Query 12 | 10.89 | 8.31 | 6.20 | 184 | 545 | 270 |
+| Query 13 | 5.90 | 3.54 | 2.93 | 169 | 360 | 403 |
+| Query 14 | 6.17 | 2.41 | 1.34 | 200 | 359 | 419 |
+| Query 15 | 6.35 | 2.45 | 1.38 | 193 | 361 | 423 |
+| Query 16 | 5.38 | 5.58 | 2.34 | 168 | 449 | 463 |
+| Query 17 | 6.30 | 3.17 | 1.64 | 178 | 431 | 460 |
+| Query 18 | 89.00 | 4.33 | 3.10 | 573 | 440 | 449 |
+| Query 19 | 0.49 | 0.34 | 0.27 | 154 | 315 | 238 |
+| Query 20 | 1.50 | 1.46 | 0.81 | 151 | 312 | 251 |
+| Query 21 | 10.33 | 6.46 | 4.89 | 181 | 309 | 251 |
+| Query 22 | 1.25 | 0.49 | 0.46 | 155 | 297 | 240 |
+| INSERT .. SELECT all orders | 35.89 | 31.73 | 14.18 | 151 | 296 | 253 |
+| UPDATE all orders | 99.36 | 80.90 | 73.56 | 150 | 289 | 246 |
+| DELETE half the orders | 5.68 | 5.17 | 4.30 | 150 | 289 | 239 |
+| point reads | 2.75 | 1.93 | 1.82 | 151 | 301 | 262 |
+| read-write | 4.53 | 4.50 | 4.17 | 151 | 298 | 262 |
+| point reads, 50 connections | 8.26 | 4.75 | 4.60 | 222 | 426 | 327 |
 
 </details>
 
@@ -148,7 +148,8 @@ each image sets it. This repository's image sets three things differently from P
 128 MiB there before it goes to disk, which costs memory and saves instructions, most of all in query 18. Instructions are those of all the server's processes and threads, user and kernel, without the client. Memory
 is anonymous and shared memory, without the page cache, at its highest while the item ran; a server that keeps memory from one
 item to the next shows it in the next one. Each query ran three times: the first runs, in which this server compiles its
-queries, are an item of their own, and the better of the other two counts. All three servers gave the same answers to
+queries, are an item of their own, and the better of the other two counts. Upstream's binaries and this repository's are both
+trained on a sample workload before their last build; [the rules of that training](benchmarks/pgo/README.md) keep benchmark queries out of it. All three servers gave the same answers to
 the queries.
 
 The data and the queries come from DuckDB's TPC-H generator at scale factor 1, with indexes on the keys. The results are not
