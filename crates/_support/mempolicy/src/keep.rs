@@ -32,8 +32,9 @@ pub fn slot_depot_bytes(capacity: u64) -> usize {
     pool_share(capacity, 1, 3, DEPOT_BYTES)
 }
 
+/// What the depots keep resident between statements: a quarter of the pool, at most `idle_keep_max`.
 pub fn idle_keep(capacity: usize) -> usize {
-    capacity / 4
+    (capacity / 4).min(crate::consts::get(crate::consts::K::IdleKeepMax) as usize)
 }
 
 /// decide(End): regions go first (one fault run re-maps a region; a slot set also holds its sources and cursors).
@@ -210,7 +211,8 @@ mod tests {
         let pool = 66u64 << 30;
         assert_eq!((park_bytes(pool), region_depot_bytes(pool), slot_depot_bytes(pool)), (6 << 30, 11 << 30, 22 << 30));
         assert_eq!(park_bytes(0), PARK_BYTES, "no pool installed: the fixed value");
-        assert_eq!(idle_keep(16 << 30), 4 << 30);
+        assert_eq!(idle_keep(16 << 30), 32 << 20, "a large pool keeps no more between statements than a small one");
+        assert_eq!(idle_keep(64 << 20), 16 << 20);
     }
 
     #[test]

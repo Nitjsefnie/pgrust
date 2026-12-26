@@ -23,6 +23,7 @@ crate::consts::knobs! {
     SettleFlatPolls => "settle_flat_polls", 2, "admit: fresh samples in a row without a settle_fall that end the settle wait (D3127)";
     WatchdogRearmPct => "watchdog_rearm_pct", 5, "watchdog: a latched excursion re-arms once use is this many percent of the limit under the first tier";
     CancelMin => "cancel_min", 32 * MIB, "watchdog: the least a running statement holds to be the one canceled past pgrust.memory_cancel_threshold (bytes)";
+    IdleKeepMax => "idle_keep_max", 32 * MIB, "keep: the most the depots of regions and worker-slot sets hold between statements, at each statement's end (bytes; also at most a quarter of the grant pool)";
     NestedKeptBytes => "nested_kept_bytes", 16 * MIB, "keep: the most one backend thread's pool of nested statements' kept executions holds (bytes; D3881, `keep::nested_kept_keeps`). CHOSEN, not measured: C4 (decide for End / Idle, warm = what repeats) decides it";
     RevokeMin => "revoke_min", 64 * MIB, "revoke (C5): a statement holding at least this in breakers that can spill now is asked for its spillable bytes / revoke_frac_div, one under it for all of them (bytes). CHOSEN, not measured";
     RevokeFloor => "revoke_floor", 4 * MIB, "revoke (C5): the least a running statement holds in breakers that can spill now to be asked to spill (bytes). CHOSEN: one default work_mem";
