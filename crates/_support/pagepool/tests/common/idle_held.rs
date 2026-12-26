@@ -34,22 +34,23 @@ fn swapped() -> u64 {
 }
 
 /// The pool's threads (pg:poolclaim, pg:poolpurge) take their own small runs when they first run, which on a loaded host
-/// comes after this test's first in-use read (precheck 20: +2 runs, 128 KiB). Wait until both have run and sleep and the
+/// comes after this test's first in-use read (precheck 20: +2 runs, 128 KiB). Wait until those there are (no claimer at
+/// `pool_warm_zero` 0) have run and sleep and the
 /// small tier's in-use bytes hold still, so the in-use reads below see this thread's runs only.
 fn settle_pool_threads() {
     let small = || pagepool::stats().in_use[Tag::SMALL.0 as usize];
     let parked = || {
         let tasks = std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten();
-        tasks
-            .filter(|t| {
+        let states: Vec<bool> = tasks
+            .filter_map(|t| {
                 let p = t.path();
                 let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default();
                 let stat = std::fs::read_to_string(p.join("stat")).unwrap_or_default();
                 let ran = std::fs::read_to_string(p.join("schedstat")).ok().and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok()).is_none_or(|ns| ns > 0);
-                matches!(comm.trim(), "pg:poolclaim" | "pg:poolpurge") && ran && stat.rsplit_once(')').is_some_and(|(_, r)| r.trim_start().starts_with('S'))
+                matches!(comm.trim(), "pg:poolclaim" | "pg:poolpurge").then(|| ran && stat.rsplit_once(')').is_some_and(|(_, r)| r.trim_start().starts_with('S')))
             })
-            .count()
-            == 2
+            .collect();
+        !states.is_empty() && states.iter().all(|&asleep| asleep)
     };
     let (mut last, mut still) = (small(), 0);
     for _ in 0..500 {
