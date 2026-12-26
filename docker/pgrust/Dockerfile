@@ -14,6 +14,8 @@
 #   RUST_VERSION    must match rust-toolchain.toml
 #   CARGO_PROFILE   release (default) | fast-profile (no LTO, faster to build) | dist (fat LTO)
 #                   | profiling (release with symbols and line tables)
+#   PGO             1: the server is built twice, first with counters, to run the training corpus (benchmarks/pgo) on it, then
+#                   with what they say
 #   PGRUST_BUILD_ID short commit stamped into version(); .git is not in the build context
 #
 # Native builds only: the image is built on a runner of its own architecture.
@@ -37,6 +39,13 @@ RUN set -eux; \
         --default-toolchain "${RUST_VERSION}"; \
     rustc --version; cargo --version
 ARG CARGO_PROFILE=release
+ARG PGO=0
+# pgbench and a full psql for the training run (its server is ours); gawk: mawk takes minutes for the corpus's overlap check.
+RUN set -eux; [ "${PGO}" = 1 ] || exit 0; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-17 gawk; \
+    rm -rf /var/lib/apt/lists/*; \
+    rustup component add llvm-tools
 ARG PGRUST_BUILD_ID=""
 ENV PGRUST_BUILD_ID=${PGRUST_BUILD_ID}
 WORKDIR /src
@@ -45,6 +54,22 @@ RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry
     --mount=type=cache,id=pgrust-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=pgrust-target,target=/src/target \
     set -eux; \
+    if [ "${PGO}" = 1 ]; then \
+        mkdir -p /pgo/build /pgo/raw /pgo/corpus; \
+        LLVM_PROFILE_FILE=/pgo/build/%p-%m.profraw RUSTFLAGS="-Cprofile-generate=/pgo/raw" CARGO_TARGET_DIR=target/pgo \
+            cargo build --locked --profile "${CARGO_PROFILE}" -p main_main -p initdb -p pg_isready; \
+        rm -rf /pgo/build; \
+        PGO_FIXTURE_EVENTS=1000000 PGO_FIXTURE_TENANTS=4000 benchmarks/pgo/gen-corpus.sh /pgo/corpus; \
+        cp -r "target/pgo/${CARGO_PROFILE}/share" /pgo/share; \
+        mkdir /pgo/bin; mv /pgo/share /pgo/bin/; \
+        for b in postgres initdb pg_isready; do cp "target/pgo/${CARGO_PROFILE}/$b" /pgo/bin/; done; \
+        chown -R postgres /pgo; \
+        setpriv --reuid=postgres --regid=postgres --init-groups env HOME=/pgo LLVM_PROFILE_FILE=/pgo/raw/%p-%m.profraw \
+            PATH=/usr/lib/postgresql/17/bin:/usr/bin:/bin docker/pgrust/pgo-train.sh /pgo/bin /pgo/corpus; \
+        ls -la /pgo/raw | head; \
+        "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata merge -o /pgo/merged.profdata /pgo/raw; \
+        export RUSTFLAGS="-Cprofile-use=/pgo/merged.profdata"; \
+    fi; \
     cargo build --locked --profile "${CARGO_PROFILE}" -p main_main -p initdb -p psql -p pg_isready; \
     mkdir -p /out/bin; \
     cp "target/${CARGO_PROFILE}/postgres" "target/${CARGO_PROFILE}/initdb" "target/${CARGO_PROFILE}/psql" \

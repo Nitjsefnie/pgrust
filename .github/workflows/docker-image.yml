@@ -19,6 +19,10 @@ on:
         type: choice
         options: [release, profiling, fast-profile, dist]
         default: release
+      pgo:
+        description: train the server on benchmarks/pgo and build it again with that profile
+        type: boolean
+        default: false
 
 # Without an explicit block the token inherits the repository default, which can be read/write.
 permissions:
@@ -26,7 +30,7 @@ permissions:
 
 concurrency:
   # The profile is in the group so a manual build of another profile does not cancel the ref's own run.
-  group: docker-image-${{ github.ref }}-${{ inputs.cargo_profile || 'release' }}
+  group: docker-image-${{ github.ref }}-${{ inputs.cargo_profile || 'release' }}-${{ inputs.pgo && 'pgo' || 'plain' }}
   cancel-in-progress: true
 
 jobs:
@@ -59,6 +63,7 @@ jobs:
           build-args: |
             PGRUST_BUILD_ID=${{ env.BUILD_ID }}
             CARGO_PROFILE=${{ inputs.cargo_profile || 'release' }}
+            PGO=${{ inputs.pgo && '1' || '0' }}
           tags: pgrust:built
           outputs: type=docker,dest=${{ runner.temp }}/pgrust-image.tar
 
