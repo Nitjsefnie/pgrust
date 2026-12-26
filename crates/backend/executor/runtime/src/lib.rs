@@ -1199,6 +1199,13 @@ impl Runtime {
         sched_park(&self.sched, seen);
     }
 
+    /// `park` for at most `timeout`.
+    #[cfg(not(loom))]
+    pub fn park_timeout(&self, seen: u64, timeout: std::time::Duration) {
+        stats::RuntimeStats::tick(&self.sched.stats.worker_parks);
+        self.sched.park.park_timeout(seen, timeout);
+    }
+
     /// §2.9 ring registration: record `worker`'s ring id at loop enter
     /// (Some) / exit (None). Called by the worker loop only.
     #[cfg(not(loom))]

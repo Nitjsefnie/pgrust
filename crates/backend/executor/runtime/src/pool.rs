@@ -69,8 +69,33 @@ fn spin_for_epoch(rt: &Runtime, epoch: u64) -> bool {
     }
 }
 
+/// How long a worker finds no work before it gives its free memory back (`park_idle`).
+const IDLE_TAILS_AFTER: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Parks a worker that found no work. Once after its last task (`trimmed`), when it still has none after
+/// `IDLE_TAILS_AFTER`, it gives the free ends of its small blocks' runs back to the OS, up to 1 MiB a worker, and stops
+/// as soon as work is published.
+fn park_idle(rt: &Runtime, epoch: u64, trimmed: &mut bool) {
+    if !*trimmed {
+        rt.park_timeout(epoch, IDLE_TAILS_AFTER);
+        let mut resume = false;
+        loop {
+            if rt.park_epoch() != epoch {
+                return;
+            }
+            if !pagepool::idle_tails(resume).1 {
+                break;
+            }
+            resume = true;
+        }
+        *trimmed = true;
+    }
+    rt.park(epoch);
+}
+
 pub fn worker_loop(rt: &Arc<Runtime>, worker: usize) {
     let mut local = rt.worker_local(worker);
+    let mut trimmed = false;
     // purge timing: this thread's purges count as an executor worker's
     mcx::purge_phase(3);
     // ALLOC-LADDER (b): the ladder's first rung reaches a parked worker through the park lot; the worker collects its own
@@ -140,7 +165,7 @@ pub fn worker_loop(rt: &Arc<Runtime>, worker: usize) {
             crate::io::boundary_reap();
             match step {
                 Step::Ran => {
-                    retries = 0;
+                    (retries, trimmed) = (0, false);
                     // Post-task: the worker is searching again (its next
                     // step re-scans) — re-arm the spinner mark so the
                     // between-tasks window elides submission wakes too.
@@ -182,7 +207,7 @@ pub fn worker_loop(rt: &Arc<Runtime>, worker: usize) {
                         if directed {
                             rt.park_worker_directed(epoch, &parker, &mut local);
                         } else {
-                            rt.park(epoch);
+                            park_idle(rt, epoch, &mut trimmed);
                         }
                         if tree_mode {
                             rt.wake_tree_continue();
@@ -205,7 +230,7 @@ pub fn worker_loop(rt: &Arc<Runtime>, worker: usize) {
             // Task boundary (§2.9): drain this worker's CQEs non-blockingly.
             crate::io::boundary_reap();
             match step {
-                Step::Ran => {}
+                Step::Ran => trimmed = false,
                 // Retry: the coordinator is mid-invalidation (slot word
                 // invalid, active bit not yet cleared) — a transient window;
                 // yield rather than burn the permit path (and the loom models
@@ -214,7 +239,7 @@ pub fn worker_loop(rt: &Arc<Runtime>, worker: usize) {
                 Step::Idle => {
                     collect_seen = mcx::answer_collect(collect_seen);
                     memledger::park_fold();
-                    rt.park(epoch)
+                    park_idle(rt, epoch, &mut trimmed)
                 }
                 Step::Stop => break,
             }

@@ -44,6 +44,8 @@ waiter = { path = "../../storage/ipc/waiter" }
 # boundary-reap calls, and the io_permit_release/reacquire (IoGuard) seam
 # impls. Seam-only dep: aio_uring installs; absent = guarded no-ops.
 aio_seams = { path = "../../storage/aio/aio_seams" }
+# An idle worker's free memory goes back to the OS (src/pool.rs park_idle).
+pagepool = { path = "../../../_support/pagepool" }
 
 # Loom is cfg-gated, not feature-gated, so release binaries can never link
 # it: build the models with

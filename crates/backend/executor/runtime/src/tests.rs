@@ -429,6 +429,21 @@ fn coalesced_claims_with_pool_stay_exact() {
     pool.shutdown();
 }
 
+/// Workers idle long enough to have given their free memory back (`pool::park_idle`) are woken by the next submission.
+#[test]
+fn a_pool_that_idled_past_its_trim_still_wakes() {
+    let rt = Runtime::new(RuntimeConfig::new(2));
+    let pool = WorkerPool::spawn_std(Arc::clone(&rt)).unwrap();
+    for _ in 0..2 {
+        let work = SyntheticWork::new(64, None, 0);
+        let (_h, waiter) = rt.submit(spec_one(&work, Arc::new(SyntheticMorselSource::with_boundaries(64, 8))));
+        assert_eq!(waiter.wait(), RgOutcome::Completed);
+        work.assert_all_executed_once();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    pool.shutdown();
+}
+
 /// A whole-boundary source whose whole claims stop at `whole_until` and whose
 /// end-game split is `endgame` (MorselSource::whole_until / endgame_split).
 struct TailSource {

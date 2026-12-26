@@ -18771,6 +18771,7 @@ dependencies = [
  "mcx",
  "memledger",
  "pagegive",
+ "pagepool",
  "parallel",
  "pg_clock",
  "pgsync",
