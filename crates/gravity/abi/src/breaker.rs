@@ -2774,7 +2774,7 @@ pub const T1_SHARE_MIN: u64 = 8192;
 pub const T1_SHARE_TRIAL: u64 = 8192;
 /// The pool bytes from which a `T1_FLOOR` table folds its records by key before it doubles (kernels `folded_in_memory`):
 /// the doubling takes as much memory again, and a smaller one is not worth reading the pool once more.
-pub const T1_FOLD_FIRST: u64 = 32 << 20;
+pub const T1_FOLD_FIRST: u64 = 8 << 20;
 /// The dedupe word of a table whose texts do not repeat (odd, as a count is; no address has the top bit).
 const DEDUPE_OFF: u64 = 1 << 63 | 1;
 /// The words behind a dedupe cache's pairs: the images found, the images copied.
