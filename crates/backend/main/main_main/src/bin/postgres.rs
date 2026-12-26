@@ -368,6 +368,17 @@ fn mempolicy_knob_u64(policy: &[u8], knob: &[u8]) -> Option<u64> {
     }).last()
 }
 
+/// Every `pool_*` knob that `PGRUST_MEMPOLICY`'s text names, set before the pool starts. No allocation.
+#[cfg(not(target_family = "wasm"))]
+fn set_pool_knobs(policy: &[u8]) {
+    use mempolicy::consts::{set, KEYS, KNOBS};
+    for (k, knob) in KEYS.into_iter().zip(&KNOBS).filter(|(_, knob)| knob.name.starts_with("pool_")) {
+        if let Some(v) = mempolicy_knob_u64(policy, knob.name.as_bytes()) {
+            set(k, v);
+        }
+    }
+}
+
 // Opt-in allocator settings (lane memfree, memresearch (c)), PGRUST_ALLOC_TUNE=1:
 // purge freed pages at once (purge_delay=0) and neither commit nor reserve a
 // 1 GiB arena up front (arena_eager_commit=0, arena_reserve=0). They cut the
@@ -471,29 +482,7 @@ extern "C" fn tune_allocator() {
     // first: the policy's start (the postmaster's) applies the text after this, too late for the pool's sizes and mcx's
     // block_min (the same values again there)
     if pagepool::switches().any() {
-        use mempolicy::consts::{set, K, KNOBS};
-        for k in [
-            K::PoolVaMul,
-            K::PoolChunk,
-            K::PoolShelfMax,
-            K::PoolWarmZero,
-            K::PoolWarmCap,
-            K::PoolDecayMs,
-            K::PoolPurgeBatch,
-            K::PoolLazyMin,
-            K::PoolIdleDrainMs,
-            K::PoolBlockMin,
-            K::PoolLazyVaMul,
-            K::PoolReleaseMode,
-            K::PoolLazyDecayMs,
-            K::PoolLazyCap,
-            K::PoolAgePassMax,
-            K::PoolThpPartial,
-        ] {
-            if let Some(v) = mempolicy_knob_u64(policy, KNOBS[k as usize].name.as_bytes()) {
-                set(k, v);
-            }
-        }
+        set_pool_knobs(policy);
         let _ = pagepool::init(&pagepool::Config::from_policy());
     }
     if !on {
@@ -974,6 +963,16 @@ mod tests {
         assert_eq!(super::mempolicy_knob_u64(b"pool_block_min=1k", k), None);
         assert_eq!(super::mempolicy_knob_u64(b"pool_block_min=99999999999999999999999", k), None);
         assert_eq!(mempolicy::consts::KNOBS[mempolicy::consts::K::PoolBlockMin as usize].name, "pool_block_min");
+    }
+
+    #[test]
+    fn every_pool_knob_reaches_the_pool() {
+        super::set_pool_knobs(b"pool_warm_zero_max=4194304,pool_host_age_ms=7,ledger_floor=1");
+        let cfg = pagepool::Config::from_policy();
+        let floor = mempolicy::consts::source(mempolicy::consts::K::LedgerFloor);
+        mempolicy::consts::reset();
+        assert_eq!((cfg.warm_zero_max, cfg.host_age_ms), (4 << 20, 7));
+        assert_eq!(floor, mempolicy::consts::Source::Default, "the policy's own start sets the others");
     }
 
     /// pagepool P2 (ppgrav's find): a pool switched on by another consumer (PGRUST_POOL_GRAVITY=1, MCX unset) gets the

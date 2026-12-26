@@ -25,11 +25,14 @@ macro_rules! knobs {
         }
 
         pub const KNOBS: [Knob; [$($name),*].len()] = [$(Knob { name: $name, default: $default, doc: $doc },)*];
+
+        /// Every knob's key, in [`KNOBS`]' order.
+        pub const KEYS: [K; KNOBS.len()] = [$(K::$k,)*];
     };
 }
 pub(crate) use knobs;
 
-pub use crate::knobs::{K, KNOBS};
+pub use crate::knobs::{K, KEYS, KNOBS};
 
 pub const N: usize = KNOBS.len();
 
