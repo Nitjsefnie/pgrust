@@ -413,13 +413,13 @@ fn a_sort_of_hashed_groups_wins_the_tie_with_a_grouping_of_sorted_rows() {
         let mut run = types_pathnodes::run::PlannerRun::new(mcx);
         let base = run.root.alloc_rel(types_pathnodes::RelOptInfo::new(mcx));
         let ordered = run.root.alloc_rel(types_pathnodes::RelOptInfo::new(mcx));
-        let sort_over = |run: &mut types_pathnodes::run::PlannerRun<'_>, total: f64, subpath| {
+        let sort_over = |total: f64, subpath| {
             let PathNode::AggPath(AggPath { path, .. }) = agg_path(mcx, ordered, AGG_SORTED, total, true) else { unreachable!() };
-            run.root.alloc_path(PathNode::SortPath(types_pathnodes::SortPath { path, subpath, gravity_rewrite: None }))
+            PathNode::SortPath(types_pathnodes::SortPath { path, subpath, gravity_rewrite: None })
         };
         let hashed = run.root.alloc_path(agg_path(mcx, base, AGG_HASHED, 990.0, false));
-        let groups = sort_over(&mut run, sorted_groups, Some(hashed));
-        let rows = sort_over(&mut run, 990.0, None);
+        let groups = run.root.alloc_path(sort_over(sorted_groups, Some(hashed)));
+        let rows = run.root.alloc_path(sort_over(990.0, None));
         let mut grouping = agg_path(mcx, ordered, AGG_SORTED, 1_000.0, true);
         if let PathNode::AggPath(a) = &mut grouping {
             a.subpath = Some(rows);
