@@ -56,6 +56,8 @@ pub struct AffinityPolicy {
     /// can move it off a busy core but can stack it with at most one
     /// partner. None = the singleton map.
     pairs: Option<Vec<[usize; 2]>>,
+    /// Every thread gets the whole set: a pool kept below its set by a CPU quota (`CpuPlan::under_quota`).
+    whole_set: bool,
 }
 
 impl AffinityPolicy {
@@ -63,7 +65,7 @@ impl AffinityPolicy {
     /// singleton i-th core (modulo the set size); standby ordinals get the
     /// whole set.
     fn rtworker_set(&self, ordinal: usize) -> &[usize] {
-        if ordinal < self.workers {
+        if ordinal < self.workers && !self.whole_set {
             match &self.pairs {
                 Some(p) => &p[ordinal % p.len()],
                 None => std::slice::from_ref(&self.cpus[ordinal % self.cpus.len()]),
@@ -78,6 +80,7 @@ impl AffinityPolicy {
     /// never both burn core i steadily).
     fn rtgang_set(&self, ordinal: usize) -> &[usize] {
         match &self.pairs {
+            _ if self.whole_set => &self.cpus,
             Some(p) => &p[ordinal % p.len()],
             None => std::slice::from_ref(&self.cpus[ordinal % self.cpus.len()]),
         }
@@ -128,6 +131,7 @@ pub(crate) fn install_from_env(workers: usize, standbys: usize, gang: usize) {
     // pool k >= 1 is sized to its node's set (launch_backend spawns it so).
     // PGRUST_CPU_AFFINITY_PAIRS=1 (lane wakelit) pairs cores within each pool's set.
     let pairs_on = matches!(std::env::var("PGRUST_CPU_AFFINITY_PAIRS").as_deref(), Ok("1"));
+    let whole_set = plan.under_quota() && !plan.explicit_set;
     let policies: Vec<AffinityPolicy> = plan
         .pools
         .iter()
@@ -135,7 +139,7 @@ pub(crate) fn install_from_env(workers: usize, standbys: usize, gang: usize) {
         .map(|(k, cpus)| {
             let n = cpus.len();
             let pairs = if pairs_on && n >= 2 { Some((0..n).map(|i| [cpus[i], cpus[(i + n / 2) % n]]).collect()) } else { None };
-            AffinityPolicy { cpus: cpus.clone(), workers: if k == 0 { workers } else { n }, pairs } // alloc: Cold
+            AffinityPolicy { cpus: cpus.clone(), workers: if k == 0 { workers } else { n }, pairs, whole_set } // alloc: Cold
         })
         .collect();
     let witness = format_cpu_list(&plan.cpus);
@@ -147,6 +151,9 @@ pub(crate) fn install_from_env(workers: usize, standbys: usize, gang: usize) {
          (gang mirrored; standbys pool-set){}",
         if std::env::var("PGRUST_CPU_AFFINITY_PAIRS").as_deref() == Ok("1") { " pairs" } else { "" }
     );
+    if whole_set {
+        eprintln!("pgrust: cpu affinity: the cpu quota lets {} run at once; workers are not pinned one per cpu", plan.quota);
+    }
     if let Some((id, n)) = plan.node {
         eprintln!("pgrust: cpu affinity: numa node {id} of {n} (cpus {witness}); the pool is sized to it");
     }
@@ -322,7 +329,7 @@ mod tests {
 
     #[test]
     fn identity_map_and_standby_mask() {
-        let p = AffinityPolicy { cpus: (0..8).collect(), workers: 8, pairs: None };
+        let p = AffinityPolicy { cpus: (0..8).collect(), workers: 8, pairs: None, whole_set: false };
         assert_eq!(p.rtworker_set(0), &[0]);
         assert_eq!(p.rtworker_set(3), &[3]);
         assert_eq!(p.rtworker_set(7), &[7]);
@@ -336,11 +343,17 @@ mod tests {
     #[test]
     fn ordinal_beyond_set_wraps_modulo() {
         // Set smaller than the pool: ordinals wrap (documented policy).
-        let p = AffinityPolicy { cpus: vec![1, 2, 3], workers: 5, pairs: None };
+        let p = AffinityPolicy { cpus: vec![1, 2, 3], workers: 5, pairs: None, whole_set: false };
         assert_eq!(p.rtworker_set(3), &[1]);
         assert_eq!(p.rtworker_set(4), &[2]);
         assert_eq!(p.rtgang_set(4), &[2]);
         assert_eq!(p.rtworker_set(5), &[1, 2, 3]); // standby: full set
+    }
+
+    #[test]
+    fn a_pool_under_a_quota_runs_on_the_whole_set() {
+        let p = AffinityPolicy { cpus: (0..8).collect(), workers: 4, pairs: None, whole_set: true };
+        assert_eq!((p.rtworker_set(0), p.rtgang_set(3)), (p.pool_set(), p.pool_set()));
     }
 
     #[test]
@@ -361,13 +374,13 @@ mod tests {
     fn pair_map_gives_each_worker_its_core_and_the_one_half_the_set_away() {
         let cpus: Vec<usize> = (0..8).collect();
         let pairs: Vec<[usize; 2]> = (0..8).map(|i| [cpus[i], cpus[(i + 4) % 8]]).collect();
-        let p = AffinityPolicy { cpus: cpus.clone(), workers: 8, pairs: Some(pairs.clone()) };
+        let p = AffinityPolicy { cpus: cpus.clone(), workers: 8, pairs: Some(pairs.clone()), whole_set: false };
         assert_eq!(p.rtworker_set(0), &[0, 4]);
         assert_eq!(p.rtworker_set(5), &[5, 1]);
         assert_eq!(p.rtgang_set(3), &[3, 7]);
         assert_eq!(p.rtworker_set(8).len(), 8); // standby ordinal (>= workers): the full set
         // more workers than cores: ordinals wrap over the pair map like the singleton map
-        let q = AffinityPolicy { cpus, workers: 16, pairs: Some(pairs) };
+        let q = AffinityPolicy { cpus, workers: 16, pairs: Some(pairs), whole_set: false };
         assert_eq!(q.rtworker_set(9), &[1, 5]);
     }
 

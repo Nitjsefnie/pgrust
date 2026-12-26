@@ -75,12 +75,22 @@ pub struct CpuPlan {
     pub pinned: bool,
     /// Boot-time notes for the witness (set narrowed, node picked, ...).
     pub notes: Vec<String>,
+    /// How many CPUs' time the process may use at once (`available_parallelism`: the mask and the cgroup's quota);
+    /// `usize::MAX` where nothing says so.
+    pub quota: usize,
 }
 
 impl CpuPlan {
-    /// The worker cap: never more workers than CPUs in the plan.
+    /// The worker cap: never more workers than CPUs in the plan, nor than the quota lets run (each idle worker keeps
+    /// some 1.5 MiB).
     pub fn workers_cap(&self) -> usize {
-        self.cpus.len().max(1)
+        self.cpus.len().min(self.quota).max(1)
+    }
+
+    /// Whether a CPU quota (`docker run --cpus`) keeps the pool below its CPU set. Such a pool is not pinned: every
+    /// container under a quota would take the first CPUs of the same machine.
+    pub fn under_quota(&self) -> bool {
+        self.quota < self.cpus.len()
     }
 
     /// The CPU set for the page pool's helper threads (`pagepool::set_helper_cpus`): the workers' CPUs (every pool's)
@@ -108,7 +118,9 @@ pub fn plan() -> &'static CpuPlan {
         let boot = allowed_cpus();
         let set = std::env::var("PGRUST_CPU_AFFINITY_SET").ok();
         let node_override = std::env::var("PGRUST_RUNTIME_NUMA_NODE").ok().and_then(|v| v.trim().parse().ok());
-        select(&boot, set.as_deref(), pinning_requested(), NumaMode::from_env(), &topology(), node_override)
+        let mut plan = select(&boot, set.as_deref(), pinning_requested(), NumaMode::from_env(), &topology(), node_override);
+        plan.quota = std::thread::available_parallelism().map_or(usize::MAX, |n| n.get());
+        plan
     })
 }
 
@@ -127,6 +139,7 @@ fn oom_plan(pinned: bool) -> CpuPlan {
         explicit_set: false,
         pinned: false,
         notes: Vec::new(),
+        quota: usize::MAX,
     }
 }
 
@@ -189,7 +202,7 @@ pub fn select(
         if pools.len() > 1 {
             let first = pools[0].clone();
             let id = nodes.iter().find(|n| n.cpus.contains(&first[0])).map_or(0, |n| n.id);
-            return CpuPlan { cpus: first, node: Some((id, nodes.len())), pools, explicit_set, pinned, notes };
+            return CpuPlan { cpus: first, node: Some((id, nodes.len())), pools, explicit_set, pinned, notes, quota: usize::MAX };
         }
     }
     // The node rule: only a pinned pool without an explicit list, on a
@@ -206,7 +219,7 @@ pub fn select(
             node = Some((n.id, nodes.len()));
         }
     }
-    CpuPlan { pools: vec![cpus.clone()], cpus, node, explicit_set, pinned, notes }
+    CpuPlan { pools: vec![cpus.clone()], cpus, node, explicit_set, pinned, notes, quota: usize::MAX }
 }
 
 /// The calling process's allowed CPUs (Linux: `/proc/self/status`
@@ -319,6 +332,17 @@ mod tests {
         assert_eq!(p.cpus, boot);
         assert_eq!(p.node, None);
         assert_eq!(p.workers_cap(), 16);
+    }
+
+    #[test]
+    fn a_quota_below_the_mask_caps_the_pool() {
+        let boot: Vec<usize> = (0..11).collect();
+        let mut p = select(&boot, None, true, NumaMode::Node, &[], None);
+        assert!(!p.under_quota());
+        p.quota = 4;
+        assert_eq!((p.workers_cap(), p.under_quota()), (4, true));
+        p.quota = 16;
+        assert_eq!((p.workers_cap(), p.under_quota()), (11, false));
     }
 
     #[test]

@@ -256,12 +256,10 @@ impl RuntimeConfig {
             std::env::var(name).ok().and_then(|v| v.parse().ok())
         }
         // Never more workers than the CPUs the pool may run on (the
-        // allowed set, one NUMA node when pinned on a multi-node box —
-        // `cpuset`); an explicit PGRUST_RUNTIME_WORKERS is taken as given.
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-            .min(cpuset::plan().workers_cap());
+        // allowed set, one NUMA node when pinned on a multi-node box, the
+        // cgroup's quota — `cpuset`); an explicit PGRUST_RUNTIME_WORKERS is
+        // taken as given.
+        let cores = cpuset::plan().workers_cap();
         let workers = env_u64("PGRUST_RUNTIME_WORKERS").map(|n| n.max(1) as usize).unwrap_or(cores);
         let standbys =
             env_u64("PGRUST_RUNTIME_STANDBYS").map(|n| n as usize).unwrap_or(DEFAULT_STANDBYS);
