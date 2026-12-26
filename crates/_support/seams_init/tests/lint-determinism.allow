@@ -412,7 +412,7 @@ blocking	crates/backend/postmaster/autovacuum/src/worker.rs	1
 blocking	crates/backend/postmaster/bgworker/src/lib.rs	1
 blocking	crates/backend/postmaster/bgwriter/src/lib.rs	1
 blocking	crates/backend/postmaster/checkpointer/src/lib.rs	2
-blocking	crates/backend/postmaster/launch_backend/src/lib.rs	6	DST-REVIEW(pmchild): +1 = the STUCKCHILD red fixture's forever-sleep (pgsync::thread::sleep = hooked TimedPark; the scanner sees the textual sleep, not the pgsync routing; cfg(pgrust_sim)-fenced). Prior P3: standby handoff channels, BOTH pairs incl. lines 759/760 uncited by the doc (s3.3)
+blocking	crates/backend/postmaster/launch_backend/src/lib.rs	7	DST-REVIEW(pmchild): +1 = the STUCKCHILD red fixture's forever-sleep (pgsync::thread::sleep = hooked TimedPark; the scanner sees the textual sleep, not the pgsync routing; cfg(pgrust_sim)-fenced). Prior P3: standby handoff channels, BOTH pairs incl. lines 759/760 uncited by the doc (s3.3); DST-REVIEW(worker pool): a parked standby waits for its task at most a minute (`next_task`: recv_timeout on a pgsync channel); under pgrust_sim it waits by recv alone
 blocking	crates/backend/postmaster/pgarch/src/lib.rs	2
 blocking	crates/backend/postmaster/syslogger/src/lib.rs	1
 blocking	crates/backend/postmaster/walwriter/src/lib.rs	1
