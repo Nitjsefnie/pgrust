@@ -389,6 +389,7 @@ fn map_agg<'p>(b: &mut Builder<'p, '_>, a: &'p Agg<'p>, user_eq: bool) -> Result
     let keeps = keeps || presort.is_some();
     let keeps = keeps || user_eq; // D2719 / D2640: the run test calls the user `=`
     let absorbed = (a.aggstrategy == AGG_SORTED && !keeps && hints.iter().all(Option::is_none) && crate::ops::group::absorb::order_free(b, a)).then(|| crate::ops::group::absorb::key_sort(b, &a.plan, &a.grpColIdx[..ncols], a.grpCollations)).flatten();
+    let absorbed = absorbed.or_else(|| (!keeps && hints.iter().all(Option::is_none)).then(|| crate::ops::group::absorb::distinct_key_sort(b, a, &a.grpColIdx[..ncols], a.grpCollations)).flatten());
     let unsorted = (presort.is_none() && absorbed.is_none() && !keeps).then(|| crate::ops::group::absorb::distinct_sort(b, a)).flatten();
     b.absorb = presort.or_else(|| absorbed.as_ref().map(|s| s.id)).or(unsorted);
     // D4676 (road group.hashchain): over a Unique over the key Sort, the Unique absorbs the Sort and hands its rows on

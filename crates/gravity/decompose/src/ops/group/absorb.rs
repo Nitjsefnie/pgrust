@@ -12,8 +12,9 @@
 //!   catalog/word_order.rs `ordered` names and text under a deterministic collation: an enum, a float, numeric,
 //!   interval, uuid, bit string, bytea, a nondeterministic collation, an unpadded bpchar), since the group's printed
 //!   key is then its first row's;
-//! - an aggregate outside `order_free`, or a DISTINCT, ORDER BY or direct argument inside a call, or a split aggregate;
+//! - an aggregate outside `order_free`, or an ORDER BY or direct argument inside a call, or a split aggregate;
 //!   (`order_free` and the DISTINCT calls' tests are the facts home's: facts/order.rs `absorb_free`)
+//! - a DISTINCT call beside or without others, unless `distinct_key_sort` absorbs the presort PostgreSQL put under it;
 //! - DISTINCT ON (the first-of-run op reads the order);
 //! - a Sort with a qual, an InitPlan, a hint or a Limit of its own;
 //! - a Sort PostgreSQL keeps at a rescan (`rescan_kept`: initialized with REWIND, MARK or BACKWARD, e.g. under a nest's
@@ -74,16 +75,37 @@ pub fn wide_sort<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], coll
 }
 
 fn sort_dirs<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &[u32], absorbs: bool) -> Option<KeySort> {
-    dirs_of(b, plan, cols, colls, absorbs, absorbs)
+    dirs_of(b, plan, cols, colls, absorbs, absorbs, !absorbs)
 }
 
-/// `sort_dirs` with its key-type test apart: `same` asks every key to be one value when equal (`same_when_equal`).
-fn dirs_of<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &[u32], absorbs: bool, same: bool) -> Option<KeySort> {
+/// The full Sort under a sorted aggregate `a` by its keys `cols` (in collations `colls`) and then its DISTINCT calls'
+/// argument, which PostgreSQL adds so that equal arguments meet: absorbed where every call folds to one result in any row
+/// order (`distinct_free`) and each DISTINCT one drops duplicates by its type's own equality, for the grouped distinct form
+/// hashes each group's set whether its rows come sorted or not, and `agg::map_agg` orders the groups after it. An
+/// Incremental Sort stays: its groups come one by one.
+pub fn distinct_key_sort<'p>(b: &Builder<'p, '_>, a: &'p Agg<'p>, cols: &[i16], colls: &[u32]) -> Option<KeySort> {
+    use crate::ops::shared::agg::AGG_SORTED;
+    if a.aggstrategy != AGG_SORTED || cols.is_empty() || a.aggsplit != 0 || !distinct_free(b, a) {
+        return None;
+    }
+    let mut own = true;
+    let mut judge = |r: &Aggref<'p>| {
+        own &= r.aggdistinct.iter().all(|n| n.as_sort_group_clause().and_then(|c| b.facts.key(crate::catalog::KeyReq::sort(c.sortop))).is_some_and(|o| o.default_family));
+    };
+    let seen = [&a.plan.targetlist, &a.plan.qual].iter().all(|l| l.iter().all(|n| aggrefs_in(n, &mut judge)));
+    let sort = (seen && own).then(|| dirs_of(b, &a.plan, cols, colls, true, true, true)).flatten()?;
+    fires::fire("group.distinct_presort"); // shapecheck fire signal: a DISTINCT group's presort absorbed
+    Some(sort)
+}
+
+/// `sort_dirs` with its tests apart: `same` asks every key to be one value when equal (`same_when_equal`), `longer` lets the
+/// Sort's keys go on past the group's.
+fn dirs_of<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &[u32], absorbs: bool, same: bool, longer: bool) -> Option<KeySort> {
     let s = plain_sort(b, plan, !absorbs).filter(|s| !absorbs || !rescan_kept(b, s))?;
     let sp = &s.plan;
     let n = cols.len();
-    // keys past the group's (a presorted DISTINCT or ordered aggregate's argument) leave a pipe's directions as they are
-    let extra = !absorbs && s.numCols.max(0) as usize > n;
+    // keys past the group's (a presorted DISTINCT or ordered aggregate's argument) leave the directions as they are
+    let extra = longer && s.numCols.max(0) as usize > n;
     if n == 0 || (s.numCols.max(0) as usize != n && !extra) || s.sortColIdx.len() < n || s.sortOperators.len() < n || s.nullsFirst.len() < n {
         return None;
     }
@@ -123,9 +145,9 @@ fn road_sort<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &
     }
     let det = |colls: &[u32], n: usize| (0..n).all(|i| colls.get(i).is_none_or(|&c| c == 0 || b.facts.coll(c).bytes_eq));
     if b.chain == Some(plan.plan_node_id) {
-        return det(colls, cols.len()).then(|| dirs_of(b, plan, cols, colls, true, false)).flatten();
+        return det(colls, cols.len()).then(|| dirs_of(b, plan, cols, colls, true, false, false)).flatten();
     }
-    if let Some(s) = det(colls, cols.len()).then(|| dirs_of(b, plan, cols, colls, true, false)).flatten().filter(|_| b.order_free) {
+    if let Some(s) = det(colls, cols.len()).then(|| dirs_of(b, plan, cols, colls, true, false, false)).flatten().filter(|_| b.order_free) {
         fires::fire("group.freesort"); // shapecheck fire signal (D4676): an order-free group's key Sort absorbed, any key type
         return Some(s);
     }
@@ -166,7 +188,7 @@ fn chain_of<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &[
     if !ucolls[..n].iter().all(|&c| c == 0 || b.facts.coll(c).bytes_eq) {
         return None;
     }
-    let mut ks = dirs_of(b, up, ucols, &ucolls[..n], true, false)?;
+    let mut ks = dirs_of(b, up, ucols, &ucolls[..n], true, false, false)?;
     if !b.order_free {
         let sp = &up.lefttree?.as_plan()?.targetlist;
         for (i, &c) in cols.iter().enumerate() {
