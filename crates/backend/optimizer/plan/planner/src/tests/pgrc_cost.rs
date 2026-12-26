@@ -336,6 +336,11 @@ fn agg_path<'m>(mcx: Mcx<'m>, rel: RelId, strategy: u32, total: f64, sorted: boo
 }
 
 fn survivors(columnar: bool, first: (u32, f64, bool), second: (u32, f64, bool)) -> Vec<u32> {
+    survivors_over(columnar, false, first, second)
+}
+
+/// `own_sort`: the sorted aggregate reads a Sort made for it, not an input that comes in order.
+fn survivors_over(columnar: bool, own_sort: bool, first: (u32, f64, bool), second: (u32, f64, bool)) -> Vec<u32> {
     let cx = MemoryContext::new_bump("pgrc-tie");
     let mcx = cx.mcx();
     let mut run = types_pathnodes::run::PlannerRun::new(mcx);
@@ -347,7 +352,12 @@ fn survivors(columnar: bool, first: (u32, f64, bool), second: (u32, f64, bool)) 
     run.root.simple_rel_array.push(Some(base));
     let grouped = run.root.alloc_rel(types_pathnodes::RelOptInfo::new(mcx));
     for (strategy, total, sorted) in [first, second] {
-        let id = run.root.alloc_path(agg_path(mcx, grouped, strategy, total, sorted));
+        let mut node = agg_path(mcx, grouped, strategy, total, sorted);
+        if let (true, true, PathNode::AggPath(a)) = (own_sort, sorted, &mut node) {
+            let PathNode::AggPath(AggPath { path, .. }) = agg_path(mcx, base, strategy, total, true) else { unreachable!() };
+            a.subpath = Some(run.root.alloc_path(PathNode::SortPath(types_pathnodes::SortPath { path, subpath: None, gravity_rewrite: None })));
+        }
+        let id = run.root.alloc_path(node);
         crate::pathnode::add_path(&mut run, grouped, id);
     }
     run.root
@@ -376,4 +386,19 @@ fn hashed_aggregate_wins_the_fuzzy_tie_on_pgrc() {
     assert_eq!(survivors(false, sorted, hashed_dearer), vec![AGG_SORTED], "heap plan: pathkeys break the tie");
     assert_eq!(survivors(false, sorted, hashed_cheaper), vec![AGG_SORTED], "heap plan: pathkeys break the tie");
     assert_eq!(survivors(true, sorted, (AGG_HASHED, 1_030.0, false)), vec![AGG_SORTED], "outside the fuzz: cost decides");
+}
+
+/// On a heap plan a tie keeps both where the sorted aggregate needs a Sort of its own, in either insertion order, and
+/// outside the fuzz the cost decides as ever.
+#[test]
+fn a_hashed_aggregate_stays_beside_a_sort_made_for_grouping() {
+    let sorted = (AGG_SORTED, 1_000.0, true);
+    for hashed in [(AGG_HASHED, 1_005.0, false), (AGG_HASHED, 995.0, false)] {
+        for (first, second) in [(sorted, hashed), (hashed, sorted)] {
+            let mut kept = survivors_over(false, true, first, second);
+            kept.sort_unstable();
+            assert_eq!(kept, vec![AGG_SORTED, AGG_HASHED]);
+        }
+    }
+    assert_eq!(survivors_over(false, true, sorted, (AGG_HASHED, 1_030.0, false)), vec![AGG_SORTED]);
 }

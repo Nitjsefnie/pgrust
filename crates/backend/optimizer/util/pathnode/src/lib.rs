@@ -740,6 +740,19 @@ fn pgrc_hashed_tie(run: &PlannerRun<'_>, new_id: PathId, old_id: PathId) -> Opti
     Some(n)
 }
 
+/// Of two aggregates one is hashed and the other groups what a Sort of its own ordered. PostgreSQL drops the hashed one when
+/// their costs are within the fuzz factor, since the other's order may be of use. That is nearly always so where the input
+/// costs far more than the grouping, and there its row count is an estimate through many joins: a Sort holds every row that
+/// comes, a hash table one record a group. Both are kept, so the exact costs decide, a Sort of the groups included.
+fn hashed_beside_sort(run: &PlannerRun<'_>, new_id: PathId, old_id: PathId) -> bool {
+    let (PathNode::AggPath(a), PathNode::AggPath(b)) = (run.root.path(new_id), run.root.path(old_id)) else { return false };
+    let own_sort = |x: &types_pathnodes::AggPath<'_>| {
+        x.aggstrategy == types_pathnodes::AGG_SORTED && x.subpath.is_some_and(|s| matches!(run.root.path(s), PathNode::SortPath(_)))
+    };
+    let hashed = |x: &types_pathnodes::AggPath<'_>| x.aggstrategy == types_pathnodes::AGG_HASHED;
+    hashed(a) && own_sort(b) || hashed(b) && own_sort(a)
+}
+
 pub fn add_path<'mcx>(run: &mut PlannerRun<'mcx>, rel_id: RelId, new_id: PathId) -> PathId {
     use types_pathnodes::relids::SubsetCmp;
     check_for_interrupts();
@@ -794,6 +807,7 @@ pub fn add_path<'mcx>(run: &mut PlannerRun<'mcx>, rel_id: RelId, new_id: PathId)
                 }
                 match costcmp {
                     _ if hashed_tie.is_some() => {}
+                    PathCostComparison::Equal if hashed_beside_sort(run, new_id, working[i]) => {}
                     PathCostComparison::Equal => match keyscmp {
                         PathKeysComparison::Better1 => {
                             let oc = outercmp();
