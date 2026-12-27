@@ -33,9 +33,9 @@ pub fn replace_token(lines: Vec<String>, token: &str, replacement: &str) -> Vec<
     lines.into_iter().map(|l| l.replace(token, replacement)).collect()
 }
 
-/// `escape_quotes` (escape_single_quotes_ascii): ' -> ''.
+/// `escape_quotes` (escape_single_quotes_ascii): a quote and a backslash are doubled.
 pub fn escape_quotes(s: &str) -> String {
-    s.replace('\'', "''")
+    s.replace('\\', r"\\").replace('\'', "''")
 }
 
 /// `escape_quotes_bki`: escape_quotes, then quote iff the value has
@@ -165,5 +165,6 @@ mod tests {
         assert_eq!(escape_quotes_bki("a b"), "'a b'");
         assert_eq!(escape_quotes_bki("it's"), "'it''s'");
         assert_eq!(escape_quotes_bki("C.UTF-8"), "'C.UTF-8'");
+        assert_eq!(escape_quotes(r"a\' b"), r"a\\'' b");
     }
 }

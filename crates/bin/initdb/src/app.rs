@@ -682,7 +682,7 @@ impl Ctx {
         // setup_auth
         s.push_str("REVOKE ALL ON pg_authid FROM public;\n\n");
         if let Some(pw) = &self.superuser_password {
-            s.push_str(&format!("ALTER USER \"{esc_user}\" WITH PASSWORD E'{}';\n\n", escape_quotes(pw)));
+            s.push_str(&format!("ALTER USER \"{}\" WITH PASSWORD E'{}';\n\n", self.username, escape_quotes(pw)));
         }
         s.push_str(&self.run_file_text("system_constraints.sql")?);
         s.push_str(&self.run_file_text("system_functions.sql")?);
