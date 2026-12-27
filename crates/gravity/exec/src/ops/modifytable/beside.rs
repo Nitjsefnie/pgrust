@@ -143,6 +143,20 @@ fn by_node(program: &Program, pstmt: &'static PlannedStmt<'static>) -> bool {
 /// statement has no ModifyTable of its own for `admit::modified_cols` to read): the one writing CTE's ModifyTable of its
 /// relation and command that no writer beside names (`WriteAt::node`); `None` for any other write, or not exactly one.
 pub fn program_write_cols(program: &Program, pstmt: &'static PlannedStmt<'static>) -> Option<gravity_hosts::ops::modifytable::write_constraints::ModifiedCols> {
+    program_write(program, pstmt).map(|e| e.1)
+}
+
+/// The subcommands of the program's own MERGE: the statement's, or its writing CTE's (`None`: not exactly one such).
+pub fn program_merge_ops(program: &Program, pstmt: &'static PlannedStmt<'static>) -> Option<MergeOps> {
+    if !program.write.cte {
+        return Some(super::statement::merge_ops(pstmt));
+    }
+    let (node, _) = program_write(program, pstmt)?;
+    pstmt.subplans.iter().flatten().filter_map(|n| n.as_modify_table()).find(|m| m.plan.plan_node_id == node).map(super::statement::subcommands)
+}
+
+/// The plan node and the modified columns of the program's own write when it is a writing CTE's.
+fn program_write(program: &Program, pstmt: &'static PlannedStmt<'static>) -> Option<(i32, gravity_hosts::ops::modifytable::write_constraints::ModifiedCols)> {
     if !program.write.cte {
         return None;
     }
@@ -150,5 +164,5 @@ pub fn program_write_cols(program: &Program, pstmt: &'static PlannedStmt<'static
     let rel = rel(&program.write);
     let mut own = by.iter().filter(|e| e.0 == rel && e.1 == program.write.cmd && !program.writes.iter().any(|w| w.node == e.2));
     let (Some(e), None) = (own.next(), own.next()) else { return None };
-    Some(e.3)
+    Some((e.2, e.3))
 }

@@ -1026,7 +1026,7 @@ impl WriteHost {
 
     fn write_op(&mut self, heap: &Relation<'static>, op: WriteOp, pos: ScanPos, values: &[Word], isnull: &[u8], n: usize, tmfd: &mut TM_FailureData) -> PgResult<Outcome> {
         let mcx = self.scratch.exec_mcx();
-        if self.view.is_some() || self.view_rows.is_some() || self.view_del.is_some() {
+        if heap.rd_rel.relkind == RELKIND_VIEW {
             return self.view_write(mcx, heap, op, n);
         }
         match op {

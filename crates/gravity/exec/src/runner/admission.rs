@@ -320,7 +320,7 @@ pub(super) fn admit_any(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static Plan
             return r;
         }
     }
-    let a = out;
+    let a = &mut *out;
     // a write's modified columns are the statement's, not the cached program's (`INSERT (c1)` and `INSERT (c1, c2)
     // … NULL` share a plan shape): ExecConstraints' DETAIL for a user without table SELECT reads them
     if let Some(a) = a.as_mut().filter(|_| pstmt.resultRelations.len() > 1) {
@@ -331,7 +331,14 @@ pub(super) fn admit_any(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static Plan
         let own = crate::ops::modifytable::beside::program_write_cols(&a.program, pstmt);
         a.registry.set_modified_cols(own.or_else(|| admit::modified_cols(pstmt)));
         if a.cmd == Cmd::Merge {
-            a.registry.set_merge_ops(crate::ops::modifytable::statement::merge_ops(pstmt));
+            // without them the write would skip its triggers, and a view's rows would go to a heap it does not have
+            match crate::ops::modifytable::beside::program_merge_ops(&a.program, pstmt) {
+                Some(ops) => a.registry.set_merge_ops(ops),
+                None => {
+                    *out = None;
+                    return Err(fall("a writing CTE's MERGE of no single plan node"));
+                }
+            }
         }
     }
     Ok(true)
