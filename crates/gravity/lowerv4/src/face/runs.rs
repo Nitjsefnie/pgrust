@@ -365,7 +365,8 @@ impl Shape {
         let (keys, spec) = crate::rep::keylane::keys(node, keys, tlist, &tails, &proc);
         // V4R-386 / V4R-548: a hosted key (an enum word, a collated name), or a tail from key 4, makes a var run of no var column (its entry rides the table): its record word last
         (rec_off, at) = if !var && keys.iter().enumerate().any(|(i, x)| crate::rep::keylane::var_key(i, x.tail, x.proc)) { (at, at + 8) } else { (rec_off, at) };
-        Shape { cols: out, keys, row_bytes: at, spec, rec_off }
+        // a row of no key and no column still takes its place: a run's capacity is its room by the row's width
+        Shape { cols: out, keys, row_bytes: at.max(8), spec, rec_off }
     }
 
     /// The emit table on the stack (`table`).

@@ -83,3 +83,14 @@ fn only_a_sort_a_merge_join_reads_changes_its_end() {
     assert!(merge > 0 && kept > 0, "{merge} merge-inner Sorts, {kept} others");
     eprintln!("m11: {merge} merge-inner Sorts, {kept} other Sorts kept");
 }
+
+/// A full join on no key stores rows that hold no key and no column: a stored row still has a width, by which a run's
+/// room is divided (fixture tests/mergejoin/full-no-columns.plan, its statement in it).
+#[test]
+fn a_stored_row_of_no_column_has_a_width() {
+    let p = common::manifest_dir().join("tests/mergejoin/full-no-columns.plan");
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let l = common::lower_fixture(&text).expect("the fixture decomposes").unwrap_or_else(|e| panic!("refused: {e:?}"));
+    let stored: Vec<u32> = l.descs.pipelines.iter().filter(|p| p.breaker().is_some_and(|b| b.kind == BreakerKind::Sort)).map(|p| p.store_row_bytes).collect();
+    assert!(!stored.is_empty() && stored.iter().all(|&w| w >= 8), "{stored:?}");
+}
