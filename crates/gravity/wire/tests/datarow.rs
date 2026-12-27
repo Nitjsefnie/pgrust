@@ -75,6 +75,7 @@ const NUMERICSEND: Oid = 2918;
 thread_local! {
     static SENT: RefCell<Vec<(u8, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
     static CONVERT: Cell<bool> = const { Cell::new(false) };
+    static REFUSE: Cell<bool> = const { Cell::new(false) };
     static FMGR_INFO_CALLS: Cell<u32> = const { Cell::new(0) };
     static TLIST: RefCell<Vec<pquery_seams::TargetEntrySummary>> = const { RefCell::new(Vec::new()) };
     static OUTBUF: RefCell<[u8; 16]> = const { RefCell::new([0; 16]) };
@@ -220,6 +221,7 @@ fn install() {
             _ => panic!("get_type_binary_output_info: unexpected oid {oid}"),
         });
         lsyscache_seams::get_base_type_and_typmod::set(|typid, typmod| match typid {
+            _ if REFUSE.with(|r| r.take()) => Err(Box::new(types_error::PgError::error("out of memory"))),
             DOMAINOID => Ok((INT4OID, 7)),
             _ => Ok((typid, typmod)),
         });
@@ -422,6 +424,25 @@ fn rowdescription_and_datarows_are_byte_identical_to_printtup() {
     assert_eq!(FMGR_INFO_CALLS.with(Cell::get), before, "the output functions are resolved once per (program, formats)");
     node.prepare(&p, Some(&[0, 0, 0])).unwrap();
     assert_eq!(FMGR_INFO_CALLS.with(Cell::get), before + 3, "a format change re-resolves");
+}
+
+/// A row description refused memory, in `prepare` or in the rebuild of a converted one, is built by the next run.
+#[test]
+fn a_refused_row_description_is_built_by_the_next_run() {
+    install();
+    let ctx = MemoryContext::new("wire-refused");
+    let p = Arc::new(program());
+    let mut node = WireNode::new();
+    CONVERT.with(|c| c.set(true));
+    let expected = printtup_bytes(ctx.mcx(), &[0, 0, 0]);
+    REFUSE.with(|r| r.set(true));
+    assert!(node.prepare(&p, Some(&[0, 0, 0])).is_err());
+    assert_eq!(gravity_bytes(&mut node, &p, &[0, 0, 0]), expected);
+    node.prepare(&p, Some(&[0, 0, 0])).unwrap();
+    REFUSE.with(|r| r.set(true));
+    assert!(node.send_rowdesc().is_err());
+    assert_eq!(gravity_bytes(&mut node, &p, &[0, 0, 0]), expected);
+    CONVERT.with(|c| c.set(false));
 }
 
 #[test]

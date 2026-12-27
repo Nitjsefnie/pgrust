@@ -366,10 +366,13 @@ impl WireNode {
     fn rebuild_rowdesc(&mut self) -> PgResult<()> {
         self.rowdesc = None;
         self.desc_ctx.reset();
-        let formats = self.prepared.expect("wire node before prepare").1;
+        // taken until the description stands: one refused memory must be built by the next run's `prepare`
+        let key = self.prepared.take().expect("wire node before prepare");
+        let formats = key.1;
         self.desc_converted = mbutils_seams::server_to_client_conversion_needed::call();
         let rd = RowDesc::build(self.desc_mcx(), self.out_cols(), |i| formats.get(i))?;
         self.rowdesc = Some(rd);
+        self.prepared = Some(key);
         Ok(())
     }
 
