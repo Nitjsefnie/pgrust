@@ -21488,6 +21488,7 @@ dependencies = [
  "pg_prng",
  "rustc-hash",
  "spi",
+ "stack_depth_core",
  "tupdesc",
  "types_core",
  "types_error",
