@@ -260,3 +260,57 @@ fn a_connect_timeout_that_is_no_number_is_an_error() {
         assert_eq!(err, want);
     }
 }
+
+/// The error of a login at a server that answers the startup packet with
+/// `answer`, and keeps the connection open.
+fn login_error(answer: &[u8]) -> String {
+    let (mut conn, mut server) = test_conn();
+    server.write_all(answer).unwrap();
+    let opts = auth::AuthOptions {
+        password: Some("secret"),
+        keys: auth::ScramKeys::default(),
+        policy: auth::AuthPolicy::parse(None).unwrap(),
+        passfile: None,
+    };
+    conn.deadline = Some(pg_clock::mono_ns() + 10_000_000_000);
+    auth::handshake(&mut conn, "u", &opts).unwrap().unwrap_err()
+}
+
+#[test]
+fn a_server_not_yet_authenticated_is_refused_at_its_first_wrong_byte() {
+    let head = |t: u8, len: i32| [&[t][..], &len.to_be_bytes()].concat();
+    assert_eq!(login_error(b"H"), "expected authentication request from server, but received H");
+    for len in [-1, 7, 2001, MAX_MESSAGE_LEN] {
+        assert_eq!(login_error(&head(b'R', len)), "received invalid authentication request");
+        assert_eq!(login_error(&head(b'v', len)), "received invalid protocol negotiation message");
+    }
+    let endless = [head(b'E', MAX_MESSAGE_LEN), vec![b'x'; 40_000]].concat();
+    assert_eq!(login_error(&endless), "received invalid error message");
+    // The error of a server before 14 that could not serve the connection.
+    let old = b"Ecould not fork new process for connection: no memory\n\0";
+    assert_eq!(login_error(old), "could not fork new process for connection: no memory");
+    // An error of any length that is allowed arrives whole, in the exchange too.
+    let long = "x".repeat(29_000);
+    let error = msg(b'E', format!("SFATAL\0C28000\0M{long}\0\0").as_bytes());
+    assert_eq!(login_error(&error), format!("FATAL:  {long}"));
+    let sasl = msg(b'R', b"\0\0\0\x0aSCRAM-SHA-256\0\0");
+    assert_eq!(login_error(&[&sasl[..], &error].concat()), format!("FATAL:  {long}"));
+    assert_eq!(login_error(&[&sasl[..], &head(b'R', 1 << 29)].concat()), "received invalid authentication request");
+}
+
+#[test]
+fn a_flood_is_taken_in_by_portions() {
+    let (mut conn, mut server) = test_conn();
+    let flood = std::thread::spawn(move || {
+        let some = vec![b'x'; 1 << 20];
+        (0..64).take_while(|_| server.write_all(&some).is_ok()).count()
+    });
+    for _ in 0..5 {
+        conn.wait_readable().unwrap();
+        let before = conn.inbuf.len();
+        assert!(conn.consume_input());
+        assert!(conn.inbuf.len() - before <= MAX_READ + 16384, "{}", conn.inbuf.len() - before);
+    }
+    drop(conn);
+    assert!(flood.join().unwrap() < 64);
+}

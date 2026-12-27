@@ -47,6 +47,14 @@ const CANCEL_REQUEST_CODE: u32 = (1234 << 16) | 5678;
 // values included — is framing loss, not a big row.
 const MAX_MESSAGE_LEN: i32 = 0x3FFF_FFFF;
 
+// consume_input takes in no more than about this much a call, so that a server
+// that sends faster than it is read cannot keep the caller from looking.
+const MAX_READ: usize = 1 << 20;
+
+// The longest error of a server that has not authenticated anybody
+// (fe-connect.c, the same name).
+const MAX_ERRLEN: usize = 30000;
+
 #[derive(Clone, Copy)]
 pub struct WaitEvents {
     pub connect: u32,
@@ -2211,8 +2219,12 @@ impl PgConn {
     #[cfg(not(target_family = "wasm"))]
     fn consume_input_tls(&mut self) -> bool {
         let mut buf = [0u8; 16384];
+        let start = self.inbuf.len();
         let mut someread = false;
         loop {
+            if self.inbuf.len() - start >= MAX_READ && self.tls.as_ref().unwrap().ssl.pending() == 0 {
+                return true;
+            }
             match secure::read(&self.tls.as_ref().unwrap().ssl, &mut buf) {
                 secure::Io::Done(n) => {
                     self.inbuf.extend_from_slice(&buf[..n]);
@@ -2396,8 +2408,12 @@ impl PgConn {
             return self.consume_input_tls();
         }
         let mut buf = [0u8; 16384];
+        let start = self.inbuf.len();
         let mut someread = false;
         loop {
+            if self.inbuf.len() - start >= MAX_READ {
+                return true;
+            }
             let n = unsafe { libc::recv(self.fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
             if n > 0 {
                 self.inbuf.extend_from_slice(&buf[..n as usize]);
@@ -2493,16 +2509,64 @@ impl PgConn {
                 Ok(None) => {}
                 Err(e) => return Ok(Err(e)),
             }
-            if !self.conn_ok {
-                return Ok(Err(self.socket_dropped()));
+            if let Err(e) = self.read_more(wait_event_info)? {
+                return Ok(Err(e));
             }
-            if self.pipe_out.is_none() {
-                if let Err(e) = self.wait(WL_SOCKET_READABLE, wait_event_info)? {
-                    return Ok(Err(e));
+        }
+    }
+
+    fn read_more(&mut self, wait_event_info: u32) -> PgResult<Result<(), String>> {
+        if !self.conn_ok {
+            return Ok(Err(self.socket_dropped()));
+        }
+        if self.pipe_out.is_none() {
+            if let Err(e) = self.wait(WL_SOCKET_READABLE, wait_event_info)? {
+                return Ok(Err(e));
+            }
+        }
+        if !self.consume_input() {
+            return Ok(Err(self.socket_dropped()));
+        }
+        Ok(Ok(()))
+    }
+
+    // PQconnectPoll's CONNECTION_AWAITING_RESPONSE arm (fe-connect.c:3982): a
+    // server that has not authenticated anybody yet may send three kinds of
+    // message, none of them long, and is refused at the first byte that says
+    // otherwise.
+    pub(crate) fn read_auth_message(&mut self) -> PgResult<Result<(u8, Vec<u8>), String>> {
+        loop {
+            let head = &self.inbuf[self.inpos..];
+            if let Some(&t) = head.first() {
+                if !matches!(t, b'R' | b'v' | b'E') {
+                    return Ok(Err(format!(
+                        "expected authentication request from server, but received {}",
+                        t as char
+                    )));
                 }
             }
-            if !self.consume_input() {
-                return Ok(Err(self.socket_dropped()));
+            if head.len() >= 5 {
+                let len = be_i32(&head[1..5]);
+                let refusal = match head[0] {
+                    b'R' if !(8..=2000).contains(&len) => "received invalid authentication request",
+                    b'v' if !(8..=2000).contains(&len) => "received invalid protocol negotiation message",
+                    b'E' if !(8..=MAX_ERRLEN as i32).contains(&len) => {
+                        // A server before 14 that has not read the startup
+                        // packet: its message, without a length.
+                        if let Some(n) = head[1..].iter().position(|&b| b == 0) {
+                            return Ok(Err(message_text(&head[1..=n])));
+                        }
+                        if head.len() > MAX_ERRLEN { "received invalid error message" } else { "" }
+                    }
+                    _ if head.len() > len as usize => return self.read_message(self.we.connect),
+                    _ => "",
+                };
+                if !refusal.is_empty() {
+                    return Ok(Err(refusal.into()));
+                }
+            }
+            if let Err(e) = self.read_more(self.we.connect)? {
+                return Ok(Err(e));
             }
         }
     }

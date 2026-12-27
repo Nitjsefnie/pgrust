@@ -447,12 +447,11 @@ pub(crate) fn handshake(
     let mut channel_bound = false;
     let ssl_in_use = conn.ssl_in_use();
     let (ssl_cert_requested, ssl_cert_sent) = conn.ssl_cert_state();
-    // PQconnectPoll's CONNECTION_AWAITING_RESPONSE arm (fe-connect.c:4010)
-    // admits only an authentication request, an error or a protocol
-    // negotiation until AuthenticationOk moves it to CONNECTION_AUTH_OK.
     loop {
         let auth_ok = conn.authenticated;
-        let (t, mbody) = match conn.read_message(conn.we.connect)? {
+        let message =
+            if auth_ok { conn.read_message(conn.we.connect)? } else { conn.read_auth_message()? };
+        let (t, mbody) = match message {
             Ok(m) => m,
             Err(e) => return Ok(Err(e)),
         };
@@ -553,12 +552,6 @@ pub(crate) fn handshake(
             b'Z' if auth_ok => {
                 conn.txn_status = mbody.first().copied().unwrap_or(b'I');
                 return Ok(Ok(()));
-            }
-            other if !auth_ok => {
-                return Ok(Err(format!(
-                    "expected authentication request from server, but received {}",
-                    other as char
-                )))
             }
             other => {
                 return Ok(Err(format!(
@@ -723,7 +716,7 @@ fn scram_exchange(
         return Ok(Err(e));
     }
 
-    let (t, mbody) = match conn.read_message(conn.we.connect)? {
+    let (t, mbody) = match conn.read_auth_message()? {
         Ok(m) => m,
         Err(e) => return Ok(Err(e)),
     };
@@ -761,7 +754,7 @@ fn scram_exchange(
         return Ok(Err(e));
     }
 
-    let (t, mbody) = match conn.read_message(conn.we.connect)? {
+    let (t, mbody) = match conn.read_auth_message()? {
         Ok(m) => m,
         Err(e) => return Ok(Err(e)),
     };
