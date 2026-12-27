@@ -1317,6 +1317,16 @@ pub fn ProcKill(_code: i32, _arg: usize) {
     let mut deferred_unwind: Option<Box<dyn std::any::Any + Send>> = None;
     let mut detach_failed = false;
 
+    // A lock wait that an error ended outside of a transaction (a session lock's, as the apply workers take) left us on the
+    // lock's queue, by the links the freelist push reuses: the next release of that lock would unlink a free slot.
+    if let Some(p) = run_release_step("lock wait cleanup in ProcKill", || {
+        LockErrorCleanup().expect("LockErrorCleanup failed in ProcKill");
+    }) {
+        if let Some(u) = p.exit_unwind {
+            deferred_unwind.get_or_insert(u);
+        }
+    }
+
     // No walsender/syncrep queue entry can exist while syncrep is unported; guarded.
     if syncrep_seams::sync_rep_cleanup_at_proc_exit::is_installed() {
         if let Some(p) = run_release_step("syncrep cleanup in ProcKill", || {

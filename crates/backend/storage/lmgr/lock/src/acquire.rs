@@ -449,6 +449,12 @@ pub fn LockReleaseAll(lockmethodid: LOCKMETHODID, allLocks: bool) -> PgResult<()
     let lockMethodTable = lock_method_by_id(lockmethodid)?;
     let numLockModes = lockMethodTable.numLockModes;
 
+    // A wait an error ended outside of a transaction: no abort took it off the queue, and the entry a grant since then is
+    // recorded in would be forgotten below as unused.
+    if locallock::awaited_lock().is_some() {
+        lmgr_proc::LockErrorCleanup()?;
+    }
+
     // The fast-path VXID lock is only ever released here (top-level xact end).
     if lockmethodid == 1 {
         VirtualXactLockTableCleanup()?;

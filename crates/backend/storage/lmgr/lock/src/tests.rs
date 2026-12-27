@@ -26,6 +26,10 @@ const CFG: lmgr_proc::ProcGlobalConfig = lmgr_proc::ProcGlobalConfig {
 
 static NEXT_PID: AtomicI32 = AtomicI32::new(9100);
 
+thread_local! {
+    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn logged() -> &'static Mutex<Vec<(ErrorLevel, String, Option<String>)>> {
     static LOGGED: OnceLock<Mutex<Vec<(ErrorLevel, String, Option<String>)>>> = OnceLock::new();
     LOGGED.get_or_init(|| Mutex::new(Vec::new()))
@@ -89,7 +93,10 @@ fn setup() {
             cv.notify_all();
         });
 
-        postgres_seams::check_for_interrupts::set(|| Ok(()));
+        postgres_seams::check_for_interrupts::set(|| match INTERRUPTED.get() {
+            true => Err(Box::new(PgError::error("interrupted"))),
+            false => Ok(()),
+        });
         s_lock_seams::perform_spin_delay::set(|_| std::thread::yield_now());
         s_lock_seams::finish_spin_delay::set(|_| {});
         s_lock_seams::set_spins_per_delay::set(|_| {});
@@ -444,6 +451,55 @@ fn wakeup_clears_the_woken_procs_wait_start() {
     assert_eq!(t.join().unwrap(), 0, "awakened proc keeps a stale waitStart");
     assert_eq!(waker.waitStart.read(), WAKER_STAMP, "waker's waitStart was cleared");
     waker.waitStart.write(0);
+}
+
+// No transaction, so no abort takes the waiter off the queue: its exit does, before its slot goes to the free list.
+#[test]
+fn a_process_that_ends_in_a_lock_wait_leaves_the_queue() {
+    become_backend();
+    let tag = LOCKTAG::transaction(4261);
+    assert_eq!(LockAcquire(&tag, ExclusiveLock, true, false).unwrap(), LOCKACQUIRE_OK);
+    std::thread::spawn(move || {
+        become_backend();
+        INTERRUPTED.set(true);
+        // the wait looks for interrupts once it is woken
+        lmgr_proc::GetPGProcByNumber(lmgr_proc::MyProc().unwrap()).procLatch.is_set.store(1, SeqCst);
+        assert!(LockAcquire(&tag, ShareLock, true, false).is_err());
+        INTERRUPTED.set(false);
+        assert_eq!(LockWaiterCount(&tag).unwrap(), 2);
+        lmgr_proc::ProcKill(0, 0);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(LockWaiterCount(&tag).unwrap(), 1, "the holder alone");
+    assert!(LockRelease(&tag, ExclusiveLock, true).unwrap());
+}
+
+// The exit releases the user locks first: the lock granted between the error and the exit is released all the same.
+#[test]
+fn a_lock_granted_after_its_wait_failed_is_released_at_exit() {
+    become_backend();
+    let tag = LOCKTAG::transaction(4262);
+    assert_eq!(LockAcquire(&tag, ExclusiveLock, true, false).unwrap(), LOCKACQUIRE_OK);
+    let (failed, wait_failed) = std::sync::mpsc::channel();
+    let (granted, wait_granted) = std::sync::mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        become_backend();
+        INTERRUPTED.set(true);
+        lmgr_proc::GetPGProcByNumber(lmgr_proc::MyProc().unwrap()).procLatch.is_set.store(1, SeqCst);
+        assert!(LockAcquire(&tag, ShareLock, true, false).is_err());
+        INTERRUPTED.set(false);
+        failed.send(()).unwrap();
+        wait_granted.recv().unwrap();
+        LockReleaseAll(2, true).unwrap();
+        LockReleaseAll(1, true).unwrap();
+        lmgr_proc::ProcKill(0, 0);
+    });
+    wait_failed.recv().unwrap();
+    assert!(LockRelease(&tag, ExclusiveLock, true).unwrap());
+    granted.send(()).unwrap();
+    waiter.join().unwrap();
+    assert_eq!(LockWaiterCount(&tag).unwrap(), 0);
 }
 
 #[test]
