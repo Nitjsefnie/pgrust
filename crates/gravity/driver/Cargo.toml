@@ -461,6 +461,10 @@ name = "park_index"
 path = "tests/park_index.rs"
 
 [[test]]
+name = "pull_held_error"
+path = "tests/pull_held_error.rs"
+
+[[test]]
 name = "pulled"
 path = "tests/pulled.rs"
 

@@ -757,6 +757,25 @@ pub struct HeldHooks {
     pub restash: fn(&(dyn core::any::Any + Send + Sync)),
 }
 
+impl HeldError {
+    /// `err` with the calling thread's stashed host error, taken.
+    pub fn take(err: Error) -> HeldError {
+        HeldError { err, payload: HELD_HOOKS.get().and_then(|h| (h.take)()) }
+    }
+
+    /// The error for a raise on the calling thread, its host payload stashed there again.
+    pub fn raise(self) -> Error {
+        self.restash();
+        self.err
+    }
+
+    fn restash(&self) {
+        if let (Some(p), Some(hooks)) = (self.payload.as_deref(), HELD_HOOKS.get()) {
+            (hooks.restash)(p);
+        }
+    }
+}
+
 pub static HELD_HOOKS: OnceLock<HeldHooks> = OnceLock::new();
 
 /// D2657: whether the calling thread's stashed host error is an interrupt (a cancel, a timeout or a shutdown that
@@ -970,9 +989,7 @@ impl SpillTable {
     pub fn raise_held(&self) -> Option<Error> {
         let h = self.held.lock().unwrap_or_else(|p| p.into_inner());
         let h = &h.errs.last()?.0;
-        if let (Some(p), Some(hooks)) = (h.payload.as_deref(), HELD_HOOKS.get()) {
-            (hooks.restash)(p);
-        }
+        h.restash();
         Some(h.err.clone()) // alloc: Cold
     }
 

@@ -171,6 +171,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
             // session's, whose backend holds the slot
             let acct = memledger::current();
             let session = acct.is_backend().then_some((memledger::Owner::Session(acct), memledger::Kind::Region));
+            super::drive::install_held_hooks();
             slot.pins.run = Some(PullAdapter::new_on(a.program.out.len(), a.program.layout.out_rows as usize, session));
             slot.run_natts = a.program.out.len();
         }

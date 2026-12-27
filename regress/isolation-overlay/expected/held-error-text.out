@@ -1,0 +1,14 @@
+Parsed test spec with 1 sessions
+
+starting permutation: plain caught
+step plain: SELECT he_f();
+ERROR:  invalid input syntax for type integer: "x"
+s1: NOTICE:  caught: invalid input syntax for type integer: "x"
+step caught: 
+ DO $$
+ BEGIN
+  PERFORM he_f();
+ EXCEPTION WHEN invalid_text_representation THEN
+  RAISE NOTICE 'caught: %', sqlerrm;
+ END $$;
+

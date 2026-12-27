@@ -6,6 +6,7 @@ use gravity_program::{PlanKey, Program};
 use crate::binding::{Binding, BindingParts};
 use crate::entry::{Entry, Exec, ExecState, Step};
 use crate::mem::budget;
+use crate::mem::spill::HeldError;
 use crate::node::{Call, Derive};
 use crate::sink::{BorrowedBatch, Flow, Sink};
 use crate::{Error, Result};
@@ -170,8 +171,9 @@ pub struct PullAdapter<'a> {
     /// `fetch` stops before one. Otherwise it runs a producer's calls in line, as the serial driver does.
     external: bool,
     /// The program's error, held behind the rows it completed before it (settle_call pushed them): a FETCH that stops
-    /// short of the failing row does not see it, the next one does (PostgreSQL's per-row order; ENTRY E3).
-    failed: Option<Error>,
+    /// short of the failing row does not see it, the next one does (PostgreSQL's per-row order; ENTRY E3). The host's
+    /// stashed error behind it is held with it: the thread's stash ends with this fetch's run (exec admit reentry `run_at`).
+    failed: Option<HeldError>,
     /// D439: the bound program evaluates a VOLATILE call per row (`volatile`, read once at `open`): each call asks for the
     /// rows the fetch still owes, never a full block.
     volatile: bool,
@@ -239,8 +241,8 @@ impl<'a> PullAdapter<'a> {
                 continue;
             }
             buf.reset();
-            if let Some(e) = self.failed.take() {
-                return Err(e);
+            if let Some(h) = self.failed.take() {
+                return Err(h.raise());
             }
             if exec.state() == ExecState::Done {
                 break;
@@ -266,7 +268,7 @@ impl<'a> PullAdapter<'a> {
             let step = match entry.run_pipeline(exec, binding, call) {
                 Ok(step) => step,
                 Err(e) if buf.count > 0 => {
-                    self.failed = Some(e);
+                    self.failed = Some(HeldError::take(e));
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -336,7 +338,7 @@ impl<'a> PullAdapter<'a> {
     /// D2044: the program's held error, taken: the caller ends the fetch with it where the rows before it cannot go on (an
     /// SPI receiver once the raise left its callee's SPI connection behind, exec runner `PlState`).
     pub fn take_failed(&mut self) -> Option<Error> {
-        self.failed.take()
+        self.failed.take().map(HeldError::raise)
     }
 
     /// Buffered rows only (no pipeline entry): after a recheck put the

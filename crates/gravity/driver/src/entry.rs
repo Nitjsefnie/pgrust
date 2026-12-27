@@ -1518,8 +1518,7 @@ impl Entry {
     /// Op 14: `e` (and the host's stashed error behind it) held for the consumer's raise, pipeline `p`'s driving site
     /// closed, and pipelines `p..=b` passed as done (`free_after` from `freed` on: the caller ran it for those before).
     fn hold_and_pass(exec: &mut Exec, p: usize, b: usize, freed: usize, e: Error) {
-        let payload = crate::mem::spill::HELD_HOOKS.get().and_then(|h| (h.take)());
-        exec.node.spill.hold_for(crate::mem::spill::HeldError { err: e, payload }, b);
+        exec.node.spill.hold_for(crate::mem::spill::HeldError::take(e), b);
         // the failed run's driving site left open mid-claim closes (a later pipeline's open finds it clean: L8). D1018
         // (hashjoin, regress join#346 / #347): never a site a held call keeps (`Node::kept_site`, as an open's sweep skips
         // it): a member with no driving site (a Result's build) failing inside a nested rerun call closed the owner's,

@@ -487,3 +487,4 @@ test: setop-skip-on-demand
 test: initplan-union-copies
 test: pgrc-fastadd-cascaded
 test: initplan-correlated-subplan
+test: held-error-text

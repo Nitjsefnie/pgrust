@@ -133,7 +133,7 @@ pub(super) fn run_program(mcx: Mcx<'static>, entry: &mut gravity_driver::Entry, 
 }
 
 /// Op 14: the driver's held-error hooks over gravity_hosts' stash, once per process (a parallel program's runs: the only
-/// ones with a producer whose merge can defer its error).
+/// ones with a producer whose merge can defer its error; and every pull adapter's, which holds an error behind its rows).
 pub(crate) fn install_held_hooks() {
     fn take() -> Option<Box<dyn std::any::Any + Send + Sync>> {
         gravity_hosts::take_any_error().map(|e| e as Box<dyn std::any::Any + Send + Sync>)
