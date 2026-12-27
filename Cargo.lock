@@ -17476,14 +17476,8 @@ name = "psql"
 version = "0.0.0"
 dependencies = [
  "libc",
- "mcx",
- "pg_b64",
- "pg_hmac",
- "pg_md5",
  "pg_path",
- "saslprep",
- "scram_common",
- "timingsafe_bcmp",
+ "pgclient",
  "wchar",
 ]
 

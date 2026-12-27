@@ -8,7 +8,7 @@
 
 use crate::input::InputStack;
 use crate::lexer::ScanState;
-use crate::{describe, do_connect, help, print, ConnParams, PsqlState};
+use crate::{connect, describe, help, print, PsqlState};
 
 /// One parsed option token, with psql's OT_NORMAL quoting: single quotes
 /// stripped (with escape processing), double quotes KEPT (patterns need
@@ -280,7 +280,7 @@ fn dispatch(
             }
         },
         "?" => {
-            let db = if st.conn.is_some() { Some(st.cparams.dbname.as_str()) } else { None };
+            let db = if st.conn.is_some() { Some(connect::param(st, "dbname")) } else { None };
             print!("{}", help::slash_usage(db));
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }
@@ -288,7 +288,7 @@ fn dispatch(
             describe::conninfo(st);
         }
         "c" | "connect" => {
-            do_connect_meta(st, opts);
+            connect_command(st, opts);
         }
         "l" | "list" | "l+" | "list+" => {
             let plus = cmd.ends_with('+');
@@ -334,96 +334,28 @@ fn dispatch(
     let _ = scan;
 }
 
-fn do_connect_meta(st: &mut PsqlState, opts: &[String]) {
-    // \c [dbname [user [host [port]]]]; '-' keeps the current value.
-    let cur = &st.cparams;
-    let pick = |i: usize, cur: &str| -> String {
-        match opts.get(i).map(|s| s.as_str()) {
-            None | Some("-") => cur.to_string(),
-            Some(v) => v.trim_matches('"').to_string(),
+/// exec_command_connect: \c [-reuse-previous=on|off] [dbname [user [host
+/// [port]]]], where '-' keeps the current value.
+fn connect_command(st: &mut PsqlState, opts: &[String]) {
+    let (reuse, opts) = match opts.split_first() {
+        Some((first, rest)) if first.starts_with("-reuse-previous=") => {
+            match parse_bool(&first["-reuse-previous=".len()..], "-reuse-previous", false) {
+                Some(b) => (Some(b), rest),
+                None => {
+                    st.last_error = true;
+                    return;
+                }
+            }
         }
+        _ => (None, opts),
     };
-    let newp = ConnParams {
-        dbname: pick(0, &cur.dbname),
-        user: pick(1, &cur.user),
-        host: pick(2, &cur.host),
-        port: pick(3, &cur.port),
-        password: cur.password.clone(),
-        progname: cur.progname.clone(),
-    };
-    let host_changed = newp.host != cur.host || newp.port != cur.port;
-    // Raw-fd (wasm) transport: there is only ONE pipe pair to the server, so
-    // the old session must Terminate BEFORE the new startup goes out (the
-    // host respawns a server instance on the same VFS). psql's native order
-    // (connect first, keep old on failure) is impossible there; on failure
-    // the connection is simply gone — documented divergence.
-    if st.fd_transport.is_some() {
-        if let Some(mut old) = st.conn.take() {
-            old.terminate();
-        }
-    }
-    match do_connect(st, &newp) {
-        Ok(conn) => {
-            if let Some(mut old) = st.conn.take() {
-                old.terminate();
-            }
-            st.conn = Some(conn);
-            st.cparams = newp;
-            if !st.quiet {
-                if host_changed {
-                    if st.cparams.host.starts_with('/') {
-                        println!(
-                            "You are now connected to database \"{}\" as user \"{}\" via socket in \"{}\" at port \"{}\".",
-                            st.cparams.dbname, st.cparams.user, st.cparams.host, st.cparams.port
-                        );
-                    } else {
-                        println!(
-                            "You are now connected to database \"{}\" as user \"{}\" on host \"{}\" at port \"{}\".",
-                            st.cparams.dbname, st.cparams.user, st.cparams.host, st.cparams.port
-                        );
-                    }
-                } else {
-                    println!(
-                        "You are now connected to database \"{}\" as user \"{}\".",
-                        st.cparams.dbname, st.cparams.user
-                    );
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("\\connect: {e}");
-            st.last_error = true;
-            if !st.interactive {
-                // Non-interactive \connect failure is fatal, exit status 2
-                // (psql do_connect).
-                st.quit = true;
-                st.exit_code = 2;
-                if let Some(mut old) = st.conn.take() {
-                    old.terminate();
-                }
-            } else if st.fd_transport.is_some() {
-                // The single pipe pair means the old session is already
-                // gone; emulate "previous connection kept" by reconnecting
-                // to the previous parameters (fresh session, same server
-                // state on the shared VFS).
-                let orig = ConnParams {
-                    host: st.cparams.host.clone(),
-                    port: st.cparams.port.clone(),
-                    user: st.cparams.user.clone(),
-                    dbname: st.cparams.dbname.clone(),
-                    password: st.cparams.password.clone(),
-                    progname: st.cparams.progname.clone(),
-                };
-                match do_connect(st, &orig) {
-                    Ok(conn) => {
-                        st.conn = Some(conn);
-                        eprintln!("Previous connection kept");
-                    }
-                    Err(e2) => eprintln!("\\connect: {e2}"),
-                }
-            } else {
-                eprintln!("Previous connection kept");
-            }
+    let arg = |i: usize| opts.get(i).filter(|s| *s != "-").map(|s| s.trim_matches('"').to_string());
+    if !connect::reconnect(st, reuse, [arg(0), arg(1), arg(2), arg(3)]) {
+        st.last_error = true;
+        if !st.interactive && st.conn.is_none() {
+            // A script left without a connection ends, with status 2.
+            st.quit = true;
+            st.exit_code = 2;
         }
     }
 }

@@ -5,8 +5,8 @@
 //! describe.c.
 
 use crate::print::{self, Table};
-use crate::proto::{ExecStatus, QueryResult};
-use crate::{result_to_table, PsqlState};
+use crate::{connect, error_text, result_to_table, PsqlState};
+use pgclient::{ExecStatus, PgConn, QueryResult};
 
 /// PSQLexec-alike: run one catalog query over the simple protocol; the
 /// caller renders. Errors come back as the psql-shaped message text.
@@ -14,20 +14,18 @@ fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, String> {
     let Some(conn) = st.conn.as_mut() else {
         return Err("You are currently not connected to a database.".into());
     };
-    conn.send_query(sql).map_err(|e| e)?;
+    if !conn.send_query(sql) {
+        return Err(conn.error_message());
+    }
     let mut last: Option<QueryResult> = None;
     let mut err: Option<String> = None;
     loop {
         match conn.get_result() {
-            Err(e) => return Err(e),
+            Err(e) => return Err(format!("{e:?}")),
             Ok(None) => break,
             Ok(Some(r)) => {
                 if r.status == ExecStatus::Error {
-                    let msg = match &r.diag {
-                        Some(f) => crate::errmsg::build_message(f, Some(sql), true),
-                        None => format!("{}\n", r.conn_err),
-                    };
-                    err = Some(msg);
+                    err = Some(error_text(conn, &r));
                 } else {
                     last = Some(r);
                 }
@@ -41,7 +39,8 @@ fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, String> {
 }
 
 fn print_result(st: &PsqlState, r: &QueryResult, title: &str) {
-    let mut t = result_to_table(r);
+    let Some(conn) = st.conn.as_ref() else { return };
+    let mut t = result_to_table(conn, r);
     if !title.is_empty() {
         t.title = Some(title.to_string());
     }
@@ -208,7 +207,7 @@ pub fn list_databases(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> 
     if plus {
         // upstream f2d6cf880240 (18.6): psql: Allow pg_read_all_stats to see database size in \l+
         // (pg_database_size()'s rule; the role exists from PostgreSQL 10 on).
-        let read_all_stats = if st.conn.as_ref().map_or(0, |c| c.server_version_num()) >= 100000 {
+        let read_all_stats = if st.conn.as_ref().map_or(0, PgConn::server_version) >= 100000 {
             "       OR pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')\n"
         } else {
             ""
@@ -617,7 +616,7 @@ fn describe_sequence(st: &mut PsqlState, oid: &str, nsp: &str, name: &str) -> Re
             "SELECT pg_catalog.format_type(seqtypid, NULL) AS \"Type\",\n       seqstart AS \"Start\",\n       seqmin AS \"Minimum\",\n       seqmax AS \"Maximum\",\n       seqincrement AS \"Increment\",\n       CASE WHEN seqcycle THEN 'yes' ELSE 'no' END AS \"Cycles?\",\n       seqcache AS \"Cache\"\nFROM pg_catalog.pg_sequence\nWHERE seqrelid = '{oid}';"
         ),
     )?;
-    let mut t = result_to_table(&r);
+    let mut t = result_to_table(st.conn.as_ref().ok_or("no connection")?, &r);
     t.title = Some(format!("Sequence \"{nsp}.{name}\""));
     // Owned-by footer.
     let owned = run(
@@ -705,35 +704,45 @@ pub fn conninfo(st: &mut PsqlState) {
         println!("You are currently not connected to a database.");
         return;
     };
-    let p = &st.cparams;
-    let mut rows: Vec<(String, String)> = Vec::new();
-    rows.push(("Database".into(), p.dbname.clone()));
-    rows.push(("Client User".into(), p.user.clone()));
-    if p.host.starts_with('/') {
-        rows.push(("Socket Directory".into(), p.host.clone()));
-    } else {
-        rows.push(("Host".into(), p.host.clone()));
+    let (host, port) = conn.senderinfo();
+    let addr = conn.host_addr();
+    let mut rows: Vec<(&str, String)> = Vec::new();
+    rows.push(("Database", connect::param(st, "dbname").into()));
+    rows.push(("Client User", connect::param(st, "user").into()));
+    match (host.starts_with(['/', '@']), addr) {
+        // A host address given beside a socket directory overrides it.
+        (true, Some(a)) => rows.push(("Host Address", a)),
+        (true, None) => rows.push(("Socket Directory", host)),
+        (false, a) => {
+            let a = a.filter(|a| *a != host);
+            rows.push(("Host", host));
+            rows.extend(a.map(|a| ("Host Address", a)));
+        }
     }
-    rows.push(("Server Port".into(), p.port.clone()));
-    rows.push(("Options".into(), String::new()));
-    rows.push(("Protocol Version".into(), "3.0".into()));
-    rows.push(("Password Used".into(), if conn.used_password { "true" } else { "false" }.into()));
-    rows.push(("GSSAPI Authenticated".into(), "false".into()));
-    rows.push(("Backend PID".into(), conn.be_pid.to_string()));
-    rows.push(("SSL Connection".into(), "false".into()));
-    rows.push((
-        "Superuser".into(),
-        conn.parameter_status("is_superuser").unwrap_or("off").to_string(),
-    ));
-    rows.push((
-        "Hot Standby".into(),
-        conn.parameter_status("in_hot_standby").unwrap_or("off").to_string(),
-    ));
+    rows.push(("Server Port", port.to_string()));
+    rows.push(("Options", connect::param(st, "options").into()));
+    rows.push(("Protocol Version", "3.0".into()));
+    rows.push(("Password Used", conn.used_password().to_string()));
+    rows.push(("GSSAPI Authenticated", "false".into()));
+    rows.push(("Backend PID", conn.backend_pid().to_string()));
+    let ssl = conn.ssl_info();
+    rows.push(("SSL Connection", ssl.is_some().to_string()));
+    if let Some(i) = ssl {
+        rows.push(("SSL Library", "OpenSSL".into()));
+        rows.push(("SSL Protocol", i.protocol));
+        rows.push(("SSL Key Bits", i.key_bits.to_string()));
+        rows.push(("SSL Cipher", i.cipher));
+        rows.push(("SSL Compression", "false".into()));
+        rows.push(("ALPN", if i.alpn.is_empty() { "none".into() } else { i.alpn }));
+    }
+    for (label, name) in [("Superuser", "is_superuser"), ("Hot Standby", "in_hot_standby")] {
+        rows.push((label, conn.parameter_status(name).unwrap_or("unknown").into()));
+    }
     let t = Table {
         title: Some("Connection Information".into()),
         headers: vec!["Parameter".into(), "Value".into()],
         aligns: vec!['l', 'l'],
-        cells: rows.into_iter().map(|(a, b)| vec![Some(a), Some(b)]).collect(),
+        cells: rows.into_iter().map(|(a, b)| vec![Some(a.into()), Some(b)]).collect(),
         footers: None,
     };
     let mut out = std::io::stdout();

@@ -10,12 +10,6 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-mcx = { path = "../../_support/mcx" }
-pg_b64 = { path = "../../common/base64" }
-pg_hmac = { path = "../../common/hmac" }
-pg_md5 = { path = "../../common/md5" }
 pg_path = { path = "../../port/pg_path" }
-saslprep = { path = "../../common/saslprep" }
-scram_common = { path = "../../common/scram_common" }
-timingsafe_bcmp = { path = "../../port/timingsafe_bcmp" }
+pgclient = { path = "../../interfaces/pgclient" }
 wchar = { path = "../../common/wchar" }

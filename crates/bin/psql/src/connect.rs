@@ -1,0 +1,186 @@
+//! Connections, all of them libpq's as crates/interfaces/pgclient has it:
+//! startup.c's first one and command.c's \\connect.
+
+use pgclient::{is_connection_string, opt, parse_conninfo, PgConn, WaitEvents};
+
+use crate::PsqlState;
+
+type Options = Vec<(String, String)>;
+
+/// PQconnectdbParams (with `expand_dbname`, a dbname may be a connection
+/// string) or, on the --fd-wire transport, a session over its descriptors.
+pub fn open(st: &PsqlState, params: &[(&str, Option<&str>)], expand_dbname: bool) -> Result<PgConn, String> {
+    let opts = pgclient::resolve_params(params, expand_dbname)?;
+    let conn = match st.fd_transport {
+        Some((rfd, wfd)) => pgclient::connect_pipe(rfd, wfd, opts),
+        None => pgclient::connect_resolved(opts, None, WaitEvents { connect: 0, receive: 0 }),
+    };
+    conn.map_err(|e| format!("{e:?}"))?
+}
+
+fn open_with(st: &PsqlState, opts: &Options) -> Result<PgConn, String> {
+    let params: Vec<_> = opts.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))).collect();
+    open(st, &params, false)
+}
+
+/// PQdb, PQuser and the like: an option of the last connection.
+pub fn param<'a>(st: &'a PsqlState, key: &str) -> &'a str {
+    opt(&st.conninfo, key).unwrap_or("")
+}
+
+/// The options to connect with (do_connect, command.c:3930): the last
+/// connection's when `reuse`, replaced by what the command gives. Its
+/// password goes along only while user, host and port stay the same.
+fn connect_options(old: &Options, dbname: Option<&str>, others: [(&str, Option<&str>); 3]) -> Result<Options, String> {
+    let mut given: Options =
+        others.iter().filter_map(|(k, v)| Some((k.to_string(), v.as_ref()?.to_string()))).collect();
+    match dbname {
+        Some(d) if is_connection_string(d) => given = parse_conninfo(d)?,
+        Some(d) => given.push(("dbname".into(), d.into())),
+        None => {}
+    }
+    let changed = |key: &str| opt(&given, key).is_some_and(|v| opt(old, key) != Some(v));
+    let drop_password = ["user", "host", "hostaddr", "port"].iter().any(|k| changed(k));
+    let drop_hostaddr = others[1].1.is_some() && changed("host");
+    let mut new = old.clone();
+    new.retain(|(k, _)| {
+        opt(&given, k).is_none() && !(k == "password" && drop_password) && !(k == "hostaddr" && drop_hostaddr)
+    });
+    new.append(&mut given);
+    Ok(new)
+}
+
+/// do_connect. false = it failed: an interactive session keeps the old
+/// connection, a script is left with none, nor anything to re-use.
+pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>; 4]) -> bool {
+    let [dbname, user, host, port] = &args;
+    let conn_string = dbname.as_deref().is_some_and(is_connection_string);
+    if conn_string && (user.is_some() || host.is_some() || port.is_some()) {
+        eprintln!("Do not give user, host, or port separately when using a connection string");
+        return false;
+    }
+    let reuse = reuse.unwrap_or(!conn_string);
+    if reuse && st.conninfo.is_empty() {
+        eprintln!("No database connection exists to re-use parameters from");
+        return false;
+    }
+    let old = if reuse { st.conninfo.clone() } else { Options::new() };
+    let others = [("user", user.as_deref()), ("host", host.as_deref()), ("port", port.as_deref())];
+    let mut opts = match connect_options(&old, dbname.as_deref(), others) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return false;
+        }
+    };
+    opts.retain(|(k, _)| k != "fallback_application_name");
+    opts.push(("fallback_application_name".into(), st.progname.clone()));
+
+    // One pair of descriptors carries one session, and its server is started
+    // anew for the next: there the old session ends before the new one asks.
+    let had_conn = st.conn.is_some();
+    let old_server = st.conn.as_ref().map(PgConn::senderinfo);
+    if st.fd_transport.is_some() {
+        st.conn = None;
+    }
+    let conn = match open_with(st, &opts) {
+        Ok(c) => c,
+        Err(e) if st.interactive => {
+            eprintln!("{e}");
+            if had_conn && st.fd_transport.is_some() {
+                match open_with(st, &st.conninfo) {
+                    Ok(c) => st.conn = Some(c),
+                    Err(e) => eprintln!("\\connect: {e}"),
+                }
+            }
+            if st.conn.is_some() {
+                eprintln!("Previous connection kept");
+            }
+            return false;
+        }
+        Err(e) => {
+            eprintln!("\\connect: {e}");
+            st.conn = None;
+            st.conninfo.clear();
+            return false;
+        }
+    };
+    adopt(st, conn);
+    if !st.quiet {
+        let conn = st.conn.as_ref().expect("just connected");
+        let (host, port) = conn.senderinfo();
+        let mut line =
+            format!("You are now connected to database \"{}\" as user \"{}\"", param(st, "dbname"), param(st, "user"));
+        if old_server != Some((host.clone(), port)) {
+            let addr = conn.host_addr();
+            line += &match (host.starts_with(['/', '@']), addr) {
+                (true, None) => format!(" via socket in \"{host}\""),
+                (true, Some(a)) => format!(" on address \"{a}\""),
+                (false, Some(a)) if a != host => format!(" on host \"{host}\" (address \"{a}\")"),
+                (false, _) => format!(" on host \"{host}\""),
+            };
+            line += &format!(" at port \"{port}\"");
+        }
+        println!("{line}.");
+    }
+    true
+}
+
+/// The session goes on over `conn`; the connection it replaces is closed.
+pub fn adopt(st: &mut PsqlState, conn: PgConn) {
+    st.conninfo = conn.conn_options().to_vec();
+    st.conn = Some(conn);
+    print_ssl_info(st);
+}
+
+/// printSSLInfo (command.c:4515), on a terminal only.
+fn print_ssl_info(st: &PsqlState) {
+    if st.quiet || !st.interactive {
+        return;
+    }
+    if let Some(i) = st.conn.as_ref().and_then(PgConn::ssl_info) {
+        let alpn = if i.alpn.is_empty() { "none" } else { &i.alpn };
+        println!(
+            "SSL connection (protocol: {}, cipher: {}, compression: off, ALPN: {alpn})",
+            i.protocol, i.cipher
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(s: &str) -> Options {
+        parse_conninfo(s).unwrap()
+    }
+
+    const NONE: [(&str, Option<&str>); 3] = [("user", None), ("host", None), ("port", None)];
+
+    #[test]
+    fn the_old_password_goes_only_to_the_same_user_host_and_port() {
+        let old = options("host=h hostaddr=1.2.3.4 port=5432 user=u password=secret dbname=d sslmode=verify-full");
+        let with = |dbname: Option<&str>, i: usize, v: &'static str| {
+            let mut o = NONE;
+            if !v.is_empty() {
+                o[i].1 = Some(v);
+            }
+            connect_options(&old, dbname, o).unwrap()
+        };
+        let o = with(Some("other"), 0, "");
+        assert_eq!((opt(&o, "dbname"), opt(&o, "password")), (Some("other"), Some("secret")));
+        for (i, same) in [(0, "u"), (1, "h"), (2, "5432")] {
+            let o = with(None, i, same);
+            assert_eq!((opt(&o, "password"), opt(&o, "hostaddr")), (Some("secret"), Some("1.2.3.4")));
+            let o = with(None, i, "x");
+            assert_eq!(opt(&o, "password"), None);
+            assert_eq!(opt(&o, "sslmode"), Some("verify-full"));
+            assert_eq!(opt(&o, "hostaddr"), if i == 1 { None } else { Some("1.2.3.4") });
+        }
+        let o = with(Some("host=elsewhere"), 0, "");
+        assert_eq!((opt(&o, "host"), opt(&o, "password")), (Some("elsewhere"), None));
+        let o = with(Some("postgresql://u:new@elsewhere/"), 0, "");
+        assert_eq!((opt(&o, "password"), opt(&o, "dbname")), (Some("new"), Some("d")));
+        assert!(connect_options(&old, Some("nonsense=1"), NONE).is_err());
+    }
+}
