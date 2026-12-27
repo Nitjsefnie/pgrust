@@ -221,6 +221,9 @@ pub struct Px<'g, 'p> {
     word_keys: PgVec<'g, WordKey>,
     /// `(graph pipeline whose makers run, the identity they declare under)` (`ident`, `remake`).
     pub(crate) making: (usize, usize),
+    /// `(graph pipeline, inner)` while the pipeline's makers run for an inner another pipeline embeds (a union's arm, a
+    /// Material's child made again inside its reader): they read that pipeline's regions (tail.rs `host`).
+    pub(crate) hosts: Vec<(usize, usize)>,
     /// Passes added while their `after` is made, each with its virtual id, until `resolve` takes them (`add_pass`).
     pub(crate) passes: Vec<(usize, usize, ExtraPass<'g>)>,
     /// The graph pipeline each pass follows, by virtual id - graph length.
@@ -358,6 +361,7 @@ impl<'g, 'p> Px<'g, 'p> {
             strategies: StrategySet::EMPTY,
             word_keys: PgVec::new_in(gx.mcx),
             making: (usize::MAX, usize::MAX),
+            hosts: Vec::new(),
             passes: Vec::new(),
             pass_after: Vec::new(),
             new_slots: 0,
@@ -948,7 +952,13 @@ impl<'g, 'p> Px<'g, 'p> {
     /// Runs `f` with graph pipeline `shape`'s makers declaring under `ident` (resolve, `remake`, `Mechs::new`).
     pub(crate) fn making<R>(&mut self, shape: usize, ident: usize, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = core::mem::replace(&mut self.making, (shape, ident));
+        let hosts = self.hosts.len();
+        let ps = self.gx.pipelines();
+        if shape < ps.len() && (ps.len()..ps.end()).contains(&ident) {
+            self.hosts.push((shape, ident)); // alloc: Program
+        }
         let r = f(self);
+        self.hosts.truncate(hosts);
         self.making = saved;
         r
     }

@@ -370,15 +370,22 @@ fn arm_body<'p>(gx: &Gx<'_, 'p>, f: usize, body: &[Op<'p>], sets: bool) -> Optio
     }
 }
 
-/// D4062: inner `ik` and every inner below it read no breaker, so a second make of them (the arm's, after the feed's own)
-/// reads what the first read: a breaker's region is found by its place among those the arm's own pipeline consumes
-/// (rerun/sets.rs `run_region`), which the nest's pipeline, whose call runs the arm, does not consume (it read another
-/// region as the run: rows lost), and a Material's spool, a CTE's store or a union's record is declared once per fill.
+/// D4062: inner `ik` and every inner below it read no breaker, as their source or in a step (a hash join's table), so a
+/// second make of them (the arm's, after the feed's own) reads what the first read: a breaker's region is found by its place
+/// among those the arm's own pipeline consumes (rerun/sets.rs `run_region`, frame/tail.rs `consumed`), which the nest's
+/// pipeline, whose call runs the arm, does not consume (it read another region as the run or the table: rows lost), and a
+/// Material's spool, a CTE's store or a union's record is declared once per fill. A hashed SubPlan's set is an object of its
+/// own, no region.
 fn remade(gx: &Gx<'_, '_>, ik: usize) -> bool {
     crate::stack_check(); // D3832
+    fn set(gx: &Gx<'_, '_>, ik: usize, slot: u8) -> bool {
+        crate::stack_check(); // D3832
+        let ps = gx.pipelines();
+        ps[ik].ops.iter().enumerate().any(|(j, op)| matches!(op, Op::SubPlan(d) if matches!(d.form, SubForm::Hashed { slot: s } if s == slot)) || ps.inner_of(ik, j).is_some_and(|x| set(gx, x, slot)))
+    }
     let ps = gx.pipelines();
     let p = &ps[ik];
-    !matches!(p.source, Source::Breaker { .. }) && (0..p.ops.len()).all(|j| ps.inner_of(ik, j).is_none_or(|x| remade(gx, x)))
+    !matches!(p.source, Source::Breaker { .. }) && p.desc.consumes.iter().all(|&s| set(gx, ik, s)) && (0..p.ops.len()).all(|j| ps.inner_of(ik, j).is_none_or(|x| remade(gx, x)))
 }
 
 /// Feed `f` runs a correlated SubPlan an arm cannot make again (`remade`): its union is filled whole or refused.

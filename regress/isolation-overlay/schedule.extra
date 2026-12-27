@@ -519,3 +519,4 @@ test: rr-own-writes
 test: merge-multi-assign
 test: correlated-union-parts
 test: union-arm-subplan-sort
+test: union-arm-subplan-hash

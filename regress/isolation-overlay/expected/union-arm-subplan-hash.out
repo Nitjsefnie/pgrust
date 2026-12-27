@@ -1,0 +1,27 @@
+Parsed test spec with 1 sessions
+
+starting permutation: semi anti value deep
+step semi: SELECT count(*), sum(o.id) FROM uh_t o WHERE EXISTS (SELECT FROM (SELECT a.id FROM uh_t a WHERE a.id = (SELECT b.id FROM uh_t b JOIN uh_o c ON b.id = c.id WHERE b.id >= a.id LIMIT 1) UNION ALL SELECT id FROM uh_t WHERE id < 0) u WHERE u.id >= o.id);
+count|sum
+-----+---
+   12| 78
+(1 row)
+
+step anti: SELECT count(*), sum(o.id) FROM uh_t o WHERE NOT EXISTS (SELECT FROM (SELECT a.id FROM uh_t a WHERE a.id = (SELECT b.id FROM uh_t b JOIN uh_o c ON b.id = c.id WHERE b.id >= a.id LIMIT 1) UNION ALL SELECT id FROM uh_t WHERE id < 0) u WHERE u.id >= o.id);
+count|sum
+-----+---
+    8|132
+(1 row)
+
+step value: SELECT count(*), sum(o.id) FROM uh_t o WHERE EXISTS (SELECT FROM (SELECT a.id, (SELECT c.x FROM uh_t b JOIN uh_o c ON b.id = c.id WHERE b.id >= a.id LIMIT 1) x FROM uh_t a UNION ALL SELECT id, x FROM uh_o WHERE id < 0) u WHERE u.id >= o.id AND u.x IS NOT NULL);
+count|sum
+-----+---
+   12| 78
+(1 row)
+
+step deep: SELECT count(*), sum(o.id) FROM uh_t o WHERE EXISTS (SELECT FROM (SELECT a.id FROM uh_t a WHERE a.id = (SELECT d.id FROM uh_t d WHERE d.id >= (SELECT b.id FROM uh_t b JOIN uh_o c ON b.id = c.id WHERE b.id >= a.id LIMIT 1) LIMIT 1) UNION ALL SELECT id FROM uh_t WHERE id < 0) u WHERE u.id >= o.id);
+count|sum
+-----+---
+   12| 78
+(1 row)
+

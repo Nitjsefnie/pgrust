@@ -74,8 +74,32 @@ impl<'g> Px<'g, '_> {
     /// D3527: a declared list skips them too (frame/program.rs drops the set's slot from that call's descriptor as well):
     /// a fused drain's tail read the next build's region one past the descriptor's list and the probe crashed. Each slot
     /// of the list is read from the life its declaring pipeline reads, the drain's for the tail's own slots.
+    /// A pipeline made again inside another's inner (`host`) reads a slot only where that other one lists the same life: none
+    /// otherwise, and its reader refuses, for the index in its own list names another region there.
     pub fn consumed(&self, k: usize, slot: u8) -> Option<usize> {
+        let h = self.host(k);
+        if h != self.root(k) && self.gx.life_of(h, slot) != self.gx.life_of(k, slot) {
+            return None;
+        }
         self.listed(k, Some(slot)).iter().position(|&s| s == slot)
+    }
+
+    /// The graph pipeline whose op embeds `k`, through every inner between; `k` itself where it is no inner.
+    fn root(&self, mut k: usize) -> usize {
+        while let Some(o) = self.gx.pipelines().owner_of(k) {
+            k = o;
+        }
+        k
+    }
+
+    /// The graph pipeline whose call runs `k` while its makers run: `root`, or the one whose inner makes that again
+    /// (`Px::hosts`).
+    fn host(&self, k: usize) -> usize {
+        let (mut r, mut n) = (self.root(k), self.hosts.len());
+        while let Some(i) = self.hosts[..n].iter().rposition(|h| h.0 == r) {
+            (r, n) = (self.root(self.hosts[i].1), i);
+        }
+        r
     }
 
     /// How many regions pipeline `k`'s program descriptor lists: every index `consumed` gives lies below it.
@@ -86,6 +110,8 @@ impl<'g> Px<'g, '_> {
     /// The slots pipeline `k`'s program descriptor consumes, in their order, a lazy set's left out but `keep` (`consumed`).
     fn listed(&self, k: usize, keep: Option<u8>) -> PgVec<'g, u8> {
         let (ps, mcx) = (self.gx.pipelines(), self.mcx());
+        let h = self.host(k);
+        let k = if h == self.root(k) { k } else { h };
         match self.tails.iter().find(|t| t.ident == self.ident(k)) {
             Some(t) => {
                 let from = |s: u8| if t.of < ps.len() && ps[t.of].desc.consumes.contains(&s) { t.of } else { t.shape };
@@ -93,10 +119,7 @@ impl<'g> Px<'g, '_> {
             }
             None => {
                 // an embedded inner runs in its owner's call, whose descriptor lists its inners' slots (Pipes::consumed_at)
-                let mut k = k;
-                while k >= ps.len() {
-                    k = ps.inners()[k - ps.len()].0 .0;
-                }
+                let k = self.root(k);
                 ps[k].desc.consumes.iter().copied().filter(|&s| Some(s) == keep || !self.lazy_set(k, s)).collect_in(mcx)
             }
         }
