@@ -356,6 +356,7 @@ impl SourceMech for Copied<'_> {
     fn declare(&mut self, pb: &mut ProgramBuilder) { self.inner.declare(pb) }
     fn site_desc(&self, arena: ArenaRef) -> Option<SiteDesc> { self.inner.site_desc(arena) }
     fn seal(&mut self, px: &mut Px<'_, '_>, k: usize, site: &mut SiteDesc) { self.inner.seal(px, k, site) }
+    fn keep_past_call(&mut self, px: &mut Px<'_, '_>, k: usize) -> bool { self.inner.keep_past_call(px, k) }
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline { self.inner.pipeline_desc(px, k) }
     fn once(&self) -> bool { self.inner.once() }
     fn open_words(&self, w: &mut OpenWords) { self.inner.open_words(w) }

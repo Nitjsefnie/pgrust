@@ -340,11 +340,14 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     // fresh call takes it too (its end's table, opened before the drain's first read: count(*) beside a count(DISTINCT)
     // over a sorted group's rows). So the emit always keeps the array past its call (pinned); where it cannot, a program
     // that runs a nested pipeline refuses (D2561).
+    // The tops are asked, not their drains: a LIMIT's top-k keeps its order in that array as a full sort does, and a drain may
+    // be made inside another source (an arm of a union, a nest's inner), which says nothing of the array.
     let nested = runs_nested(px);
-    let tops: PgVec<'_, (usize, usize)> = mechs.iter().filter(|m| m.source.rereads_top()).filter_map(|m| top_drain(px.gx, m.k).map(|t| (m.k, t))).collect_in(px.mcx());
-    for (q, t) in tops {
+    let orders = |t: usize| t < px.gx.pipelines().len() && (px.gx.end_need(t) == crate::face::kinds::KindId::RunsTopkGroups || crate::frame::iface::sorts_group_in_place(px.gx, t));
+    let tops: PgVec<'_, usize> = mechs.iter().map(|m| m.k).filter(|&t| orders(t)).collect_in(px.mcx());
+    for t in tops {
         if !mechs.iter_mut().find(|m| m.k == t).is_some_and(|m| m.source.keep_past_call(px, t)) && nested {
-            crate::refuse!(px.gx.pipelines()[q].node_id, Reason::Shape { why: crate::admit::refusal::ShapeWhy(DRAIN_ARRAY_NOT_KEPT) });
+            crate::refuse!(px.gx.pipelines()[t].node_id, Reason::Shape { why: crate::admit::refusal::ShapeWhy(DRAIN_ARRAY_NOT_KEPT) });
         }
     }
     let mut pb = ProgramBuilder::new_owned(statement_owner());

@@ -132,7 +132,7 @@ impl SourceMech for RaiseEmit<'_> {
     fn site_desc(&self, arena: ArenaRef) -> Option<SiteDesc> { self.0.site_desc(arena) }
     fn seal(&mut self, px: &mut Px<'_, '_>, k: usize, site: &mut SiteDesc) { self.0.seal(px, k, site) }
     fn in_order(&mut self) { self.0.in_order() }
-    fn rereads_top(&self) -> bool { self.0.rereads_top() }
+    fn keep_past_call(&mut self, px: &mut Px<'_, '_>, k: usize) -> bool { self.0.keep_past_call(px, k) }
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline { self.0.pipeline_desc(px, k) }
     fn once(&self) -> bool { self.0.once() }
     fn open_words(&self, w: &mut OpenWords) { self.0.open_words(w) }

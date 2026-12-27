@@ -323,13 +323,10 @@ pub trait SourceMech {
     /// D824 (V4R-298): the pipeline's row order is observable (a lazy build runs at the first row to reach its probe): a
     /// source that may walk a window out of order (heap.pages' reversed walk under a plain aggregate) walks it forward.
     fn in_order(&mut self) {}
-    /// D2561: before the code, on graph pipeline `k`'s source when a later call reads the array it gathers (a group sort's
+    /// D2561: before the code, on graph pipeline `k`'s source when a later call reads the array it gathers (a group sort's or top's
     /// emit, form G, read by the top's drain) in a program that runs a nested pipeline: keep that array past its call (pinned).
     /// `false`: the source cannot, and the frame refuses the program.
     fn keep_past_call(&mut self, _px: &mut Px<'_, '_>, _k: usize) -> bool { false }
-    /// D2561: the source re-reads, in its own call, the record array its top pipeline's group emit gathered (a top's drain,
-    /// form G: topn/lower.rs `make_drain`).
-    fn rereads_top(&self) -> bool { false }
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline { px.gx.pipelines()[k].desc }
     /// A once source (a Result, a breaker's single emit) has no window loop.
     fn once(&self) -> bool { false }

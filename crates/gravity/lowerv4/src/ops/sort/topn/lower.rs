@@ -909,7 +909,6 @@ fn make_drain<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech
 }
 
 impl<'g, 'p> SourceMech for TopDrain<'g, 'p> {
-    fn rereads_top(&self) -> bool { true }
     /// The declared consumes (`make_drain`), in order.
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline {
         let mut d = px.gx.pipelines()[k].desc;
