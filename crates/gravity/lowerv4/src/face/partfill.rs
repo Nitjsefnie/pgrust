@@ -99,7 +99,7 @@ pub(crate) fn cut_form(px: &mut Px<'_, '_>, k: usize, emit: &Emit<'_, '_>) -> Op
     let node = w.plan.plan.plan_node_id;
     crate::ops::window::lower::offer_cut(px, k, r.word);
     crate::ops::window::lower::handle(px, node, k, w);
-    let p = crate::ops::window::lower::parted(px, node).filter(|p| p.fill == k && p.cut.is_some())?;
+    let p = crate::ops::window::lower::parted(px, node, k).filter(|p| p.fill == k && p.cut.is_some())?;
     Some((p.table, object_word(px, k), p.site))
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn rows_form(px: &mut Px<'_, '_>, k: usize, producer: usize, shape: &
     let node = w.plan.plan.plan_node_id;
     crate::ops::window::lower::offer_cut(px, k, u16::MAX);
     crate::ops::window::lower::handle(px, node, k, w);
-    let part = crate::ops::window::lower::parted(px, node).filter(|p| p.fill == k && p.cut.is_some())?;
+    let part = crate::ops::window::lower::parted(px, node, k).filter(|p| p.fill == k && p.cut.is_some())?;
     let h = px.proto_words(1);
     px.declare_proto(Proto::new(ProtoKind::CoSplit, k as u16).slot(slot).words(h, 1).arg(gravity_program::protos::cosplit_window_arg(part.table, n as u8)));
     fires::fire("lower.win.partfill.rows"); // shapecheck fire signal (D3336 A1a): a parted window's fill over a row sort's K-cut parts

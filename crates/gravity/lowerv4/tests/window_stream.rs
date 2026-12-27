@@ -41,3 +41,16 @@ fn a_streamed_sort_whose_reader_sorts_keeps_its_producers_run() {
 fn a_window_over_a_window_in_an_initplan_keeps_its_sort() {
     assert_eq!(streams_in("stream-init.plan"), 0);
 }
+
+/// A hashed SubPlan that filters each partition of a table is lowered once a partition, from one WindowAgg of the plan:
+/// each copy's window has an object of its own. Read by claims, the object's word holds a table, which the other copies
+/// took for the object itself.
+#[test]
+fn each_copy_of_a_subplan_has_a_window_of_its_own() {
+    let p = common::manifest_dir().join("tests/window/subplan-copies.plan");
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let l = common::lower_fixture(&text).expect("the fixture decomposes").unwrap_or_else(|e| panic!("refused: {e:?}"));
+    let windows: Vec<_> = l.descs.v4.protos.iter().filter(|p| p.kind == ProtoKind::Window).map(|p| (p.pipeline, p.words.base)).collect();
+    let distinct = |f: fn(&(u16, u16)) -> u16| windows.iter().map(f).collect::<std::collections::BTreeSet<_>>().len();
+    assert_eq!((windows.len(), distinct(|w| w.0), distinct(|w| w.1)), (3, 3, 3), "{windows:?}");
+}

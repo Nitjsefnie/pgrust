@@ -1,0 +1,27 @@
+Parsed test spec with 1 sessions
+
+starting permutation: setop distinct join pulled
+step setop: SELECT count(*), sum(id) FROM ws_h WHERE id NOT IN (SELECT sum(id) OVER (PARTITION BY g ORDER BY id) FROM ws_t UNION SELECT id FROM ws_t WHERE id < 4);
+count|sum
+-----+---
+   17|313
+(1 row)
+
+step distinct: SELECT count(*), sum(id) FROM ws_h WHERE id NOT IN (SELECT DISTINCT sum(id) OVER (PARTITION BY g ORDER BY id) FROM ws_t);
+count|sum
+-----+---
+   17|313
+(1 row)
+
+step join: SELECT count(*), sum(id) FROM ws_h WHERE id NOT IN (SELECT a.s FROM (SELECT id, sum(id) OVER (PARTITION BY g ORDER BY id) AS s FROM ws_t) a JOIN (SELECT id, sum(g) OVER (PARTITION BY g ORDER BY id) AS s FROM ws_t) b ON a.id = b.id);
+count|sum
+-----+---
+   17|313
+(1 row)
+
+step pulled: SELECT count(*), sum(id) FROM ws_h WHERE id IN (SELECT count(*) OVER () - id FROM ws_t);
+count|sum
+-----+---
+   19|190
+(1 row)
+

@@ -233,7 +233,7 @@ fn make_end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
         shape(node, "a window buffer cell of type cstring");
     }
     let h = handle(px, node, k, d);
-    let part = crate::ops::window::lower::parted(px, node).filter(|p| p.fill == k);
+    let part = crate::ops::window::lower::parted(px, node, k).filter(|p| p.fill == k);
     let obj = part.filter(|p| p.cut.is_some()).map(|_| crate::face::partfill::object_word(px, k));
     let unread = unread(px, q);
     mcx::pg_box_dyn!(px.mcx(), WinEnd { node, h, ex, cols, args, pulled: pulled(px, node), part, obj, ahead, unread } => dyn EndMech + 'g)
@@ -446,7 +446,7 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
     let (w_cursor, w_total) = (word(px, 0), word(px, 1));
     let h = handle(px, node, k, d);
     let rewalk = crate::lifetime::store::rewalks(px, k);
-    let part = crate::ops::window::lower::parted(px, node).filter(|p| p.reader == k).map(|p| (p, object_word(px, k)));
+    let part = crate::ops::window::lower::parted(px, node, k).filter(|p| p.reader == k).map(|p| (p, object_word(px, k)));
     mcx::pg_box_dyn!(px.mcx(), WinRows { node, h, ex, cols, ncols, offsets, params, w_cursor, w_total, handle: Once::new(None), pulled: pulled(px, node), rewalk, part, ahead } => dyn SourceMech + 'g)
 }
 

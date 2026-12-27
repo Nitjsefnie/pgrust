@@ -503,3 +503,4 @@ test: pgrc-deferred-fk
 test: pgrc-fk-serialize
 test: setop-feeder-rerun
 test: topk-group-array
+test: window-subplan-copies

@@ -50,10 +50,12 @@ pub(crate) fn shape(node: i32, why: &'static str) -> ! {
     crate::refuse!(node, Reason::Shape { why: ShapeWhy(why) })
 }
 
-/// The window objects' handle words by WindowAgg node, made by the first of its end, source and step to lower, each with
-/// the window's form when it is read by claims (face/partruns.rs: the handle word is then its objects' table).
+/// The window objects' handle words by WindowAgg node and fill pipeline, made by the first of its end, source and step to
+/// lower, each with the window's form when it is read by claims (face/partruns.rs: the handle word is then its objects'
+/// table). The node alone names no object: a SubPlan's copies (a hashed one filtering each partition of a table) lower one
+/// WindowAgg several times, and a copy that took the first one's table for its object read a foreign handle.
 struct WinExt<'g> {
-    handles: PgVec<'g, (i32, u16, Option<crate::face::partruns::Parted>)>,
+    handles: PgVec<'g, (i32, usize, u16, Option<crate::face::partruns::Parted>)>,
     /// D3336 (A1a, face/partfill.rs): the fills whose source may run as claims over K-cut parts (topn/lower.rs
     /// `make_drain` offers them before it asks the window's handle), each with its sorted wide emit's run table word.
     cut_fills: PgVec<'g, (usize, u16)>,
@@ -72,7 +74,9 @@ const ARG_COUNT_SHIFT: u32 = 40;
 
 /// WindowAgg `node`'s handle word (its protocol declared at its first use, by pipeline `k`); `d.volatile_args`: a VOLATILE argument (D1232), its function count in bits 40..56 (D1354).
 pub(crate) fn handle<'p>(px: &mut Px<'_, 'p>, node: i32, k: usize, d: &WindowDesc<'p>) -> u16 {
-    if let Some(&(_, h, _)) = px.ext_mut::<WinExt>(Face::Window).handles.iter().find(|x| x.0 == node) {
+    let reads = window_after_args(&px.gx.pipelines()[k].ops).is_some_and(|(_, w)| w.plan.plan.plan_node_id == node);
+    let fill = if reads { fill_of(px, k) } else { k };
+    if let Some(&(_, _, h, _)) = px.ext_mut::<WinExt>(Face::Window).handles.iter().find(|x| x.0 == node && x.1 == fill) {
         return h;
     }
     let (n, lazy) = (d.functions.len(), d.volatile_args);
@@ -81,10 +85,7 @@ pub(crate) fn handle<'p>(px: &mut Px<'_, 'p>, node: i32, k: usize, d: &WindowDes
         shape(node, "a WindowAgg with more than 65,535 window functions");
     }
     // the exact request (W4): a pulled fill's proto names the fill (exec's pulled set), whichever face declares it
-    let (pulled, k) = match pulled(px, node) {
-        true if window_after_args(&px.gx.pipelines()[k].ops).is_some_and(|(_, w)| w.plan.plan.plan_node_id == node) => (true, fill_of(px, k)),
-        p => (p, k),
-    };
+    let pulled = pulled(px, node);
     // W10: a streaming fill's pulls read ahead with a budget that grows (`grows`); an exact one's read one row each
     let grow = if pulled && grows(px, node) { gravity_program::protos::WINDOW_AHEAD } else { 0 };
     let arg = node as u32 as u64 | if lazy { ARG_LAZY } else { 0 } | if defer { ARG_DEFER } else { 0 } | (n as u64) << ARG_COUNT_SHIFT | if pulled { gravity_program::protos::WINDOW_PULLED } else { 0 } | grow;
@@ -92,10 +93,7 @@ pub(crate) fn handle<'p>(px: &mut Px<'_, 'p>, node: i32, k: usize, d: &WindowDes
     // lowering unchanged)
     let mut part = None;
     if !pulled && crate::face::partruns::road_on(px) {
-        let (fill, reader) = match window_after_args(&px.gx.pipelines()[k].ops).is_some_and(|(_, w)| w.plan.plan.plan_node_id == node) {
-            true => (fill_of(px, k), k),
-            false => (k, crate::ops::window::rows::reader_opt(px, k).unwrap_or(usize::MAX)),
-        };
+        let reader = if reads { k } else { crate::ops::window::rows::reader_opt(px, k).unwrap_or(usize::MAX) };
         if let Some(site) = crate::face::partruns::decide(px, d, node, fill, reader) {
             // D3336 (A1a): a fill its source offered for claims (`offer_cut`) runs as claims too (`WINDOW_CUT`)
             let cut = px.ext::<WinExt>(Face::Window).and_then(|e| e.cut_fills.iter().find(|c| c.0 == fill)).map(|c| c.1).filter(|_| crate::face::partfill::road_on(px));
@@ -106,11 +104,11 @@ pub(crate) fn handle<'p>(px: &mut Px<'_, 'p>, node: i32, k: usize, d: &WindowDes
         Some(p) => p.table,
         None => {
             let h = px.proto_words(1);
-            px.declare_proto(Proto::new(ProtoKind::Window, k as u16).words(h, 1).arg(arg));
+            px.declare_proto(Proto::new(ProtoKind::Window, if pulled { fill } else { k } as u16).words(h, 1).arg(arg));
             h
         }
     };
-    px.ext_mut::<WinExt>(Face::Window).handles.push_in((node, h, part));
+    px.ext_mut::<WinExt>(Face::Window).handles.push_in((node, fill, h, part));
     h
 }
 
@@ -126,12 +124,12 @@ pub(crate) fn offer_cut(px: &mut Px<'_, '_>, k: usize, runs: u16) {
 
 /// D3336: whether pipeline `k` reads a window by claims (face/partruns.rs `reads_wide`).
 pub(crate) fn parted_reader(px: &Px<'_, '_>, k: usize) -> bool {
-    px.ext::<WinExt>(Face::Window).is_some_and(|e| e.handles.iter().any(|x| x.2.is_some_and(|p| p.reader == k)))
+    px.ext::<WinExt>(Face::Window).is_some_and(|e| e.handles.iter().any(|x| x.3.is_some_and(|p| p.reader == k)))
 }
 
-/// D3336: WindowAgg `node`'s form when it is read by claims (`handle` declared it so).
-pub(crate) fn parted(px: &mut Px<'_, '_>, node: i32) -> Option<crate::face::partruns::Parted> {
-    px.ext_mut::<WinExt>(Face::Window).handles.iter().find(|x| x.0 == node).and_then(|x| x.2)
+/// D3336: the form of the WindowAgg `node` that pipeline `k` fills or reads, when it is read by claims (`handle` declared it so).
+pub(crate) fn parted(px: &mut Px<'_, '_>, node: i32, k: usize) -> Option<crate::face::partruns::Parted> {
+    px.ext_mut::<WinExt>(Face::Window).handles.iter().filter(|x| x.0 == node).find_map(|x| x.3.filter(|p| p.fill == k || p.reader == k))
 }
 
 /// The handle word's value (the object's address, laid once per execution).
@@ -561,7 +559,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
     }
     // D3584: a deferred cell may be evaluated by the object, on the leader, as D1232's
     let lazy = d.volatile_args || f > 0 || pulled(px, node) || lazy_cells(px.gx, d).contains(&true);
-    let part = parted(px, node).filter(|p| p.reader == k).map(|_| crate::ops::window::rows::object_word(px, k));
+    let part = parted(px, node, k).filter(|p| p.reader == k).map(|_| crate::ops::window::rows::object_word(px, k));
     mcx::pg_box_dyn!(mcx, WinStep { node, lazy, h, ex, natts: d.natts as usize, res, runcond, proj, qual, ncols, fill, part, ahead } => dyn StepMech + 'g)
 }
 
