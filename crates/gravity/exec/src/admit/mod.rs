@@ -797,8 +797,8 @@ fn bind_words(tpl: &[WordTpl], nodes: &[Node<'static>], mcx: Mcx<'static>, exprs
     Ok(Ok((GraphWords { words: words.into_boxed_slice(), key, inits: Vec::new(), arms: Vec::new(), prune: None, tpl: None, sets, held: Default::default(), no_proc: false, est: None, partial: gravity_decompose::admit::partial_root(), rels_decide: false, folded: Box::new([]), genp: Default::default(), domains: Default::default(), deferred: Box::new([]), reads: gravity_deps::Held::of(gravity_deps::Deps::default()) }, volatile))) // alloc: Program
 }
 
-/// D899: the program pipeline that alone reads word `w`, at its driving site's key words, when it is not the emit (the
-/// emit's scan is always pulled, and first): a late word's owner. `None` (another site reads it too, or none does) binds
+/// D899: the program pipeline that alone reads word `w`, at its driving site's key words, when it is no emit (a pull takes
+/// no late step before one, of several arms' or a staged join's too: `is_emit`): a late word's owner. `None` (another site reads it too, or none does) binds
 /// the word at bind, as an `Expr`.
 fn late_owner(program: &Program, w: usize) -> Option<u16> {
     let reads = |s: &gravity_program::SiteDesc| s.param_slots.iter().any(|&x| x >= 0 && x as usize == w);
@@ -810,7 +810,7 @@ fn late_owner(program: &Program, w: usize) -> Option<u16> {
         }
         owner = Some(p);
     }
-    owner.filter(|&p| p + 1 < program.pipelines.len()).map(|p| p as u16)
+    owner.filter(|&p| !gravity_driver::is_emit(program, p)).map(|p| p as u16)
 }
 
 /// Every source of the graph in pipeline order (a nest's or nested SubPlan's inner after its outer's ops), with its plan node id.
@@ -2806,6 +2806,27 @@ mod tests {
     use super::*;
     use mcx::MemoryContext;
     use gravity_lower::WordPlan;
+
+    /// D899: a pull (a cursor, a function's loop, the extended protocol) takes no late step before an emit, so a word that
+    /// waited for one would stay NULL: an Append's first arm and a staged join's first probe answered no row at all.
+    #[test]
+    fn no_emit_owns_a_late_word() {
+        use gravity_abi::breaker::{Breaker, BreakerKind, Budget, Spill};
+        use gravity_program::{Arena, Code, End, Layout, Pipeline, SiteDesc, WritePlan};
+        let st = Arena::new(1 << 14);
+        let sites: Vec<SiteDesc> = (0..3)
+            .map(|i| {
+                let mut s = SiteDesc::range_source(st.handle(), 7 + i as u32, &[1]);
+                s.param_slots.push(i);
+                s
+            })
+            .collect(); // alloc: Cold
+        let layout = Layout { nsites: 3, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
+        let build = End::Breaker(Breaker { kind: BreakerKind::HashBuild, slot: 0, bytes: 64, budget: Budget::Share, spill: Spill::None });
+        let pipes = [Pipeline::eligible(0, build, 10), Pipeline::eligible(1, End::Sink, 10), Pipeline::eligible(2, End::Sink, 10)];
+        let p = Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.map(|p| (p, Code::hand(crate::ops::ctescan::raw::test_noop))));
+        assert_eq!([0, 1, 2].map(|w| late_owner(&p, w)), [Some(0), None, None], "the build's word waits, neither emit's does");
+    }
 
     /// privileges#562: an Aggref's gate is OBJECT_AGGREGATE, a window function's OBJECT_FUNCTION even for an aggregate;
     /// sorted by oid, once each per object; of an aggregate gated both ways, the gate `first` names leads.
