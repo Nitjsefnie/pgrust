@@ -260,6 +260,7 @@ pub(crate) fn exec_query_params(
         let conn = e.conn.as_mut().expect("live connection");
         conn.drain_interruptible()?;
         if !conn.send_query_params(sql, &[], params) {
+            conn.interrupted()?;
             return Err(remote_error(&QueryResult::conn_error(conn.error_message()), Some(sql)));
         }
         drain_last_result(conn, Some(query))
@@ -316,6 +317,7 @@ pub(crate) fn begin_async_fetch(
         debug_assert!(e.pending_fetch.is_none());
         let conn = e.conn.as_mut().expect("live connection");
         if !conn.send_query(sql) {
+            conn.interrupted()?;
             // On error, report the original query, not the FETCH.
             return Err(remote_error(
                 &QueryResult::conn_error(conn.error_message()),
@@ -857,6 +859,7 @@ pub(crate) fn do_sql_command(conn: &mut PgConn, sql: &str) -> PgResult<()> {
 // do_sql_command_begin: send without waiting (parallel commit).
 fn do_sql_command_begin(conn: &mut PgConn, sql: &str) -> PgResult<()> {
     if !conn.send_query(sql) {
+        conn.interrupted()?;
         return Err(remote_error(&QueryResult::conn_error(conn.error_message()), Some(sql)));
     }
     Ok(())
@@ -1320,6 +1323,7 @@ fn pgfdw_exec_cleanup_query(
 ) -> PgResult<bool> {
     let endtime = Instant::now() + Duration::from_millis(CONNECTION_CLEANUP_TIMEOUT_MS as u64);
     if !conn.send_query(query) {
+        conn.interrupted()?;
         remote_warning(&QueryResult::conn_error(conn.error_message()), Some(query));
         return Ok(false);
     }

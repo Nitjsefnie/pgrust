@@ -147,6 +147,8 @@ pub struct PgConn {
     // ('I' idle / 'T' in transaction / 'E' failed transaction).
     txn_status: u8,
     err: String,
+    // The interrupt that broke off a send (`interrupted`).
+    interrupt: Option<Box<PgError>>,
     opts: std::sync::Arc<Vec<(String, String)>>,
     display_host: String,
     display_port: i32,
@@ -1945,6 +1947,7 @@ impl PgConn {
             pending_results: false,
             txn_status: b'I',
             err: String::new(),
+            interrupt: None,
             opts,
             display_host: String::new(),
             display_port: 0,
@@ -2215,8 +2218,22 @@ impl PgConn {
         }
         self.wait(events, self.we.receive).unwrap_or_else(|pe| {
             self.conn_ok = false;
-            Err(format!("{pe:?}"))
+            let text = pe.message().to_string();
+            self.interrupt = Some(pe);
+            Err(text)
         })
+    }
+
+    /// Raises the cancel, timeout or termination that broke off the send which just failed: a caller that answers a failed
+    /// send with something less than an error asks first, or the statement goes on past it.
+    pub fn interrupted(&mut self) -> PgResult<()> {
+        self.interrupt.take().map_or(Ok(()), Err)
+    }
+
+    // What a query that was not sent answers.
+    fn unsent(&mut self) -> PgResult<QueryResult> {
+        self.interrupted()?;
+        Ok(QueryResult::error(self.err.clone()))
     }
 
     // Err = connect_timeout is over, which ends the connection.
@@ -2801,7 +2818,7 @@ impl PgConn {
     // return immediately with the stream open.
     pub fn exec(&mut self, query: &str) -> PgResult<QueryResult> {
         if !self.send_query_raw(query.as_bytes()) {
-            return Ok(QueryResult::error(self.err.clone()));
+            return self.unsent();
         }
 
         let mut nfields = 0usize;
@@ -3045,7 +3062,7 @@ impl PgConn {
             self.drain_interruptible()?;
         }
         if !self.send_query_params(query, param_types, params) {
-            return Ok(QueryResult::error(self.err.clone()));
+            return self.unsent();
         }
         self.collect_last_result()
     }
@@ -3061,7 +3078,7 @@ impl PgConn {
             self.drain_interruptible()?;
         }
         if !self.send_prepare(stmt_name, query, param_types) {
-            return Ok(QueryResult::error(self.err.clone()));
+            return self.unsent();
         }
         self.collect_last_result()
     }
@@ -3076,7 +3093,7 @@ impl PgConn {
             self.drain_interruptible()?;
         }
         if !self.send_query_prepared(stmt_name, params) {
-            return Ok(QueryResult::error(self.err.clone()));
+            return self.unsent();
         }
         self.collect_last_result()
     }
@@ -3430,7 +3447,7 @@ impl PgConn {
         sink: &mut dyn RowSink,
     ) -> PgResult<QueryResult> {
         if !self.send_query_raw(query.as_bytes()) {
-            return Ok(QueryResult::error(self.err.clone()));
+            return self.unsent();
         }
         self.stream_results(sink)
     }

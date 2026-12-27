@@ -398,10 +398,11 @@ fn fc_dblink_send_query(_flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> 
     let (ok, errmsg) = registry::with_named_present(&name, |a| match a {
         Access::Ready(rc) => {
             let ok = rc.conn.send_query(&sql);
-            (ok, if ok { String::new() } else { rc.conn.error_message() })
+            rc.conn.interrupted()?;
+            Ok::<_, Box<PgError>>((ok, if ok { String::new() } else { rc.conn.error_message() }))
         }
-        _ => (false, CONN_BUSY.to_string()),
-    })?;
+        _ => Ok((false, CONN_BUSY.to_string())),
+    })??;
     if !ok {
         ereport(NOTICE)
             .errmsg(format!("could not send query: {}", pchomp(&errmsg)))
@@ -422,10 +423,16 @@ fn fc_dblink_record(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgRes
     // storeQueryResult: a refused PQsendQuery (busy or dead connection) is
     // elog(ERROR) with PQerrorMessage whatever fail_on_error says; the
     // PG_CATCH drains whatever the connection still holds.
-    if !with_target(&mut target, |c| c.send_query(&sql), || false)? {
+    let sent = |c: &mut PgConn| match c.send_query(&sql) {
+        true => Ok(true),
+        false => c.interrupted().map(|()| false),
+    };
+    let sent = with_target(&mut target, sent, || Ok(false))?;
+    if !matches!(sent, Ok(true)) {
         let errmsg = target_error_message(&mut target)?;
         let drained = with_target(&mut target, |c| c.drain_interruptible(), || Ok(()));
         terminate_transient(&mut target);
+        sent?;
         drained??;
         return throw(
             ereport(ERROR)
