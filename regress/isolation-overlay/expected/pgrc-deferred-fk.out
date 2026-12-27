@@ -55,3 +55,13 @@ id|p|x
 10|1|0
 (1 row)
 
+
+starting permutation: sealed see
+step sealed: BEGIN; INSERT INTO df_c VALUES (3, 1, 0); SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED; ALTER TABLE df_c ALTER k TYPE varchar(20); UPDATE df_c SET x = 5 WHERE id = 10; ALTER TABLE df_c ADD COLUMN z int; COMMIT;
+step see: SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1;
+id|p|x
+--+-+-
+ 3|1|0
+10|1|5
+(2 rows)
+
