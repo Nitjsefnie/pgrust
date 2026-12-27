@@ -450,8 +450,8 @@ pub(crate) fn handshake(
     // PQconnectPoll's CONNECTION_AWAITING_RESPONSE arm (fe-connect.c:4010)
     // admits only an authentication request, an error or a protocol
     // negotiation until AuthenticationOk moves it to CONNECTION_AUTH_OK.
-    let mut auth_ok = false;
     loop {
+        let auth_ok = conn.authenticated;
         let (t, mbody) = match conn.read_message(conn.we.connect)? {
             Ok(m) => m,
             Err(e) => return Ok(Err(e)),
@@ -474,7 +474,7 @@ pub(crate) fn handshake(
                     return Ok(Err(e));
                 }
                 match authtype {
-                    AUTH_REQ_OK => auth_ok = true,
+                    AUTH_REQ_OK => conn.authenticated = true,
                     AUTH_REQ_PASSWORD => {
                         conn.used_password = true;
                         let Some(pw) = password else {

@@ -142,6 +142,8 @@ pub struct PgConn {
     be_key: Vec<u8>,
     server_version: i32,
     used_password: bool,
+    // The server sent AuthenticationOk.
+    authenticated: bool,
     // conn->last_sqlstate: the SQLSTATE of the last ErrorResponse.
     last_sqlstate: String,
     params: Vec<(String, String)>,
@@ -1760,6 +1762,12 @@ fn connect_unreserved(
                             walk.next_addr();
                             continue;
                         }
+                        // Behind AuthenticationOk an error is final (fe-connect.c
+                        // :4310, error_return): one more connection would send
+                        // the password again, perhaps unencrypted.
+                        if conn.authenticated {
+                            return Ok(Err(errs));
+                        }
                         if conn.last_sqlstate == "57P03" {
                             continue 'hosts;
                         }
@@ -1931,6 +1939,7 @@ impl PgConn {
             be_key: Vec::new(),
             server_version: 0,
             used_password: false,
+            authenticated: false,
             last_sqlstate: String::new(),
             params: Vec::new(),
             notifies: std::collections::VecDeque::new(),
