@@ -137,8 +137,8 @@ impl<'a> ZoneSummary<'a> {
                 (s, whole)
             }
         };
-        let survived = survived.clamp(0.0, n);
-        CensusEst { survived, mixed: (survived - whole.clamp(0.0, survived)).max(0.0) }
+        let survived = survived.max(0.0).min(n);
+        CensusEst { survived, mixed: (survived - whole.max(0.0).min(survived)).max(0.0) }
     }
 }
 

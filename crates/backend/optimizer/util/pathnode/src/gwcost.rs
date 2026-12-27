@@ -212,7 +212,8 @@ fn close(cx: &Cx<'_, '_>, st: &GState, extra: f64, end: End, trace: &mut Option<
     let cost = st.open + extra;
     let par = eligible(st.flags, end, cx.free_aggs);
     let g = if par && st.w >= 2 {
-        let nest = st.nest.clamp(0.0, st.open);
+        // max and min, not clamp: a cost past every bound (a setting of 1e308) makes the open cost NaN, which clamp asserts against
+        let nest = st.nest.max(0.0).min(st.open);
         (st.open - nest) / speedup(source_class(st.flags), st.w) + nest / speedup(Class::Nest, st.w) + extra / speedup(class(end), st.w)
     } else {
         cost
@@ -572,7 +573,7 @@ fn compute(cx: &Cx<'_, '_>, id: PathId, trace: &mut Option<&mut Vec<Pipe>>) -> G
             let (outer_startup, inner_total) = (j.outerjoinpath.map_or(0.0, |o| cx.root.path(o).base().startup_cost), cx.total(j.innerjoinpath));
             let excl = total - cx.total(j.outerjoinpath) - inner_total;
             // final_cost_hashjoin: the startup is the outer's startup, the inner's total and the build's work
-            let build = (startup - outer_startup - inner_total).clamp(0.0, excl.max(0.0));
+            let build = (startup - outer_startup - inner_total).max(0.0).min(excl.max(0.0));
             let built = si.closed + close(cx, &si, build, build_end(j.innerjoinpath.map_or(0.0, |i| cx.root.path(i).base().rows)), trace);
             let ordered = j.jointype == types_pathnodes::JOIN_RIGHT_SEMI && j.joinrestrictinfo.iter().any(|ri| !hp.path_hashclauses.contains(ri) && !quiet(*cx.root.expr_node(cx.root.rinfo(*ri).clause)));
             use types_pathnodes::{JOIN_ANTI, JOIN_FULL, JOIN_LEFT, JOIN_RIGHT, JOIN_RIGHT_ANTI};

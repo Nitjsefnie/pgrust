@@ -213,7 +213,7 @@ fn differing(same: f64, firsts: f64) -> f64 {
 /// column compared with a partition's first row most often holds an earlier answer to the same question, so its own share of
 /// that value (`same`) is taken where it lies between the two.
 fn first_share(same: f64, groups: f64, most: f64, rows: f64) -> f64 {
-    same.clamp((groups / rows).min(1.0), (most.max(groups) / rows).min(1.0))
+    same.max((groups / rows).min(1.0)).min((most.max(groups) / rows).min(1.0))
 }
 
 #[cfg(test)]

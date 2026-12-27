@@ -146,10 +146,10 @@ pub(crate) fn count_candidates(input_rows: f64, n: f64, s: KeySample) -> f64 {
         return 0.0;
     }
     let rows = s.rows.max(1.0);
-    let ndv = s.ndv.clamp(1.0, rows);
+    let ndv = s.ndv.max(1.0).min(rows);
     let f = s.mcv_freq.clamp(0.0, 0.999);
-    let k = s.mcv_keys.clamp(0.0, ndv);
-    let ns = s.sample.clamp(1.0, rows);
+    let k = s.mcv_keys.max(0.0).min(ndv);
+    let ns = s.sample.max(1.0).min(rows);
     let (nt, tail_rows) = (ns * (1.0 - f), rows * (1.0 - f));
     // Haas-Stokes as ANALYZE computes it, the sample's tail holding f1 values seen once and the rest seen twice: it
     // grows with f1 (the numerator grows, the denominator falls since ns <= rows)
@@ -172,7 +172,7 @@ pub(crate) fn count_candidates(input_rows: f64, n: f64, s: KeySample) -> f64 {
     }
     .clamp(1.0, tail_rows.max(1.0));
     let once = tail_ndv * once_share(tail_rows / tail_ndv);
-    (input_rows * (1.0 - once / rows) + n).clamp(0.0, input_rows)
+    (input_rows * (1.0 - once / rows) + n).max(0.0).min(input_rows)
 }
 
 /// What a grouped top costs Gravity, one pass against two, in PostgreSQL's units: the inputs [`top_costs`] reads.

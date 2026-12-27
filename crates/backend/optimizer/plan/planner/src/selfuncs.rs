@@ -3321,7 +3321,7 @@ fn expression_group_image<'mcx>(run: &mut PlannerRun<'mcx>, node: Node<'mcx>) ->
     let f1 = counts.values().filter(|&&c| c == 1).count() as f64;
     let big_n = nd.max(n);
     let est = n * d / (n - f1 + f1 * n / big_n);
-    Ok(Some((est.clamp(d, big_n), var)))
+    Ok(Some((est.max(d).min(big_n), var)))
 }
 
 fn replace_var<'mcx>(mcx: mcx::Mcx<'mcx>, node: Node<'mcx>, varno: i32, varattno: i16, c: Node<'mcx>) -> PgResult<Node<'mcx>> {
@@ -3873,7 +3873,7 @@ fn estimate_num_groups_core<'mcx>(
     }
     if varinfos.is_empty() {
         let numdistinct = (cap.map_or(numdistinct, |c| numdistinct.min(c)) * srf_multiplier).ceil();
-        return Ok(numdistinct.clamp(1.0, input_rows));
+        return Ok(numdistinct.min(input_rows).max(1.0));
     }
 
     let mut remaining = varinfos;
@@ -3958,7 +3958,7 @@ fn estimate_num_groups_core<'mcx>(
     }
 
     let numdistinct = (cap.map_or(numdistinct, |c| numdistinct.min(c)) * srf_multiplier).ceil();
-    Ok(numdistinct.clamp(1.0, input_rows))
+    Ok(numdistinct.min(input_rows).max(1.0))
 }
 
 // eqjoinsel (selfuncs.c).
