@@ -469,6 +469,10 @@ unsafe fn resize_pooled_served(
             return Ok((NonNull::slice_from_raw_parts(q, new.size()), Served::now(true)));
         }
     }
+    // both blocks are resident while one is copied to the other; the context weighed the growth alone
+    if new.size() > old.size() && !crate::governor::large_fits(new.size()) {
+        return Err(AllocError);
+    }
     let (q, served) = allocate_served_for(new, led)?;
     core::ptr::copy_nonoverlapping(ptr.as_ptr(), q.cast::<u8>().as_ptr(), old.size().min(new.size()));
     give_for(ptr, old, led);

@@ -2785,6 +2785,11 @@ impl GrantPool {
 
     /// `hold`; `l1` false: no L1 for a draw with no statement (`hold_in_list_set`).
     fn hold_draw(&self, bytes: usize, stmt: Option<&Reservation>, life: Option<&Rc<StmtCtx>>, l1: bool) -> Option<Held> {
+        // a grant is no room under the server's own limit
+        if !mcx::governor::large_fits(bytes) {
+            self.refusals.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
         // D4043: past G's room the statement's purse (G's room carved for a section's workers) serves the rest, unless the
         // life's own limit is what cut it (S7: the caller spills)
         let own_fits = life.is_none_or(|l| (l.ctx.limit() as u64).saturating_sub(l.used()) >= bytes as u64);

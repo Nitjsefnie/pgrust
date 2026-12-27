@@ -144,6 +144,16 @@ fn a_large_block_that_does_not_fit_is_refused_and_one_that_fits_is_not() {
     end();
 }
 
+/// The global allocator's memory grew since the sample: the contexts' limit does not show it, a large block asks anew.
+#[test]
+fn a_large_block_is_weighed_by_the_memory_as_it_is_not_as_sampled() {
+    let _g = start(300 * MIB);
+    OTHER.store(800 * MIB, SeqCst);
+    let ctx = MemoryContext::new("stale");
+    assert!(!block(&ctx, 300 * MIB), "1100 of 1000 MiB");
+    end();
+}
+
 #[test]
 fn a_small_session_goes_on_in_a_full_server_without_a_wait() {
     let _g = start(990 * MIB);

@@ -622,17 +622,31 @@ pub(crate) fn admit(n: usize, context_name: &'static str, context_bytes: usize) 
     ledger_admit(n, context_name, context_bytes);
 }
 
-/// Whether `n` bytes a statement is about to take from the global allocator in one piece fit under the limit: they are in no
-/// context, so no block of theirs is weighed. True below `LINE_LARGE` and wherever `line_gate` would not act.
+/// Whether `n` bytes this thread's statement takes in one piece fit under the limit (`mempolicy::admit::line_top`), by a
+/// read of the memory now: one copy fills them with no check in between, and no context counts what comes from the global
+/// allocator. False too for a statement already canceled. True below `LINE_LARGE` and wherever `line_gate` would not act.
 pub fn large_fits(n: usize) -> bool {
     #[cfg(any(feature = "std", test))]
-    if n >= mempolicy::admit::LINE_LARGE && !gate_on() && crate::global_footprint::bytes().saturating_add(n) > FOOTPRINT_LIMIT.load(Relaxed) {
+    if n >= mempolicy::admit::LINE_LARGE && !gate_on() {
         if let Some((l, line, limit)) = line_stmt(n) {
-            return line_read(line).is_none_or(|read| line_room(l, n, line, limit, read).is_some());
+            // half the line away from it no sample is that old
+            let far = GATE_READ.load(Relaxed).max(crate::global_footprint::bytes()).saturating_add(n) < line / 2;
+            return l.cancel_pct() == 0 && (far || line_room(l, n, line, limit));
         }
     }
     let _ = n;
     true
+}
+
+/// `large_fits` for a context's own block of `n` bytes: refused with 53200.
+#[inline]
+pub(crate) fn admit_large(n: usize, context_name: &'static str) {
+    if n >= mempolicy::admit::LINE_LARGE && !large_fits(n) {
+        note_trip(TRIP_BLOCK, context_name, n);
+        arm(false);
+        #[cfg(any(feature = "std", test))]
+        std::panic::panic_any(alloc::boxed::Box::new(crate::oom_named(context_name, n)));
+    }
 }
 
 /// D4812 (2): the block gate acts (`ladder_block_gate` = 1, with the memory ladder on).
@@ -728,7 +742,7 @@ fn admit_slow(bar: usize, n: usize, context_name: &'static str) {
             bar_slow(bar, n, context_name);
         }
         #[cfg(any(feature = "std", test))]
-        line_gate(n, context_name);
+        line_gate(n);
         return;
     }
     // past the gate's limit every block comes here; one under the gate's least only meets the bar, so it is counted
@@ -788,36 +802,24 @@ fn bar_slow(bar: usize, n: usize, context_name: &'static str) {
 /// tenth of the limit between two samples, and the kernel then ends every session. Its thread reads the memory now, at
 /// most once per `LINE_STEP` of growth, wakes the watchdog, which reclaims and picks whom to cancel, and waits for that,
 /// at most `cancel_landing_ms`: the room past the line is for the blocks other threads took and have not filled yet. A
-/// block of `LINE_LARGE` bytes or more is touched whole by one copy with no check in between, so it is refused where it
-/// does not fit (`mempolicy::admit::line_top`). A statement under `cancel_min`, which the watchdog would not cancel,
-/// takes its block at once.
+/// statement under `cancel_min`, which the watchdog would not cancel, takes its block at once.
 #[cfg(any(feature = "std", test))]
 #[cold]
 #[inline(never)]
-fn line_gate(n: usize, context_name: &'static str) {
-    let Some((l, line, limit)) = line_stmt(n) else { return };
-    let Some(mut read) = line_read(line) else { return };
-    if n >= mempolicy::admit::LINE_LARGE {
-        read = match line_room(l, n, line, limit, read) {
-            Some(read) => read,
-            None => {
-                note_trip(TRIP_BLOCK, context_name, n);
-                arm(false);
-                std::panic::panic_any(alloc::boxed::Box::new(crate::oom_named(context_name, n)));
-            }
-        };
-    }
-    if read >= line {
-        memledger::arena::note_due();
-    }
+fn line_gate(n: usize) {
+    let Some((l, line, _)) = line_stmt(n) else { return };
     let t0 = std::time::Instant::now();
-    while read >= line && !LINE_SPENT.load(Relaxed) && line_waits(l) {
+    while line_waits(l) && line_read(line).is_some_and(|read| read >= line) {
+        // every look wakes the watchdog: its sample may have come between two statements' crossings
+        memledger::arena::note_due();
+        if LINE_SPENT.load(Relaxed) {
+            return;
+        }
         if mempolicy::admit::block_gate_spent(t0.elapsed()) {
             LINE_SPENT.store(true, Relaxed);
             return;
         }
         std::thread::sleep(mempolicy::admit::BLOCK_GATE_STEP);
-        read = line_read(line).unwrap_or(read);
     }
 }
 
@@ -832,7 +834,7 @@ fn line_stmt<'a>(n: usize) -> Option<(&'a StmtMem, usize, usize)> {
     // SAFETY: as in `current`.
     let l = unsafe { &*p };
     let least = mempolicy::consts::get(mempolicy::consts::K::CancelMin);
-    let acts = l.on.load(Relaxed) && l.cancel_pct() == 0 && armed() && raise_ok() && l.held().saturating_add(n as u64) >= least;
+    let acts = l.on.load(Relaxed) && armed() && raise_ok() && l.held().saturating_add(n as u64) >= least;
     acts.then_some((l, line, limit))
 }
 
@@ -842,31 +844,32 @@ fn line_waits(l: &StmtMem) -> bool {
     may_sleep() && !interrupt_pending() && l.cancel_pct() == 0
 }
 
-/// A large block's room under `line_top`, waited for at most `LINE_LARGE_WAIT` while the watchdog reclaims: the last read,
-/// `None` when it does not fit. A pending cancel or interrupt ends the wait as room does: the caller's next check answers it.
+/// `large_fits` near the line: whether `n` bytes find room under `line_top`, waited for at most `LINE_LARGE_WAIT` while the
+/// watchdog reclaims. A pending cancel or interrupt ends the wait as room does: the caller's next check answers it.
 #[cfg(any(feature = "std", test))]
-fn line_room(l: &StmtMem, n: usize, line: usize, limit: usize, mut read: usize) -> Option<usize> {
+fn line_room(l: &StmtMem, n: usize, line: usize, limit: usize) -> bool {
     let t0 = std::time::Instant::now();
     // the untouched blocks granted before this one are in the footprint only
-    while read.max(crate::global_footprint::bytes()).saturating_add(n) > mempolicy::admit::line_top(limit) && line_waits(l) {
+    while line_read(line).is_some_and(|read| read.max(crate::global_footprint::bytes()).saturating_add(n) > mempolicy::admit::line_top(limit)) && line_waits(l) {
         if t0.elapsed() >= mempolicy::admit::LINE_LARGE_WAIT {
-            return None;
+            return false;
         }
         LINE_ASKED.fetch_max(n, Relaxed);
         memledger::arena::note_due();
         std::thread::sleep(mempolicy::admit::BLOCK_GATE_STEP);
-        read = line_read(line).unwrap_or(read);
     }
-    Some(read)
+    true
 }
 
-/// `line_gate`'s fresh read of the resident memory, published as the gate's sample: the next look comes after the room
+/// The line's fresh read of the resident memory, published as the gate's sample: the next look comes after the room
 /// left to `line`, or `LINE_STEP` past it.
 #[cfg(any(feature = "std", test))]
 fn line_read(line: usize) -> Option<usize> {
     let footprint = crate::global_footprint::bytes();
     let read = probe_resident()?;
     let gate = footprint.saturating_add(line.saturating_sub(read).max(mempolicy::admit::LINE_STEP));
+    GATE_READ.store(read, Relaxed);
+    GATE_FOOTPRINT_AT.store(footprint, Relaxed);
     GATE_LIMIT.store(gate, Relaxed);
     FOOTPRINT_LIMIT.store(BAR_LIMIT.load(Relaxed).min(gate), Relaxed);
     Some(read)

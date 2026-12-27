@@ -214,6 +214,7 @@ impl Acct {
     #[inline]
     pub(crate) fn admit_block(&self, n: usize) {
         crate::governor::admit(n, self.name.get(), self.arena_footprint.get().max(self.self_used.get()));
+        crate::governor::admit_large(n, self.name.get());
     }
 
     #[inline]
