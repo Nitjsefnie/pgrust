@@ -323,6 +323,41 @@ pub fn pq_check_connection() -> PgResult<bool> {
     }
 }
 
+/// Whether the client's connection was reset (`pqcomm_seams::pq_connection_reset`).
+pub fn pq_connection_reset() -> bool {
+    CLIENT_STATE.get().is_some_and(|(sock, _, _)| reset(sock))
+}
+
+/// Both directions of `sock` are over (POLLHUP) or it holds an error: a peer that only shut down its sending side raises
+/// neither.
+fn reset(sock: i32) -> bool {
+    let mut p = libc::pollfd { fd: sock, events: 0, revents: 0 };
+    // SAFETY: one pollfd, for a count of one, no wait.
+    unsafe { libc::poll(&mut p, 1, 0) > 0 && p.revents & (libc::POLLHUP | libc::POLLERR) != 0 }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn a_half_closed_client_is_not_a_reset_one() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+    let s = l.accept().unwrap().0;
+    c.write_all(b"unread").unwrap();
+    assert!(!reset(s.as_raw_fd()));
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(!reset(s.as_raw_fd()), "its sending side over, it reads on");
+    let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+    // SAFETY: `linger` is readable for the length given; the close below resets the connection.
+    let r = unsafe { libc::setsockopt(c.as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, (&raw const linger).cast(), size_of_val(&linger) as u32) };
+    assert_eq!(r, 0);
+    drop(c);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(reset(s.as_raw_fd()));
+}
+
 // UNIXSOCK_PATH snprintf into ListenServerPort's char[MAXPGPATH]: the "too
 // long" LOG (pqcomm.c:457) echoes at most MAXPGPATH-1 bytes of it.
 pub(crate) fn unix_socket_path_for(dir: &str, port_number: u16) -> String {
@@ -1069,6 +1104,7 @@ pub fn init_socket_seams() {
     pqcomm_seams::remove_socket_files::set(RemoveSocketFiles);
     pqcomm_seams::modify_fe_be_wait_set_latch::set(pq_modify_fe_be_wait_set_latch);
     pqcomm_seams::pq_check_connection::set(pq_check_connection);
+    pqcomm_seams::pq_connection_reset::set(pq_connection_reset);
     be_secure_seams::set_port_noblock::set(set_port_noblock);
 
     pqcomm_seams::accept_connection::set(|server_fd| {

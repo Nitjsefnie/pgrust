@@ -14,7 +14,7 @@ static CONNECTED: AtomicBool = AtomicBool::new(true);
 
 #[test]
 fn a_queued_statement_ends_with_its_client() {
-    pqcomm_seams::pq_check_connection::set(|| Ok(CONNECTED.load(Ordering::SeqCst)));
+    pqcomm_seams::pq_connection_reset::set(|| !CONNECTED.load(Ordering::SeqCst));
     postgres_seams::interrupts_pending::set(|| g::InterruptPending() && g::InterruptsCanBeProcessed());
     postgres_seams::check_for_interrupts::set(|| match g::ClientConnectionLost() {
         true => Err(Box::new(types_error::PgError::error("connection to client lost"))),

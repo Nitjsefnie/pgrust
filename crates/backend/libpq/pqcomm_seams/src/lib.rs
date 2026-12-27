@@ -97,3 +97,10 @@ seam_core::seam!(
     // treats the connection as alive.
     pub fn pq_check_connection() -> PgResult<bool>
 );
+
+seam_core::seam!(
+    // No C counterpart: whether the client reset its connection. One that
+    // only ended its sending side still reads, and is answered as on
+    // PostgreSQL. Installed where pq_check_connection is.
+    pub fn pq_connection_reset() -> bool
+);

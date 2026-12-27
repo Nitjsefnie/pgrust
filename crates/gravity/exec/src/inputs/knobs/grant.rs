@@ -1057,8 +1057,9 @@ pub fn admit_waiting(pool: &gravity_driver::GrantPool, want: gravity_driver::Gra
 
 /// A queued statement's look at its client, one a `CLIENT_LOOK`. PostgreSQL has no such queue: its statement runs, ends and
 /// finds the client gone at its next send, so clients that reset their connections would keep every connection slot here
-/// for as long as the queue lasts. One whose client has gone ends (ProcessInterrupts' "connection to client lost") before
-/// it has begun, as a connection queued for its slot does (lmgr_proc connqueue.rs).
+/// for as long as the queue lasts. One whose client has reset its connection ends (ProcessInterrupts' "connection to client lost") before
+/// it has begun, as a connection queued for its slot does (lmgr_proc connqueue.rs). A client that only ended its sending side
+/// waits for its answer, as on PostgreSQL; an orderly close looks the same from here, so it is found at the next send.
 struct ClientWatch {
     next: core::cell::Cell<u64>,
     gone: core::cell::Cell<bool>,
@@ -1076,8 +1077,8 @@ impl ClientWatch {
         let now = pg_clock::mono_ns();
         if !self.gone.get() && now >= self.next.get() {
             self.next.set(now + CLIENT_LOOK.as_nanos() as u64);
-            let watched = elog::config::where_to_send_output() == types_dest::CommandDest::Remote && pqcomm_seams::pq_check_connection::is_installed();
-            if watched && matches!(pqcomm_seams::pq_check_connection::call(), Ok(false)) {
+            let watched = elog::config::where_to_send_output() == types_dest::CommandDest::Remote && pqcomm_seams::pq_connection_reset::is_installed();
+            if watched && pqcomm_seams::pq_connection_reset::call() {
                 self.gone.set(true);
                 init_small::globals::SetClientConnectionLost(true);
                 init_small::globals::SetInterruptPending(true);
