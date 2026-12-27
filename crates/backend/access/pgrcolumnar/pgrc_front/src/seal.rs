@@ -179,7 +179,7 @@ fn seal_as<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, rec: SegmentRecord, pool:
     let fed = feed(mcx, rel, &seg, &mut w);
     seg.close(NoLock)?;
     let fed_ms = t0.elapsed().as_millis();
-    let positions = match fed {
+    let (positions, own) = match fed {
         Ok(p) => p,
         Err(e) => {
             w.abort()?;
@@ -242,6 +242,9 @@ fn seal_as<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, rec: SegmentRecord, pool:
         b.ext(ring::with_segments(base.map_or(&[][..], |m| &m.ext), &recs)?);
         Ok(())
     })?;
+    if own {
+        pgrc_am::session::record_own_part(ring::rel_slot(rel), rec.part_no);
+    }
     for _ in 0..crate::maint::setting(PAUSE_GUC).unwrap_or(0).div_ceil(10) {
         postgres_seams::check_for_interrupts::call()?;
         waiter::sleep(std::time::Duration::from_millis(10));
@@ -367,14 +370,16 @@ impl LocalRuns {
     }
 }
 
-/// A snapshot after the drain sees every row that will ever commit; no sync scan, so rows come in TID order.
-fn feed<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, seg: &Relation<'mcx>, w: &mut SealWriter) -> PgResult<LocalRuns> {
+/// A snapshot after the drain sees every row that will ever commit; no sync scan, so rows come in TID order. Also whether
+/// a row is this transaction's own.
+fn feed<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, seg: &Relation<'mcx>, w: &mut SealWriter) -> PgResult<(LocalRuns, bool)> {
     let snap = snapmgr::GetLatestSnapshot()?;
     let snap = snapmgr::RegisterSnapshot(Some(&snap))?.expect("registered a snapshot");
     let mut scan = heapam::heap_beginscan(mcx, seg, Some(snap.clone()), 0, PgVec::new_in(mcx), None, SO_TYPE_SEQSCAN | SO_ALLOW_PAGEMODE)?;
     let natts = rel.rd_att.natts as usize;
     let (mut values, mut isnull) = (::mcx::stdvec::try_filled(natts, datum::Datum::null(), "pgrc seal feed")?, ::mcx::stdvec::try_filled(natts, true, "pgrc seal feed")?);
     let mut positions = LocalRuns::default();
+    let (mut own, mut seen) = (false, types_core::InvalidTransactionId);
     let mut out = Ok(());
     while let Some(tup) = heapam::heap_getnext(&mut scan, ScanDirection::ForwardScanDirection)? {
         types_tuple::heap_deform_tuple(tup, &seg.rd_att, &mut values, &mut isnull);
@@ -384,6 +389,11 @@ fn feed<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, seg: &Relation<'mcx>, w: &mu
             break;
         };
         positions.push(pos);
+        // ALTER TABLE's seal runs in the transaction that may have written the rows (dml.rs `maybe_own`)
+        let xmin = tup.t_data().xmin_raw();
+        if !own && xmin != seen {
+            (own, seen) = (xact_seams::transaction_id_is_current_transaction_id::call(xmin), xmin);
+        }
         let mut held: Vec<PgVec<'mcx, u8>> = Vec::new();
         for c in 0..natts {
             if isnull[c] || rel.rd_att.attr(c).attlen != -1 {
@@ -404,5 +414,5 @@ fn feed<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, seg: &Relation<'mcx>, w: &mu
     }
     heapam::heap_endscan(scan)?;
     snapmgr::UnregisterSnapshot(Some(&snap));
-    out.map(|()| positions)
+    out.map(|()| (positions, own))
 }

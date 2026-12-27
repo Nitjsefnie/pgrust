@@ -1,6 +1,6 @@
 # A row inserted (or given a new key) and then updated in one transaction, its foreign key not yet checked: the UPDATE hides the row the pending
 # check names, so it queues a check of its own, whether or not it changed the key. A column table's row did not tell that this transaction wrote
-# it, and the unchecked key was committed.
+# it, and the unchecked key was committed. A row this transaction did not write queues nothing, an ADD COLUMN in the transaction or not.
 
 setup
 {
@@ -23,7 +23,12 @@ step loaded	{ BEGIN; INSERT INTO df_c SELECT i, 99, 0 FROM generate_series(1, 30
 step nested	{ INSERT INTO df_t VALUES (1, 99, 0); }
 step mended	{ BEGIN; INSERT INTO df_c VALUES (1, 99, 0); UPDATE df_c SET x = 1 WHERE id = 1; UPDATE df_c SET p = 2 WHERE id = 1; COMMIT; }
 step held	{ BEGIN; UPDATE df_c SET x = 2 WHERE id = 10; COMMIT; }
+step vacuum	{ VACUUM df_c; }
+step added	{ BEGIN; ALTER TABLE df_c ADD COLUMN y int; UPDATE df_c SET y = 6; ALTER TABLE df_c ALTER y SET NOT NULL; COMMIT; }
+step flushed	{ BEGIN; INSERT INTO df_c VALUES (1, 99, 0); DO $$ BEGIN IF to_regproc('pgrc_flush') IS NOT NULL THEN PERFORM pgrc_flush('df_c'); END IF; END $$; UPDATE df_c SET x = 1 WHERE id = 1; COMMIT; }
 step see	{ SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1; }
 
 permutation inserted changed savepoint nested see mended held see
 permutation loaded see
+permutation vacuum added see
+permutation vacuum flushed see

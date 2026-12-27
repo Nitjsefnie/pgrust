@@ -5,7 +5,7 @@
 //! `thread_local!` block: the session-surface census counts declaration blocks.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pgrc_write::writer::WriterRegistry;
 use pgrc_write::wvfs::RealVfs;
@@ -43,10 +43,12 @@ thread_local! {
     // see the generation.
     static PUBLISH_CIDS: RefCell<BTreeMap<(crate::catalog::RelSlot, u64), u32>> =
         const { RefCell::new(BTreeMap::new()) };
+    // the parts that may hold a row this transaction wrote, by table (cleared with PUBLISH_CIDS)
+    static OWN_PARTS: RefCell<BTreeSet<(crate::catalog::RelSlot, u32)>> = const { RefCell::new(BTreeSet::new()) };
     // IXBULKSORT (ingest.rs): the cut parts of bulk writers that keep placements, until each of their rows was placed
     // or the transaction ends
     static PLACED: RefCell<Vec<crate::ingest::Placement>> = const { RefCell::new(Vec::new()) };
-    // D4537 2: the bytes of PUBLISH_CIDS on this backend's session (`refit`).
+    // D4537 2: the bytes of PUBLISH_CIDS and OWN_PARTS on this backend's session (`refit`).
     static CIDS_CHARGE: RefCell<memledger::Charge> = const { RefCell::new(memledger::Charge::NONE) };
     // D4537 T18b: the bytes of PLACED, FRONT_SEEN and FRONT_PENDING on this backend's session (`refit`).
     static PLACED_CHARGE: RefCell<memledger::Charge> = const { RefCell::new(memledger::Charge::NONE) };
@@ -82,12 +84,13 @@ fn refit(charge: &'static std::thread::LocalKey<RefCell<memledger::Charge>>, byt
 
 /// D339: record that this transaction published generation `gen` of `slot` under command id `cid`.
 pub fn record_publish_cid(slot: crate::catalog::RelSlot, gen: u64, cid: u32) {
-    let n = PUBLISH_CIDS.with(|m| {
-        let mut m = m.borrow_mut();
-        m.insert((slot, gen), cid); // alloc: Cold charged CIDS_CHARGE (the session: one entry each)
-        m.len()
-    });
-    refit(&CIDS_CHARGE, n * size_of::<((crate::catalog::RelSlot, u64), u32)>());
+    PUBLISH_CIDS.with(|m| m.borrow_mut().insert((slot, gen), cid)); // alloc: Cold charged CIDS_CHARGE (the session: one entry each)
+    refit_cids();
+}
+
+fn refit_cids() {
+    let cids = PUBLISH_CIDS.with(|m| m.borrow().len()) * size_of::<((crate::catalog::RelSlot, u64), u32)>();
+    refit(&CIDS_CHARGE, cids + OWN_PARTS.with(|p| p.borrow().len()) * size_of::<(crate::catalog::RelSlot, u32)>());
 }
 
 /// D339: the command id this transaction published generation `gen` of `slot` under, if it did.
@@ -95,9 +98,20 @@ pub fn publish_cid(slot: crate::catalog::RelSlot, gen: u64) -> Option<u32> {
     PUBLISH_CIDS.with(|m| m.borrow().get(&(slot, gen)).copied())
 }
 
-/// Whether this transaction published a generation of `slot`.
-pub fn published(slot: crate::catalog::RelSlot) -> bool {
-    PUBLISH_CIDS.with(|m| m.borrow().keys().any(|k| k.0 == slot))
+/// Record that part `part_no` of `slot` holds a row this transaction wrote.
+pub fn record_own_part(slot: crate::catalog::RelSlot, part_no: u32) {
+    OWN_PARTS.with(|p| p.borrow_mut().insert((slot, part_no))); // alloc: Cold charged CIDS_CHARGE (the session: one entry each)
+    refit_cids();
+}
+
+/// Whether part `part_no` of `slot` may hold a row this transaction wrote.
+pub fn own_part(slot: crate::catalog::RelSlot, part_no: u32) -> bool {
+    OWN_PARTS.with(|p| p.borrow().contains(&(slot, part_no)))
+}
+
+/// Whether any part of `slot` may hold a row this transaction wrote.
+pub fn any_own_part(slot: crate::catalog::RelSlot) -> bool {
+    OWN_PARTS.with(|p| p.borrow().range((slot, 0)..=(slot, u32::MAX)).next().is_some())
 }
 
 /// IXBULKSORT: the placements of this transaction's cut bulk parts (ingest.rs).
@@ -204,6 +218,7 @@ fn purge_writers() {
     CANDIDATES.with(|c| c.borrow_mut().clear());
     refit_candidates();
     PUBLISH_CIDS.with(|m| m.borrow_mut().clear());
+    OWN_PARTS.with(|p| p.borrow_mut().clear());
     refit(&CIDS_CHARGE, 0);
     PLACED.with(|p| p.borrow_mut().clear());
     refit(&PLACED_CHARGE, 0);
@@ -231,6 +246,7 @@ fn quiet() -> bool {
         && FRONT_PENDING.with(|s| s.borrow().is_empty())
         && PLACED.with(|p| p.borrow().is_empty())
         && PUBLISH_CIDS.with(|m| m.borrow().is_empty())
+        && OWN_PARTS.with(|p| p.borrow().is_empty())
 }
 
 fn pgrc_xact_callback(event: XactEvent, _arg: datum::Datum) -> PgResult<()> {
@@ -455,7 +471,11 @@ pub(crate) mod tests {
         record_publish_cid((1, 1, 1), 1, 0);
         assert!(!quiet(), "a publish's command id recorded");
         PUBLISH_CIDS.with(|m| m.borrow_mut().clear());
-        assert!(quiet());
+        record_own_part((1, 1, 1), 4);
+        assert!(!quiet(), "a part with own rows recorded");
+        assert!(own_part((1, 1, 1), 4) && !own_part((1, 1, 1), 5) && any_own_part((1, 1, 1)) && !any_own_part((1, 1, 2)));
+        purge_writers();
+        assert!(quiet() && !own_part((1, 1, 1), 4));
     }
 
     /// D339 with F5b: 1,000 transactions that each only publish (pgrc_flush's shape: no writer, no front

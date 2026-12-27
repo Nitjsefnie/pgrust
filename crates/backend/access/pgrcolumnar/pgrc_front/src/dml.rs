@@ -32,12 +32,13 @@ pub fn rowident_of<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointer
 }
 
 /// Whether the row at `tid` may be this transaction's own: a segment's row carries its inserter; a part's row counts as
-/// own once this transaction published the table (a bulk load), since a part does not say who wrote it.
+/// own where the part may hold a row of this transaction (a bulk load, a seal of its rows), since a part does not say who
+/// wrote which.
 pub fn maybe_own<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointerData) -> PgResult<bool> {
     let mut view = ViewRef::default();
     let (relid, tid) = match position::locate(mcx, rel, tid, &mut view)? {
         position::Located::Segment { relid, tid, .. } => (relid, tid),
-        position::Located::Part { .. } => return Ok(pgrc_am::session::published(crate::ring::rel_slot(rel))),
+        position::Located::Part { gen, part, .. } => return Ok(pgrc_am::session::own_part(crate::ring::rel_slot(rel), gen.manifest.parts[part].part_no)),
     };
     let seg = table::table_open(mcx, relid, AccessShareLock)?;
     let any = types_snapshot::SnapshotData::sentinel(mcx, types_snapshot::SnapshotType::SNAPSHOT_ANY);

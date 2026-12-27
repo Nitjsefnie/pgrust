@@ -948,6 +948,11 @@ pub(crate) fn catalog_publish(rel: &Relation<'_>, slot: crate::catalog::RelSlot,
     if xact_seams::transaction_id_is_current_transaction_id::call(types_core::xact::FullTransactionId::from_u64(g.publisher_fxid).xid()) {
         let cid = xact_seams::get_current_command_id::call(true)?;
         session::record_publish_cid(slot, g.gen, cid);
+        // whose rows its parts hold: a bulk load's are this transaction's, a compaction's may be where one of its inputs'
+        // were (a seal says itself, pgrc_front's `feed`); a publish of no part (ADD COLUMN) brings none
+        if kind == pgrc_format::wal::PublishKind::Bulk || kind == pgrc_format::wal::PublishKind::Compact && session::any_own_part(slot) {
+            part_nos.iter().for_each(|&n| session::record_own_part(slot, n));
+        }
     }
     // COMPACTP: the L0 ledger's entry, merged from the base's under the publish lock (the trigger and the cap read it)
     let _ = crate::l0::of(slot, &g);

@@ -34,3 +34,24 @@ id|p|x
 10|1|0
 (1 row)
 
+
+starting permutation: vacuum added see
+step vacuum: VACUUM df_c;
+step added: BEGIN; ALTER TABLE df_c ADD COLUMN y int; UPDATE df_c SET y = 6; ALTER TABLE df_c ALTER y SET NOT NULL; COMMIT;
+step see: SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1;
+id|p|x
+--+-+-
+10|1|0
+(1 row)
+
+
+starting permutation: vacuum flushed see
+step vacuum: VACUUM df_c;
+step flushed: BEGIN; INSERT INTO df_c VALUES (1, 99, 0); DO $$ BEGIN IF to_regproc('pgrc_flush') IS NOT NULL THEN PERFORM pgrc_flush('df_c'); END IF; END $$; UPDATE df_c SET x = 1 WHERE id = 1; COMMIT;
+ERROR:  insert or update on table "df_c" violates foreign key constraint "df_c_p_fkey"
+step see: SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1;
+id|p|x
+--+-+-
+10|1|0
+(1 row)
+
