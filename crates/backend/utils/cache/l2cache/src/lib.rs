@@ -467,7 +467,7 @@ pub fn bump_all_rel() {
 pub const ROW_STAMPED_CAT_IDS: [i32; 2] = [47, 82];
 
 /// C3 S5b: the catalog rows' program generations (`row_gen`), keyed by (cache, hash value) and database (`KeyedGens`).
-static ROW_GENS: KeyedGens = KeyedGens::new();
+static ROW_GENS: KeyedGens<false> = KeyedGens::new();
 static OID_WRAPS: AtomicU64 = AtomicU64::new(0);
 
 /// D3866: `cache_id` is one of `ROW_STAMPED_CAT_IDS`.
@@ -484,7 +484,7 @@ fn row_key(cache_id: i32, hash: u32) -> u64 {
 /// C3 S5b, S5e: the generations catalog row `hash` of cache `cache_id` reads in database `db` (`row_gen`'s: its slot of
 /// the keyed table and its every-database stripe; tests and reports).
 pub fn row_slots_of(cache_id: i32, hash: u32, db: Oid) -> (usize, usize) {
-    KeyedGens::slots(row_key(cache_id, hash), db)
+    KeyedGens::<false>::slots(row_key(cache_id, hash), db)
 }
 
 /// C3 S5b: the program generation of catalog row `hash` of cache `cache_id` in database `db`: what a Gravity program's
@@ -526,12 +526,14 @@ pub const PROG_DB_BUCKETS: usize = 64;
 const PROG_ROW: [AtomicU64; PROG_DB_BUCKETS] = [ZERO; PROG_DB_BUCKETS];
 static PROG_CAT_GENS: [[AtomicU64; PROG_DB_BUCKETS]; CAT_DOMAINS] = [PROG_ROW; CAT_DOMAINS];
 /// C3: the relations' program generations, keyed by relation and database (`KeyedGens`).
-static PROG_REL_GENS: KeyedGens = KeyedGens::new();
+static PROG_REL_GENS: KeyedGens<true> = KeyedGens::new();
 /// C3 S5 (D3889): a relation's storage generations (`stor_gen`), keyed as `PROG_REL_GENS`.
-static STOR_GENS: KeyedGens = KeyedGens::new();
+static STOR_GENS: KeyedGens<true> = KeyedGens::new();
 
 /// C3 S5e: the slots of each of `KeyedGens`' two tables (D4028: two u32 tables, 512 KiB of generations together).
 pub const KEYED_SLOTS: usize = 1 << 16;
+/// The slots of one memory page (u32), and the OIDs that share it (`KeyedGens`' `BY_OID`).
+const OID_RUN: usize = 4096 / 4;
 /// C3 S5e: the every-database stripes of `KeyedGens`.
 pub const ALL_DB_STRIPES: usize = 1024;
 
@@ -550,7 +552,12 @@ pub const ALL_DB_STRIPES: usize = 1024;
 /// slot moved a few times, and the rows nearly every program reads (the builtin types and procs) retired programs at
 /// each move of their slot (707 of 2385 stale retirements on the D3888 index part named a TYPEOID row, all builtin).
 /// The halves are u32 counters, the same 512 KiB as the one u64 table they replace.
-struct KeyedGens {
+///
+/// `BY_OID`: the keys are OIDs, which are handed out in a row, so a run of `OID_RUN` of them shares a memory page of
+/// each table: hashed one by one, a few hundred tables' messages had every page of both written. Two OIDs of one run
+/// never share a slot of the first table; two of different runs, or one in two databases, meet as rarely as hashed.
+#[repr(align(4096))]
+struct KeyedGens<const BY_OID: bool> {
     flat: [[AtomicU32; KEYED_SLOTS]; 2],
     all_db: [[AtomicU32; ALL_DB_STRIPES]; 2],
 }
@@ -565,7 +572,7 @@ const ZERO_STRIPES: [AtomicU32; ALL_DB_STRIPES] = [ZERO32; ALL_DB_STRIPES];
 /// D4028: the two tables' mixes (odd multipliers; the database mixed in by its own constant per table).
 const KEYED_MIX: [(u64, u64); 2] = [(0x9E37_79B9_7F4A_7C15, 0xD6E8_FEB8_6659_FD93), (0xC2B2_AE3D_27D4_EB4F, 0xFF51_AFD7_ED55_8CCD)];
 
-impl KeyedGens {
+impl<const BY_OID: bool> KeyedGens<BY_OID> {
     const fn new() -> Self {
         Self { flat: [ZERO_SLOTS; 2], all_db: [ZERO_STRIPES; 2] }
     }
@@ -575,7 +582,15 @@ impl KeyedGens {
     fn slots_in(t: usize, key: u64, db: Oid) -> (usize, usize) {
         let (m, dm) = KEYED_MIX[t];
         let mix = |k: u64, bits: u32| (k.wrapping_mul(m) >> (64 - bits)) as usize;
-        (mix(key ^ u64::from(db).wrapping_mul(dm), KEYED_SLOTS.trailing_zeros()), mix(key, ALL_DB_STRIPES.trailing_zeros()))
+        let dbm = u64::from(db).wrapping_mul(dm);
+        let stripe = mix(key, ALL_DB_STRIPES.trailing_zeros());
+        if !BY_OID {
+            return (mix(key ^ dbm, KEYED_SLOTS.trailing_zeros()), stripe);
+        }
+        let run = OID_RUN.trailing_zeros();
+        let page = mix((key >> run) ^ dbm, KEYED_SLOTS.trailing_zeros() - run);
+        let at = if t == 0 { (key ^ (dbm >> 32)) as usize % OID_RUN } else { mix(key ^ dbm, run) };
+        (page * OID_RUN + at, stripe)
     }
 
     /// The first table's slot and stripe of `key` in `db` (tests and reports; `slots_in` for either table).
@@ -1533,7 +1548,7 @@ mod tests {
         let a: Oid = 16_384;
         let r: Oid = 0x7FFF_0123;
         let b: Oid = (a + 1..a + 1000)
-            .find(|&b| db_bucket(b) != db_bucket(a) && KeyedGens::apart(u64::from(r), b, u64::from(r), a))
+            .find(|&b| db_bucket(b) != db_bucket(a) && KeyedGens::<true>::apart(u64::from(r), b, u64::from(r), a))
             .unwrap();
         let d = Domain::Rel(r);
         let (g, ga, gb) = (current_gen(d), prog_gen(d, a), prog_gen(d, b));
@@ -1557,10 +1572,10 @@ mod tests {
         let _serial = serial();
         let db: Oid = 16_384;
         let a = row_key(60, 0x0D40_2800);
-        let (s0, s1) = (KeyedGens::slots_in(0, a, db).0, KeyedGens::slots_in(1, a, db).0);
+        let (s0, s1) = (KeyedGens::<false>::slots_in(0, a, db).0, KeyedGens::<false>::slots_in(1, a, db).0);
         let b = (1..u32::MAX)
             .map(|h| row_key(60, h))
-            .find(|&b| b != a && KeyedGens::slots_in(0, b, db).0 == s0 && KeyedGens::slots_in(1, b, db).0 != s1)
+            .find(|&b| b != a && KeyedGens::<false>::slots_in(0, b, db).0 == s0 && KeyedGens::<false>::slots_in(1, b, db).0 != s1)
             .unwrap();
         let (ga, gb) = (ROW_GENS.gen(a, db), ROW_GENS.gen(b, db));
         ROW_GENS.bump(b, db);
@@ -1573,6 +1588,24 @@ mod tests {
         assert_eq!(keyed_older((5 << 32) | 9, (7 << 32) | 3), (5 << 32) | 3);
     }
 
+    /// A run of OIDs shares a page of each table and no slot of the first; one OID in two databases meets in neither.
+    #[test]
+    fn neighbouring_oids_share_pages_and_no_slot() {
+        type G = KeyedGens<true>;
+        let of = |t, oid: Oid, db| G::slots_in(t, u64::from(oid), db).0;
+        let (db, oids) = (16_384, 40_000..42_000);
+        for t in 0..2 {
+            let mut pages: Vec<usize> = oids.clone().map(|o| of(t, o, db) / OID_RUN).collect();
+            pages.sort_unstable();
+            pages.dedup();
+            assert!(pages.len() <= 3, "table {t}: {pages:?}");
+        }
+        let both = |o: Oid, d| (of(0, o, d), of(1, o, d));
+        let distinct: std::collections::HashSet<_> = oids.clone().map(|o| both(o, db)).collect();
+        assert_eq!(distinct.len(), oids.len());
+        assert!(oids.clone().all(|o| (db + 1..db + 9).all(|d| both(o, d) != both(o, db))));
+    }
+
     /// C3 S5e: two relations in one stripe of the domains' generations (OIDs 1024 apart) keep their own program
     /// generations; a shared relation's message (InvalidOid) moves every database's.
     #[test]
@@ -1582,7 +1615,7 @@ mod tests {
         let r: Oid = 0x7FFF_1001;
         let s = (1..64u32)
             .map(|i| r + i * 1024)
-            .find(|&s| KeyedGens::apart(u64::from(s), db, u64::from(r), db))
+            .find(|&s| KeyedGens::<true>::apart(u64::from(s), db, u64::from(r), db))
             .unwrap();
         assert_eq!(rel_stripe(r), rel_stripe(s));
         let (gr, gs, go) = (prog_gen(Domain::Rel(r), db), prog_gen(Domain::Rel(s), db), prog_gen(Domain::Rel(r), other));
