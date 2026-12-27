@@ -253,7 +253,13 @@ pub(crate) fn filled_once(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<us
 
 /// S2r: the union pipeline `k` feeds or emits, when the nest's set refills it (`refilled`, or `member_refill`).
 pub(crate) fn refill_of(gx: &Gx<'_, '_>, k: usize) -> Option<(usize, u8, Vec<usize>)> {
-    crate::pipes::union_in_inner(gx, k).filter(|u| refilled(gx, u)).or_else(|| member_refill(gx, k))
+    let p = gx.pipelines().get(k);
+    crate::pipes::union_in_inner(gx, k).filter(|u| refilled(gx, u)).or_else(|| member_refill(gx, k, p.and_then(|p| union_of(p).map(|u| u.0).or_else(|| feed_of(p)))?))
+}
+
+/// `refill_of` for the union of `slot`: the emit of a union that is itself an arm reads one record and feeds another.
+fn refill_at(gx: &Gx<'_, '_>, k: usize, slot: u8) -> Option<(usize, u8, Vec<usize>)> {
+    crate::pipes::union_in_inner(gx, k).filter(|u| u.1 == slot && refilled(gx, u)).or_else(|| member_refill(gx, k, slot))
 }
 
 /// S2r's member form (D2013 slice 1, regress join#809 / #810): the settled union whose emit is a member pipeline of a
@@ -263,10 +269,9 @@ pub(crate) fn refill_of(gx: &Gx<'_, '_>, k: usize) -> Option<(usize, u8, Vec<usi
 /// projections), so a build PostgreSQL skips (an empty probe side) or rewinds shows nothing;
 /// a pruning union has one feed per child and quiet steps (`quiet_prune`): the pruning PostgreSQL's ExecReScanAppend
 /// redoes per re-open shows nothing, so every arm runs (`step`), and one it prunes passes no row by its own filters.
-fn member_refill(gx: &Gx<'_, '_>, k: usize) -> Option<(usize, u8, Vec<usize>)> {
+fn member_refill(gx: &Gx<'_, '_>, k: usize, slot: u8) -> Option<(usize, u8, Vec<usize>)> {
     let ps = gx.pipelines();
-    let p = ps.get(k).filter(|_| k < ps.len())?;
-    let slot = union_of(p).map(|u| u.0).or_else(|| feed_of(p))?;
+    ps.get(k).filter(|p| k < ps.len() && (union_of(p).is_some_and(|u| u.0 == slot) || feed_of(p) == Some(slot)))?;
     let emit = (k..ps.len()).find(|&q| union_of(&ps[q]).is_some_and(|u| u.0 == slot))?;
     let feeds = crate::rerun::union_join_arms::feeds(gx, emit, slot);
     if feeds.is_empty() || (emit != k && !feeds.contains(&k)) {
@@ -386,7 +391,7 @@ pub(crate) fn step<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn
         }
         // S2r's member form (`member_refill`): its quiet pruning shows nothing, so every arm runs and one PostgreSQL prunes
         // passes no row by its own filters (the planner keeps the pruning quals in each child), as a quiet S2b union's
-        if refill_of(gx, k).is_some() {
+        if slot.is_some_and(|s| refill_at(gx, k, s).is_some()) {
             return mcx::pg_box_dyn!(px.mcx(), Pass => dyn StepMech + 'g);
         }
         // a feed of a union PostgreSQL prunes at its executor start: the feed is its child `i` (`admit`: one feed per
@@ -461,20 +466,23 @@ pub(crate) fn stops(px: &mut Px<'_, '_>, ps: &[usize], q: usize, j: usize) -> bo
 fn admit(gx: &Gx<'_, '_>, arena: ArenaRef, k: usize, slot: Option<u8>, node: i32, stops: Stops<'_>) -> (usize, Vec<usize>, bool) {
     let ps = gx.pipelines();
     let Some(slot) = slot else { shape(node, KEPT_UNION) };
-    if let Some((emit, _, feeds)) = refill_of(gx, k) {
+    // a union that is itself an arm: its emit reads one record and feeds another, so a road is taken for the union of `slot`
+    // alone (taken for the outer one, the emit read the record it was filling: no row, or rows without end)
+    let asked = |u: &(usize, u8, Vec<usize>)| u.1 == slot;
+    if let Some((emit, _, feeds)) = refill_at(gx, k, slot) {
         return (emit, feeds, false); // S2r: the nest's set refills it at every re-open
     }
     // D3782 (S2k): filled once ahead of the owner, read from its start at every re-open (`kept`); arms that may raise run
     // ahead of PostgreSQL's first rescan under the unchecked licence (tagged), one that calls a user or VOLATILE function,
     // or any arm in a statement that acts, refuses
-    if let Some((emit, _, feeds)) = kept_of(gx, k) {
+    if let Some((emit, _, feeds)) = kept_of(gx, k).filter(asked) {
         if gx.graph.acts || !crate::effects::visible::nestloop::kept_quiet(gx, &feeds) && !stops(Ask::Ahead(&feeds)) {
             shape(node, LOUD_UNION);
         }
         return (emit, feeds, false);
     }
     // D3773: an unparameterized nest inner's union of quiet arms, filled once (`filled_once`), GUARD-G1's USER_FN first
-    if let Some((emit, _, feeds)) = crate::pipes::union_in_inner(gx, k).filter(|u| filled_once(gx, u)) {
+    if let Some((emit, _, feeds)) = crate::pipes::union_in_inner(gx, k).filter(asked).filter(|u| filled_once(gx, u)) {
         if crate::rerun::union_join_arms::arms(gx, &feeds, node) {
             stops(Ask::Quiet(&feeds));
         }
@@ -1418,7 +1426,7 @@ pub(crate) fn end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 
     // S2r: the first feed of a union the nest's set refills empties the record at its open, at every run; S2q: the same
     // for a union a rerun set re-runs (`refills_whole`, which `admit` checked); D3614: under a pruning decided at every run
     // the first feed to open does (`fresh`)
-    let first = feeds[0] == k && (refill_of(gx, k).is_some() || feed_of(p).is_some_and(|s| held(gx, s, emit, &feeds)));
+    let first = feeds[0] == k && feed_of(p).is_some_and(|s| refill_at(gx, k, s).is_some() || held(gx, s, emit, &feeds));
     let rec = record(px, feeds[0], k);
     // the emit reads the last feed's slot alone: an InitPlan, a lazy set or a CTE over the union runs every feed with it
     if let Some(at) = feeds.iter().position(|&f| f == k).filter(|&at| at > 0) {
@@ -1441,7 +1449,7 @@ fn fresh(px: &mut Px<'_, '_>, emit: usize, feeds: &[usize]) -> Option<i32> {
     let p = &gx.pipelines()[emit];
     let (slot, _) = union_of(p)?;
     let (d, _) = union_prune(p)?;
-    let per = refill_of(gx, emit).is_none()
+    let per = refill_at(gx, emit, slot).is_none()
         && d.exec
         && !feeds.is_empty()
         && !crate::rerun::union_reads::init_pruned(gx, d, feeds)

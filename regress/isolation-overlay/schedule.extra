@@ -523,3 +523,4 @@ test: union-arm-subplan-hash
 test: subplan-kept-marks
 test: window-in-hashed-set
 test: lateral-merge-arms
+test: union-in-union-arm

@@ -1,0 +1,52 @@
+Parsed test spec with 1 sessions
+
+starting permutation: empty filled last middle exists
+step empty: SELECT o.id, u.id AS u FROM uu_o o LEFT JOIN (SELECT id FROM uu_e UNION ALL SELECT p.id FROM uu_p p WHERE p.g <> (SELECT p.id)) u ON true ORDER BY 1, 2;
+id| u
+--+--
+ 1| 8
+ 1| 9
+ 1|10
+ 1|11
+ 2| 8
+ 2| 9
+ 2|10
+ 2|11
+ 3| 8
+ 3| 9
+ 3|10
+ 3|11
+(12 rows)
+
+step filled: SELECT o.id, count(u.id), sum(u.id) FROM uu_o o LEFT JOIN (SELECT id FROM uu_f UNION ALL SELECT p.id FROM uu_p p WHERE p.g <> (SELECT p.id)) u ON true GROUP BY 1 ORDER BY 1;
+id|count|sum
+--+-----+---
+ 1|    6|239
+ 2|    6|239
+ 3|    6|239
+(3 rows)
+
+step last: SELECT o.id, count(u.id), sum(u.id) FROM uu_o o LEFT JOIN (SELECT p.id FROM uu_p p WHERE p.g <> (SELECT p.id) UNION ALL SELECT id FROM uu_f) u ON true GROUP BY 1 ORDER BY 1;
+id|count|sum
+--+-----+---
+ 1|    6|239
+ 2|    6|239
+ 3|    6|239
+(3 rows)
+
+step middle: SELECT o.id, count(u.id), sum(u.id) FROM uu_o o LEFT JOIN (SELECT id FROM uu_f UNION ALL SELECT p.id FROM uu_p p WHERE p.g <> (SELECT max(f.id) FROM uu_f f WHERE f.id > p.id) UNION ALL SELECT id FROM uu_f) u ON true GROUP BY 1 ORDER BY 1;
+id|count|sum
+--+-----+---
+ 1|    8|440
+ 2|    8|440
+ 3|    8|440
+(3 rows)
+
+step exists: SET enable_hashjoin = off; SET enable_mergejoin = off; SELECT o.id FROM uu_o o WHERE EXISTS (SELECT FROM (SELECT id FROM uu_e UNION ALL SELECT p.id FROM uu_p p WHERE p.id = (SELECT q.id FROM uu_p q WHERE q.g = p.g ORDER BY q.id LIMIT 1)) u WHERE u.id <> o.id) ORDER BY 1;
+id
+--
+ 1
+ 2
+ 3
+(3 rows)
+
