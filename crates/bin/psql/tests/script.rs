@@ -206,3 +206,19 @@ fn a_dump_in_custom_format_is_not_run() {
     assert_eq!(status(&out), 1);
     assert!(server.queries().is_empty());
 }
+
+#[test]
+fn a_backslash_d_outlives_answers_of_too_few_columns() {
+    let kinds: [fn(&[u8]) -> Vec<u8>; 5] = [
+        |_| one_value(b"x", b"r"),
+        |_| one_value(b"x", b"v"),
+        |_| one_value(b"x", b"i"),
+        |_| one_value(b"x", b"S"),
+        // The relation is there, and nothing else about it is.
+        |q| if q.starts_with(b"SELECT c.oid") { one_value(b"x", b"1") } else { msg(b'C', b"SELECT 0\0") },
+    ];
+    for (i, reply) in kinds.into_iter().enumerate() {
+        let out = Server::start("UTF8", reply).psql(&["-c", "\\d t"], b"");
+        assert_eq!(status(&out), 0, "{i}: {}", stderr(&out));
+    }
+}

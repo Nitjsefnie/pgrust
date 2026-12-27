@@ -67,8 +67,9 @@ fn cell(r: &QueryResult, i: usize, j: usize) -> String {
     cell_opt(r, i, j).unwrap_or_default()
 }
 
+/// None for a NULL, and for what the server left out of its answer.
 fn cell_opt(r: &QueryResult, i: usize, j: usize) -> Option<String> {
-    r.rows[i][j].as_ref().map(|b| widen(b))
+    r.rows.get(i)?.get(j)?.as_ref().map(|b| widen(b))
 }
 
 // ----------------------------------------------------- name pattern -> SQL
