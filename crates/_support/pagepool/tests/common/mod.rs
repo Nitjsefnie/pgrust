@@ -20,6 +20,7 @@ pub fn cfg() -> Config {
         decay_ms: 0,
         purge_batch: 2 * MIB,
         lazy_min: 32 * MIB,
+        region_base: 0,
         idle_drain_ms: 1000,
         block_min: 1024,
         release_mode: 2,

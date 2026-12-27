@@ -126,18 +126,18 @@ fn fill_cold(first: u32, n: u32, mut cold: u32) -> u32 {
     cold
 }
 
-/// Where the pool zone is on base pages, the Cold ones of the superpages `first..first + n` (held), which their span
-/// fills whole, take huge pages: one fault each in place of 512, by a mapping of their own that no advice keeps off them.
-/// Their give-back puts them on base pages again.
+/// Where the pool zone is on base pages, the Cold ones of the superpages `from..to` of the span at `first` (held), which
+/// it fills whole, take huge pages behind its `base_lead`: one fault each in place of 512, by a mapping of their own that no
+/// advice keeps off them. Their give-back puts them on base pages again.
 #[cfg(target_os = "linux")]
-fn huge_whole(first: u32, n: u32) {
-    if n == 0 || !crate::base_block(superpage::addr_of(first)) {
+fn huge_whole(first: u32, from: u32, to: u32, tag: Tag) {
+    let (mut i, end) = (first + from.max((base_lead(tag) / SUPER).min(to as usize) as u32), first + to);
+    if i >= end || !crate::base_block(superpage::addr_of(first)) {
         return;
     }
-    let mut i = first;
-    while i < first + n {
+    while i < end {
         let from = i;
-        while i < first + n && superpage::was(i) == State::Cold {
+        while i < end && superpage::was(i) == State::Cold {
             i += 1;
         }
         if i > from {
@@ -149,7 +149,7 @@ fn huge_whole(first: u32, n: u32) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn huge_whole(_first: u32, _n: u32) {}
+fn huge_whole(_first: u32, _from: u32, _to: u32, _tag: Tag) {}
 
 fn pool_span(bytes: usize, hint: Hint) -> Option<Span> {
     let n = bytes.div_ceil(SUPER) as u32;
@@ -184,7 +184,7 @@ fn pool_span(bytes: usize, hint: Hint) -> Option<Span> {
         got?
     };
     if hint.zero != Zero::Sparse {
-        huge_whole(first, (bytes / SUPER) as u32);
+        huge_whole(first, 0, (bytes / SUPER) as u32, hint.tag);
     }
     mark_span(first, n, 0, hint.class, hint.tag);
     let len = n as usize * SUPER;
@@ -217,7 +217,7 @@ pub unsafe fn grow_span(s: &mut Span, bytes: usize) -> bool {
     if !adopted {
         return false;
     }
-    huge_whole(first + n, (bytes / SUPER) as u32 - n);
+    huge_whole(first, n, (bytes / SUPER) as u32, s.tag);
     mark_span(first, want, n, s.class, s.tag);
     stats::in_use(s.tag, ((want - n) as usize * SUPER) as isize);
     s.len = want as usize * SUPER;
@@ -688,11 +688,26 @@ fn lazy_slot(a: usize) -> u32 {
     if l_state(w) == TAIL { i - l_n(w) } else { i }
 }
 
-/// Whether the regions of `tag` are advised huge: a program arena reserves 1 GiB and touches some 260 KiB of it, which
-/// would hold 2 MiB in every session.
+/// How many of a span's first bytes lie on base pages, huge pages behind them: a region that ends early holds what it
+/// wrote, not 2 MiB for each piece it began. A program arena reserves 1 GiB and touches some 260 KiB of it: base pages alone.
 #[inline]
-pub(crate) fn region_huge(tag: Tag) -> bool {
-    tag != Tag::PROGRAM
+pub(crate) fn base_lead(tag: Tag) -> usize {
+    if tag == Tag::PROGRAM { usize::MAX } else { zones().cfg.region_base }
+}
+
+/// Opens the bytes `from..to` of the lazy span of `tag` at `base`.
+/// # Safety
+/// As `os::open`.
+unsafe fn open_lazy(base: usize, from: usize, to: usize, tag: Tag) -> bool {
+    let cut = base_lead(tag).clamp(from, to);
+    // SAFETY: the caller's contract.
+    if !unsafe { os::open(base + from, to - from, cut < to, c"pgrust:pool") } {
+        return false;
+    }
+    if from < cut && cut < to {
+        os::advise_huge(base + from, cut - from, false);
+    }
+    true
 }
 
 pub(crate) fn lazy_info(a: usize) -> Option<crate::RunInfo> {
@@ -899,8 +914,14 @@ fn lazy_span_locked(n: u32, bytes: usize, hint: Hint, trim: bool) -> Option<(Spa
             stats::claim(-(c as isize));
             return None;
         }
-        if region_huge(hint.tag) != region_huge(l_tag(w)) {
-            os::advise_huge(base, len as usize * SUPER, region_huge(hint.tag));
+        let (bytes, lead) = (len as usize * SUPER, base_lead(hint.tag));
+        if lead != base_lead(l_tag(w)) {
+            let cut = lead.min(bytes);
+            for (at, n, huge) in [(base, cut, false), (base + cut, bytes - cut, true)] {
+                if n > 0 {
+                    os::advise_huge(at, n, huge);
+                }
+            }
         }
         mark_lazy(h, len, len, LIVE, class, hint.tag);
         stats::LAZY_WARM.fetch_sub(c as isize, Relaxed);
@@ -914,7 +935,7 @@ fn lazy_span_locked(n: u32, bytes: usize, hint: Hint, trim: bool) -> Option<(Spa
     let h = find_va(n + f).or_else(|| find_va_dropping_warm(n + f))?;
     let base = slot_addr(h);
     // SAFETY: free lazy-zone address space, PROT_NONE until now (the fence slot past it stays so).
-    if !unsafe { os::open(base, n as usize * SUPER, region_huge(hint.tag), c"pgrust:pool") } {
+    if !unsafe { open_lazy(base, 0, n as usize * SUPER, hint.tag) } {
         drop_va(h, n);
         return None;
     }
@@ -980,7 +1001,7 @@ fn lazy_grow_locked(s: &mut Span, h: u32, n: u32, want: u32) -> bool {
     let w = slot(h).word.load(Relaxed);
     if free_after {
         // SAFETY: free lazy-zone address space after our own span.
-        if !unsafe { os::open(slot_addr(end), (want - n) as usize * SUPER, region_huge(s.tag), c"pgrust:pool") } {
+        if !unsafe { open_lazy(base, n as usize * SUPER, want as usize * SUPER, s.tag) } {
             return false;
         }
         if end + (want - n) > b {
@@ -997,7 +1018,7 @@ fn lazy_grow_locked(s: &mut Span, h: u32, n: u32, want: u32) -> bool {
     let Some(to) = find_va(want + f) else { return false };
     let dst = slot_addr(to);
     // SAFETY: free lazy-zone address space past where the span lands. The tail first: a refusal never moves the span.
-    if w & GUARDED != 0 || !unsafe { os::open(dst + n as usize * SUPER, (want - n) as usize * SUPER, region_huge(s.tag), c"pgrust:pool") } {
+    if w & GUARDED != 0 || !unsafe { open_lazy(dst, n as usize * SUPER, want as usize * SUPER, s.tag) } {
         drop_va(to, want);
         return false;
     }
@@ -1248,11 +1269,11 @@ fn base_floor() -> u32 {
 }
 
 /// D4760: whether `a` (inside the pool's reservation) lies where the pool advises huge pages: the pool zone, and the lazy
-/// zone below the base sub-zone (C.23: base pages, huge advised off); the frame zone is not.
+/// zone below the base sub-zone (C.23: base pages, huge advised off) past a span's `base_lead`; the frame zone is not.
 pub(crate) fn huge_at(a: usize) -> bool {
     let z = zones();
     if a.wrapping_sub(z.lazy.lo) < z.lazy.len {
-        return (((a - z.lazy.lo) / SUPER) as u32) < base_floor();
+        return (((a - z.lazy.lo) / SUPER) as u32) < base_floor() && lazy_info(a).is_none_or(|i| a - i.base >= base_lead(i.tag));
     }
     a.wrapping_sub(z.pool.lo) < z.pool.len
 }

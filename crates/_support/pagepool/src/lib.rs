@@ -156,6 +156,8 @@ pub struct Config {
     pub decay_ms: u32,
     pub purge_batch: usize,
     pub lazy_min: usize,
+    /// The first bytes of a span on base pages (`pool_region_base`; `span::huge_from`).
+    pub region_base: usize,
     pub idle_drain_ms: u32,
     pub block_min: usize,
     /// 0 = age release, 1 = age release on pressure after 60 s idle, 2 = pressure only (`pool_release_mode`).
@@ -202,6 +204,7 @@ impl Config {
             decay_ms: u32::try_from(get(K::PoolDecayMs)).unwrap_or(u32::MAX),
             purge_batch: get(K::PoolPurgeBatch) as usize,
             lazy_min: get(K::PoolLazyMin) as usize,
+            region_base: (get(K::PoolRegionBase) as usize).next_multiple_of(superpage::SUPER),
             idle_drain_ms: u32::try_from(get(K::PoolIdleDrainMs)).unwrap_or(u32::MAX),
             block_min: get(K::PoolBlockMin) as usize,
             release_mode: get(K::PoolReleaseMode).min(2) as u8,
@@ -679,14 +682,27 @@ pub(crate) fn base_block(a: usize) -> bool {
     pagegive::base_pages_kept() && reserve::zones().pool.has(a)
 }
 
-/// Whether the range at `a`, given back by remap, is advised huge again.
+/// From which address on the pool's pages at `a` are advised huge again when a remap gives them back.
 #[cfg(target_os = "linux")]
-pub(crate) fn huge_again(a: usize) -> bool {
+fn huge_from(a: usize) -> usize {
     let z = reserve::zones();
     if z.lazy.has(a) {
-        return span::lazy_info(a).is_none_or(|i| span::region_huge(i.tag));
+        return span::lazy_info(a).map_or(0, |i| i.base.saturating_add(span::base_lead(i.tag)));
     }
-    !base_block(a)
+    if base_block(a) { usize::MAX } else { 0 }
+}
+
+/// `pagegive::give_back` over the pool's own range inside one span: what lies on base pages stays so.
+/// # Safety
+/// As `pagegive::give_back`.
+#[cfg(target_os = "linux")]
+pub(crate) unsafe fn remap(lo: usize, len: usize, huge: bool) -> core::ffi::c_int {
+    let cut = if huge { huge_from(lo).clamp(lo, lo + len) } else { lo + len };
+    // SAFETY: the caller's contract, over the two parts of its range.
+    unsafe {
+        pagegive::give_back(lo, cut - lo, pagegive::Mapping::Pool { huge: false })
+            | pagegive::give_back(cut, lo + len - cut, pagegive::Mapping::Pool { huge: true })
+    }
 }
 
 /// `pagegive::give_back` over dead whole pages of a live block from either allocator: named the pool's when the pool owns
@@ -709,9 +725,8 @@ pub unsafe fn give_back_any(lo: usize, len: usize, huge: bool) -> core::ffi::c_i
             _ => {}
         }
     }
-    let m = if pool { pagegive::Mapping::Pool { huge: huge && huge_again(lo) } } else { pagegive::Mapping::Allocator { huge } };
     // SAFETY: the caller's contract.
-    unsafe { pagegive::give_back(lo, len, m) }
+    unsafe { if pool { remap(lo, len, huge) } else { pagegive::give_back(lo, len, pagegive::Mapping::Allocator { huge }) } }
 }
 
 /// `give_back_any` for blocks of a region whose owner writes to none of them again, however small they are: a superpage's
@@ -726,7 +741,7 @@ pub unsafe fn give_back_dead(lo: usize, len: usize) -> core::ffi::c_int {
     }
     os::split_partial(lo, len);
     // SAFETY: the caller's contract.
-    unsafe { pagegive::give_back(lo, len, pagegive::Mapping::Pool { huge: huge_again(lo) }) }
+    unsafe { remap(lo, len, true) }
 }
 
 /// D4760 `THP_KEEP` for `give_back_any`: the whole superpages inside `[lo, lo + len)` go back; the parts of superpages
@@ -745,7 +760,7 @@ unsafe fn give_back_whole(lo: usize, len: usize, huge: bool) -> core::ffi::c_int
         return -1;
     }
     // SAFETY: whole superpages inside the caller's range (its contract).
-    let rc = unsafe { pagegive::give_back(a, b - a, pagegive::Mapping::Pool { huge: huge && huge_again(a) }) };
+    let rc = unsafe { remap(a, b - a, huge) };
     if rc != 0 {
         return rc;
     }

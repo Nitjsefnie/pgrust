@@ -23,6 +23,7 @@ fn tiny() {
             decay_ms: 0,
             purge_batch: 2 << 20,
             lazy_min: 32 << 20,
+            region_base: 0,
             idle_drain_ms: 1000,
             block_min: 1024,
             release_mode: 2,
