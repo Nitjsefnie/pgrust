@@ -29,9 +29,18 @@ struct ChildSnapshot {
 }
 
 static SNAPSHOT_TX: Mutex<Option<Sender<ChildSnapshot>>> = Mutex::new(None);
+static EXIT_TX: Mutex<Option<Sender<(i32, i32, bool)>>> = Mutex::new(None);
+/// One test at a time brings up children.
+static LAUNCH: Mutex<()> = Mutex::new(());
+/// Client socket numbers (no descriptors) whose session unwinds in the startup packet: by a panic of the client protocol's
+/// code, by one of the storage's, by a raised error.
+const OWN_PANIC: i32 = 1_000_001;
+const STORAGE_PANIC: i32 = 1_000_002;
+const RAISED: i32 = 1_000_003;
 
 thread_local! {
     static WES_POS: Cell<i32> = const { Cell::new(0) };
+    static EXIT_CALLBACK_RAN: Cell<bool> = const { Cell::new(false) };
 }
 
 fn install() {
@@ -56,7 +65,22 @@ fn install() {
             Ok(pos)
         });
         // Child's first cross-unit call in backend_initialize: capture here.
+        postmaster_seams::announce_child_exit::set(|pid, status| {
+            if let Some(tx) = EXIT_TX.lock().unwrap().as_ref() {
+                let _ = tx.send((pid, status, EXIT_CALLBACK_RAN.get()));
+            }
+        });
         pqcomm_seams::pq_init::set(|client_sock| {
+            if client_sock.sock >= OWN_PANIC {
+                ipc::on_proc_exit(|_, _| EXIT_CALLBACK_RAN.set(true), 0);
+                // the server's panic hook notes where a panic was raised
+                match client_sock.sock {
+                    OWN_PANIC => elog::note_plain_panic("crates/backend/libpq/auth_scram/src/exchange.rs", false),
+                    STORAGE_PANIC => elog::note_plain_panic("crates/backend/storage/lmgr/lmgr_proc/src/lib.rs", false),
+                    _ => std::panic::panic_any(types_error::PgError::error("raised")),
+                }
+                panic!("forced");
+            }
             let timing = backend_startup::conn_timing::get();
             let masks = libpq_pqsignal::signal_masks();
             let mut cur: libc::sigset_t = unsafe { core::mem::zeroed() };
@@ -129,6 +153,7 @@ fn shmem_attach_matches_c_table() {
 
 #[test]
 fn launch_backend_thread_runs_child_init_in_order() {
+    let _one = LAUNCH.lock().unwrap_or_else(|e| e.into_inner());
     install();
     let (tx, rx) = channel();
     *SNAPSHOT_TX.lock().unwrap() = Some(tx);
@@ -186,6 +211,36 @@ fn launch_backend_thread_runs_child_init_in_order() {
     assert!(snap.sigterm_blocked);
     assert!(!snap.sigquit_in_blocksig);
     assert!(snap.sigabrt_disposition, "a SIGABRT broadcast must find a disposition, not pend forever");
+}
+
+// A client session that unwinds before its command loop: by a panic of its own code or a raised error it leaves as by a
+// FATAL (status 1, the exit callbacks run), so the postmaster keeps every other session; by any other panic it is a crash.
+#[test]
+fn a_panic_in_the_login_ends_its_session_alone() {
+    let _one = LAUNCH.lock().unwrap_or_else(|e| e.into_inner());
+    install();
+    let (tx, rx) = channel();
+    *EXIT_TX.lock().unwrap() = Some(tx);
+    init_small::globals::SetIsPostmasterEnvironment(true);
+    init_small::globals::SetIsUnderPostmaster(false);
+    guc::initialize_guc_options().unwrap();
+    let abort = procsignal::signums::SIGABRT;
+    for (kind, sock, want) in [
+        (BackendType::Backend, OWN_PANIC, (1 << 8, true)),
+        (BackendType::DeadEndBackend, OWN_PANIC, (1 << 8, true)),
+        (BackendType::Backend, RAISED, (1 << 8, true)),
+        (BackendType::Backend, STORAGE_PANIC, (abort, false)),
+    ] {
+        let startup = StartupData::Backend(BackendStartupData {
+            can_accept_connections: CacState::Ok,
+            socket_created: 111,
+            fork_started: 0,
+        });
+        let pid = postmaster_child_launch(kind, 8, startup, Some(ClientSocket { sock, raddr: SockAddr::zeroed() }));
+        let (who, status, ran) = rx.recv_timeout(Duration::from_secs(10)).expect("an exit is announced");
+        assert_eq!((who, (status, ran)), (pid, want), "{kind:?} {sock}");
+    }
+    *EXIT_TX.lock().unwrap() = None;
 }
 
 // send_abort_for_crash / send_abort_for_kill: the SIGABRT broadcast has to

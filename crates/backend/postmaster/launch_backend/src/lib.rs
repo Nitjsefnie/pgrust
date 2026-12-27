@@ -640,6 +640,29 @@ fn drain_exit(child_pid: pid_t, code: i32) -> bool {
     false
 }
 
+/// The end of a client session that unwound past every catch of its own: in the startup packet, TLS, the authentication,
+/// InitPostgres, or the report of a FATAL. As at a statement, a raised error or a panic of the session's own code
+/// (`elog::settle_panic`) is its FATAL, left by proc_exit(1) with the exit callbacks owed; any other payload comes back.
+fn end_unwound_session(payload: Box<dyn std::any::Any + Send>) -> Box<dyn std::any::Any + Send> {
+    let settle = |payload| types_error::pg_error_from_panic(elog::settle_panic(payload, types_error::FATAL));
+    let err = match settle(payload) {
+        Ok(err) => err,
+        Err(payload) => return payload,
+    };
+    // unwind-ok: log-then-die; the report runs the client protocol that may just have panicked: a second panic of the
+    // session's own code costs the client its message, never the server
+    let reported = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        elog::panic_on_crit_section_escape(&err);
+        elog::emit_unhandled_error_report(&err);
+        pgstat::database::pgstat_set_session_end_cause_fatal();
+    }));
+    if let Err(Err(payload)) = reported.map_err(settle) {
+        return payload;
+    }
+    // unwind-ok: log-then-die
+    std::panic::catch_unwind(|| ipc::proc_exit(1, init_small::globals::MyProcPid())).unwrap_err()
+}
+
 /// PGSemaphoreLock's lap hook (D2938). A crash-class exit skips the
 /// exit-callback drain and keeps its LWLocks, as a C process's die with it:
 /// releasing them let a sibling take a buffer content lock the dead thread
@@ -755,11 +778,18 @@ fn run_child_task(
         init_small::globals::SetMyClientSocket(cs);
     }
 
+    // a parked client thread may hold the last session's note
+    elog::forget_plain_panic();
     // unwind-ok: log-then-die
     let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         main_fn(&startup_data)
     })) else {
         unreachable!("child main_fn returns !")
+    };
+    let payload = if is_external_connection_backend(child_type) || child_type == BackendType::DeadEndBackend {
+        end_unwound_session(payload)
+    } else {
+        payload
     };
     // proc_exit's deferred half: the unwind above ran the stack's Drop glue
     // with the session state still alive; the exit-callback stacks run here
