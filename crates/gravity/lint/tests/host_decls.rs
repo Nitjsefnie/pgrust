@@ -37,6 +37,7 @@ const UNPAIRED: &[&str] = &[
     "lowerv4/src/end/sink.rs:f",
     "lowerv4/src/frame/site.rs:entry1",
     "lowerv4/src/ops/agg/numeric/num_wide.rs:host",
+    "lowerv4/src/ops/agg/numeric/strategies/num_exact.rs:h",
     "lowerv4/src/ops/agg/trans/class_interval_sum.rs:host",
     "lowerv4/src/ops/agg/trans/code_copy.rs:host.1",
     "lowerv4/src/ops/agg/trans/slots.rs:addr",
