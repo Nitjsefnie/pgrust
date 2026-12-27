@@ -518,3 +518,4 @@ test: cte-union-shares
 test: rr-own-writes
 test: merge-multi-assign
 test: correlated-union-parts
+test: union-arm-subplan-sort

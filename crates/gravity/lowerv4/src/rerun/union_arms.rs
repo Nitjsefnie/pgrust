@@ -178,8 +178,9 @@ pub(crate) fn refilled(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<usize
 }
 
 /// D3782 (S2k): the settled union `(emit, slot, feeds)` a nest inner emits under a nest with no NestLoopParam, unpruned,
-/// with an arm over a breaker (one S2b refuses, D2014; a union of scan arms keeps S2b's streamed form), that no rerun set
-/// re-runs: none holds a feed, a pipeline feeding one (build_class `feed`: a Sort's or an aggregate's fill under a
+/// with an arm over a breaker (one S2b refuses, D2014; a union of scan arms keeps S2b's streamed form) or whose correlated
+/// SubPlan reads one (`inner_arms::reads_breaker`: its region is the arm's own pipeline's), that no rerun set
+/// re-runs, but for the sets an arm runs itself (`own`): none holds a feed, a pipeline feeding one (build_class `feed`: a Sort's or an aggregate's fill under a
 /// DISTINCT arm, a join's build) or the slot. decompose leaves such a union's fills out of every set where a node
 /// PostgreSQL keeps sits under an arm (rerun.rs `declare_breaker_rerun`: a Sort rewound under EXEC_FLAG_REWIND, which
 /// ExecInitNestLoop gives an inner with no parameters), so S2r never refills it. PostgreSQL's Append re-reads every arm
@@ -196,7 +197,7 @@ pub(crate) fn kept(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<usize>)) 
     let Some(Op::Join(JoinDesc::Nest { params, .. })) = ps[k].ops.get(j) else { return false };
     // a CteScan arm S2b streams (D3789, inner_arms.rs `cte_streams`) streams as a scan arm does: read at the open PG's
     // Append reaches, never filling its CTE ahead of an outer with no row
-    let breaker_arm = feeds.iter().any(|&f| matches!(ps[f].source, Source::Breaker { .. }) && !crate::rerun::inner_arms::cte_streams(gx, f));
+    let breaker_arm = feeds.iter().any(|&f| matches!(ps[f].source, Source::Breaker { .. }) && !crate::rerun::inner_arms::cte_streams(gx, f) || crate::rerun::inner_arms::reads_breaker(gx, f));
     if params.iter().next().is_some() || !union_of(ip).is_some_and(|u| !u.1) || !breaker_arm {
         return false;
     }
@@ -205,7 +206,19 @@ pub(crate) fn kept(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<usize>)) 
         let src = if let Source::Breaker { slot } = ps[f].source { Some(slot) } else { None };
         parts.extend_in(crate::ops::hashjoin::build_class::feed(gx, f, ps[f].desc.consumes.iter().copied().chain(src)));
     }
-    gx.graph.reruns.iter().all(|r| !slot_has(&r.slots, *slot) && !parts.iter().any(|&q| r.pipelines.contains(&(q as u16))))
+    // a set an arm, or what feeds one, runs itself (its SubPlan's, a nest's in it) runs within the one fill
+    let own: PgVec<'_, usize> = ps.inners().iter().filter(|x| {
+        let mut q = x.0 .0;
+        while let Some(o) = ps.owner_of(q) {
+            q = o;
+        }
+        feeds.contains(&q) || parts.contains(&q)
+    }).filter_map(|&((q, i), _)| match ps[q].ops.get(i) {
+        Some(Op::SubPlan(d)) => crate::rerun::sets::sub_set_index(gx, q, i, d.plan_id),
+        _ => crate::rerun::sets::nest_set_index(gx, q, i),
+    }).collect_in(gx.mcx);
+    let holds = |r: &gravity_decompose::graph::Rerun, of: &[usize]| of.iter().any(|&q| r.pipelines.contains(&(q as u16)));
+    gx.graph.reruns.iter().enumerate().all(|(i, r)| !slot_has(&r.slots, *slot) && !holds(r, feeds) && (own.contains(&i) || !holds(r, &parts)))
 }
 
 /// D3782 (S2k): the union pipeline `k` feeds or emits when it is a kept one (`kept`).

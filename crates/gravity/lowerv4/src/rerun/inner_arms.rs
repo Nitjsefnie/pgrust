@@ -23,7 +23,7 @@
 //! D4062: an arm's filter may hold a correlated SubPlan, which PG runs per row in the arm's qual (ExecScanSubPlan): its step
 //! is made again with the arm, its inner over the site number the feed's own make placed (`hold_inners`), and its prologue
 //! (an inner LIMIT's bounds) runs with the inner's (`SourceMech::prologue`); only over inners whose second make declares
-//! nothing a fill holds once (`remade`: no Material spool, CTE store or union record).
+//! nothing a fill holds once and read no breaker (`remade`).
 //! Refused by name: such a pruning the nest's parameters alone do not decide (D2013), an arm over another breaker (D2014),
 //! an arm other than filters, projections and ProjectSets over a heap scan, an index walk (nest/inner_arms_index.rs), a
 //! Result or VALUES (D2015), a rerun set beyond the arms and the slots they read that no set fills (D2016, nest/inner.rs;
@@ -370,15 +370,21 @@ fn arm_body<'p>(gx: &Gx<'_, 'p>, f: usize, body: &[Op<'p>], sets: bool) -> Optio
     }
 }
 
-/// D4062: inner `ik` and every inner below it read no breaker but a run (a sort's, a bounded sort's, a sorted group's), so a
-/// second make of them (the arm's, after the feed's own) declares nothing a fill holds once: a Material's spool, a CTE's
-/// store or a union's record is declared once per fill (spool/rec.rs: a second declaration is a Bug).
+/// D4062: inner `ik` and every inner below it read no breaker, so a second make of them (the arm's, after the feed's own)
+/// reads what the first read: a breaker's region is found by its place among those the arm's own pipeline consumes
+/// (rerun/sets.rs `run_region`), which the nest's pipeline, whose call runs the arm, does not consume (it read another
+/// region as the run: rows lost), and a Material's spool, a CTE's store or a union's record is declared once per fill.
 fn remade(gx: &Gx<'_, '_>, ik: usize) -> bool {
     crate::stack_check(); // D3832
     let ps = gx.pipelines();
     let p = &ps[ik];
-    let runs = || matches!(gx.source_kind(ik), KindId::RunsSort | KindId::RunsTopkRows | KindId::RunsTopkGroups | KindId::RunsUnique | KindId::RunsGroup | KindId::RunsIncremental | KindId::RunsGroupDistinct);
-    (!matches!(p.source, Source::Breaker { .. }) || runs()) && (0..p.ops.len()).all(|j| ps.inner_of(ik, j).is_none_or(|x| remade(gx, x)))
+    !matches!(p.source, Source::Breaker { .. }) && (0..p.ops.len()).all(|j| ps.inner_of(ik, j).is_none_or(|x| remade(gx, x)))
+}
+
+/// Feed `f` runs a correlated SubPlan an arm cannot make again (`remade`): its union is filled whole or refused.
+pub(crate) fn reads_breaker(gx: &Gx<'_, '_>, f: usize) -> bool {
+    let ps = gx.pipelines();
+    (0..ps[f].ops.len()).any(|j| matches!(&ps[f].ops[j], Op::SubPlan(_)) && ps.inner_of(f, j).is_some_and(|ik| !remade(gx, ik)))
 }
 
 /// D3377 road (3) (b): op `op` of feed `f` is the row cap decompose put in each arm of a union a top window reads under its
