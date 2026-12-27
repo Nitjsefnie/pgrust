@@ -16,6 +16,7 @@
 #                   | profiling (release with symbols and line tables)
 #   PGO             1: the server is built twice, first with counters, to run the training corpus (benchmarks/pgo) on it, then
 #                   with what they say
+#   FEATURES        cargo features beyond the default ones, for a test image (main_main/refuse-nth)
 #   PGRUST_BUILD_ID short commit stamped into version(); .git is not in the build context
 #
 # Native builds only: the image is built on a runner of its own architecture.
@@ -48,6 +49,7 @@ RUN set -eux; \
     rustc --version; cargo --version
 ARG CARGO_PROFILE=release
 ARG PGO=0
+ARG FEATURES=""
 # pgbench and a full psql for the training run (its server is ours); gawk: mawk takes minutes for the corpus's overlap check.
 RUN set -eux; [ "${PGO}" = 1 ] || exit 0; \
     apt-get update; \
@@ -78,7 +80,7 @@ RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry
         "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata merge -o /pgo/merged.profdata /pgo/raw; \
         export RUSTFLAGS="-Cprofile-use=/pgo/merged.profdata"; \
     fi; \
-    cargo build --locked --profile "${CARGO_PROFILE}" -p main_main -p initdb -p psql -p pg_isready; \
+    cargo build --locked --profile "${CARGO_PROFILE}" ${FEATURES:+--features "${FEATURES}"} -p main_main -p initdb -p psql -p pg_isready; \
     mkdir -p /out/bin; \
     cp "target/${CARGO_PROFILE}/postgres" "target/${CARGO_PROFILE}/initdb" "target/${CARGO_PROFILE}/psql" \
         "target/${CARGO_PROFILE}/pg_isready" /out/bin/; \

@@ -3099,6 +3099,8 @@ impl<'mcx> Mcx<'mcx> {
     /// (a new block, an oversize chunk, a non-bump backend, `n` past MaxAllocSize) out of line. 8-byte aligned.
     #[inline(always)]
     pub fn alloc_bytes(self, n: usize) -> Result<NonNull<u8>, PgError> {
+        #[cfg(feature = "refuse-nth")]
+        crate::governor::request(n, self.0.acct.name.get());
         #[cfg(debug_assertions)]
         self.0.check_home();
         if let Backend::Bump(a) | Backend::BumpForget(a) = &self.0.backend {
@@ -3187,6 +3189,8 @@ unsafe impl Allocator for Mcx<'_> {
     // check can wait for the slow path.
     #[inline(always)]
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        #[cfg(feature = "refuse-nth")]
+        crate::governor::request(layout.size(), self.0.acct.name.get());
         if let Some(hit) = self.alloc_fast(layout) {
             return Ok(hit);
         }
@@ -3329,6 +3333,8 @@ impl Mcx<'_> {
         old_layout: Layout,
         new_layout: Layout,
     ) -> Result<NonNull<[u8]>, AllocError> {
+        #[cfg(feature = "refuse-nth")]
+        crate::governor::request(new_layout.size(), self.0.acct.name.get());
         #[cfg(debug_assertions)]
         self.0.check_home();
         self.0.check_live();
@@ -3418,6 +3424,8 @@ impl Mcx<'_> {
 
     #[inline(always)]
     fn allocate_unchecked(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        #[cfg(feature = "refuse-nth")]
+        crate::governor::request(layout.size(), self.0.acct.name.get());
         if let Some(hit) = self.alloc_fast(layout) {
             return Ok(hit);
         }

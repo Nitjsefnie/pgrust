@@ -20,6 +20,8 @@ default = ["cjk-encodings", "pagepool-global"]
 # install with those modules missing (could not access file "utf8_and_sjis": No such file or directory, 58P01).
 # conv's every other edge is default-features = false, so this row decides it for the whole graph.
 cjk-encodings = ["conv/cjk-encodings"]
+# Test images only (docker-image.yml's input `features`): a statement's n-th memory request is refused (mcx refuse-nth).
+refuse-nth = ["mcx/refuse-nth"]
 # Antithesis harness builds only (antithesis/ directory): SDK assertions +
 # sancov coverage instrumentation. OFF by default — product builds compile
 # none of it. The harness image build (root Dockerfile, ARG ANTITHESIS=1)

@@ -20,6 +20,9 @@ std = ["dep:memledger"]
 aset-guard = []
 # aset-stats: count keeper-block mallocs / recycle reuses via mcx::alloc_stats().
 aset-stats = []
+# refuse-nth: `pgrust.statement_mem_limit` = 2,000,000,000 + n refuses the statement's n-th memory request, to show that
+# a refusal anywhere leaves the session whole (governor.rs). Test images only: a check on every request.
+refuse-nth = ["std"]
 
 [dependencies]
 # G1-A: mapped blocks (heap.rs) are door 2 of the memory ledger (std builds: the server).

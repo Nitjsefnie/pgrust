@@ -1379,7 +1379,60 @@ impl StmtMem {
 #[cfg(any(feature = "std", test))]
 static REGISTRY: std::sync::Mutex<alloc::vec::Vec<alloc::sync::Weak<StmtMem>>> = std::sync::Mutex::new(alloc::vec::Vec::new());
 
+/// `pgrust.statement_mem_limit` (kB) = 2,000,000,000 + n: this thread's n-th request from the setting's change on, over
+/// every message, is refused, once (one that opens a block counts twice).
+#[cfg(feature = "refuse-nth")]
+mod refuse {
+    use core::cell::Cell;
+    const FROM: usize = 2_000_000_000;
+    std::thread_local! {
+        static LEFT: Cell<usize> = const { Cell::new(0) };
+        static SET: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn set(limit: usize) {
+        let nth = (limit >> 10).saturating_sub(FROM);
+        if SET.try_with(|c| c.replace(nth)).unwrap_or(nth) != nth {
+            let _ = LEFT.try_with(|c| c.set(nth));
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn request(n: usize, name: &'static str) {
+        let left = LEFT.try_with(Cell::get).unwrap_or(0);
+        if left == 0 || !super::armed() || !super::raise_ok() {
+            return;
+        }
+        let _ = LEFT.try_with(|c| c.set(left - 1));
+        if left == 1 {
+            super::arm(false);
+            std::panic::panic_any(alloc::boxed::Box::new(crate::oom_named(name, n)));
+        }
+    }
+
+    #[test]
+    fn one_request_is_refused_and_no_other() {
+        let ctx = crate::MemoryContext::new("refuse");
+        let refused = |n: usize| {
+            super::statement_start((FROM + n) << 10, false);
+            let asks = (0..20).filter(|_| {
+                super::arm(true);
+                std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| ctx.mcx().alloc_bytes(64).is_ok())).is_err()
+            });
+            let refused = asks.count();
+            super::arm(false);
+            super::statement_end();
+            refused
+        };
+        assert_eq!([refused(1), refused(7), refused(1000)], [1, 1, 0]);
+    }
+}
+#[cfg(feature = "refuse-nth")]
+pub(crate) use refuse::request;
+
 pub fn statement_start(limit: usize, watch: bool) {
+    #[cfg(feature = "refuse-nth")]
+    refuse::set(limit);
     #[cfg(any(feature = "std", test))]
     {
         flush_pending();

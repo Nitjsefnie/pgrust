@@ -24,6 +24,11 @@ on:
         description: train the server on benchmarks/pgo and build it again with that profile
         type: boolean
         default: false
+      # never a tag's: its build has no inputs
+      features:
+        description: cargo features of a test image (main_main/refuse-nth)
+        type: string
+        default: ''
 
 # Without an explicit block the token inherits the repository default, which can be read/write.
 permissions:
@@ -31,7 +36,7 @@ permissions:
 
 concurrency:
   # The profile is in the group so a manual build of another profile does not cancel the ref's own run.
-  group: docker-image-${{ github.ref }}-${{ inputs.cargo_profile || 'release' }}-${{ inputs.pgo && 'pgo' || 'plain' }}
+  group: docker-image-${{ github.ref }}-${{ inputs.cargo_profile || 'release' }}-${{ inputs.pgo && 'pgo' || 'plain' }}-${{ inputs.features || 'default' }}
   cancel-in-progress: true
 
 jobs:
@@ -67,6 +72,7 @@ jobs:
             PGRUST_BUILD_ID=${{ env.BUILD_ID }}
             CARGO_PROFILE=${{ github.ref_type == 'tag' && 'dist' || inputs.cargo_profile || 'release' }}
             PGO=${{ (inputs.pgo || github.ref_type == 'tag') && '1' || '0' }}
+            FEATURES=${{ inputs.features }}
           tags: pgrust:built
           outputs: type=docker,dest=${{ runner.temp }}/pgrust-image.tar
 
