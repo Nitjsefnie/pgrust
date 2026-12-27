@@ -109,6 +109,7 @@ fn install() {
         xact_seams::get_current_transaction_nest_level::set(|| 1);
         catalog_seams::is_shared_relation::set(|_| false);
         analyze_seams::parse_analyze_fixedparams::set(stub_parse_analyze_fixedparams);
+        utility_seams::utility_contains_query::set(|_| None);
         rewrite_handler_seams::query_rewrite::set(stub_query_rewrite);
         rewrite_handler_seams::acquire_rewrite_locks::set(|_, _, _, _| {
             REWRITE_LOCK_CALLS.with(|c| c.set(c.get() + 1));
@@ -891,6 +892,7 @@ fn revalidate_restores_search_path_when_environment_probe_errors() {
     catalog_namespace::assign_search_path(Some("a,"));
 
     // The environment probe now errors; RevalidateCachedQuery must propagate it.
+    let pin = PinCachedPlanSource(h);
     let res = RevalidateCachedQuery(h, QueryEnvHandle::NULL, true);
     assert!(res.is_err(), "faulted environment probe should propagate an error");
 
@@ -912,6 +914,7 @@ fn revalidate_restores_search_path_when_environment_probe_errors() {
     catalog_namespace::assign_search_path(None);
     // Must not panic:
     let _ = RevalidateCachedQuery(h, QueryEnvHandle::NULL, true);
+    drop(pin);
 
     DropCachedPlan(h);
 }
@@ -1034,7 +1037,11 @@ fn reanalysis_for_describe_survives_its_own_user_code() {
     PlanCacheSysCallback(Datum::from_oid(InvalidOid), NAMESPACEOID, 0);
     USER_CODE.with(|c| *c.borrow_mut() = Some(Box::new(move || invalidate_and_run(h))));
     assert_eq!(CachedPlanGetTargetList(mcx, h, QueryEnvHandle::NULL).unwrap().len(), 1);
-    with_cache(|pc| assert!(source_mut(pc, h).pending_query_ctxs.is_empty()));
+    let pending = |h| with_cache(|pc| source_mut(pc, h).pending_query_ctxs.len());
+    assert_eq!(pending(h), 1, "the generic plan made inside holds the arena it was made from");
+    PlanCacheSysCallback(Datum::from_oid(InvalidOid), NAMESPACEOID, 0);
+    CachedPlanGetTargetList(mcx, h, QueryEnvHandle::NULL).unwrap();
+    assert_eq!(pending(h), 0, "freed with that plan");
 
     PlanCacheSysCallback(Datum::from_oid(InvalidOid), NAMESPACEOID, 0);
     USER_CODE.with(|c| *c.borrow_mut() = Some(Box::new(move || DropCachedPlan(h))));
