@@ -19,7 +19,7 @@ use gravity_expr::{Compiled, ExprNode, Source as VarSource};
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{IntBinOp, IntCond, Type, Value};
 use gravity_lower::Place;
-use gravity_program::{Rep, Until};
+use gravity_program::{LaneLife, Rep, Until};
 use mcx::{CollectIn, Mcx, PgVec, GrowIn};
 use types_core::Oid;
 use types_nodes::list::NodeList;
@@ -627,7 +627,8 @@ pub(crate) fn emit(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &
 
 /// The life of `cell`, the value of expression `id` over `row`: no longer than the bytes of a by-reference column it reads,
 /// which it may pass on. Decompose names a join column's life without its record's form: a packed numeric has no bytes there,
-/// it is rendered into the frame's slot, which the next row overwrites.
+/// it is rendered into the frame's slot, which the next row overwrites; a dictionary code's text is the reading thread's
+/// render, which that thread's next bind overwrites.
 pub(crate) fn life_over(env: &Env, row: &RowVals, id: ExId, cell: &Cell) -> CellLife {
     if matches!(cell.rep, Rep::Word { .. }) {
         return cell.life;
@@ -638,6 +639,7 @@ pub(crate) fn life_over(env: &Env, row: &RowVals, id: ExId, cell: &Cell) -> Cell
         let bytes = read.map_or(life, |c| match c.cell.rep {
             Rep::Word { .. } => life,
             Rep::PackedNum { .. } | Rep::PackedNumDyn => CellLife { until: Until::Row, home: CellHome::FrameSlot },
+            Rep::Code { .. } => CellLife::of_lane(LaneLife::DICTIONARY),
             _ => c.cell.life,
         });
         if bytes.until < life.until { bytes } else { life }

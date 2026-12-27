@@ -1,7 +1,8 @@
 //! A sort's row keeps a text that a hash join's build holds by its address (src/ops/sort/held_text.rs), so that build's slot
 //! lives until the sort's rows are read. Fixture tests/hashjoin/update-held-text.plan: an UPDATE by a window over a table
 //! joined to a small one, whose text is a sort key; its statement is in it. A packed numeric has no bytes in that build, so
-//! the row keeps a copy of its image (tests/hashjoin/sort-packed-numeric.plan).
+//! the row keeps a copy of its image (tests/hashjoin/sort-packed-numeric.plan); nor has a dictionary's code, whose text is
+//! the reading thread's render (tests/hashjoin/sort-coded-text.plan).
 use gravity_abi::breaker::BreakerKind;
 use gravity_lowerv4_it as common;
 
@@ -23,6 +24,15 @@ fn a_packed_numeric_of_a_build_is_copied_into_the_sorts_row() {
     assert!(ir.contains("call_host rep_num_image"), "the build's numeric is rendered from its mantissa: {fired}");
     assert!(!fired.split(',').any(|f| f == "lower.sort.held_text"), "the row keeps the address of the frame's slot: {fired}");
     assert!(ir.contains("call_host sort_image_raw"), "the row holds a copy of the image: {fired}");
+}
+
+#[test]
+fn a_text_a_build_keeps_as_a_code_is_copied_into_the_sorts_row() {
+    let (_, l, fired) = lowered("sort-coded-text.plan");
+    let ir = common::pin_ir(&l);
+    assert!(fired.split(',').any(|f| f == "code.render"), "the build's text is rendered from its code: {fired}");
+    assert!(!fired.split(',').any(|f| f == "lower.sort.held_text"), "the row keeps the address of a thread's render: {fired}");
+    assert!(ir.contains("call_host sort_image_raw"), "the row holds a copy of the text: {fired}");
 }
 
 #[test]
