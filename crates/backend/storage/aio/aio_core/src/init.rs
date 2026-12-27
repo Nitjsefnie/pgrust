@@ -109,25 +109,14 @@ pub fn AioShmemInit() -> PgResult<()> {
         let iovecs = iovecs_raw.cast::<libc::iovec>();
         let handle_data = handle_data_raw.cast::<u64>();
 
-        let mut io_handle_off: u32 = 0;
-        let mut iovec_off: u32 = 0;
         for procno in 0..procs {
             // SAFETY: fresh in-bounds allocation, placement-init each slot.
             unsafe {
-                backends.add(procno).write(new_backend(io_handle_off));
+                backends.add(procno).write(new_backend((procno * imc) as u32));
             }
-            for i in 0..imc {
-                // SAFETY: as above.
-                unsafe {
-                    handles
-                        .add(io_handle_off as usize + i)
-                        .write(new_handle(procno as i32, iovec_off));
-                }
-                iovec_off += combine as u32;
-            }
-            io_handle_off += imc as u32;
         }
 
+        // A slot's handles are written by its first backend (`write_handles`): most slots never have one.
         // The iovecs and handle data are zero as ShmemInitStruct made them
         // (C's memsets): writing the zeros again would back all their pages.
 
@@ -145,15 +134,6 @@ pub fn AioShmemInit() -> PgResult<()> {
             });
         }
         publish_ctl(ctl);
-
-        for procno in 0..procs {
-            let slot = backend_slot(procno as i32);
-            // SAFETY: single-threaded boot.
-            let b = unsafe { &mut *slot.b.get() };
-            for i in 0..imc {
-                dclist_push_tail(&mut b.idle_ios, slot.io_handle_off + i as u32);
-            }
-        }
     } else {
         publish_ctl(ctl);
     }
@@ -162,6 +142,25 @@ pub fn AioShmemInit() -> PgResult<()> {
         crate::method_worker::pgaio_worker_shmem_init(!found)?;
     }
     Ok(())
+}
+
+/// The per-handle part of AioShmemInit (aio_init.c:196-206) for one slot, once: its handles all idle. The caller owns the slot.
+pub(crate) fn write_handles(procno: i32) {
+    let slot = backend_slot(procno);
+    if slot.handles_written.load(Ordering::Relaxed) {
+        return;
+    }
+    let ctl = crate::pgaio_ctl();
+    // The boot-time geometry, never the live settings (see AioShmemResetAfterCrash).
+    let combine = (ctl.iovec_count / ctl.io_handle_count) as u32;
+    // SAFETY: the slot is the caller's alone, and nobody refers to its handles before `handles_written`.
+    let b = unsafe { &mut *slot.b.get() };
+    for index in slot.io_handle_off..slot.io_handle_off + crate::io_handles_per_backend() as u32 {
+        // SAFETY: in bounds of the table, as above.
+        unsafe { ctl.io_handles.add(index as usize).write(new_handle(procno, index * combine)) };
+        dclist_push_tail(&mut b.idle_ios, index);
+    }
+    slot.handles_written.store(true, Ordering::Release);
 }
 
 // aio_init.c:142/213: only the selected method's shmem_size/shmem_init run;
@@ -194,6 +193,9 @@ pub fn AioShmemResetAfterCrash() -> PgResult<()> {
         b.handed_out_io = NO_HANDLE;
         b.in_batchmode = false;
         b.num_staged_ios = 0;
+        if !slot.handles_written.load(Ordering::Relaxed) {
+            continue;
+        }
 
         for i in 0..imc {
             let index = slot.io_handle_off + i as u32;
@@ -236,6 +238,7 @@ pub fn pgaio_init_backend() -> PgResult<()> {
             .finish(loc("pgaio_init_backend"))?;
     }
 
+    write_handles(g::MyProcNumber());
     MY_BACKEND.set(Some(g::MyProcNumber()));
 
     ipc_seams::before_shmem_exit::call(crate::handle::pgaio_shutdown, datum::Datum::from_usize(0))

@@ -260,6 +260,15 @@ fn signal_pended_before_reset_latch_is_handled_by_process_interrupts() {
     .expect("test thread");
 }
 
+/// CheckpointerShmemInit leaves the fresh queue's zero bytes as they are.
+#[test]
+fn a_zeroed_request_is_the_empty_one() {
+    // SAFETY: what the test is about: every field's zero bytes are a value of its type.
+    let zeroed: CheckpointerRequest = unsafe { core::mem::zeroed() };
+    assert_eq!(zeroed.req_type, SyncRequestType::SYNC_REQUEST);
+    assert_eq!(zeroed.ftag, FileTag::default());
+}
+
 // checkpointer.c:829: a SIGHUP/SIGUSR1 pended while the checkpoint writes
 // buffers is dispatched by CheckpointWriteDelay itself, so a barrier or
 // reload does not wait for the write loop to finish.

@@ -8,6 +8,7 @@
 
 use core::cell::Cell;
 use core::ptr;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::OnceLock;
 
 use dynahash::{
@@ -90,6 +91,8 @@ struct Shared {
     scratch_target_tag_hash: u32,
     sxact_slots: i64,
     rw_conflict_slots: i64,
+    // Conflict records never handed out, at the array's end and on no list: their pages stay untouched.
+    rw_fresh: AtomicI64,
     max_prepared_xacts: i32,
 }
 
@@ -272,11 +275,20 @@ unsafe fn CreatePredXact() -> *mut SERIALIZABLEXACT {
 }
 
 unsafe fn CreatePredXactIn(px: PredXactList) -> *mut SERIALIZABLEXACT {
-    if dlist_is_empty(&raw mut (*px).availableList) {
+    let sxact = if !dlist_is_empty(&raw mut (*px).availableList) {
+        let node = dlist_pop_head_node(&raw mut (*px).availableList);
+        dlist_container!(SERIALIZABLEXACT, xactLink, node)
+    } else if (*px).nfresh > 0 {
+        (*px).nfresh -= 1;
+        let fresh = (*px).element.add((*px).nfresh as usize);
+        LWLockInitialize(
+            &mut (*fresh).perXactPredicateListLock,
+            LWTRANCHE_PER_XACT_PREDICATE_LIST,
+        );
+        fresh
+    } else {
         return ptr::null_mut();
-    }
-    let node = dlist_pop_head_node(&raw mut (*px).availableList);
-    let sxact = dlist_container!(SERIALIZABLEXACT, xactLink, node);
+    };
     dlist_push_tail(&raw mut (*px).activeList, &raw mut (*sxact).xactLink);
     sxact
 }
@@ -332,6 +344,22 @@ fn rw_conflict_pool_exhausted(potential: bool) -> Box<PgError> {
     )
 }
 
+// A record on no list: one that was released, else a fresh one off the array's end.
+unsafe fn take_rw_conflict(potential: bool) -> PgResult<RWConflict> {
+    let pool = shared().rw_pool;
+    if !dlist_is_empty(&raw const (*pool).availableList) {
+        let node = dlist_pop_head_node(&raw mut (*pool).availableList);
+        return Ok(dlist_container!(RWConflictData, outLink, node));
+    }
+    // SerializableXactHashLock is held exclusively, as for the list.
+    let left = shared().rw_fresh.load(Relaxed);
+    if left == 0 {
+        return Err(rw_conflict_pool_exhausted(potential));
+    }
+    shared().rw_fresh.store(left - 1, Relaxed);
+    Ok((*pool).element.add(left as usize - 1))
+}
+
 unsafe fn SetRWConflict(
     reader: *mut SERIALIZABLEXACT,
     writer: *mut SERIALIZABLEXACT,
@@ -339,13 +367,7 @@ unsafe fn SetRWConflict(
     debug_assert!(reader != writer);
     debug_assert!(!RWConflictExists(reader, writer));
 
-    let pool = shared().rw_pool;
-    if dlist_is_empty(&raw const (*pool).availableList) {
-        return Err(rw_conflict_pool_exhausted(false));
-    }
-
-    let conflict = dlist_container!(RWConflictData, outLink, (*pool).availableList.head.next);
-    dlist_delete(&raw mut (*conflict).outLink);
+    let conflict = take_rw_conflict(false)?;
 
     (*conflict).sxactOut = reader;
     (*conflict).sxactIn = writer;
@@ -362,13 +384,7 @@ unsafe fn SetPossibleUnsafeConflict(
     debug_assert!(SxactIsReadOnly(roXact));
     debug_assert!(!SxactIsReadOnly(activeXact));
 
-    let pool = shared().rw_pool;
-    if dlist_is_empty(&raw const (*pool).availableList) {
-        return Err(rw_conflict_pool_exhausted(true));
-    }
-
-    let conflict = dlist_container!(RWConflictData, outLink, (*pool).availableList.head.next);
-    dlist_delete(&raw mut (*conflict).outLink);
+    let conflict = take_rw_conflict(true)?;
 
     (*conflict).sxactOut = activeXact;
     (*conflict).sxactIn = roXact;
@@ -421,7 +437,7 @@ fn predicatelock_hash(key: &[u8], _keysize: Size) -> u32 {
     }
 }
 
-unsafe fn init_pred_xact_list(px: PredXactList, elem_count: i64, first_boot: bool) {
+unsafe fn init_pred_xact_list(px: PredXactList, elem_count: i64) {
     dlist_init(&raw mut (*px).availableList);
     dlist_init(&raw mut (*px).activeList);
     (*px).SxactGlobalXmin = InvalidTransactionId;
@@ -430,16 +446,7 @@ unsafe fn init_pred_xact_list(px: PredXactList, elem_count: i64, first_boot: boo
     (*px).LastSxactCommitSeqNo = FirstNormalSerCommitSeqNo - 1;
     (*px).CanPartialClearThrough = 0;
     (*px).HavePartialClearedThrough = 0;
-    for i in 0..elem_count {
-        let e = (*px).element.add(i as usize);
-        if first_boot {
-            LWLockInitialize(
-                &mut (*e).perXactPredicateListLock,
-                LWTRANCHE_PER_XACT_PREDICATE_LIST,
-            );
-        }
-        dlist_push_tail(&raw mut (*px).availableList, &raw mut (*e).xactLink);
-    }
+    (*px).nfresh = elem_count as u32;
     let oc = CreatePredXactIn(px);
     (*px).OldCommittedSxact = oc;
     (*oc).vxid = VirtualTransactionId::invalid();
@@ -511,10 +518,9 @@ pub fn PredicateLockShmemInit(max_prepared_xacts: i32) -> PgResult<()> {
             PredXactListDataSize() + elem_count as usize * size_of::<SERIALIZABLEXACT>();
         let (px_ptr, found) = shmem::ShmemInitStruct("PredXactList", request_size)?;
         debug_assert!(!found);
-        ptr::write_bytes(px_ptr, 0, request_size);
         let px = px_ptr as PredXactList;
         (*px).element = px_ptr.add(PredXactListDataSize()) as *mut SERIALIZABLEXACT;
-        init_pred_xact_list(px, elem_count, true);
+        init_pred_xact_list(px, elem_count);
 
         let mut info = HASHCTL::new();
         info.keysize = size_of::<SERIALIZABLEXIDTAG>();
@@ -536,14 +542,9 @@ pub fn PredicateLockShmemInit(max_prepared_xacts: i32) -> PgResult<()> {
             RWConflictPoolHeaderDataSize() + conflict_count as usize * RWConflictDataSize();
         let (rw_ptr, found) = shmem::ShmemInitStruct("RWConflictPool", request_size)?;
         debug_assert!(!found);
-        ptr::write_bytes(rw_ptr, 0, request_size);
         let rw = rw_ptr as RWConflictPoolHeader;
         dlist_init(&raw mut (*rw).availableList);
         (*rw).element = rw_ptr.add(RWConflictPoolHeaderDataSize()) as RWConflict;
-        for i in 0..conflict_count {
-            let e = (*rw).element.add(i as usize);
-            dlist_push_tail(&raw mut (*rw).availableList, &raw mut (*e).outLink);
-        }
 
         let (f_ptr, found) =
             shmem::ShmemInitStruct("FinishedSerializableTransactions", size_of::<dlist_head>())?;
@@ -564,6 +565,7 @@ pub fn PredicateLockShmemInit(max_prepared_xacts: i32) -> PgResult<()> {
             scratch_target_tag_hash: scratch_hash,
             sxact_slots: elem_count,
             rw_conflict_slots: conflict_count,
+            rw_fresh: AtomicI64::new(conflict_count),
             max_prepared_xacts,
         });
     }
@@ -611,14 +613,11 @@ pub fn PredicateLockShmemResetAfterCrash() {
         );
         debug_assert!(!found);
 
-        init_pred_xact_list(s.pred_xact, s.sxact_slots, false);
+        init_pred_xact_list(s.pred_xact, s.sxact_slots);
 
         let rw = s.rw_pool;
         dlist_init(&raw mut (*rw).availableList);
-        for i in 0..s.rw_conflict_slots {
-            let e = (*rw).element.add(i as usize);
-            dlist_push_tail(&raw mut (*rw).availableList, &raw mut (*e).outLink);
-        }
+        s.rw_fresh.store(s.rw_conflict_slots, Relaxed);
         dlist_init(s.finished);
     }
     crate::serial::SerialResetAfterCrash();
@@ -2956,6 +2955,26 @@ pub(crate) fn test_acquire_sxact(xmin: TransactionId) -> PgResult<()> {
         set_MyXactDidWrite(false);
         LWLockRelease(SerializableXactHashLock())?;
         CreateLocalPredicateLockHash()
+    }
+}
+
+/// Takes a conflict record, gives it back, takes records until it comes again: how many fresh ones that needed.
+#[cfg(test)]
+pub(crate) fn test_rw_conflict_reuse() -> i64 {
+    // SAFETY: the test holds the gate every user of the pool takes.
+    unsafe {
+        let list = &raw mut (*shared().rw_pool).availableList;
+        let first = take_rw_conflict(false).unwrap();
+        dlist_push_tail(list, &raw mut (*first).outLink);
+        let before = shared().rw_fresh.load(Relaxed);
+        let mut taken = Vec::new();
+        while taken.last() != Some(&first) {
+            taken.push(take_rw_conflict(false).unwrap());
+        }
+        for c in taken {
+            dlist_push_tail(list, &raw mut (*c).outLink);
+        }
+        before - shared().rw_fresh.load(Relaxed)
     }
 }
 

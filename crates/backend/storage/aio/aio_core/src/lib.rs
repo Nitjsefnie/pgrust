@@ -14,7 +14,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, AtomicU8, Ordering};
 
 use guc_tables::consts::{IOMETHOD_SYNC, IOMETHOD_WORKER};
 use guc_tables::{option_sets, vars, GucHookExtra, GucVarAccessors};
@@ -203,6 +203,8 @@ pub(crate) struct BackendData {
 
 pub(crate) struct PgAioBackend {
     pub io_handle_off: u32,
+    /// The slot's handles are written (by its first backend, `write_handles`); zero bytes until then.
+    pub handles_written: AtomicBool,
     pub b: AioCell<BackendData>,
 }
 
@@ -334,6 +336,7 @@ pub(crate) fn new_handle(procno: i32, iovec_off: u32) -> PgAioHandle {
 pub(crate) fn new_backend(io_handle_off: u32) -> PgAioBackend {
     PgAioBackend {
         io_handle_off,
+        handles_written: AtomicBool::new(false),
         b: AioCell::new(BackendData {
             idle_ios: Dclist::new(),
             in_flight_ios: Dclist::new(),
@@ -403,6 +406,9 @@ pub fn pgaio_io_snapshot_with(
 ) -> Option<PgAioHandleSnapshot> {
     use std::sync::atomic::fence;
 
+    if !backend_slot((index as usize / io_handles_per_backend()) as i32).handles_written.load(Ordering::Acquire) {
+        return None;
+    }
     let h = ioh(index);
     let start_generation = h.generation.load(Ordering::Relaxed);
     let combine = guc_tables::vars::io_max_combine_limit.read().max(0) as usize;

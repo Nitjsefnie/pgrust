@@ -802,6 +802,14 @@ fn summarization_under_sxact_pool_pressure() {
     CheckPointPredicate().unwrap();
 }
 
+/// A released conflict record is taken again before one whose page nobody has touched.
+#[test]
+fn a_released_conflict_record_goes_before_a_fresh_one() {
+    become_backend();
+    let (_gate, _base) = exclusive();
+    assert_eq!(crate::engine::test_rw_conflict_reuse(), 0);
+}
+
 // audit-18.6 w2-014: PredicateLockShmemInit creates its three tables through
 // ShmemInitHash (predicate.c:1170/1206/1288), which registers each under its
 // name with hash_get_shared_size (shmem.c:353-363), so pg_shmem_allocations

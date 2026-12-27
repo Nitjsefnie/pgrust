@@ -208,10 +208,6 @@ pub fn CheckpointerShmemInit(nbuffers: i32) -> PgResult<()> {
         // CompactCheckpointerRequestQueue's pad-byte assumption needs) and
         // fills in the header.
         let max_requests = nbuffers.min(MAX_CHECKPOINT_REQUESTS).max(0);
-        let zero = CheckpointerRequest {
-            req_type: SyncRequestType::SYNC_REQUEST,
-            ftag: FileTag::default(),
-        };
         // SAFETY: a fresh, zeroed, cache-line-aligned ShmemIndex allocation of
         // CheckpointerShmemSize(nbuffers) == size_of::<CheckpointerShmemStruct>()
         // + max_requests * size_of::<SyncCell<CheckpointerRequest>>() bytes;
@@ -220,9 +216,7 @@ pub fn CheckpointerShmemInit(nbuffers: i32) -> PgResult<()> {
             let reqs = raw
                 .add(core::mem::size_of::<CheckpointerShmemStruct>())
                 .cast::<SyncCell<CheckpointerRequest>>();
-            for i in 0..max_requests as usize {
-                reqs.add(i).write(SyncCell::new(zero));
-            }
+            // Zero bytes are a request already (`a_zeroed_request_is_the_empty_one`): writing them would back the queue's pages.
             core::slice::from_raw_parts(reqs, max_requests as usize)
         };
         // SAFETY: as above; the header slot is uninitialized-but-zeroed memory

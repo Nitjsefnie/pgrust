@@ -97,10 +97,10 @@ fn wref_roundtrip() {
 }
 
 // Boot-time geometry laid out the way AioShmemInit does it, in leaked heap
-// memory (no shmem segment in unit tests): 3 backends x 8 handles = 24
-// handles, io_max_combine_limit 4. Installed once per test process; tests
+// memory (no shmem segment in unit tests): 4 backends x 8 handles = 32
+// handles, io_max_combine_limit 4; the last backend's are not written. Installed once per test process; tests
 // touch disjoint handles.
-const TEST_PROCS: usize = 3;
+const TEST_PROCS: usize = 4;
 const TEST_IMC: usize = 8;
 const TEST_COMBINE: usize = 4;
 static TEST_COMBINE_LIMIT: AtomicI32 = AtomicI32::new(TEST_COMBINE as i32);
@@ -114,17 +114,13 @@ pub(super) fn test_ctl() {
         });
         let per_backend_iovecs = TEST_IMC * TEST_COMBINE;
         let mut backends = Vec::with_capacity(TEST_PROCS);
-        let mut handles = Vec::with_capacity(TEST_PROCS * TEST_IMC);
-        let mut io_handle_off: u32 = 0;
-        let mut iovec_off: u32 = 0;
         for procno in 0..TEST_PROCS {
-            backends.push(new_backend(io_handle_off));
-            for _ in 0..TEST_IMC {
-                handles.push(new_handle(procno as i32, iovec_off));
-                iovec_off += TEST_COMBINE as u32;
-            }
-            io_handle_off += TEST_IMC as u32;
+            backends.push(new_backend((procno * TEST_IMC) as u32));
         }
+        // SAFETY: a table of handles with a layout of its own, never freed; zero bytes until written.
+        let handles = unsafe {
+            std::alloc::alloc_zeroed(std::alloc::Layout::array::<PgAioHandle>(TEST_PROCS * TEST_IMC).unwrap())
+        };
         let iovecs = vec![
             libc::iovec { iov_base: std::ptr::null_mut(), iov_len: 0 };
             TEST_PROCS * per_backend_iovecs
@@ -135,20 +131,37 @@ pub(super) fn test_ctl() {
             iovec_count: (TEST_PROCS * per_backend_iovecs) as u64,
             backend_count: TEST_PROCS as u64,
             backend_state: Box::leak(backends.into_boxed_slice()).as_mut_ptr(),
-            io_handles: Box::leak(handles.into_boxed_slice()).as_mut_ptr(),
+            io_handles: handles.cast(),
             iovecs: Box::leak(iovecs.into_boxed_slice()).as_mut_ptr(),
             handle_data: Box::leak(handle_data.into_boxed_slice()).as_mut_ptr(),
         });
         publish_ctl(Box::leak(ctl));
-        for procno in 0..TEST_PROCS {
-            let slot = backend_slot(procno as i32);
-            // SAFETY: single-threaded table bring-up.
-            let b = unsafe { &mut *slot.b.get() };
-            for i in 0..TEST_IMC {
-                dclist_push_tail(&mut b.idle_ios, slot.io_handle_off + i as u32);
-            }
+        for procno in 0..TEST_PROCS - 1 {
+            write_handles(procno as i32);
         }
     });
+}
+
+/// A slot nobody has used shows no IO and survives the crash reset unwritten; its first backend writes its handles once.
+#[test]
+fn a_slots_handles_are_written_by_its_first_backend() {
+    test_ctl();
+    let procno = TEST_PROCS as i32 - 1;
+    let slot = backend_slot(procno);
+    let last = slot.io_handle_off + TEST_IMC as u32 - 1;
+    assert!(!slot.handles_written.load(Ordering::Relaxed));
+    assert!(pgaio_io_snapshot_with(last, |_| 0).is_none());
+    assert_eq!(ioh(last).generation.load(Ordering::Relaxed), 0);
+    for _ in 0..2 {
+        write_handles(procno);
+        // SAFETY: only this test uses the slot.
+        assert_eq!(unsafe { &*slot.b.get() }.idle_ios.count as usize, TEST_IMC);
+    }
+    let h = ioh(last);
+    assert_eq!((h.owner_procno, h.iovec_off), (procno, last * TEST_COMBINE as u32));
+    h.set_state(PGAIO_HS_HANDED_OUT);
+    assert!(pgaio_io_snapshot_with(last, |_| 0).is_some());
+    h.set_state(PGAIO_HS_IDLE);
 }
 
 #[test]

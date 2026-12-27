@@ -69,6 +69,8 @@ pub struct PredXactListData {
     pub SxactGlobalXmin: TransactionId,
     pub SxactGlobalXminCount: i32,
     pub WritableSxactCount: i32,
+    /// Elements never handed out, at the array's end and on no list: their pages stay untouched. In C's padding.
+    pub nfresh: u32,
     pub LastSxactCommitSeqNo: SerCommitSeqNo,
     pub CanPartialClearThrough: SerCommitSeqNo,
     pub HavePartialClearedThrough: SerCommitSeqNo,
