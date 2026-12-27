@@ -243,3 +243,27 @@ fn a_demanded_protocol_version_is_asked_for() {
     connect(port, "");
     assert_eq!(*seen.lock().unwrap(), ["tls startup of another version", "tls startup"]);
 }
+
+#[test]
+fn a_cancel_ends_at_its_deadline_wherever_it_waits() {
+    // The server answers a cancel connection's SSLRequest with nothing.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let mut peer = Peer { wire: Wire::Plain(s), seen: Default::default() };
+        let n = i32::from_be_bytes(peer.read(4).try_into().unwrap()) as usize - 4;
+        peer.read(n);
+        let ctx = tls_context();
+        peer.send(b"S");
+        let Wire::Plain(s) = peer.wire else { unreachable!() };
+        peer.wire = Wire::Tls(Ssl::new(&ctx).unwrap().accept(s).unwrap());
+        let n = i32::from_be_bytes(peer.read(4).try_into().unwrap()) as usize - 4;
+        peer.read(n);
+        login(peer);
+        let (_silent, _) = listener.accept().unwrap();
+        std::thread::sleep(50 * TICK);
+    });
+    let conn = connect(port, "sslmode=require");
+    assert_eq!(conn.cancel(200).unwrap(), Some("cancel request timed out".into()));
+}

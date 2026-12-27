@@ -49,6 +49,7 @@ const MAX_MESSAGE_LEN: i32 = 0x3FFF_FFFF;
 
 // consume_input takes in no more than about this much a call, so that a server
 // that sends faster than it is read cannot keep the caller from looking.
+#[cfg(not(target_family = "wasm"))]
 const MAX_READ: usize = 1 << 20;
 
 // The longest error of a server that has not authenticated anybody
@@ -3552,7 +3553,7 @@ impl CancelTarget {
         let deadline = pg_clock::mono_ns().saturating_add(timeout_ms.max(0) as u64 * 1_000_000);
         Ok(match self.request(route, deadline)? {
             Ok(()) => None,
-            Err(_) if pg_clock::mono_ns() >= deadline => Some("cancel request timed out".into()),
+            Err(e) if e.ends_with(TIMEOUT_EXPIRED) => Some("cancel request timed out".into()),
             Err(e) => Some(e),
         })
     }
@@ -3567,8 +3568,8 @@ impl CancelTarget {
             walk.method += 1;
             let opened =
                 open_transport(&route.host, route.port, &route.opts, method, &methods, &mut walk, None, we)?;
-            let mut conn = match opened {
-                Ok((conn, _)) => conn,
+            let (mut conn, identity) = match opened {
+                Ok(c) => c,
                 Err((e, next)) => {
                     append_conn_error(&mut errs, &e);
                     if matches!(next, Next::Method) {
@@ -3582,9 +3583,9 @@ impl CancelTarget {
             body.extend_from_slice(&self.be_key);
             let packet = [&(body.len() as u32 + 4).to_be_bytes()[..], &body].concat();
             if let Err(e) = conn.send_all(&packet) {
-                return Ok(Err(format!("could not send cancel request: {e}")));
+                return Ok(Err(format!("{identity}could not send cancel request: {e}")));
             }
-            return conn.await_close();
+            return Ok(conn.await_close()?.map_err(|e| identity + &e));
         }
         Ok(Err(errs))
     }
