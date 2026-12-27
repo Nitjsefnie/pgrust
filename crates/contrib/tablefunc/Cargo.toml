@@ -23,6 +23,7 @@ funcapi = { path = "../../backend/utils/fmgr/funcapi" }
 mbutils = { path = "../../backend/utils/mb/mbutils" }
 tupdesc = { path = "../../backend/access/common/tupdesc" }
 heaptuple = { path = "../../backend/access/common/heaptuple" }
+stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
 spi = { path = "../../backend/executor/spi" }
 pg_prng = { path = "../../common/pg_prng" }
 rustc-hash = { version = "2", default-features = false }

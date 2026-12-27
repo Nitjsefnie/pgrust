@@ -246,6 +246,8 @@ fn build_tuplestore_recursively(
     attinmeta: &mut AttInMetadata,
     srf: &mut MaterializedSRF<'_>,
 ) -> PgResult<()> {
+    // C has no check here; a thread's stack that overflows ends the whole server.
+    stack_depth_core::check_stack_depth()?;
     if params.max_depth > 0 && level > params.max_depth {
         return Ok(());
     }
