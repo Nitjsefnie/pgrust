@@ -16,6 +16,7 @@ mod log;
 mod mainloop;
 mod print;
 mod query;
+mod sprompt;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -50,6 +51,9 @@ pub struct PsqlState {
     pub popt: PrintOptions,
     pub timing: bool,
     pub quiet: bool,
+    /// -W and -w: whether to ask for a password (pset.getPassword); None = when
+    /// the server wants one and none is given.
+    pub ask_password: Option<bool>,
     /// Whether the current source is one a user types (pset.cur_cmd_interactive).
     pub interactive: bool,
     /// stdin is a terminal (PSQL_INTERACTIVE overrides the fd report).
@@ -200,6 +204,7 @@ fn main() {
     let mut dbname: Option<String> = None;
     let mut actions: Vec<Action> = Vec::new();
     let mut quiet = false;
+    let mut ask_password: Option<bool> = None;
     let mut set_vars: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     let mut popt = PrintOptions::default();
     let mut fd_transport: Option<(i32, i32)> = None;
@@ -237,6 +242,8 @@ fn main() {
             "-f" | "--file" => actions.push(Action::File(Some(need()))),
             "-X" | "--no-psqlrc" => {}
             "-q" | "--quiet" => quiet = true,
+            "-w" | "--no-password" => ask_password = Some(false),
+            "-W" | "--password" => ask_password = Some(true),
             "-t" | "--tuples-only" => popt.tuples_only = true,
             "-A" | "--no-align" => popt.format = print::FORMAT_UNALIGNED,
             "-x" | "--expanded" => popt.expanded = true,
@@ -312,6 +319,7 @@ fn main() {
         popt,
         timing: false,
         quiet,
+        ask_password,
         interactive,
         stdin_is_tty: tty,
         source: Rc::clone(&stdin),
@@ -332,7 +340,7 @@ fn main() {
         ("dbname", dbname.as_deref()),
         ("fallback_application_name", Some(st.progname.as_str())),
     ];
-    let conn = connect::open(&st, &params, true).unwrap_or_else(|e| {
+    let conn = connect::open(&st, &params, true, None).unwrap_or_else(|e| {
         log::error(e);
         std::process::exit(EXIT_BADCONN);
     });

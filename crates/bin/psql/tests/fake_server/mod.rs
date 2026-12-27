@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -76,12 +77,22 @@ impl Server {
     }
 
     pub fn psql_with(&self, env: &[(&str, &str)], args: &[&str], stdin: &[u8]) -> Output {
+        let mut cmd = self.command(env, args);
+        // No controlling terminal: a password is asked for on stderr and read
+        // from standard input, whoever runs the tests.
+        // SAFETY: setsid is async-signal-safe.
+        unsafe { cmd.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+        let mut child = cmd.spawn().expect("run psql");
+        let _ = child.stdin.take().unwrap().write_all(stdin);
+        child.wait_with_output().unwrap()
+    }
+
+    pub fn command(&self, env: &[(&str, &str)], args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_psql"));
         for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("PG")) {
             cmd.env_remove(k);
         }
-        let mut child = cmd
-            .env("PSQL_INTERACTIVE", "0")
+        cmd.env("PSQL_INTERACTIVE", "0")
             .env("PGHOST", "127.0.0.1")
             .env("PGPORT", self.port.to_string())
             .env("PGUSER", "tester")
@@ -90,11 +101,8 @@ impl Server {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run psql");
-        let _ = child.stdin.take().unwrap().write_all(stdin);
-        child.wait_with_output().unwrap()
+            .stderr(Stdio::piped());
+        cmd
     }
 }
 

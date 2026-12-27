@@ -430,6 +430,10 @@ fn sasl_mechanisms(mbody: &[u8]) -> Result<Vec<String>, String> {
     }
 }
 
+/// How the error of a connection ends that needs a password and was given none
+/// (PQconnectionNeedsPassword).
+pub const NO_PASSWORD_SUPPLIED: &str = "fe_sendauth: no password supplied";
+
 pub(crate) fn handshake(
     conn: &mut PgConn,
     user: &str,
@@ -474,7 +478,7 @@ pub(crate) fn handshake(
                     AUTH_REQ_PASSWORD => {
                         conn.used_password = true;
                         let Some(pw) = password else {
-                            return Ok(Err("fe_sendauth: no password supplied".into()));
+                            return Ok(Err(NO_PASSWORD_SUPPLIED.into()));
                         };
                         let mut b = pw.as_bytes().to_vec();
                         b.push(0);
@@ -487,7 +491,7 @@ pub(crate) fn handshake(
                     AUTH_REQ_MD5 => {
                         conn.used_password = true;
                         let Some(pw) = password else {
-                            return Ok(Err("fe_sendauth: no password supplied".into()));
+                            return Ok(Err(NO_PASSWORD_SUPPLIED.into()));
                         };
                         let salt = match md5_salt(&mbody) {
                             Ok(v) => v,
@@ -526,7 +530,7 @@ pub(crate) fn handshake(
                         // client key was supplied (fe-auth.c:597
                         // "password_needed && !scram_client_key_binary").
                         if auth.keys.client.is_none() && password.is_none() {
-                            return Ok(Err("fe_sendauth: no password supplied".into()));
+                            return Ok(Err(NO_PASSWORD_SUPPLIED.into()));
                         }
                         if let Err(e) = scram_exchange(conn, password, &auth.keys, &auth.policy, mech)? {
                             return Ok(Err(pgpassfile_warning(conn, auth, e)));

@@ -24,6 +24,7 @@ pub use conninfo::{
 };
 
 mod auth;
+pub use auth::NO_PASSWORD_SUPPLIED;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]

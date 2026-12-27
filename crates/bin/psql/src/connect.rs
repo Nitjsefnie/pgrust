@@ -3,17 +3,51 @@
 
 use pgclient::{is_connection_string, opt, parse_conninfo, PgConn, WaitEvents};
 
-use crate::{log, PsqlState};
+use crate::{log, sprompt, PsqlState};
 
 /// pgclient takes parameters as UTF-8; other bytes are refused, not changed.
 pub const NOT_UTF8: &str = "connection parameters must be valid UTF-8";
 
 type Options = Vec<(String, String)>;
 
-/// PQconnectdbParams (with `expand_dbname`, a dbname may be a connection
-/// string) or, on the --fd-wire transport, a session over its descriptors.
-pub fn open(st: &PsqlState, params: &[(&str, Option<&str>)], expand_dbname: bool) -> Result<PgConn, String> {
+/// Connects with `params` (with `expand_dbname`, a dbname may be a connection
+/// string) and asks for a password as startup.c:240 and command.c:4156 do:
+/// first with -W, for `user` where that is known, else once the server wants
+/// one and there is none.
+pub fn open(
+    st: &PsqlState,
+    params: &[(&str, Option<&str>)],
+    expand_dbname: bool,
+    user: Option<&str>,
+) -> Result<PgConn, String> {
+    let ask = |user: Option<&str>| {
+        let prompt = match user.filter(|u| !u.is_empty()) {
+            Some(u) => format!("Password for user {u}: "),
+            None => "Password: ".into(),
+        };
+        String::from_utf8(sprompt::password(&prompt, &st.stdin)).map_err(|_| NOT_UTF8.to_string())
+    };
+    // The password asked for replaces an old one, not a connection string's.
+    let resolve = |password: &str| {
+        let others = params.iter().copied().filter(|(k, _)| *k != "password");
+        let params: Vec<_> = std::iter::once(("password", Some(password))).chain(others).collect();
+        pgclient::resolve_params(&params, expand_dbname)
+    };
+    if st.ask_password == Some(true) {
+        return connect(st, resolve(&ask(user)?)?);
+    }
     let opts = pgclient::resolve_params(params, expand_dbname)?;
+    let real_user = pgclient::resolve_user(&opts);
+    match connect(st, opts) {
+        Err(e) if st.ask_password.is_none() && e.ends_with(pgclient::NO_PASSWORD_SUPPLIED) => {
+            connect(st, resolve(&ask(Some(&real_user))?)?)
+        }
+        r => r,
+    }
+}
+
+/// PQconnectdb or, on the --fd-wire transport, a session over its descriptors.
+fn connect(st: &PsqlState, opts: Options) -> Result<PgConn, String> {
     let conn = match st.fd_transport {
         Some((rfd, wfd)) => pgclient::connect_pipe(rfd, wfd, opts),
         None => pgclient::connect_resolved(opts, None, WaitEvents { connect: 0, receive: 0 }),
@@ -23,9 +57,9 @@ pub fn open(st: &PsqlState, params: &[(&str, Option<&str>)], expand_dbname: bool
     Ok(conn)
 }
 
-fn open_with(st: &PsqlState, opts: &Options) -> Result<PgConn, String> {
+fn open_with(st: &PsqlState, opts: &Options, user: Option<&str>) -> Result<PgConn, String> {
     let params: Vec<_> = opts.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))).collect();
-    open(st, &params, false)
+    open(st, &params, false, user)
 }
 
 /// PQdb, PQuser and the like: an option of the last connection.
@@ -88,12 +122,12 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
     if st.fd_transport.is_some() {
         st.conn = None;
     }
-    let conn = match open_with(st, &opts) {
+    let conn = match open_with(st, &opts, user.as_deref()) {
         Ok(c) => c,
         Err(e) if st.interactive => {
             log::info(e);
             if had_conn && st.fd_transport.is_some() {
-                match open_with(st, &st.conninfo) {
+                match open_with(st, &st.conninfo, None) {
                     Ok(c) => st.conn = Some(c),
                     Err(e) => log::error(format!("\\connect: {e}")),
                 }
