@@ -2,6 +2,7 @@ use mcx::alloc_leak_in;
 use types_error::PgResult;
 use types_nodes::list::NodeList;
 use types_nodes::parsenodes::{Query, RTEKind, WithCheckOption};
+use types_nodes::primnodes::SubLinkType;
 use types_nodes::{Node, NodeTag};
 use types_pathnodes::JoinDomain;
 
@@ -280,13 +281,16 @@ pub fn subquery_planner<'mcx>(
         preprocess_expression(run, &parse.rtable, parse.jointree, parse.limitOffset, EXPRKIND_LIMIT, has_sublinks)?;
     parse.limitCount =
         preprocess_expression(run, &parse.rtable, parse.jointree, parse.limitCount, EXPRKIND_LIMIT, has_sublinks)?;
+    let mut multiexpr_base = 0;
     for action_node in &parse.mergeActionList {
         let action = action_node.as_merge_action().expect("mergeActionList cell");
+        let (tlist, multiexprs) = shift_multiexpr_ids(mcx, &action.targetList, multiexpr_base)?;
+        multiexpr_base += multiexprs;
         let new_tlist = preprocess_expression_list(
             run,
             &parse.rtable,
             parse.jointree,
-            action.targetList.clone_in(mcx)?,
+            tlist,
             EXPRKIND_TARGET,
             has_sublinks,
         )?;
@@ -643,6 +647,74 @@ pub fn preprocess_phv_expression<'mcx>(
         parse.hasSubLinks,
     )?
     .expect("EXPRKIND_PHV never reduces to nothing"))
+}
+
+// The parser numbers a targetlist's MULTIEXPR SubLinks from 1, and
+// root.multiexpr_params has one cell per number: the targetlists of a MERGE's
+// actions share one root, so each is numbered on from the one before. Done
+// here, not in the parser, because stored rules and SQL function bodies hold
+// the parser's numbers. Returns the list and how many numbers it uses.
+pub(crate) fn shift_multiexpr_ids<'mcx>(
+    mcx: mcx::Mcx<'mcx>,
+    tlist: &NodeList<'mcx>,
+    base: i32,
+) -> PgResult<(NodeList<'mcx>, i32)> {
+    let used = tlist
+        .iter()
+        .filter_map(|n| n.as_target_entry().expect("tlist entry").expr.as_sub_link())
+        .filter(|sl| sl.subLinkType == SubLinkType::MULTIEXPR_SUBLINK)
+        .map(|sl| sl.subLinkId)
+        .max()
+        .unwrap_or(0);
+    if base == 0 || used == 0 {
+        return Ok((tlist.clone_in(mcx)?, used));
+    }
+    // A Param's id holds the number in its upper 16 bits.
+    if base + used > i32::from(i16::MAX) {
+        return Err(Box::new(
+            types_error::PgError::error("too many multiple-column assignments in MERGE")
+                .with_sqlstate(types_error::ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+        ));
+    }
+    let mut out = NodeList::nil();
+    for tle in tlist {
+        out.lappend(mcx, shift_multiexpr_node(mcx, tle, base)?)?;
+    }
+    Ok((out, used))
+}
+
+fn shift_multiexpr_node<'mcx>(mcx: mcx::Mcx<'mcx>, node: Node<'mcx>, base: i32) -> PgResult<Node<'mcx>> {
+    if let Some(sl) = node.as_sub_link() {
+        if sl.subLinkType == SubLinkType::MULTIEXPR_SUBLINK {
+            return Node::mk(
+                mcx,
+                types_nodes::SubLink {
+                    subLinkType: sl.subLinkType,
+                    subLinkId: sl.subLinkId + base,
+                    testexpr: sl.testexpr,
+                    operName: sl.operName.clone_in(mcx)?,
+                    subselect: sl.subselect,
+                    location: sl.location,
+                },
+            );
+        }
+    } else if let Some(p) = node.as_variant::<types_nodes::primnodes::Param>() {
+        if p.paramkind == types_nodes::primnodes::ParamKind::PARAM_MULTIEXPR {
+            return Node::mk(
+                mcx,
+                types_nodes::Param {
+                    paramkind: p.paramkind,
+                    paramid: p.paramid + (base << 16),
+                    paramtype: p.paramtype,
+                    paramtypmod: p.paramtypmod,
+                    paramcollid: p.paramcollid,
+                    location: p.location,
+                },
+            );
+        }
+    }
+    let mut m = |n: Node<'mcx>| shift_multiexpr_node(mcx, n, base).map(Some);
+    Ok(nodes_core::expression_tree_mutator(mcx, node, &mut m)?.unwrap_or(node))
 }
 
 fn preprocess_expression_list<'mcx>(

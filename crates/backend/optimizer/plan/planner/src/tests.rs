@@ -9990,6 +9990,62 @@ mod audit_b172 {
         assert_xx000(&err, "unexpected PARAM_MULTIEXPR ID: 65536");
     }
 
+    // Two actions of a MERGE that each assign several columns from a subquery:
+    // the second targetlist is numbered on from the first, SubLinks and the
+    // Params that read them alike.
+    #[test]
+    fn multiexpr_ids_go_on_across_merge_actions() {
+        let cx = cx();
+        let mcx = cx.mcx();
+        let tle = |expr| {
+            Node::mk(
+                mcx,
+                types_nodes::TargetEntry {
+                    expr,
+                    resno: 1,
+                    resname: None,
+                    ressortgroupref: 0,
+                    resorigtbl: 0,
+                    resorigcol: 0,
+                    resjunk: false,
+                },
+            )
+            .unwrap()
+        };
+        let mut list = types_nodes::NodeList::nil();
+        let param = types_nodes::primnodes::Param {
+            paramkind: types_nodes::primnodes::ParamKind::PARAM_MULTIEXPR,
+            paramid: (2 << 16) | 3,
+            paramtype: 23,
+            paramtypmod: -1,
+            paramcollid: 0,
+            location: -1,
+        };
+        list.lappend(mcx, tle(Node::mk(mcx, param).unwrap())).unwrap();
+        for id in 1..=2 {
+            let sublink = types_nodes::SubLink {
+                subLinkType: types_nodes::primnodes::SubLinkType::MULTIEXPR_SUBLINK,
+                subLinkId: id,
+                testexpr: None,
+                operName: types_nodes::NodeList::nil(),
+                subselect: Node::mk_const(mcx, 23, -1, 0, 4, Datum::from_i32(1), false, true).unwrap(),
+                location: -1,
+            };
+            list.lappend(mcx, tle(Node::mk(mcx, sublink).unwrap())).unwrap();
+        }
+        let ids = |l: &types_nodes::NodeList<'_>| {
+            let expr = |i| l.nth(i).as_target_entry().unwrap().expr;
+            let p = expr(0);
+            let p = p.as_variant::<types_nodes::primnodes::Param>().unwrap().paramid;
+            (p, expr(1).as_sub_link().unwrap().subLinkId, expr(2).as_sub_link().unwrap().subLinkId)
+        };
+        let (first, used) = crate::subquery::shift_multiexpr_ids(mcx, &list, 0).unwrap();
+        assert_eq!((ids(&first), used), (((2 << 16) | 3, 1, 2), 2));
+        let (second, used) = crate::subquery::shift_multiexpr_ids(mcx, &list, used).unwrap();
+        assert_eq!((ids(&second), used), (((4 << 16) | 3, 3, 4), 2));
+        assert!(crate::subquery::shift_multiexpr_ids(mcx, &list, i32::from(i16::MAX)).is_err());
+    }
+
     // setrefs.c:2389: elog(ERROR, "NestLoopParam was not reduced to a simple
     // Var") (XX000).
     // a186-candidate-fp-plan-setrefs-p1-b2f90c3d24b4a2b27d87-1

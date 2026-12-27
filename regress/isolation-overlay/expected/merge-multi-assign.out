@@ -1,0 +1,91 @@
+Parsed test spec with 1 sessions
+
+starting permutation: begin plain show undo
+step begin: BEGIN;
+step plain: MERGE INTO mm_t t USING mm_s s ON t.id = s.id WHEN MATCHED AND s.k = 1 THEN UPDATE SET (a, b) = (SELECT 10, 11) WHEN MATCHED THEN UPDATE SET (a, b) = (SELECT 20, 21);
+step show: SELECT * FROM mm_t ORDER BY 1;
+id| a| b|c|d
+--+--+--+-+-
+ 1|10|11|1|1
+ 2|20|21|2|2
+ 3|10|11|3|3
+ 4|20|21|4|4
+(4 rows)
+
+step undo: ROLLBACK;
+
+starting permutation: begin corr show undo
+step begin: BEGIN;
+step corr: MERGE INTO mm_t t USING mm_s s ON t.id = s.id WHEN MATCHED AND s.k = 1 THEN UPDATE SET (a, b) = (SELECT max(x.id) + 10, t.id FROM mm_s x WHERE x.k = s.k) WHEN MATCHED AND s.k = 2 THEN UPDATE SET (c, d) = (SELECT 20, s.id), a = 7 WHEN MATCHED THEN UPDATE SET (b, c) = (SELECT t.d + 30, 31) WHEN NOT MATCHED THEN INSERT VALUES (s.id, 0, 0, 0, 0);
+step show: SELECT * FROM mm_t ORDER BY 1;
+id| a| b| c|d
+--+--+--+--+-
+ 1|15| 1| 1|1
+ 2| 7| 2|20|2
+ 3|15| 3| 3|3
+ 4| 4|34|31|4
+ 5| 0| 0| 0|0
+(5 rows)
+
+step undo: ROLLBACK;
+
+starting permutation: begin two show undo
+step begin: BEGIN;
+step two: MERGE INTO mm_t t USING mm_s s ON t.id = s.id WHEN MATCHED AND s.k = 1 THEN UPDATE SET (a, b) = (SELECT 10, s.id), (c, d) = (SELECT 12, 13) WHEN MATCHED THEN UPDATE SET (d, c) = (SELECT 20, 21), (b, a) = (SELECT s.k + 22, 23);
+step show: SELECT * FROM mm_t ORDER BY 1;
+id| a| b| c| d
+--+--+--+--+--
+ 1|10| 1|12|13
+ 2|23|24|21|20
+ 3|10| 3|12|13
+ 4|23|25|21|20
+(4 rows)
+
+step undo: ROLLBACK;
+
+starting permutation: begin part showp undo
+step begin: BEGIN;
+step part: MERGE INTO mm_p t USING mm_s s ON t.id = s.id WHEN MATCHED AND s.k = 1 THEN UPDATE SET (a, b) = (SELECT 10, t.id) WHEN MATCHED THEN UPDATE SET (b, c) = (SELECT 20, s.k);
+step showp: SELECT * FROM mm_p ORDER BY 1;
+id| a| b|c|d
+--+--+--+-+-
+ 1|10| 1|1|1
+ 2| 2|20|2|2
+ 3|10| 3|3|3
+ 4| 4|20|3|4
+(4 rows)
+
+step undo: ROLLBACK;
+
+starting permutation: begin view show undo
+step begin: BEGIN;
+step view: MERGE INTO mm_v t USING mm_s s ON t.id = s.id WHEN MATCHED AND s.k = 1 THEN UPDATE SET (a, b) = (SELECT 10, t.id) WHEN MATCHED THEN UPDATE SET (b, a) = (SELECT 20, s.k);
+step show: SELECT * FROM mm_t ORDER BY 1;
+id| a| b|c|d
+--+--+--+-+-
+ 1|10| 1|1|1
+ 2| 2|20|2|2
+ 3|10| 3|3|3
+ 4| 3|20|4|4
+(4 rows)
+
+step undo: ROLLBACK;
+
+starting permutation: begin func show undo
+step begin: BEGIN;
+step func: SELECT mm_f();
+mm_f
+----
+    
+(1 row)
+
+step show: SELECT * FROM mm_t ORDER BY 1;
+id| a|  b|c|d
+--+--+---+-+-
+ 1|10|  1|1|1
+ 2|20|102|2|2
+ 3|10|  3|3|3
+ 4|20|104|4|4
+(4 rows)
+
+step undo: ROLLBACK;
