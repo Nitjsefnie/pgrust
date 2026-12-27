@@ -55,20 +55,20 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
 		exit 1
 	fi
 
-	pwargs=()
-	if [ -n "${POSTGRES_PASSWORD:-}" ]; then
-		pwfile="$(mktemp)"
-		printf '%s\n' "$POSTGRES_PASSWORD" > "$pwfile"
-		pwargs=(--pwfile="$pwfile")
-	fi
 	# md5 tells initdb to store passwords as MD5; the md5 line below takes SCRAM ones too, as in the official image
 	auth_host="$POSTGRES_HOST_AUTH_METHOD"
 	if [ "$auth_host" = md5 ]; then auth_host=scram-sha-256; fi
-	# shellcheck disable=SC2086
-	"$PGBIN/initdb" -D "$PGDATA" -U "$POSTGRES_USER" --encoding UTF8 \
-		--auth-local=trust --auth-host="$auth_host" \
-		"${pwargs[@]}" $POSTGRES_INITDB_ARGS
-	[ -n "${pwfile:-}" ] && rm -f "$pwfile"
+	run_initdb() {
+		# shellcheck disable=SC2086
+		"$PGBIN/initdb" -D "$PGDATA" -U "$POSTGRES_USER" --encoding UTF8 \
+			--auth-local=trust --auth-host="$auth_host" "$@" $POSTGRES_INITDB_ARGS
+	}
+	# the password goes through a pipe: a file would stay behind when initdb fails
+	if [ -n "${POSTGRES_PASSWORD:-}" ]; then
+		run_initdb --pwfile=<(printf '%s\n' "$POSTGRES_PASSWORD")
+	else
+		run_initdb
+	fi
 
 	{
 		echo
