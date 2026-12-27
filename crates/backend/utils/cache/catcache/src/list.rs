@@ -99,8 +99,9 @@ fn search_list(
             let cache = st.cache_mut(cache_id);
             assert!(nkeys > 0 && nkeys < cache.cc_nkeys);
             if cache.cc_nlbuckets == 0 {
-                cache.cc_nlbuckets = 16;
+                // the buckets first: a refused request leaves the count at 0 for the next lookup
                 cache.cc_lbucket.resize(16, NONE);
+                cache.cc_nlbuckets = 16;
             } else if cache.cc_nlist > (cache.cc_nlbuckets * 2) as i32 {
                 rehash_cat_cache_lists(mcx, cache);
             }
@@ -169,12 +170,17 @@ fn build_list(
     let mut members: mcx::PgVec<'_, u32> = mcx::PgVec::new_in(members_ctx.mcx());
 
     with_state(|st| push_in_progress(st, cache_id, l_hash, true));
-    let result = build_list_scan(cache_id, nkeys, reloid, indexoid, keys, &mut members);
+    let result =
+        elog::catch_raised(|| build_list_scan(cache_id, nkeys, reloid, indexoid, keys, &mut members));
     let in_progress_dead = with_state(pop_in_progress);
 
     let ordered = match result {
         Ok(v) => v,
-        Err(e) => return Err(e),
+        Err(e) => {
+            // PG_CATCH: undo the temp member refs.
+            release_temp_member_refs(cache_id, &members);
+            return Err(e);
+        }
     };
     debug_assert!(!in_progress_dead, "list build retry loop exited dead");
 
@@ -193,7 +199,7 @@ pub(crate) fn adopt_members(
     members: &[u32],
     ordered: bool,
 ) -> PgResult<(u32, i32)> {
-    let finalized = with_state(|st| -> PgResult<(u32, i32)> {
+    let finalized = elog::catch_raised(|| with_state(|st| -> PgResult<(u32, i32)> {
         let mcx = st.mcx;
         let cache = st.cache(cache_id);
         let kinds = cache.cc_kind;
@@ -242,9 +248,9 @@ pub(crate) fn adopt_members(
             payload_len: byref_len as u32,
             members: member_vec,
         };
-        st.ch_nlisted += members.len() as i32;
+        let slot = st.cache_mut(cache_id).cl_alloc(cl);
+        st.ch_nlisted += members.len() as i32; // no request can be refused from here on
         let cache = st.cache_mut(cache_id);
-        let slot = cache.cl_alloc(cl);
         for i in 0..members.len() {
             let m = members[i];
             let ct = &mut cache.tuples[m as usize];
@@ -262,7 +268,7 @@ pub(crate) fn adopt_members(
         cache.cl_push_head(bi, slot);
         cache.cc_nlist += 1;
         Ok((slot, n_members))
-    });
+    }));
     if finalized.is_err() {
         release_temp_member_refs(cache_id, members);
     }
@@ -334,13 +340,11 @@ fn build_list_scan(
         let failed = ordered.is_err() || inner_err.is_some();
         let retry =
             !failed && with_state(|st| st.in_progress.last().expect("in-progress underflow").dead);
-        if failed || retry {
-            // PG_CATCH / stale retry: undo the temp member refs.
+        if let Some(e) = inner_err {
+            return Err(e);
+        }
+        if retry {
             release_temp_member_refs(cache_id, members);
-            if let Some(e) = inner_err {
-                return Err(e);
-            }
-            ordered?;
             continue;
         }
         return ordered;

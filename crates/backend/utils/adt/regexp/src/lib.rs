@@ -250,11 +250,11 @@ impl ShortMemo {
             self.pat.extend_from_slice(pattern);
         }
         if self.seen < WARM {
-            self.seen += 1;
-            if self.seen == WARM {
+            if self.seen + 1 == WARM {
                 self.slots.clear();
                 self.slots.resize(SHORT_SLOTS, 0);
             }
+            self.seen += 1; // last: a refused table is asked for again
         }
         self.seen == WARM
     }

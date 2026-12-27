@@ -595,6 +595,23 @@ fn list_finalization_failure_releases_temp_member_refs() {
     assert_eq!(c_list, NONE);
 }
 
+/// A session's first list lookup in a cache whose bucket array is refused: the next one asks for it again. A count set
+/// before the array sent that one into an array of none, a panic in the shared caches' code, which ends every session.
+#[test]
+fn a_refused_list_bucket_array_is_asked_for_again() {
+    let id = fresh_id();
+    // The state is per test thread: the cache keeps the limited context, which its own buckets fit.
+    let was = with_state(|st| st.mcx);
+    let tight = Box::leak(Box::new(mcx::MemoryContext::new("tight").with_limit(48))).mcx();
+    with_state(|st| st.mcx = tight);
+    testing::init_cache_bare(id, 2, KINDS1, 4, None);
+    with_state(|st| st.mcx = was);
+    for _ in 0..2 {
+        let r = elog::catch_raised(|| SearchCatCacheList(id, 1, oid_key(1259), CatCKey::UNUSED, CatCKey::UNUSED).map(drop));
+        assert!(r.unwrap_err().message().contains("out of memory"));
+    }
+}
+
 // ExecGrant_common: a lookup, then an ereport before ReleaseSysCache; the dropped handle must unpin.
 #[test]
 fn abandoned_pin_releases_on_drop() {

@@ -743,7 +743,7 @@ pub(crate) fn create_entry_from_scan(
         .expect("catcache: entry created before phase-2 init");
     with_state(|st| push_in_progress(st, cache_id, hash_value, false));
     let scratch = mcx::MemoryContext::new("catcache toast_flatten_tuple");
-    let flat = heaptoast::toast_flatten_tuple(scratch.mcx(), ntp, tupdesc);
+    let flat = elog::catch_raised(|| heaptoast::toast_flatten_tuple(scratch.mcx(), ntp, tupdesc));
     let dead = with_state(pop_in_progress);
     let flat = flat?;
     if dead {
@@ -764,7 +764,7 @@ pub(crate) fn l2_entry_from_scan(
         .expect("catcache: entry created before phase-2 init");
     with_state(|st| push_in_progress(st, cache_id, hash_value, false));
     let scratch = mcx::MemoryContext::new("catcache toast_flatten_tuple");
-    let flat = heaptoast::toast_flatten_tuple(scratch.mcx(), ntp, tupdesc);
+    let flat = elog::catch_raised(|| heaptoast::toast_flatten_tuple(scratch.mcx(), ntp, tupdesc));
     let dead = with_state(pop_in_progress);
     let flat = flat?;
     if dead {
