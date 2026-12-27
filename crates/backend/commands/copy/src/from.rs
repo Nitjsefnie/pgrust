@@ -1589,10 +1589,11 @@ fn copy_from_partitioned_body<'mcx>(
         }
 
         if !leaf_use_multi {
-            if !single_leaves.contains(&leaf) {
+            let lrel = router.leaf_rel(leaf);
+            // a foreign leaf has no table access method to finish
+            if lrel.rd_rel.relkind != types_rel::RELKIND_FOREIGN_TABLE && !single_leaves.contains(&leaf) {
                 single_leaves.push(leaf); // alloc: one entry per leaf of the statement
             }
-            let lrel = router.leaf_rel(leaf);
             if leaf_slots.len() <= leaf {
                 let needed = leaf + 1 - leaf_slots.len();
                 leaf_slots
