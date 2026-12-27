@@ -525,3 +525,4 @@ test: window-in-hashed-set
 test: lateral-merge-arms
 test: union-in-union-arm
 test: union-in-scalar-subquery
+test: cte-lazy-sort-subplan

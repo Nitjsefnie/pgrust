@@ -994,6 +994,10 @@ impl<D: AsDerive + ?Sized> gravity_driver::OnDemand for Leader<'_, '_, D> {
         pulled_serial(plan, members)?;
         let program = exec.node_mut().program().clone();
         let mut run = |e: &mut Entry, x: &mut Exec, bd: &mut Binding<'_>, p: usize| -> Result<()> {
+            // the pulled pipeline's own wait for a lazy build runs what feeds it here too: a rerun set's member there is its owner's to run
+            if skip_in_wait(e, x, plan, p)? {
+                return Ok(());
+            }
             // D3095: a producer the pull runs whole (never a lazy build, which runs at its probe's first row) runs as a section
             // over its claims taken from the start when they are big enough (`nested_section`, D3137's rule for every nested
             // producer; the serial statement's pull, exec runner/producers.rs, takes the same rule); the pulled pipeline is
