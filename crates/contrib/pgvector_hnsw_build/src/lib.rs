@@ -267,7 +267,8 @@ fn select_neighbors_mem(
         order.sort_by(|&a, &b| {
             w[b].distance
                 .partial_cmp(&w[a].distance)
-                .unwrap_or(core::cmp::Ordering::Equal)
+                // NaN (an overflowed distance) after every number: std's sort panics on an order that is not total
+                .unwrap_or_else(|| w[b].distance.is_nan().cmp(&w[a].distance.is_nan()))
                 .then_with(|| w[b].element.cmp(&w[a].element))
         });
         let neww: Vec<MemCandidate> = order.iter().map(|&i| mem_candidate_clone(&w[i])).collect();
