@@ -1,7 +1,7 @@
 //! Meta-command (backslash command) parsing and execution, mirroring psql's
 //! command.c semantics for the increment-1 command set:
 //!   \q \c[onnect] \conninfo \l \d \dt \di \dv \ds \df \dn \? \timing \x \a \t
-//!   \echo \i \set \unset
+//!   \echo \i \set \unset \restrict \unrestrict
 //! Everything else gets psql's "invalid command" error; the deliberately
 //! unimplemented psql features (\copy, \gexec, crosstabview, \h, large
 //! objects) get a clean "not supported" message instead of a half port.
@@ -34,7 +34,12 @@ impl From<bool> for Outcome {
 /// behind the command, or at the line's end after a failed one.
 pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner) -> Outcome {
     let cmd = scan.slash_command();
-    let outcome = exec_command(st, &cmd, scan);
+    let outcome = if st.restrict_key.is_some() && cmd != b"unrestrict" {
+        log::error("backslash commands are restricted; only \\unrestrict is allowed");
+        Outcome::Error
+    } else {
+        exec_command(st, &cmd, scan)
+    };
     if outcome == Outcome::Error {
         // Throw away the rest of the line: a command after the failed one
         // must not run.
@@ -173,6 +178,31 @@ fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
                 None => missing(),
                 Some(name) => (mainloop::process_file(st, Some(&name)) == 0).into(),
             }
+        }
+        b"restrict" => {
+            // The argument may be expanded: in restricted mode this command
+            // is refused before it is read.
+            match option(st, scan, Normal, true).filter(|key| !key.is_empty()) {
+                None => return missing(),
+                key => st.restrict_key = key,
+            }
+        }
+        b"unrestrict" => {
+            // Taken as it stands, so that nothing the key's place holds is
+            // evaluated.
+            let given = match option(st, scan, WholeLine, true).filter(|key| !key.is_empty()) {
+                None => return missing(),
+                given => given,
+            };
+            if st.restrict_key.is_none() {
+                log::error("\\unrestrict: not currently in restricted mode");
+                return Outcome::Error;
+            }
+            if given != st.restrict_key {
+                log::error("\\unrestrict: wrong key");
+                return Outcome::Error;
+            }
+            st.restrict_key = None;
         }
         b"?" => {
             let _ = option(st, scan, Normal, false);

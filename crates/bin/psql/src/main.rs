@@ -45,6 +45,8 @@ pub struct PsqlState {
     pub vars: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The variable ON_ERROR_STOP, which has a hook.
     pub on_error_stop: bool,
+    /// The key of \restrict while in restricted mode.
+    pub restrict_key: Option<Vec<u8>>,
     pub popt: PrintOptions,
     pub timing: bool,
     pub quiet: bool,
@@ -301,6 +303,7 @@ fn main() {
         progname,
         vars: BTreeMap::new(),
         on_error_stop: false,
+        restrict_key: None,
         popt,
         timing: false,
         quiet,
