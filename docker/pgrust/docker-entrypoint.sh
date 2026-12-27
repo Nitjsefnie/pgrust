@@ -107,5 +107,11 @@ fi
 # roles that run programs or read files can read the server's environment
 unset "${!POSTGRES_@}"
 shift
+# A cluster of an older image has no listen_addresses in its file: it goes on listening everywhere, by a first line that
+# every other setting outranks (on the command line when the file cannot be written).
+conf="$PGDATA/postgresql.conf"
+if ! grep -Eiqs "^[[:space:]]*(listen_addresses|#listen_addresses = '\*')" "$conf"; then
+	sed -i --follow-symlinks "1i listen_addresses = '*'" "$conf" || set -- -c listen_addresses='*' "$@"
+fi
 exec "$PGBIN/postgres" -D "$PGDATA" -k /var/run/postgresql \
-	-c listen_addresses='*' -c io_method=sync -c max_stack_depth="$max_depth" "$@"
+	-c io_method=sync -c max_stack_depth="$max_depth" "$@"
