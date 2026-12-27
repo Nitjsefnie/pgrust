@@ -8024,6 +8024,7 @@ dependencies = [
  "fd",
  "fires",
  "fmgr_core",
+ "format_type",
  "gravity_abi",
  "gravity_backend",
  "gravity_decompose",
