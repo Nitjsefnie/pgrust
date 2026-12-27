@@ -189,8 +189,12 @@ fn last_consumer_in(ps: &[Pipeline], producer: usize) -> usize {
     let readers = || (producer + 1..next).filter(|&k| ps[k].consumes.contains(&slot));
     let last = readers().max().unwrap_or(producer).max(held);
     // a lazy build reads the slot inside its probe, after the readers between the two in program order (a CTE read by a
-    // streamed UNION ALL arm and by the hash build of the next arm)
-    readers().filter(|&k| k < last).map(|k| lazy_probe(ps, k).min(next - 1)).max().map_or(last, |q| q.max(last))
+    // streamed UNION ALL arm and by the hash build of the next arm); of several builds the one whose probe is last
+    let probe = |k: usize| lazy_probe(ps, k).min(next - 1);
+    match readers().filter(|&k| k < last).map(probe).max() {
+        Some(q) if q >= probe(last) => q.max(last),
+        _ => last,
+    }
 }
 
 /// A pipeline without the planner's estimates, as the content key hashes it (lower inputs/key.rs): the rows, the build rows,

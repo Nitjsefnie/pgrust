@@ -375,6 +375,11 @@ mod wide {
         assert!(shared.slots.is_live(3, 0), "counted beside the probe");
         let alone = build(&[Pipeline::eligible(0, produce(0), 10), lazy, other, probe]);
         assert_eq!(alone.last_consumer(0), 1);
+        // two builds, each waiting in a probe of its own: the later one frees it
+        let mut second = lazy;
+        second.lazy_for = 4;
+        let two = build(&[Pipeline::eligible(0, produce(0), 10), lazy, second, other, other]);
+        assert_eq!(two.last_consumer(0), 2, "freed with the build that runs last, not after the first one's probe");
     }
 
     /// Each copied consumed-slot slice takes whole arena words: two multi-slot consumers (2 + 3 slots, one word summed, two taken)
