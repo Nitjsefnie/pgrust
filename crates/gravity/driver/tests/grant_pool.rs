@@ -317,7 +317,7 @@ fn a_statement_reserved_past_half_the_pool_parks_its_regions_at_its_end() {
     let _g = armed(64 * MIB);
     let a = POOL.admit(Grant::of(20 * MIB), 1, 1, Duration::from_millis(10)).unwrap();
     assert!(a.reserved > 32 * MIB, "the reservation alone passes half the pool: {a:?}");
-    let (r, again) = (try_region_in(&a, 4 * MIB as usize).expect("inside G"), try_region_in(&a, 4 * MIB as usize).expect("inside G"));
+    let (r, again) = (try_region_in(&a, 2 * MIB as usize).expect("inside G"), try_region_in(&a, 2 * MIB as usize).expect("inside G"));
     let before = REGIONS.stats().entries;
     REGIONS.put(again);
     assert_eq!(REGIONS.stats().entries, before, "counted whole, the unspent reservation drops the region");
@@ -326,7 +326,7 @@ fn a_statement_reserved_past_half_the_pool_parks_its_regions_at_its_end() {
     REGIONS.parking_beside(room, || REGIONS.put(r));
     assert_eq!(REGIONS.stats().entries, before + 1, "beside the unspent reservation the region parks");
     drop(a);
-    assert_eq!(POOL.held(), 4 * MIB, "G's drop leaves the parked region held");
+    assert_eq!(POOL.held(), 2 * MIB, "G's drop leaves the parked region held");
     REGIONS.trim();
     assert_eq!(POOL.held(), 0);
     POOL.arm(0);
@@ -399,14 +399,14 @@ fn a_waiter_takes_its_whole_ask_while_grants_keep_coming_back() {
 fn a_region_freed_mid_statement_parks_beside_its_statements_room() {
     let _g = armed(64 * MIB);
     let a = POOL.admit(Grant::of(20 * MIB), 1, 1, Duration::from_millis(10)).unwrap();
-    let (r, again) = (try_region_in(&a, 4 * MIB as usize).expect("inside G"), try_region_in(&a, 4 * MIB as usize).expect("inside G"));
+    let (r, again) = (try_region_in(&a, 2 * MIB as usize).expect("inside G"), try_region_in(&a, 2 * MIB as usize).expect("inside G"));
     let before = REGIONS.stats().entries;
     REGIONS.put_from_life(again, None);
     assert_eq!(REGIONS.stats().entries, before, "without its statement the room counts and the region drops");
     REGIONS.put_from_life(r, Some(&a));
     assert_eq!(REGIONS.stats().entries, before + 1, "beside its statement's room the region parks");
     drop(a);
-    assert_eq!(POOL.held(), 4 * MIB, "the parked region alone stays held");
+    assert_eq!(POOL.held(), 2 * MIB, "the parked region alone stays held");
     REGIONS.trim();
     assert_eq!(POOL.held(), 0);
     POOL.arm(0);
