@@ -436,6 +436,20 @@ pub fn block_gate_spent(waited: core::time::Duration) -> bool {
     waited >= get_ms(K::CancelLandingMs)
 }
 
+/// With the ladder off, past the watchdog's cancel line: the context bytes taken between two reads of the memory.
+pub const LINE_STEP: usize = 2 << 20;
+/// A block this large is weighed against the limit whole: one copy fills it with no check in between.
+pub const LINE_LARGE: usize = 16 << 20;
+/// How long such a block waits for the watchdog to make room before it is refused.
+pub const LINE_LARGE_WAIT: core::time::Duration = core::time::Duration::from_millis(200);
+
+/// The memory at which a growing statement waits for the watchdog, and the most a large block may reach: a 32nd of the
+/// limit is left for what no block gate sees.
+#[inline]
+pub fn line_top(limit: usize) -> usize {
+    limit - limit / 32
+}
+
 pub const SMALL_SESSION: usize = 32 << 20;
 
 #[inline]

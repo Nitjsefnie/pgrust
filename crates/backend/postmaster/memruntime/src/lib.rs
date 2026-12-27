@@ -1276,6 +1276,18 @@ fn refresh_governor() {
     if let Some(r) = resident {
         ladder_shadow(limit, r);
         refresh_cancel(limit, r);
+        make_room(limit, r);
+    }
+}
+
+/// A large block waits for room (`mcx::governor::take_asked`): what it lacks under the limit is reclaimed from parked
+/// memory and caches; the block's own thread reads the result and refuses it when that was not enough.
+fn make_room(limit: u64, resident: u64) {
+    let asked = mcx::governor::take_asked() as u64;
+    let over = resident.saturating_add(asked).saturating_sub(mempolicy::admit::line_top(limit as usize) as u64);
+    if asked != 0 && over != 0 {
+        rung_return_allocator_memory(resident);
+        let _ = backstop_reclaim(over);
     }
 }
 
@@ -1294,7 +1306,12 @@ fn publish_samples(pct: i32, limit: u64, resident: Option<u64>, footprint: usize
     // `ladder_kill_read` (USER 10-18): the block gate holds and cancels at the cancel line, a kill read: the governed
     // resident with the switch on, the ladder's read without it
     if let Some(r) = resident {
-        let gate = if mempolicy::ladder::kill_read_on() { r } else { ladder_read_of(r) };
+        // the ladder off: the statements check themselves at the watchdog's own line and read (`refresh_cancel`)
+        let off = !mcx::ladder::on();
+        let cancel = guc_tables::backing::pgrust_memory_cancel_threshold();
+        let line = if off && mempolicy::watchdog::cancel_armed(cancel) { (limit / 100).saturating_mul(cancel.min(100) as u64) } else { 0 };
+        mcx::governor::publish_line(line as usize);
+        let gate = if (off && line != 0) || mempolicy::ladder::kill_read_on() { r } else { ladder_read_of(r) };
         mcx::governor::publish_gate(gate as usize, footprint);
     }
 }
@@ -2729,10 +2746,11 @@ fn sync_rule() {
     }
 }
 
-/// The sampler's period now (`mempolicy::decide::sample_period_ms`).
+/// The sampler's period now: by the room left to the cancel line, or `mempolicy::decide::sample_period_ms` under projection.
 fn sample_period() -> u64 {
     if !mempolicy::decide::projection() {
-        return mempolicy::decide::SAMPLE_MS;
+        let (r, limit) = (LAST_RESIDENT.load(Ordering::Relaxed), LIMIT_BYTES.load(Ordering::Relaxed));
+        return mempolicy::watchdog::sample_period_ms(r, limit, guc_tables::backing::pgrust_memory_cancel_threshold());
     }
     let i = mcx::governor::decide_inputs();
     mempolicy::decide::sample_period_ms(mempolicy::decide::projection(), i.r, i.b)
@@ -2936,7 +2954,7 @@ pub fn start(thread_init: impl FnOnce() + Send + 'static) {
             let mut limit_due = false;
             let mut since_decide = 0i64;
             loop {
-                // C3: GOVERNOR_CADENCE_MS, or 10 ms under the projection rule while resident memory is past B / 2
+                // C3: GOVERNOR_CADENCE_MS, down to 10 ms near the cancel line (`sample_period`)
                 // unwind-ok: log-then-die
                 let period = std::panic::catch_unwind(sample_period).map_or(GOVERNOR_CADENCE_MS, |p| p as i64);
                 // the allocator's entry point (ALLOC-LADDER (c)): a take of mimalloc past the line ends the park at once

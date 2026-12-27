@@ -31,6 +31,19 @@ pub fn cancel_at(resident: u64, limit: u64, pct: i32) -> Option<(usize, usize)> 
 /// Four sessions building 64 MB hash tables crossed a 512 MB limit inside one 1 s tick.
 pub const GOVERNOR_CADENCE_MS: i64 = 100;
 
+/// The bytes a server is taken to gain in a millisecond at most (8 GiB/s: a few statements filling memory at once).
+const GAIN_PER_MS: u64 = 8 << 20;
+
+/// The watchdog's period at `resident` with its cancel line at `pct` of `limit`: `GOVERNOR_CADENCE_MS` far from the line,
+/// down to `PRESSED_MS` as the room left to it shrinks.
+pub fn sample_period_ms(resident: u64, limit: u64, pct: i32) -> u64 {
+    if limit == 0 || !cancel_armed(pct) {
+        return GOVERNOR_CADENCE_MS as u64;
+    }
+    let line = (limit / 100).saturating_mul(pct.clamp(1, 100) as u64);
+    (line.saturating_sub(resident) / GAIN_PER_MS).clamp(crate::decide::PRESSED_MS, GOVERNOR_CADENCE_MS as u64)
+}
+
 pub const BROKER_LIMIT_CADENCE_MS: i64 = 1000;
 
 /// D4290: the kernel's throttling at a soft limit (memory.events 'high' rising) is warned at most once a minute.
@@ -197,6 +210,15 @@ pub const STALE_REFRESH_MAX: usize = 4;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_period_follows_the_room_to_the_line() {
+        const G: u64 = 1 << 30;
+        assert_eq!(sample_period_ms(0, 2 * G, 90), 100);
+        assert_eq!(sample_period_ms(17 * G / 10, 2 * G, 90), 12);
+        assert_eq!(sample_period_ms(2 * G, 2 * G, 90), 10);
+        assert_eq!((sample_period_ms(2 * G, 2 * G, 0), sample_period_ms(G, 0, 90)), (100, 100));
+    }
 
     #[test]
     fn a_pending_cancel_blocks_until_its_deadline_then_the_next_largest_goes() {

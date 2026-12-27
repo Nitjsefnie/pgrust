@@ -726,8 +726,13 @@ pub fn nonzero_position(position: i32) -> Option<i32> {
     (position != 0).then_some(position)
 }
 
+/// A CONTEXT this long takes no further line: a recursion thousands of levels deep, each with its statement's text, adds
+/// one per level while the memory of every level is still held.
+const CONTEXT_MAX: usize = 1 << 20;
+
 fn append_context(existing: Option<String>, next: String) -> Option<String> {
     match existing {
+        Some(existing) if existing.len() >= CONTEXT_MAX => Some(existing),
         Some(mut existing) => {
             existing.push('\n');
             existing.push_str(&next);
@@ -751,6 +756,14 @@ mod tests {
         let mut e = PgError::error("m").with_context_abandoned();
         e.add_context_line("b");
         assert_eq!(e.with_context("c").context, None);
+    }
+
+    #[test]
+    fn a_deep_recursions_context_is_bounded() {
+        let mut e = PgError::error("m").with_context("the innermost");
+        (0..10_000).for_each(|_| e.add_context_line("x".repeat(1000)));
+        let c = e.context.unwrap();
+        assert!(c.starts_with("the innermost\nxxx") && c.len() < CONTEXT_MAX + 1100, "{}", c.len());
     }
 
     // Gate: PgError is fat (~450 B); PgResult must stay pointer-thin.
