@@ -765,9 +765,11 @@ pub fn abort_on_plain_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
 }
 
 /// Where a plain panic can have left nothing but its own session half done: the parser, the planner, the executors, the
-/// functions, the client protocol. Everything else (storage, WAL, the pools, the shared caches) is C's abort(), as is
-/// `SHARED_CODE` among them: the scheduler of the process's pools, whose counts no unwind puts back.
+/// functions, the client protocol, the reader of a user's Parquet files. Everything else (storage, WAL, the pools, the
+/// shared caches) is C's abort(), as is `SHARED_CODE` among them: the scheduler of the process's pools, whose counts no
+/// unwind puts back.
 const SESSION_CODE: &[&str] = &[
+    "backend/access/parquet_read/",
     "backend/catalog/", "backend/commands/", "backend/executor/", "backend/lib/", "backend/libpq/", "backend/nodes/",
     "backend/optimizer/", "backend/parser/", "backend/partitioning/", "backend/regex/", "backend/rewrite/",
     "backend/snowball/", "backend/statistics/", "backend/tcop/", "backend/tsearch/", "backend/utils/adt/",
@@ -777,6 +779,20 @@ const SESSION_CODE: &[&str] = &[
 ];
 
 const SHARED_CODE: &str = "backend/executor/runtime/";
+
+/// The libraries those call on a peer's or a file's bytes, which keep nothing of the server's: TLS, the ciphers, the codecs.
+const SESSION_LIBRARIES: &[&str] = &[
+    "aes-", "blowfish-", "brotli-decompressor-", "cipher-", "generic-array-", "lz4_flex-", "miniz_oxide-", "num-bigint-",
+    "openssl-", "snap-", "zstd-safe-",
+];
+
+fn is_session_code(file: &str) -> bool {
+    // a registry's sources: <cargo home>/registry/src/<index>/<name>-<version>/
+    if let Some((_, library)) = file.split_once("/registry/src/").and_then(|(_, f)| f.split_once('/')) {
+        return SESSION_LIBRARIES.iter().any(|l| library.starts_with(l));
+    }
+    file.rsplit_once("crates/").is_some_and(|(_, f)| SESSION_CODE.iter().any(|d| f.starts_with(d)) && !f.starts_with(SHARED_CODE))
+}
 
 /// What a noted panic can have left half done; of several the worst counts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -797,8 +813,7 @@ thread_local! {
 /// shared memory. `settle_panic` takes it; until then a panic that is not the session's own stays noted, whatever a
 /// cleanup raises (and has caught) while the first one unwinds.
 pub fn note_plain_panic(file: &str, locked: bool) {
-    let own = file.rsplit_once("crates/").is_some_and(|(_, f)| SESSION_CODE.iter().any(|d| f.starts_with(d)) && !f.starts_with(SHARED_CODE));
-    let left = match (locked || config::crit_section_count() > 0, own) {
+    let left = match (locked || config::crit_section_count() > 0, is_session_code(file)) {
         (true, _) => PanicLeft::Locked,
         (false, false) => PanicLeft::Other,
         (false, true) => PanicLeft::Session,

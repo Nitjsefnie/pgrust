@@ -790,8 +790,11 @@ fn d2933_plain_panic_takes_the_crash_path_not_xx000() {
         init_small::globals::SetCritSectionCount(0);
         std::panic::catch_unwind(|| main_loop::pg_error_from_panic(Box::new("boom")).level())
     };
-    assert_eq!(after(own, false, 0).unwrap(), types_error::FATAL);
-    for crash in [after(own, true, 0), after(own, false, 1), after("crates/backend/storage/buffer/bufmgr/src/ops.rs", false, 0), after("/rustc/library/core/src/slice/sort.rs", false, 0), after("crates/backend/executor/runtime/src/sched.rs", false, 0)] {
+    let library = |name: &str| format!("/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/{name}/src/lib.rs");
+    for own in [own, "crates/backend/access/parquet_read/src/thrift.rs", &library("openssl-0.10.83"), &library("brotli-decompressor-4.0.3")] {
+        assert_eq!(after(own, false, 0).unwrap(), types_error::FATAL, "{own}");
+    }
+    for crash in [after(own, true, 0), after(own, false, 1), after("crates/backend/storage/buffer/bufmgr/src/ops.rs", false, 0), after("/rustc/library/core/src/slice/sort.rs", false, 0), after(&library("hashbrown-0.14.5"), false, 0), after(&library("openssl-0.10.83"), true, 0), after("crates/backend/executor/runtime/src/sched.rs", false, 0)] {
         assert!(crash.unwrap_err().is::<types_error::PanicExitThread>());
     }
     // a cleanup's panic, caught while a storage panic unwinds, does not make that one the session's own
