@@ -491,7 +491,8 @@ pub fn pq_getmessage(s: &mut StringInfo<'_>, maxlen: i32) -> PgResult<i32> {
     let len = (len - 4) as usize;
 
     if len > 0 {
-        if let Err(e) = s.enlarge(len) {
+        // the memory governor refuses by unwinding
+        if let Err(e) = elog::catch_raised(|| s.enlarge(len)) {
             if pq_discardbytes(len)? == EOF {
                 let _ = ereport(COMMERROR)
                     .errcode(ERRCODE_PROTOCOL_VIOLATION)

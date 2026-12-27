@@ -550,3 +550,26 @@ fn a_second_session_on_the_thread_frees_its_send_buffer_at_its_end() {
         assert!(freed, "session {session}'s end freed its send buffer");
     }
 }
+
+/// The governor refuses a statement's memory by unwinding: the body is dropped all the same, and the next message is read.
+#[test]
+fn getmessage_past_the_statement_limit_drops_the_body() {
+    setup();
+    let mut msg = (4 + (1u32 << 20)).to_be_bytes().to_vec();
+    msg.resize(4 + (1 << 20), b'x');
+    msg.extend_from_slice(&[0, 0, 0, 6]);
+    msg.extend_from_slice(b"ok");
+    feed(&msg);
+    let c = ctx();
+    let mut s = StringInfo::new_in(c.mcx()).unwrap();
+    mcx::governor::arm(true);
+    mcx::governor::statement_start(100 << 10, false);
+    pq_startmsgread().unwrap();
+    let refused = pq_getmessage(&mut s, i32::MAX);
+    mcx::governor::statement_end();
+    mcx::governor::arm(false);
+    assert_eq!(refused.unwrap_err().message(), "out of memory");
+    pq_startmsgread().unwrap();
+    assert_eq!(pq_getmessage(&mut s, 30000).unwrap(), 0);
+    assert_eq!(s.as_bytes(), b"ok");
+}
