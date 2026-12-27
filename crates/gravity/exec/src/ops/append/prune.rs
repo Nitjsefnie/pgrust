@@ -265,6 +265,13 @@ pub fn has_exec_steps(info: &PartitionPruneInfo<'_>) -> bool {
     info.prune_infos.iter().any(|l| l.as_list().is_some_and(|l| l.iter().any(|r| r.as_partitioned_rel_prune_info().is_some_and(|r| !r.exec_pruning_steps.is_nil()))))
 }
 
+/// Whether an exec pruning step of `info` compares with a correlated subquery (`id = (select o.id)` that the nest's hoist
+/// left in place): the state here has no way to run one, and pruning may keep every arm, whose own filter asks it again.
+fn exec_steps_ask(info: &PartitionPruneInfo<'_>) -> bool {
+    let rels = info.prune_infos.iter().filter_map(|l| l.as_list()).flat_map(|l| l.iter()).filter_map(|r| r.as_partitioned_rel_prune_info());
+    rels.flat_map(|r| r.exec_pruning_steps.iter()).filter_map(|s| s.as_partition_prune_step_op()).any(|s| s.exprs.iter().any(gravity_decompose::expr::has_subplan))
+}
+
 /// The subplans surviving initial AND exec pruning: `initial_valid`'s steps, then `ExecInitPartitionExecPruning` / `ExecFindMatchingSubPlans` over `es_param_exec_vals` filled from `words`; one state per call (`// alloc: Bind`).
 /// D2585: the initial results are the run's held decision when one is held (`decide`), so no initial step runs twice
 /// in an execution (PostgreSQL's ExecInitPartitionExecPruning reads ExecDoInitialPruning's results); else evaluated here.
@@ -316,6 +323,18 @@ fn exec_setup<'mcx>(es: &mut EStateData<'mcx>, pstmt: &'static PlannedStmt<'stat
     es.es_param_exec_vals.extend(core::iter::repeat_n(ParamExecData::EMPTY, n_exec));
     set_words(es, words);
     let Some(info) = pstmt.partPruneInfos.nth(prune.index as usize).as_partition_prune_info() else { return Ok(None) };
+    // shortcut: no step of such an info runs, until a state here can run a SubPlan
+    if exec_steps_ask(info) {
+        let kept = match es.es_part_prune_results.get(prune.index as usize).and_then(|r| r.as_ref()) {
+            Some(valid) => valid.clone_in(mcx)?,
+            None => {
+                let mut all = Bitmapset::empty();
+                (0..prune.nsubplans as i32).try_for_each(|i| all.add_member(mcx, i))?;
+                all
+            }
+        };
+        return Ok(Some((None, kept)));
+    }
     Ok(Some(execpartition::pruning::exec_init_partition_exec_pruning(es, prune.nsubplans as i32, prune.index as i32, &info.relids)?))
 }
 
@@ -644,6 +663,23 @@ pub(crate) fn nest_decide(rt: &NestPruneRt, words: &[ExecWord]) -> PgResult<i64>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A step whose value is a SubPlan keeps the arms initial pruning kept; one over a parameter is run.
+    #[test]
+    fn a_step_that_asks_a_subquery_is_never_compiled() {
+        use types_nodes::plannodes::{PartitionPruneStepOp, PartitionedRelPruneInfo};
+        use types_nodes::{list::NodeList, primnodes::SubPlan, Node};
+        let ctx = mcx::MemoryContext::new("prune-subplan");
+        let m = ctx.mcx();
+        let info = |e| {
+            let step = Node::mk(m, PartitionPruneStepOp { exprs: NodeList::make1(m, e).unwrap(), ..Default::default() }).unwrap();
+            let rel = Node::mk(m, PartitionedRelPruneInfo { exec_pruning_steps: NodeList::make1(m, step).unwrap(), ..Default::default() }).unwrap();
+            let rels = Node::mk_list(m, NodeList::make1(m, rel).unwrap()).unwrap();
+            PartitionPruneInfo { prune_infos: NodeList::make1(m, rels).unwrap(), ..Default::default() }
+        };
+        assert!(exec_steps_ask(&info(Node::mk(m, SubPlan::default()).unwrap())));
+        assert!(!exec_steps_ask(&info(Node::mk_const(m, 23, -1, 0, 4, datum::Datum::from_u64(1), false, true).unwrap())));
+    }
 
     /// EXPLAIN ANALYZE's proof (main 09-24): a run's set equal to the pin is counted per info, a different one is an
     /// error, an unpinned plan is never checked, `checked` hands the counts back, and a hold dropped by a failed run leaves no pin.

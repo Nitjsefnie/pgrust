@@ -1,0 +1,39 @@
+Parsed test spec with 1 sessions
+
+starting permutation: inlist range nested semi
+step inlist: SELECT a.id, b.id AS bi, b.g FROM ps_o a LEFT JOIN ps_p b ON b.id = a.id AND b.id IN ((SELECT 4), ps_f(4), (SELECT a.id)) ORDER BY 1;
+ id| bi|g
+---+---+-
+  3|  3|3
+150|150|3
+299|299|5
+400|   | 
+   |   | 
+(5 rows)
+
+step range: SELECT a.id, (SELECT count(*) FROM ps_p b WHERE b.id > (SELECT a.id)) AS n FROM ps_o a ORDER BY 1;
+ id|  n
+---+---
+  3|296
+150|149
+299|  0
+400|  0
+   |  0
+(5 rows)
+
+step nested: SELECT a.id, count(*) FROM ps_o a, ps_p b, ps_p c WHERE b.id = a.id AND c.g = b.g AND c.id <= (SELECT a.id) GROUP BY 1 ORDER BY 1;
+ id|count
+---+-----
+  3|    1
+150|   22
+299|   43
+(3 rows)
+
+step semi: SELECT a.id FROM ps_o a WHERE EXISTS (SELECT 1 FROM ps_p b WHERE b.id = a.id AND b.id <= (SELECT a.id)) ORDER BY 1;
+ id
+---
+  3
+150
+299
+(3 rows)
+

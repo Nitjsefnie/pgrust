@@ -488,3 +488,4 @@ test: initplan-union-copies
 test: pgrc-fastadd-cascaded
 test: initplan-correlated-subplan
 test: held-error-text
+test: prune-subplan
