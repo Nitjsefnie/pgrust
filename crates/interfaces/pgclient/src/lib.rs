@@ -6,6 +6,8 @@
 // Blocking discipline (invariant): every wait is WaitLatchOrSocket(latch |
 // socket) -> ResetLatch -> CHECK_FOR_INTERRUPTS -> nonblocking pump; no
 // blocking syscall outside the EAGAIN wait (libpq-be-fe-helpers.h contract).
+// A process with no backend latch (bin/psql) has no interrupts to serve: it
+// waits in poll(2) (`bare_client`).
 use std::os::fd::RawFd;
 
 use types_core::{pgsocket, Oid};
@@ -16,9 +18,14 @@ use types_storage::waiteventset::{
 
 pub mod conninfo;
 mod errmsg;
-pub use conninfo::{disallowed_proxy_option, lookup_option, opt, parse_conninfo, resolve_conninfo, ConnOption, CONNINFO_OPTIONS};
+pub use conninfo::{
+    disallowed_proxy_option, is_connection_string, lookup_option, opt, parse_conninfo, resolve_conninfo,
+    resolve_params, ConnOption, CONNINFO_OPTIONS,
+};
 
 mod auth;
+#[cfg(test)]
+mod client_tests;
 #[cfg(test)]
 mod conninfo_uri_tests;
 #[cfg(not(target_family = "wasm"))]
@@ -99,8 +106,11 @@ pub struct PgConn {
     // socket it rides.
     #[cfg(not(target_family = "wasm"))]
     tls: Option<secure::ClientTls>,
-    _stream: Stream,
+    _stream: Option<Stream>,
     fd: RawFd,
+    // connect_pipe: `fd` is only read from, this one is written to, and both
+    // block (no socket calls, no waits).
+    pipe_out: Option<RawFd>,
     external_fd: bool,
     target: DialTarget,
     inbuf: Vec<u8>,
@@ -137,8 +147,24 @@ pub struct PgConn {
     notifies: std::collections::VecDeque<Notify>,
     // cmd_queue_head->query: the text of the command in flight, for the
     // error-cursor display (None for PQsendQueryPrepared).
-    last_query: Option<String>,
+    last_query: Option<Vec<u8>>,
+    // The last RowDescription's body, for result_columns().
+    row_desc: Vec<u8>,
+    // CopyInResponse's overall format (PQbinaryTuples).
+    copy_binary: bool,
+    // The last ErrorResponse's message in the client encoding's bytes.
+    last_error: Vec<u8>,
+    // PQsetNoticeProcessor; None = the message goes to stderr.
+    notice_processor: Option<fn(&[u8])>,
     we: WaitEvents,
+}
+
+/// PQsslAttribute's values for an encrypted connection.
+pub struct SslInfo {
+    pub protocol: String,
+    pub key_bits: i32,
+    pub cipher: String,
+    pub alpn: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -297,15 +323,39 @@ pub(crate) fn parse_diag(body: &[u8]) -> ErrorFields {
 // in flight for the LINE/caret display. The walreceiver relays the whole
 // thing into the local log — 019_replslot_limit greps the standby log for
 // the primary's DETAIL line.
-pub(crate) fn parse_error_fields(body: &[u8], query: Option<&str>) -> String {
-    let mut out = errmsg::build_message(&parse_diag(body), query, true);
-    while out.ends_with('\n') {
-        out.pop();
+pub(crate) fn parse_error_fields(body: &[u8]) -> String {
+    message_text(&errmsg::build_message(body, None, wchar::PG_UTF8, true))
+}
+
+fn message_text(raw: &[u8]) -> String {
+    String::from_utf8_lossy(raw).trim_end_matches('\n').to_string()
+}
+
+// No backend latch: a client process of its own, with no interrupts to serve.
+fn bare_client() -> bool {
+    init_small::globals::MyLatch().is_none()
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn poll_socket(fd: RawFd, events: u32) -> PgResult<()> {
+    let mut want = 0;
+    if events & WL_SOCKET_READABLE != 0 {
+        want |= libc::POLLIN;
     }
-    out
+    if events & WL_SOCKET_WRITEABLE != 0 {
+        want |= libc::POLLOUT;
+    }
+    let mut pfd = libc::pollfd { fd, events: want, revents: 0 };
+    // SAFETY: pfd is a valid pollfd for the duration of the call.
+    while unsafe { libc::poll(&mut pfd, 1, -1) } < 0 && last_errno() == libc::EINTR {}
+    Ok(())
 }
 
 pub(crate) fn wait_socket(fd: RawFd, events: u32, wait_event_info: u32) -> PgResult<()> {
+    #[cfg(not(target_family = "wasm"))]
+    if bare_client() {
+        return poll_socket(fd, events);
+    }
     loop {
         let rc = latch::WaitLatchOrSocket(
             init_small::globals::MyLatch(),
@@ -656,19 +706,6 @@ fn tcp_dial(
     Ok(Err(errs))
 }
 
-// A bare client context (no backend latch, e.g. the crate's own tests) has
-// no interrupts to serve: a plain poll stands in for WaitLatchOrSocket.
-#[cfg(not(target_family = "wasm"))]
-fn wait_writable(fd: RawFd, wait_event: u32) -> PgResult<()> {
-    if init_small::globals::MyLatch().is_some() {
-        return wait_socket(fd, WL_SOCKET_WRITEABLE, wait_event);
-    }
-    let mut pfd = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
-    // SAFETY: pfd is a valid pollfd for the duration of the call.
-    while unsafe { libc::poll(&mut pfd, 1, -1) } < 0 && last_errno() == libc::EINTR {}
-    Ok(())
-}
-
 #[cfg(not(target_family = "wasm"))]
 fn tcp_connect_addr(ai: &ip::PgAddrInfo, wait_event: u32) -> PgResult<Result<RawFd, String>> {
     // SAFETY: socket syscalls on a descriptor this function owns until it is
@@ -700,7 +737,7 @@ fn tcp_connect_addr(ai: &ip::PgAddrInfo, wait_event: u32) -> PgResult<Result<Raw
                 libc::close(fd);
                 return Ok(Err(connect_failure_message(e, false)));
             }
-            if let Err(pe) = wait_writable(fd, wait_event) {
+            if let Err(pe) = wait_socket(fd, WL_SOCKET_WRITEABLE, wait_event) {
                 libc::close(fd);
                 return Err(pe);
             }
@@ -1524,38 +1561,10 @@ fn connect_unreserved(
                     #[cfg(not(target_family = "wasm"))]
                     Stream::Unix(_) => None,
                 };
-                let mut conn = PgConn {
-                    #[cfg(not(target_family = "wasm"))]
-                    tls: None,
-                    _stream: stream,
-                    fd,
-                    external_fd: false,
-                    target,
-                    inbuf: Vec::new(),
-                    inpos: 0,
-                    conn_ok: true,
-                    terminate_sent: false,
-                    in_copy: false,
-                    copy_server_done: false,
-                    copy_client_done: false,
-                    peer,
-                    err_prescanned: false,
-                    pending_results: false,
-                    txn_status: b'I',
-                    err: String::new(),
-                    opts: opts.clone(),
-                    display_host: display_host.clone(),
-                    display_port: port as i32,
-                    be_pid: 0,
-                    be_key: Vec::new(),
-                    server_version: 0,
-                    used_password: false,
-                    last_sqlstate: String::new(),
-                    params: Vec::new(),
-                    notifies: std::collections::VecDeque::new(),
-                    last_query: None,
-                    we,
-                };
+                let mut conn = PgConn::new(Some(stream), fd, target, opts.clone(), we);
+                conn.peer = peer;
+                conn.display_host = display_host.clone();
+                conn.display_port = port as i32;
 
                 #[cfg(not(target_family = "wasm"))]
                 if method == Enc::Ssl {
@@ -1594,19 +1603,7 @@ fn connect_unreserved(
                 #[cfg(target_family = "wasm")]
                 let _ = method;
 
-                let mut body = Vec::new();
-                body.extend_from_slice(&PG_PROTOCOL_3_0.to_be_bytes());
-                for (k, v) in startup_params {
-                    body.extend_from_slice(k.as_bytes());
-                    body.push(0);
-                    body.extend_from_slice(v.as_bytes());
-                    body.push(0);
-                }
-                body.push(0);
-                let mut pkt = Vec::with_capacity(4 + body.len());
-                pkt.extend_from_slice(&((body.len() as u32 + 4).to_be_bytes()));
-                pkt.extend_from_slice(&body);
-                if let Err(e) = conn.send_all(&pkt) {
+                if let Err(e) = conn.send_all(&startup_packet(startup_params)) {
                     append_conn_error(&mut errs, &format!("{host_identity}{e}"));
                     continue 'hosts;
                 }
@@ -1664,13 +1661,65 @@ pub fn connect_db(
     encoding: Option<&str>,
     we: WaitEvents,
 ) -> PgResult<Result<PgConn, String>> {
-    let opts = match resolve_conninfo(conninfo) {
-        Ok(o) => o,
-        Err(e) => return Ok(Err(e)),
-    };
+    match resolve_conninfo(conninfo) {
+        Ok(opts) => connect_resolved(opts, encoding, we),
+        Err(e) => Ok(Err(e)),
+    }
+}
+
+/// connect_db over options resolve_conninfo or resolve_params completed.
+pub fn connect_resolved(
+    opts: Vec<(String, String)>,
+    encoding: Option<&str>,
+    we: WaitEvents,
+) -> PgResult<Result<PgConn, String>> {
     let params = db_startup_params(&opts, encoding);
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
     connect(opts, &params, we)
+}
+
+/// A connection over a pair of blocking descriptors the caller owns (a server
+/// speaking the wire protocol on its stdin and stdout). Like a Unix socket it
+/// is never encrypted; host, port and sslmode are not used.
+pub fn connect_pipe(rfd: RawFd, wfd: RawFd, opts: Vec<(String, String)>) -> PgResult<Result<PgConn, String>> {
+    let policy = match auth::AuthPolicy::parse(opt(&opts, "require_auth")) {
+        Ok(p) => p,
+        Err(e) => return Ok(Err(e)),
+    };
+    let policy = match check_channel_binding(&opts) {
+        Ok(cb) => policy.with_channel_binding(cb),
+        Err(e) => return Ok(Err(e)),
+    };
+    let (user, password) = (resolve_user(&opts), resolve_password(&opts));
+    let params = db_startup_params(&opts, None);
+    let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let we = WaitEvents { connect: 0, receive: 0 };
+    let mut conn = PgConn::new(None, rfd, DialTarget::Unix(String::new()), opts, we);
+    conn.pipe_out = Some(wfd);
+    if let Err(e) = conn.send_all(&startup_packet(&params)) {
+        return Ok(Err(e));
+    }
+    let auth_opts = auth::AuthOptions {
+        password: password.as_deref(),
+        keys: auth::ScramKeys::default(),
+        policy,
+        passfile: None,
+    };
+    Ok(auth::handshake(&mut conn, &user, &auth_opts)?.map(|()| conn))
+}
+
+fn startup_packet(params: &[(&str, &str)]) -> Vec<u8> {
+    let mut body = PG_PROTOCOL_3_0.to_be_bytes().to_vec();
+    for (k, v) in params {
+        body.extend_from_slice(k.as_bytes());
+        body.push(0);
+        body.extend_from_slice(v.as_bytes());
+        body.push(0);
+    }
+    body.push(0);
+    let mut pkt = (body.len() as u32 + 4).to_be_bytes().to_vec();
+    pkt.extend_from_slice(&body);
+    pkt
 }
 
 // build_startup_packet (fe-protocol3.c:2478) for a plain SQL connection:
@@ -1716,6 +1765,52 @@ pub enum TransactionStatus {
 }
 
 impl PgConn {
+    fn new(
+        stream: Option<Stream>,
+        fd: RawFd,
+        target: DialTarget,
+        opts: Vec<(String, String)>,
+        we: WaitEvents,
+    ) -> PgConn {
+        PgConn {
+            #[cfg(not(target_family = "wasm"))]
+            tls: None,
+            _stream: stream,
+            fd,
+            pipe_out: None,
+            external_fd: false,
+            target,
+            inbuf: Vec::new(),
+            inpos: 0,
+            conn_ok: true,
+            terminate_sent: false,
+            in_copy: false,
+            copy_server_done: false,
+            copy_client_done: false,
+            peer: None,
+            err_prescanned: false,
+            pending_results: false,
+            txn_status: b'I',
+            err: String::new(),
+            opts,
+            display_host: String::new(),
+            display_port: 0,
+            be_pid: 0,
+            be_key: Vec::new(),
+            server_version: 0,
+            used_password: false,
+            last_sqlstate: String::new(),
+            params: Vec::new(),
+            notifies: std::collections::VecDeque::new(),
+            last_query: None,
+            row_desc: Vec::new(),
+            copy_binary: false,
+            last_error: Vec::new(),
+            notice_processor: None,
+            we,
+        }
+    }
+
     pub fn error_message(&self) -> String {
         self.err.clone()
     }
@@ -1766,6 +1861,66 @@ impl PgConn {
     /// PQclientEncoding, as the encoding NAME the server last reported.
     pub fn client_encoding(&self) -> Option<&str> {
         self.parameter_status("client_encoding")
+    }
+
+    /// PQclientEncoding as the encoding's number, SQL_ASCII when unknown
+    /// (pqSaveParameterStatus).
+    pub fn client_encoding_id(&self) -> i32 {
+        self.client_encoding().map_or(wchar::PG_SQL_ASCII, mbutils::pg_char_to_encoding).max(wchar::PG_SQL_ASCII)
+    }
+
+    /// PQsetNoticeProcessor: `f` gets each notice's text in the client
+    /// encoding's bytes.
+    pub fn set_notice_processor(&mut self, f: fn(&[u8])) {
+        self.notice_processor = Some(f);
+    }
+
+    /// PQresultErrorMessage of the last ErrorResponse, in the client
+    /// encoding's bytes.
+    pub fn last_error(&self) -> &[u8] {
+        &self.last_error
+    }
+
+    /// PQfname and PQftype of the last rowset's columns.
+    pub fn result_columns(&self) -> Vec<(Vec<u8>, Oid)> {
+        let mut rest = self.row_desc.get(2..).unwrap_or(&[]);
+        let mut out = Vec::new();
+        while let Some(n) = rest.iter().position(|&b| b == 0) {
+            let Some(fixed) = rest.get(n + 1..n + 19) else { break };
+            out.push((rest[..n].to_vec(), be_i32(&fixed[6..10]) as Oid));
+            rest = &rest[n + 19..];
+        }
+        out
+    }
+
+    /// PQhostaddr: the address the connection was made to.
+    pub fn host_addr(&self) -> Option<String> {
+        Some(match self.peer?.ip() {
+            std::net::IpAddr::V4(a) => a.to_string(),
+            std::net::IpAddr::V6(a) => pg_inet6_ntop(&a.octets()),
+        })
+    }
+
+    /// PQsslAttribute; None on an unencrypted connection.
+    pub fn ssl_info(&self) -> Option<SslInfo> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.tls.as_ref().map(secure::ClientTls::info)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            None
+        }
+    }
+
+    /// PQescapeLiteral.
+    pub fn escape_literal(&self, s: &[u8]) -> Result<Vec<u8>, &'static str> {
+        escape_internal(s, self.client_encoding_id(), false)
+    }
+
+    /// PQescapeIdentifier.
+    pub fn escape_identifier(&self, s: &[u8]) -> Result<Vec<u8>, &'static str> {
+        escape_internal(s, self.client_encoding_id(), true)
     }
 
     pub fn conn_options(&self) -> &[(String, String)] {
@@ -1820,12 +1975,76 @@ impl PgConn {
         }
     }
 
+    // connect_pipe's descriptors: plain blocking writes and one read a call.
+    fn pipe_write(&mut self, fd: RawFd, buf: &[u8]) -> Result<(), String> {
+        let mut off = 0;
+        while off < buf.len() {
+            // SAFETY: buf[off..] is readable for the length given.
+            let n = unsafe { libc::write(fd, buf[off..].as_ptr().cast(), buf.len() - off) };
+            if n >= 0 {
+                off += n as usize;
+                continue;
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                self.conn_ok = false;
+                self.err = format!("could not send data to server: {e}");
+                return Err(self.err.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn pipe_read(&mut self) -> bool {
+        let mut buf = [0u8; 16384];
+        loop {
+            // SAFETY: buf is writable for its length.
+            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n > 0 {
+                self.inbuf.extend_from_slice(&buf[..n as usize]);
+                return true;
+            }
+            let e = std::io::Error::last_os_error();
+            if n < 0 && e.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            self.conn_ok = false;
+            if n == 0 {
+                self.append_conn_error(SERVER_CLOSED_MSG);
+            } else {
+                self.append_conn_error(&format!("could not receive data from server: {e}"));
+            }
+            return false;
+        }
+    }
+
+    // pqSendSome (fe-misc.c:935): a client whose send would block takes in
+    // what the server has sent meanwhile, so that the two never wait for each
+    // other to read (a COPY IN that raises a notice per row).
+    #[cfg(not(target_family = "wasm"))]
+    fn wait_to_send(&mut self, events: u32) -> Result<(), String> {
+        let mut events = events;
+        if bare_client() {
+            if !self.consume_input() {
+                return Err(self.err.clone());
+            }
+            events |= WL_SOCKET_READABLE;
+        }
+        wait_socket(self.fd, events, self.we.receive).map_err(|pe| {
+            self.conn_ok = false;
+            format!("{pe:?}")
+        })
+    }
+
     // wasm32: the wasi libc crate exposes no send/recv (WASI p1 has no
     // socket-open surface, so connect() can never have succeeded and these
     // are unreachable); the stubs keep the crate compiling and fail like a
     // dead connection if ever reached (the ip::sys stub convention).
     #[cfg(target_family = "wasm")]
-    pub(crate) fn send_all(&mut self, _buf: &[u8]) -> Result<(), String> {
+    pub(crate) fn send_all(&mut self, buf: &[u8]) -> Result<(), String> {
+        if let Some(fd) = self.pipe_out {
+            return self.pipe_write(fd, buf);
+        }
         self.conn_ok = false;
         self.err = format!(
             "could not send data to server: {}",
@@ -1836,6 +2055,9 @@ impl PgConn {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn send_all(&mut self, buf: &[u8]) -> Result<(), String> {
+        if let Some(fd) = self.pipe_out {
+            return self.pipe_write(fd, buf);
+        }
         if self.tls.is_some() {
             return self.send_all_tls(buf);
         }
@@ -1856,12 +2078,7 @@ impl PgConn {
             let e = std::io::Error::last_os_error();
             match e.raw_os_error() {
                 Some(libc::EINTR) => continue,
-                Some(libc::EAGAIN) => {
-                    if let Err(pe) = wait_socket(self.fd, WL_SOCKET_WRITEABLE, self.we.receive) {
-                        self.conn_ok = false;
-                        return Err(format!("{pe:?}"));
-                    }
-                }
+                Some(libc::EAGAIN) => self.wait_to_send(WL_SOCKET_WRITEABLE)?,
                 _ => {
                     self.conn_ok = false;
                     self.err = format!("could not send data to server: {e}");
@@ -1891,10 +2108,7 @@ impl PgConn {
                     return Err(self.err.clone());
                 }
             };
-            if let Err(pe) = wait_socket(self.fd, events, self.we.receive) {
-                self.conn_ok = false;
-                return Err(format!("{pe:?}"));
-            }
+            self.wait_to_send(events)?;
         }
         Ok(())
     }
@@ -2061,6 +2275,9 @@ impl PgConn {
     // wasm32: no recv in the wasi libc crate; unreachable stub (see send_all).
     #[cfg(target_family = "wasm")]
     pub fn consume_input(&mut self) -> bool {
+        if self.pipe_out.is_some() {
+            return self.conn_ok && self.pipe_read();
+        }
         self.conn_ok = false;
         self.err = format!(
             "could not receive data from server: {}",
@@ -2073,6 +2290,9 @@ impl PgConn {
     pub fn consume_input(&mut self) -> bool {
         if !self.conn_ok {
             return false;
+        }
+        if self.pipe_out.is_some() {
+            return self.pipe_read();
         }
         if self.tls.is_some() {
             return self.consume_input_tls();
@@ -2178,7 +2398,9 @@ impl PgConn {
             if !self.conn_ok {
                 return Ok(Err(self.socket_dropped()));
             }
-            wait_socket(self.fd, WL_SOCKET_READABLE, wait_event_info)?;
+            if self.pipe_out.is_none() {
+                wait_socket(self.fd, WL_SOCKET_READABLE, wait_event_info)?;
+            }
             if !self.consume_input() {
                 return Ok(Err(self.socket_dropped()));
             }
@@ -2236,8 +2458,11 @@ impl PgConn {
             b'N' => {
                 // defaultNoticeProcessor (fe-connect.c:7857): remote notices
                 // go to this process's stderr, formatted like an error.
-                let text = errmsg::build_message(&parse_diag(body), self.last_query.as_deref(), false);
-                eprint!("{text}");
+                let raw = errmsg::build_message(body, self.last_query.as_deref(), self.client_encoding_id(), false);
+                match self.notice_processor {
+                    Some(f) => f(&raw),
+                    None => eprint!("{}", String::from_utf8_lossy(&raw)),
+                }
             }
             b'K' => {
                 // BackendKeyData shorter than its 4-byte pid is malformed;
@@ -2259,7 +2484,7 @@ impl PgConn {
     // all go through this shape in C). CopyBothResponse/CopyOutResponse
     // return immediately with the stream open.
     pub fn exec(&mut self, query: &str) -> PgResult<QueryResult> {
-        if !self.send_query_raw(query) {
+        if !self.send_query_raw(query.as_bytes()) {
             return Ok(QueryResult::error(self.err.clone()));
         }
 
@@ -2351,7 +2576,13 @@ impl PgConn {
         if std::mem::take(&mut self.err_prescanned) {
             return;
         }
-        let text = parse_error_fields(body, self.last_query.as_deref());
+        self.append_error_response(body);
+    }
+
+    fn append_error_response(&mut self, body: &[u8]) {
+        self.last_error =
+            errmsg::build_message(body, self.last_query.as_deref(), self.client_encoding_id(), true);
+        let text = message_text(&self.last_error);
         self.append_conn_error(&text);
     }
 
@@ -2396,12 +2627,12 @@ impl PgConn {
         true
     }
 
-    fn send_query_raw(&mut self, query: &str) -> bool {
+    fn send_query_raw(&mut self, query: &[u8]) -> bool {
         if !self.send_query_start() {
             return false;
         }
-        self.last_query = Some(query.to_string());
-        let mut body = query.as_bytes().to_vec();
+        self.last_query = Some(query.to_vec());
+        let mut body = query.to_vec();
         body.push(0);
         if let Err(e) = self.send_all(&msg(b'Q', &body)) {
             self.err = e;
@@ -2412,8 +2643,9 @@ impl PgConn {
     }
 
     /// PQsendQuery: dispatch without waiting. false == send failed (err set).
-    pub fn send_query(&mut self, query: &str) -> bool {
-        self.send_query_raw(query)
+    /// The text goes out as it is: the server takes it in client_encoding.
+    pub fn send_query(&mut self, query: impl AsRef<[u8]>) -> bool {
+        self.send_query_raw(query.as_ref())
     }
 
     // ---- extended query protocol (Parse/Bind/Describe/Execute/Sync) ----
@@ -2436,7 +2668,7 @@ impl PgConn {
         if !self.send_query_start() || !self.check_param_count(params.len()) {
             return false;
         }
-        self.last_query = Some(query.to_string());
+        self.last_query = Some(query.as_bytes().to_vec());
         let mut pkt = msg(b'P', &parse_body("", query, param_types, params.len()));
         pkt.extend_from_slice(&msg(b'B', &bind_body("", "", params)));
         pkt.extend_from_slice(&msg(b'D', b"P\0"));
@@ -2455,7 +2687,7 @@ impl PgConn {
         if !self.send_query_start() || !self.check_param_count(param_types.len()) {
             return false;
         }
-        self.last_query = Some(query.to_string());
+        self.last_query = Some(query.as_bytes().to_vec());
         let mut pkt = msg(b'P', &parse_body(stmt_name, query, param_types, param_types.len()));
         pkt.extend_from_slice(&msg(b'S', &[]));
         if let Err(e) = self.send_all(&pkt) {
@@ -2676,8 +2908,7 @@ impl PgConn {
                     // it parses; PQgetResult does not append it again.
                     if !self.err_prescanned {
                         let body = self.inbuf[p + 5..p + 1 + len].to_vec();
-                        let text = parse_error_fields(&body, self.last_query.as_deref());
-                        self.append_conn_error(&text);
+                        self.append_error_response(&body);
                         self.err_prescanned = true;
                     }
                     return false;
@@ -2692,6 +2923,9 @@ impl PgConn {
     // libpqrcv_receive's wait arm: block until the socket is readable (or a
     // latch interrupt); the caller then calls consume_input + get_copy_data.
     pub fn wait_readable(&mut self) -> PgResult<()> {
+        if self.pipe_out.is_some() {
+            return Ok(()); // the read itself waits
+        }
         wait_socket(self.fd, WL_SOCKET_READABLE, self.we.receive)
     }
 
@@ -2746,6 +2980,23 @@ impl PgConn {
     // A half-closed CopyBoth (server CopyDone, ours unsent) reports COPY_IN
     // without reading, exactly as libpq does — the walreceiver may still send.
     pub fn get_result(&mut self) -> PgResult<Option<QueryResult>> {
+        self.next_result(false)
+    }
+
+    /// PQgetResult for a caller that serves COPY FROM STDIN: CopyIn is a
+    /// result, answered again until put_copy_end or put_copy_fail. get_result
+    /// takes the server's request for a protocol error: its callers never
+    /// send such a command, and would call it for ever.
+    pub fn get_result_or_copy_in(&mut self) -> PgResult<Option<QueryResult>> {
+        self.next_result(true)
+    }
+
+    /// PQbinaryTuples of a CopyIn result.
+    pub fn copy_is_binary(&self) -> bool {
+        self.copy_binary
+    }
+
+    fn next_result(&mut self, serves_copy_in: bool) -> PgResult<Option<QueryResult>> {
         if self.in_copy && self.copy_server_done && !self.copy_client_done {
             return Ok(Some(QueryResult::status_only(ExecStatus::CopyIn)));
         }
@@ -2776,6 +3027,7 @@ impl PgConn {
                     };
                     tuples = true;
                     rows.clear();
+                    self.row_desc = body;
                 }
                 b'D' => match parse_data_row(&body) {
                     Ok(r) if r.len() != nfields => {
@@ -2820,6 +3072,13 @@ impl PgConn {
                     self.copy_client_done = true;
                     return Ok(Some(QueryResult::status_only(ExecStatus::CopyOut)));
                 }
+                b'G' if serves_copy_in => {
+                    self.in_copy = true;
+                    self.copy_server_done = true; // nothing to receive on COPY IN
+                    self.copy_client_done = false;
+                    self.copy_binary = body.first().is_some_and(|&f| f != 0);
+                    return Ok(Some(QueryResult::status_only(ExecStatus::CopyIn)));
+                }
                 b'd' => {}
                 b'c' => self.copy_server_done = true,
                 b'S' | b'N' | b'A' => self.note_async(t, &body),
@@ -2847,7 +3106,7 @@ impl PgConn {
         query: &str,
         sink: &mut dyn RowSink,
     ) -> PgResult<QueryResult> {
-        if !self.send_query_raw(query) {
+        if !self.send_query_raw(query.as_bytes()) {
             return Ok(QueryResult::error(self.err.clone()));
         }
         self.stream_results(sink)
@@ -3107,6 +3366,12 @@ impl PgConn {
         self.send_all(&msg(b'c', &[]))
     }
 
+    /// PQputCopyEnd(conn, errormsg): the COPY FROM STDIN fails with `why`.
+    pub fn put_copy_fail(&mut self, why: &str) -> Result<(), String> {
+        self.copy_client_done = true;
+        self.send_all(&msg(b'f', &[why.as_bytes(), &[0]].concat()))
+    }
+
     pub fn terminate(&mut self) {
         let _ = self.send_all(&msg(b'X', &[]));
         self.terminate_sent = true;
@@ -3268,6 +3533,45 @@ impl CancelSock {
             CancelSock::Unix(s) => s.as_raw_fd(),
         }
     }
+}
+
+// PQescapeInternal (fe-exec.c:4245): the quote, and a literal's backslashes,
+// doubled character by character in the client encoding; text that is not
+// valid in it is refused, since the server could read its last character
+// together with the quote behind it. ` E'...'` is the same string under
+// either standard_conforming_strings, the blank keeps it off a word before it.
+fn escape_internal(s: &[u8], encoding: i32, as_ident: bool) -> Result<Vec<u8>, &'static str> {
+    if let Some(at) = s.iter().position(|b| b & 0x80 != 0) {
+        let tail = &s[at..];
+        let mut p = 0;
+        while p < tail.len() {
+            let n = wchar::pg_encoding_mblen_or_incomplete(encoding, &tail[p..]) as usize;
+            if n > tail.len() - p {
+                return Err("incomplete multibyte character");
+            }
+            p += n;
+        }
+        if wchar::pg_encoding_verifymbstr(encoding, tail) as usize != tail.len() {
+            return Err("invalid multibyte character");
+        }
+    }
+    let quote = if as_ident { b'"' } else { b'\'' };
+    let mut out = Vec::with_capacity(s.len() + 5);
+    if !as_ident && s.contains(&b'\\') {
+        out.extend_from_slice(b" E");
+    }
+    out.push(quote);
+    let mut p = 0;
+    while p < s.len() {
+        let n = if s[p] & 0x80 == 0 { 1 } else { wchar::pg_encoding_mblen(encoding, &s[p..]) as usize };
+        if s[p] == quote || (!as_ident && s[p] == b'\\') {
+            out.push(s[p]);
+        }
+        out.extend_from_slice(&s[p..p + n]);
+        p += n;
+    }
+    out.push(quote);
+    Ok(out)
 }
 
 // Parse ('P') message body: stmt name, query, param-type OIDs (0 = infer;
@@ -3443,7 +3747,7 @@ mod tests {
         conn.err = "stale".into();
         assert!(conn.send_query("SELECT 1"));
         assert_eq!(conn.error_message(), "");
-        assert_eq!(conn.last_query.as_deref(), Some("SELECT 1"));
+        assert_eq!(conn.last_query.as_deref(), Some(&b"SELECT 1"[..]));
         assert!(!conn.send_query("SELECT 2"));
         assert_eq!(conn.error_message(), "another command is already in progress");
         assert!(!conn.send_query_params("SELECT 2", &[], &[]));
@@ -3825,7 +4129,7 @@ mod tests {
         body.extend_from_slice(b"C57P01\0");
         body.extend_from_slice(b"Mgoodbye\0");
         body.push(0);
-        assert_eq!(parse_error_fields(&body, None), "FATAL:  goodbye");
+        assert_eq!(parse_error_fields(&body), "FATAL:  goodbye");
         let d = parse_diag(&body);
         assert_eq!(d.sqlstate, "57P01");
         assert_eq!(d.severity, "FATAL");
@@ -3873,7 +4177,7 @@ mod tests {
     // alive so sends succeed. Tests preload `inbuf` directly; as long as a
     // complete (or provably invalid) message is buffered, the read loops
     // never touch the socket.
-    fn test_conn() -> (PgConn, std::net::TcpStream) {
+    pub(super) fn test_conn() -> (PgConn, std::net::TcpStream) {
         use std::os::fd::AsRawFd;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -3881,38 +4185,11 @@ mod tests {
         let (server, _) = listener.accept().unwrap();
         client.set_nonblocking(true).unwrap();
         let fd = client.as_raw_fd();
-        let conn = PgConn {
-            #[cfg(not(target_family = "wasm"))]
-            tls: None,
-            _stream: Stream::Tcp(client),
-            fd,
-            external_fd: false,
-            target: DialTarget::Tcp("127.0.0.1".into(), addr.port()),
-            inbuf: Vec::new(),
-            inpos: 0,
-            conn_ok: true,
-            terminate_sent: false,
-            in_copy: false,
-            copy_server_done: false,
-            copy_client_done: false,
-            peer: None,
-            err_prescanned: false,
-            pending_results: false,
-            txn_status: b'I',
-            err: String::new(),
-            opts: Vec::new(),
-            display_host: "127.0.0.1".into(),
-            display_port: addr.port() as i32,
-            be_pid: 0,
-            be_key: Vec::new(),
-            server_version: 0,
-            used_password: false,
-            last_sqlstate: String::new(),
-            params: Vec::new(),
-            notifies: std::collections::VecDeque::new(),
-            last_query: None,
-            we: WaitEvents { connect: 0, receive: 0 },
-        };
+        let target = DialTarget::Tcp("127.0.0.1".into(), addr.port());
+        let we = WaitEvents { connect: 0, receive: 0 };
+        let mut conn = PgConn::new(Some(Stream::Tcp(client)), fd, target, Vec::new(), we);
+        conn.display_host = "127.0.0.1".into();
+        conn.display_port = addr.port() as i32;
         (conn, server)
     }
 

@@ -377,7 +377,7 @@ pub(crate) struct AuthOptions<'a> {
 // An ErrorResponse during the ladder: conn->last_sqlstate plus the message.
 fn server_error(conn: &mut PgConn, mbody: &[u8]) -> String {
     conn.last_sqlstate = parse_diag(mbody).sqlstate;
-    parse_error_fields(mbody, None)
+    parse_error_fields(mbody)
 }
 
 // pgpassfileWarning (fe-connect.c): an invalid password that came from the

@@ -504,14 +504,56 @@ fn set_default(opts: &mut Vec<(String, String)>, key: &str, val: &str) {
 // environment, then compiled defaults. Unknown keywords are rejected with
 // libpq's wording.
 pub fn resolve_conninfo(conninfo: &str) -> Result<Vec<(String, String)>, String> {
-    let mut opts = parse_conninfo(conninfo)?;
+    let opts = parse_conninfo(conninfo)?;
     for (k, _) in &opts {
         if lookup_option(k).is_none() {
             return Err(format!("invalid connection option \"{k}\""));
         }
     }
+    with_defaults(opts)
+}
+
+/// recognized_connection_string (fe-connect.c:6285): a URI, or a string with
+/// an '='.
+pub fn is_connection_string(s: &str) -> bool {
+    uri_prefix_length(s) != 0 || s.contains('=')
+}
+
+/// PQconnectdbParams' conninfo_array_parse (fe-connect.c:6472): empty values
+/// are ignored, a later keyword replaces an earlier one, and with
+/// `expand_dbname` the first dbname may be a connection string, whose options
+/// stand in its place. The defaults ladder follows.
+pub fn resolve_params(
+    params: &[(&str, Option<&str>)],
+    expand_dbname: bool,
+) -> Result<Vec<(String, String)>, String> {
+    let mut opts = Vec::new();
+    let mut expand = expand_dbname;
+    for &(key, value) in params {
+        let Some(value) = value.filter(|v| !v.is_empty()) else { continue };
+        if lookup_option(key).is_none() {
+            return Err(format!("invalid connection option \"{key}\""));
+        }
+        if key == "dbname" && std::mem::take(&mut expand) && is_connection_string(value) {
+            for (k, v) in parse_conninfo(value)? {
+                store(&mut opts, &k, v);
+            }
+        } else {
+            store(&mut opts, key, value.to_string());
+        }
+    }
+    with_defaults(opts)
+}
+
+// A value that is not UTF-8 still counts as set: a security setting must fail
+// to parse, not fall back to its default.
+fn getenv(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
+}
+
+fn with_defaults(mut opts: Vec<(String, String)>) -> Result<Vec<(String, String)>, String> {
     parse_service_info(&mut opts)?;
-    add_defaults(&mut opts, &|name| std::env::var(name).ok());
+    add_defaults(&mut opts, &getenv);
     // connectOptions2: dbname defaults to the user name.
     if opt(&opts, "dbname").is_none() {
         let user = opt(&opts, "user").map(|s| s.to_string()).unwrap_or_else(super::os_user_name);
@@ -559,9 +601,9 @@ fn add_defaults(opts: &mut Vec<(String, String)>, getenv: &dyn Fn(&str) -> Optio
 fn parse_service_info(opts: &mut Vec<(String, String)>) -> Result<(), String> {
     let service = match opt(opts, "service") {
         Some(s) => s.to_string(),
-        None => match std::env::var("PGSERVICE") {
-            Ok(s) => s,
-            _ => return Ok(()),
+        None => match getenv("PGSERVICE") {
+            Some(s) => s,
+            None => return Ok(()),
         },
     };
     let mut group_found = false;

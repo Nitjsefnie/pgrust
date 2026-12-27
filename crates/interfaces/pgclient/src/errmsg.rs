@@ -1,58 +1,69 @@
 //! libpq's pqBuildErrorMessage3 (PQERRORS_DEFAULT verbosity,
 //! PQSHOW_CONTEXT_ERRORS) + reportErrorPosition (fe-protocol3.c:1031/1202):
 //! the text PQerrorMessage / the default notice processor produce for an
-//! ErrorResponse / NoticeResponse, LINE/caret display included. Same port as
-//! psql's errmsg.rs; the widths assume UTF-8.
-
-use crate::ErrorFields;
+//! ErrorResponse / NoticeResponse, LINE/caret display included. Message and
+//! query are bytes in the client encoding, and stay so.
 
 const DISPLAY_SIZE: i32 = 60;
 const MIN_RIGHT_CUT: i32 = 10;
+
+// A field of an ErrorResponse / NoticeResponse body (pqGetErrorNotice3).
+fn field(body: &[u8], code: u8) -> &[u8] {
+    let mut rest = body;
+    let mut found: &[u8] = b"";
+    while let Some((&c, tail)) = rest.split_first().filter(|(&c, _)| c != 0) {
+        let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+        if c == code {
+            found = &tail[..end];
+        }
+        rest = tail.get(end + 1..).unwrap_or(b"");
+    }
+    found
+}
 
 /// "SEVERITY:  primary\n[LINE n: ...\n     ^\n][DETAIL:  ...\n][HINT:  ...\n]
 /// [QUERY:  ...\n][CONTEXT:  ...\n]" — CONTEXT only for errors (libpq's
 /// default show_context). `query` = the command in flight (cmd_queue_head's
 /// query text), consulted only when the server reports a position.
-pub fn build_message(f: &ErrorFields, query: Option<&str>, is_error: bool) -> String {
-    let mut msg = String::new();
-    if !f.severity.is_empty() {
-        msg.push_str(&format!("{}:  ", f.severity));
-    }
-    msg.push_str(&f.primary);
+pub fn build_message(body: &[u8], query: Option<&[u8]>, encoding: i32, is_error: bool) -> Vec<u8> {
+    let mut msg = match field(body, b'S') {
+        b"" => b"ERROR".to_vec(),
+        severity => severity.to_vec(),
+    };
+    msg.extend_from_slice(b":  ");
+    msg.extend_from_slice(field(body, b'M'));
 
-    let mut querytext: Option<&str> = None;
-    let mut querypos: i32 = 0;
-    if !f.position.is_empty() {
-        if let Some(q) = query {
-            querytext = Some(q);
-            querypos = atoi(&f.position);
-        } else {
-            msg.push_str(&format!(" at character {}", f.position));
-        }
-    } else if !f.internal_position.is_empty() {
-        if !f.internal_query.is_empty() {
-            querytext = Some(&f.internal_query);
-            querypos = atoi(&f.internal_position);
-        } else {
-            msg.push_str(&format!(" at character {}", f.internal_position));
+    let internal_query = field(body, b'q');
+    let (position, text) = match field(body, b'P') {
+        b"" => (field(body, b'p'), Some(internal_query).filter(|q| !q.is_empty())),
+        position => (position, query),
+    };
+    let mut cursor = None;
+    if !position.is_empty() {
+        match text {
+            Some(q) => cursor = Some((q, atoi(&String::from_utf8_lossy(position)))),
+            None => {
+                msg.extend_from_slice(b" at character ");
+                msg.extend_from_slice(position);
+            }
         }
     }
-    msg.push('\n');
-
-    if let (Some(q), true) = (querytext, querypos > 0) {
-        report_error_position(&mut msg, q, querypos);
+    msg.push(b'\n');
+    if let Some((q, loc)) = cursor {
+        report_error_position(&mut msg, q, loc, encoding);
     }
-    if !f.detail.is_empty() {
-        msg.push_str(&format!("DETAIL:  {}\n", f.detail));
-    }
-    if !f.hint.is_empty() {
-        msg.push_str(&format!("HINT:  {}\n", f.hint));
-    }
-    if !f.internal_query.is_empty() {
-        msg.push_str(&format!("QUERY:  {}\n", f.internal_query));
-    }
-    if is_error && !f.context.is_empty() {
-        msg.push_str(&format!("CONTEXT:  {}\n", f.context));
+    let context: &[u8] = if is_error { field(body, b'W') } else { b"" };
+    for (label, value) in [
+        ("DETAIL", field(body, b'D')),
+        ("HINT", field(body, b'H')),
+        ("QUERY", internal_query),
+        ("CONTEXT", context),
+    ] {
+        if !value.is_empty() {
+            msg.extend_from_slice(format!("{label}:  ").as_bytes());
+            msg.extend_from_slice(value);
+            msg.push(b'\n');
+        }
     }
     msg
 }
@@ -74,26 +85,32 @@ fn atoi(s: &str) -> i32 {
     }
 }
 
-fn report_error_position(msg: &mut String, query: &str, loc: i32) {
+fn report_error_position(msg: &mut Vec<u8>, query: &[u8], loc: i32, encoding: i32) {
     let mut loc = loc - 1;
     if loc < 0 {
         return;
     }
-    let wquery: String = query.replace('\t', " ");
-    let chars: Vec<char> = wquery.chars().collect();
+    let mb_encoding = wchar::pg_encoding_max_length(encoding) != 1;
+    let mut wquery = query.to_vec();
 
-    let mut scridx: Vec<i32> = Vec::with_capacity(chars.len() + 1);
+    // qidx, scridx: the byte offset and the screen column of each character.
+    let mut qidx: Vec<usize> = Vec::new();
+    let mut scridx: Vec<i32> = Vec::new();
+    let mut qoffset = 0usize;
     let mut scroffset: i32 = 0;
     let mut loc_line: i32 = 1;
     let mut ibeg: usize = 0;
     let mut iend: i32 = -1;
     let mut cno: usize = 0;
-    while cno < chars.len() {
-        let ch = chars[cno];
+    while qoffset < wquery.len() {
+        let ch = wquery[qoffset];
+        qidx.push(qoffset);
         scridx.push(scroffset);
-        if ch == '\r' || ch == '\n' {
+        if ch == b'\t' {
+            wquery[qoffset] = b' ';
+        } else if ch == b'\r' || ch == b'\n' {
             if (cno as i32) < loc {
-                if ch == '\r' || cno == 0 || chars[cno - 1] != '\r' {
+                if ch == b'\r' || cno == 0 || wquery[qidx[cno - 1]] != b'\r' {
                     loc_line += 1;
                 }
                 ibeg = cno + 1;
@@ -102,17 +119,21 @@ fn report_error_position(msg: &mut String, query: &str, loc: i32) {
                 break;
             }
         }
-        let mut buf = [0u8; 4];
-        let s = ch.encode_utf8(&mut buf);
-        let mut w = char_dsplen(s);
-        if w <= 0 {
-            w = 1;
+        if mb_encoding {
+            let rest = &wquery[qoffset..];
+            let len = wchar::pg_encoding_mblen(encoding, rest).max(1) as usize;
+            // The query's end may cut its last character short.
+            scroffset += if len <= rest.len() { wchar::pg_encoding_dsplen(encoding, rest).max(1) } else { 1 };
+            qoffset += len.min(rest.len());
+        } else {
+            scroffset += 1;
+            qoffset += 1;
         }
-        scroffset += w;
         cno += 1;
     }
     if iend < 0 {
         iend = cno as i32;
+        qidx.push(qoffset);
         scridx.push(scroffset);
     }
     let iend = iend as usize;
@@ -147,54 +168,44 @@ fn report_error_position(msg: &mut String, query: &str, loc: i32) {
         }
     }
 
-    let mut prefix = format!("LINE {loc_line}: ");
-    if beg_trunc {
-        prefix.push_str("...");
-    }
-    let prefix_width: i32 = prefix
-        .chars()
-        .map(|c| {
-            let mut b = [0u8; 4];
-            let w = char_dsplen(c.encode_utf8(&mut b));
-            if w <= 0 {
-                1
-            } else {
-                w
-            }
-        })
-        .sum();
-    msg.push_str(&prefix);
-    let excerpt: String = chars[ibeg..iend].iter().collect();
-    msg.push_str(&excerpt);
-    if end_trunc {
-        msg.push_str("...");
-    }
-    msg.push('\n');
-    let caret_col = prefix_width + (scridx[locu] - scridx[ibeg]);
-    for _ in 0..caret_col {
-        msg.push(' ');
-    }
-    msg.push('^');
-    msg.push('\n');
-}
-
-fn char_dsplen(s: &str) -> i32 {
-    wchar::pg_encoding_dsplen(wchar::PG_UTF8, s.as_bytes())
+    let dots = |cut: bool| if cut { "..." } else { "" };
+    let prefix = format!("LINE {loc_line}: {}", dots(beg_trunc));
+    msg.extend_from_slice(prefix.as_bytes());
+    msg.extend_from_slice(&wquery[qidx[ibeg]..qidx[iend]]);
+    msg.extend_from_slice(dots(end_trunc).as_bytes());
+    msg.push(b'\n');
+    let caret_col = prefix.len() as i32 + scridx[locu] - scridx[ibeg];
+    msg.resize(msg.len() + caret_col as usize, b' ');
+    msg.extend_from_slice(b"^\n");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn body(fields: &[(u8, &[u8])]) -> Vec<u8> {
+        let mut b = Vec::new();
+        for (code, value) in fields {
+            b.push(*code);
+            b.extend_from_slice(value);
+            b.push(0);
+        }
+        b.push(0);
+        b
+    }
+
+    fn text(fields: &[(u8, &[u8])], query: Option<&str>, is_error: bool) -> String {
+        let raw = build_message(&body(fields), query.map(str::as_bytes), wchar::PG_UTF8, is_error);
+        String::from_utf8(raw).unwrap()
+    }
+
     #[test]
     fn caret_basic() {
-        let f = ErrorFields {
-            severity: "ERROR".into(),
-            primary: "relation \"nosuch\" does not exist".into(),
-            position: "15".into(),
-            ..Default::default()
-        };
-        let m = build_message(&f, Some("select * from nosuch;"), true);
+        let m = text(
+            &[(b'S', b"ERROR"), (b'M', b"relation \"nosuch\" does not exist"), (b'P', b"15")],
+            Some("select * from nosuch;"),
+            true,
+        );
         assert_eq!(
             m,
             "ERROR:  relation \"nosuch\" does not exist\nLINE 1: select * from nosuch;\n                      ^\n"
@@ -203,41 +214,56 @@ mod tests {
 
     #[test]
     fn caret_second_line_and_no_query() {
-        let f = ErrorFields {
-            severity: "ERROR".into(),
-            primary: "x".into(),
-            position: "10".into(),
-            ..Default::default()
-        };
-        let m = build_message(&f, Some("select\n1 bogus;"), true);
+        let f: &[(u8, &[u8])] = &[(b'S', b"ERROR"), (b'M', b"x"), (b'P', b"10")];
+        let m = text(f, Some("select\n1 bogus;"), true);
         assert!(m.ends_with("LINE 2: 1 bogus;\n          ^\n"), "{m}");
-        assert_eq!(build_message(&f, None, true), "ERROR:  x at character 10\n");
+        assert_eq!(text(f, None, true), "ERROR:  x at character 10\n");
+    }
+
+    // The bytes of the message and of the query pass through, and the cursor
+    // stands under the character in the encoding the connection uses.
+    #[test]
+    fn text_in_another_encoding_keeps_its_bytes() {
+        let f = body(&[(b'S', b"ERREUR"), (b'M', b"caf\xe9"), (b'P', b"13")]);
+        let q: &[u8] = b"select '\xe9\xe9' x";
+        assert_eq!(
+            build_message(&f, Some(q), wchar::PG_LATIN1, true),
+            b"ERREUR:  caf\xe9\nLINE 1: select '\xe9\xe9' x\n                    ^\n"
+        );
+        let f = body(&[(b'S', b"ERROR"), (b'M', b"m"), (b'P', b"12")]);
+        let q: &[u8] = b"select '\x83\x5c' x";
+        assert_eq!(
+            build_message(&f, Some(q), wchar::PG_SJIS, true),
+            b"ERROR:  m\nLINE 1: select '\x83\x5c' x\n                    ^\n"
+        );
+        // A character cut off by the query's end.
+        assert!(!build_message(&f, Some(b"select 1234\xe3"), wchar::PG_UTF8, true).is_empty());
+        // Fields without their NUL.
+        assert_eq!(build_message(b"Mboom", None, wchar::PG_UTF8, true), b"ERROR:  boom\n");
     }
 
     #[test]
     fn notice_hides_context_and_internal_query_is_reported() {
-        let f = ErrorFields {
-            severity: "NOTICE".into(),
-            primary: "n".into(),
-            context: "PL/pgSQL function f() line 1".into(),
-            detail: "d".into(),
-            hint: "h".into(),
-            ..Default::default()
-        };
-        assert_eq!(build_message(&f, Some("select f()"), false), "NOTICE:  n\nDETAIL:  d\nHINT:  h\n");
+        let f: &[(u8, &[u8])] = &[
+            (b'S', b"NOTICE"),
+            (b'M', b"n"),
+            (b'W', b"PL/pgSQL function f() line 1"),
+            (b'D', b"d"),
+            (b'H', b"h"),
+        ];
+        assert_eq!(text(f, Some("select f()"), false), "NOTICE:  n\nDETAIL:  d\nHINT:  h\n");
         assert_eq!(
-            build_message(&f, Some("select f()"), true),
+            text(f, Some("select f()"), true),
             "NOTICE:  n\nDETAIL:  d\nHINT:  h\nCONTEXT:  PL/pgSQL function f() line 1\n"
         );
-        let f = ErrorFields {
-            severity: "ERROR".into(),
-            primary: "column \"zz\" does not exist".into(),
-            internal_position: "8".into(),
-            internal_query: "SELECT zz".into(),
-            ..Default::default()
-        };
+        let f: &[(u8, &[u8])] = &[
+            (b'S', b"ERROR"),
+            (b'M', b"column \"zz\" does not exist"),
+            (b'p', b"8"),
+            (b'q', b"SELECT zz"),
+        ];
         assert_eq!(
-            build_message(&f, Some("select f()"), true),
+            text(f, Some("select f()"), true),
             "ERROR:  column \"zz\" does not exist\nLINE 1: SELECT zz\n               ^\nQUERY:  SELECT zz\n"
         );
     }

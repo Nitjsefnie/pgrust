@@ -14,6 +14,7 @@ init_small = { path = "../../backend/utils/init/init_small" }
 ip = { path = "../../common/ip" }
 latch = { path = "../../backend/storage/ipc/latch" }
 libc = "0.2"
+mbutils = { path = "../../backend/utils/mb/mbutils" }
 mcx = { path = "../../_support/mcx" }
 pg_clock = { path = "../../port/pg_clock" }
 pg_prng = { path = "../../common/pg_prng" }

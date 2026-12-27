@@ -135,6 +135,17 @@ impl ClientTls {
         self.flags.sent.get()
     }
 
+    /// PQsslAttribute (fe-secure-openssl.c:1703).
+    pub(crate) fn info(&self) -> crate::SslInfo {
+        let cipher = self.ssl.current_cipher();
+        crate::SslInfo {
+            protocol: self.ssl.version_str().to_string(),
+            key_bits: cipher.map_or(0, |c| c.bits().secret),
+            cipher: cipher.map_or("(NONE)", |c| c.name()).to_string(),
+            alpn: String::from_utf8_lossy(self.ssl.selected_alpn_protocol().unwrap_or_default()).into_owned(),
+        }
+    }
+
     pub(crate) fn shutdown(&mut self) {
         // SAFETY: live SSL; a failed close_notify is ignored, as libpq does.
         unsafe { openssl_sys::SSL_shutdown(self.ssl.as_ptr()) };
