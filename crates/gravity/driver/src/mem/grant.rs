@@ -335,7 +335,7 @@ impl Counters {
     }
 }
 
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 // The admission policy (its constants, D3214's stall clock, D3127's settle, the floor's road) lives in `mempolicy::admit`.
 pub use mempolicy::admit::{Admitted, StallBounds, BYTES_WAIT, GOVERNOR_SETTLE, QUEUE_STALL, SETTLE_FALL, SETTLE_FLAT_POLLS, STALL_PROGRESS, TURN_CAP};
@@ -489,6 +489,23 @@ static ROLES: [AtomicU32; memledger::ACCOUNT_SLOTS] = [const { AtomicU32::new(0)
 /// so asks that come together never pass the bound together.
 static FAIR_HELD: pgsync::Mutex<Vec<(u32, u64)>> = pgsync::Mutex::new(Vec::new());
 
+/// `FAIR_HELD`'s bytes in all, for the readers of what the big lane's statements hold (`GrantPool::big_part`).
+static FAIR_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Per ledger account: its last grant or draw went past the pool within its role's share, so its next one does not wait
+/// for that again. Cleared by a grant the pool seats.
+static FAIR_LAST: [AtomicBool; memledger::ACCOUNT_SLOTS] = [const { AtomicBool::new(false) }; memledger::ACCOUNT_SLOTS];
+
+fn fair_last() -> bool {
+    FAIR_LAST.get(memledger::current().0 as usize).is_some_and(|f| f.load(Ordering::Relaxed))
+}
+
+fn note_fair(how: Admitted) {
+    if let Some(f) = FAIR_LAST.get(memledger::current().0 as usize).filter(|_| how != Admitted::Overdrawn) {
+        f.store(how == Admitted::Fair, Ordering::Relaxed);
+    }
+}
+
 std::thread_local! {
     /// When this thread's statement asked (`asks_as`): the fair share's wait counts from here, so an interrupt that sends
     /// the statement back to the queue does not start it again.
@@ -498,21 +515,28 @@ std::thread_local! {
 /// This thread's backend asks for a statement's grant now, logged in as `role` (the session's user, so SET ROLE changes
 /// nothing). What the role's backends hold, whatever they do with it, never keeps another role waiting (`take_fair`).
 pub fn asks_as(role: u32) {
-    if let Some(r) = ROLES.get(memledger::current().0 as usize) {
-        r.store(role, Ordering::Relaxed);
+    let me = memledger::current().0 as usize;
+    if ROLES.get(me).is_some_and(|r| r.swap(role, Ordering::Relaxed) != role) {
+        FAIR_LAST[me].store(false, Ordering::Relaxed); // another backend's account until now
     }
     ASKED.with(|a| a.set(Some(MonoStamp::now())));
 }
 
-/// One waiting ask's tries of `take_fair`: the first `policy::fair_wait` after its statement asked, then one a `FAIR_RETRY`.
+/// Whether `more` bytes not resident yet stay under the memory governor's bar (off by default) and the watchdog's cancel line.
+fn fair_fits(more: u64) -> bool {
+    let now = mcx::governor::gate_projection_at(mcx::global_footprint::bytes());
+    mcx::governor::fits_raw_admit(more as usize) && !policy::past_cancel_line(now, more as usize, mcx::ladder::cancel_line() as usize)
+}
+
+/// One waiting ask's tries of `take_fair`: the first `policy::fair_wait` after its statement asked (`fair_last`: at once),
+/// then one a `FAIR_RETRY`.
 struct FairTries {
-    cut: bool,
     next: core::time::Duration,
 }
 
 impl FairTries {
     fn new(cut: bool) -> FairTries {
-        FairTries { cut, next: policy::fair_wait(cut) }
+        FairTries { next: policy::fair_wait(cut, fair_last()) }
     }
 
     /// Whether `need` was taken past the pool now. Never for an ask that does not wait (`wait` 0: its caller has another
@@ -976,6 +1000,7 @@ impl Reservation {
             RUNNING.fetch_add(1, Ordering::AcqRel); // D3147: an admitted statement (`running`)
         }
         let ledger = memledger::current();
+        note_fair(how);
         let (owner, release) = memledger::charge::context();
         let room = memledger::Charge::reserve(owner, release, memledger::Kind::Region, memledger::charge::Door::Heap, reserved);
         Reservation { grant, asked, reserved, waited_ms, small, how, g: Some(StmtCtx::root(reserved, room, mcx::governor::Charge::promise("Gravity grant", reserved as usize))), drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(reserved), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(slot), parked: Cell::new(false), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: false, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger, owner, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
@@ -1748,7 +1773,7 @@ impl Drop for Reservation {
         if self.how == Admitted::Fair {
             let mut held = FAIR_HELD.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(i) = held.iter().position(|&h| h == (self.ledger.0, self.reserved)) {
-                held.swap_remove(i);
+                FAIR_BYTES.fetch_sub(held.swap_remove(i).1, Ordering::AcqRel);
             }
         }
         if self.slot.get() || self.parked.get() {
@@ -2417,7 +2442,17 @@ impl GrantPool {
     /// reservation): bytes no big admission could take back when they end, so a Solo or alone floor (and a big ask's
     /// "nothing to wait for") reads the big lane alone; a trickle of small statements never starves a Solo.
     pub fn held_by_big_statements(&self) -> u64 {
-        self.held_by_statements().saturating_sub(self.small_held())
+        self.big_part(self.held())
+    }
+
+    /// `held_by_big_statements` of `held` bytes. What was admitted past the pool within a role's share (`take_fair`) is left
+    /// out as the buffer's holders are: a trickle of such statements never starves a Solo either (a parked one that lent
+    /// room back counts whole here, so a Solo may start beside that much of the big lane's).
+    fn big_part(&self, held: u64) -> u64 {
+        held.saturating_sub(self.kept.load(Ordering::Acquire))
+            .saturating_sub(crate::park::REGIONS.parked_bytes() as u64)
+            .saturating_sub(self.small_held())
+            .saturating_sub(FAIR_BYTES.load(Ordering::Acquire))
     }
 
     pub fn stats(&self) -> PoolStats {
@@ -2565,8 +2600,7 @@ impl GrantPool {
         if self.solo.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return false;
         }
-        // D4403: the buffer's holders left out, as `held_by_big_statements`
-        let idle = |held: u64| held.saturating_sub(self.kept.load(Ordering::Acquire)).saturating_sub(crate::park::REGIONS.parked_bytes() as u64).saturating_sub(self.small_held()) == 0;
+        let idle = |held: u64| self.big_part(held) == 0;
         let mut cur = self.held.load(Ordering::Acquire);
         loop {
             // an admission between the check and the take holds bytes now: wait for it as for any other
@@ -2587,13 +2621,45 @@ impl GrantPool {
     /// already runs so counted as if none of it were resident yet: room taken here never gets a statement canceled. Its
     /// reservation's drop ends it (`Admitted::Fair`).
     fn take_fair(&self, need: u64) -> bool {
-        let me = memledger::current().0;
-        let role = ROLES.get(me as usize).map_or(0, |r| r.load(Ordering::Relaxed));
-        if role == 0 {
+        let mut held = FAIR_HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((me, view)) = self.fair_view(&held) else { return false };
+        if !policy::fair(need, view) || !fair_fits(need.saturating_add(view.past)) {
             return false;
         }
-        let mut held = FAIR_HELD.lock().unwrap_or_else(|e| e.into_inner());
-        let role_of = |a: u32| ROLES[a as usize].load(Ordering::Relaxed);
+        self.held.fetch_add(need, Ordering::AcqRel);
+        FAIR_BYTES.fetch_add(need, Ordering::AcqRel);
+        held.push((me, need));
+        true
+    }
+
+    /// A running statement's draw of `bytes` past its grant that the pool has no room for, taken past the pool while its
+    /// login role holds less than its fair share of it (`policy::fair_draw`), under `take_fair`'s bars: what other roles
+    /// hold never fails it. `waited`: its wait for the pool's room is over; else only a statement that went past the pool so
+    /// last (`fair_last`) has it, at once. A canceled statement's, or one the governor sent down its own road, never.
+    fn fair_draw(&self, bytes: u64, waited: bool) -> bool {
+        if !(waited || fair_last()) || cancelpoll::seen() || mcx::governor::spills_itself() {
+            return false;
+        }
+        let held = FAIR_HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((me, view)) = self.fair_view(&held) else { return false };
+        // its own reservation is drawn by now: resident already
+        let mine: u64 = held.iter().filter(|h| h.0 == me).map(|h| h.1).sum();
+        if !policy::fair_draw(bytes, view) || !fair_fits(bytes.saturating_add(view.past - mine)) {
+            return false;
+        }
+        self.held.fetch_add(bytes, Ordering::AcqRel);
+        note_fair(Admitted::Fair);
+        true
+    }
+
+    /// The calling backend's ledger account and what `policy::fair` reads for its role; `None`: no role told.
+    fn fair_view(&self, held: &[(u32, u64)]) -> Option<(u32, policy::FairView)> {
+        let me = memledger::current().0;
+        let role_of = |a: u32| ROLES.get(a as usize).map_or(0, |r| r.load(Ordering::Relaxed));
+        let role = role_of(me);
+        if role == 0 {
+            return None;
+        }
         let (mut mine, mut others) = (0u64, Vec::new()); // alloc: Cold
         for (a, r) in ROLES.iter().enumerate() {
             let r = r.load(Ordering::Relaxed);
@@ -2604,18 +2670,10 @@ impl GrantPool {
                 others.push(r);
             }
         }
-        let past: u64 = held.iter().map(|h| h.1).sum();
+        let past = held.iter().map(|h| h.1).sum();
         let past_mine = held.iter().filter(|h| role_of(h.0) == role).map(|h| h.1).sum();
         let capacity = self.capacity();
-        let view = policy::FairView { capacity, lane: capacity.saturating_sub(self.reserve()), mine, others: others.len() as u64, past, past_mine };
-        let more = need.saturating_add(past) as usize;
-        let now = || mcx::governor::gate_projection_at(mcx::global_footprint::bytes());
-        if !policy::fair(need, view) || !mcx::governor::fits_raw_admit(more) || policy::past_cancel_line(now(), more, mcx::ladder::cancel_line() as usize) {
-            return false;
-        }
-        self.held.fetch_add(need, Ordering::AcqRel);
-        held.push((me, need));
-        true
+        Some((me, policy::FairView { capacity, lane: capacity.saturating_sub(self.reserve()), mine, others: others.len() as u64, past, past_mine }))
     }
 
     /// The kept holds (`keep`: each admitting session's admission-arena prefix, D2845): held while their session lives,
@@ -2641,8 +2699,7 @@ impl GrantPool {
         if !mcx::governor::fits_raw_admit(bytes as usize) {
             return false;
         }
-        // D4403: the buffer's holders left out, as `held_by_big_statements`
-        let idle = |held: u64| held.saturating_sub(self.kept.load(Ordering::Acquire)).saturating_sub(crate::park::REGIONS.parked_bytes() as u64).saturating_sub(self.small_held()) == 0;
+        let idle = |held: u64| self.big_part(held) == 0;
         let mut cur = self.held.load(Ordering::Acquire);
         loop {
             if !idle(cur) {
@@ -2740,7 +2797,7 @@ impl GrantPool {
         } else if extra > 0 && !self.take(extra) {
             self.trim_depots(extra);
             if !self.take(extra) {
-                match buffered.then(|| self.small_draw_wait(extra)).flatten() {
+                match buffered.then(|| self.small_draw_wait(extra)).flatten().or_else(|| (buffered && self.fair_draw(extra, true)).then_some(false)) {
                     Some(true) => small = extra,
                     Some(false) => {}
                     None => {
@@ -2908,10 +2965,13 @@ impl GrantPool {
     /// The one gate a draw past W and G asks through (ladder step 1.1; a growth step's entry point when grow is built):
     /// `bytes` more held, `asker` naming the caller's road past the pool (`Spills`: a mapped temp file; `Refuses`: its
     /// refusal). With `gate_now` off, `take_wait`'s wait whatever the asker; on, `gate_wait_now`'s.
+    /// A draw it would refuse is still taken for a statement of a role within its share of the pool (`fair_draw`).
     pub(crate) fn take_gate(&self, bytes: u64, worker: bool, gate: mcx::ladder::Gate, asker: policy::Asker) -> bool {
-        if self.take(bytes) {
-            return true;
-        }
+        self.take(bytes) || self.fair_draw(bytes, false) || self.gate_wait(bytes, worker, gate, asker) || self.fair_draw(bytes, true)
+    }
+
+    /// `take_gate` past its first miss.
+    fn gate_wait(&self, bytes: u64, worker: bool, gate: mcx::ladder::Gate, asker: policy::Asker) -> bool {
         // the C1 try (`inline_on_draw`) in a pool armed with the caches at their floors: a draw past its grant the pool
         // had no room for is the pool at its edge (its climb's R2a takes cache bytes next): no raise for a window
         if self.capacity() != 0 && crate::mem::reclaim::pool_floors() && mempolicy::ladder::inline_on_draw() {

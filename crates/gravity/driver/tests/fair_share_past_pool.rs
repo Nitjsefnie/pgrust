@@ -3,12 +3,15 @@
 //! (`Admitted::Fair`). What the holders do (idle cursors, a client that does not read, a sleep, a lock wait) is not asked.
 //! The pool, the governor and the roles are process-wide: the tests run under one lock.
 
-use std::sync::{mpsc, Mutex, MutexGuard};
+use std::rc::Rc;
+use std::sync::atomic::AtomicU8;
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gravity_driver::mem::grant::asks_as;
-use gravity_driver::{AdmitRefused, Admitted, Grant, Reservation, GRANT_FLOOR, POOL, REGIONS};
+use gravity_driver::{footprint, AdmitRefused, Admitted, Entry, Grant, Reservation, GRANT_FLOOR, POOL, REGIONS};
+use gravity_driver_rig::*;
 
 const MIB: u64 = 1 << 20;
 const CAP: u64 = 512 * MIB;
@@ -86,16 +89,22 @@ fn end(h: (mpsc::Sender<()>, JoinHandle<()>)) {
 fn another_role_runs_at_its_floor_past_a_pool_one_role_holds() {
     let _g = armed(0);
     let h = holder(HOLDER, 11, CAP, false);
-    let (how, granted, took) = session(VICTIM, 12, || {
+    let (how, granted, took, again) = session(VICTIM, 21, || {
         let t0 = Instant::now();
         let a = ask(SORT, LONG).expect("the victim's sort is served");
         assert_eq!(POOL.held(), CAP + SORT, "held past the pool");
-        (a.how, a.grant.bytes, t0.elapsed())
+        let (how, granted, took) = (a.how, a.grant.bytes, t0.elapsed());
+        drop(a);
+        asks_as(VICTIM);
+        let t0 = Instant::now();
+        assert_eq!(ask(SORT, LONG).expect("its next one too").how, Admitted::Fair);
+        (how, granted, took, t0.elapsed())
     })
     .join()
     .unwrap();
     assert_eq!((how, granted), (Admitted::Fair, SORT), "after {took:?}");
     assert!(took >= Duration::from_millis(400) && took < PROMPT, "a short wait first, then served: {took:?}");
+    assert!(again < Duration::from_millis(300), "the session's next statement does not wait again: {again:?}");
     // an ask past the grant floor runs at the floor
     let (how, granted, took) = session(VICTIM, 12, || {
         let t0 = Instant::now();
@@ -196,6 +205,70 @@ fn the_governors_bar_and_the_cancel_line_hold_for_it() {
     mcx::ladder::publish_cancel_line(resident as u64 + 2 * SORT);
     assert_eq!(session(VICTIM, 12, || ask(SORT, LONG).map(|a| a.how)).join().unwrap(), Ok(Admitted::Fair), "under both");
     end(h);
+    disarm();
+}
+
+/// What a grouping of `role` seated in a pool of four times its need draws past its grant once `HOLDER`'s idle cursor holds
+/// the rest: whether
+/// `past(its reservation)` and then two MiB more were served, and how long both took.
+fn drawn_past(role: u32, past: impl FnOnce(u64) -> u64 + Send + 'static) -> (bool, bool, Duration) {
+    session(role, 22, || {
+        let program = Arc::new(p_group_share(4));
+        let want = Grant::of(SORT);
+        let need = footprint(want, &program, 1);
+        POOL.arm(4 * need);
+        let r = Rc::new(POOL.admit_need(want, &|g| footprint(g, &program, 1), LONG).expect("seated"));
+        assert_eq!(r.how, Admitted::Whole);
+        r.set_pool_fraction(gravity_driver::POOL_FRACTION_WHOLE);
+        let h = holder(HOLDER, 11, POOL.capacity() - POOL.held(), true);
+        let (mut derive, mut entry, flag, mut sink) = (FakeDerive::ranges(RangeTable::new(24, 10)), Entry::new(2), AtomicU8::new(0), LegSink::new());
+        let mut b = binding(&[8], &[0], &mut sink, &flag);
+        let exec = entry.start(None, &program, &mut derive, &mut b, r.clone()).unwrap();
+        let ctx = exec.node().ctx();
+        let grow = |bytes: u64| unsafe { gravity_abi::program::arena_grow(ctx, bytes) } != 0;
+        assert!(grow(r.left() - MIB), "a chunk inside the grant");
+        let t0 = Instant::now();
+        let out = (grow(past(need)), grow(2 * MIB), t0.elapsed());
+        entry.end(exec, false);
+        drop(r);
+        drop(entry);
+        REGIONS.trim();
+        gravity_driver::DEPOT.trim();
+        end(h);
+        out
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn a_draw_past_the_grant_is_served_past_the_pool_within_the_roles_share() {
+    let _g = armed(0);
+    // up to half the pool beside the one other role, less a little; two MiB more are served with it
+    let (first, second, took) = drawn_past(VICTIM, |need| need - 4 * MIB);
+    assert!(first && second && took < PROMPT, "{first} {second} {took:?}");
+    assert!(!drawn_past(VICTIM, |need| need + MIB).0, "past its share: refused, as before");
+    assert!(!drawn_past(HOLDER, |_| 2 * MIB).0, "the holding role's own: refused, as before");
+    disarm();
+}
+
+#[test]
+fn what_runs_past_the_pool_does_not_hold_up_a_statement_that_needs_the_pool_alone() {
+    let _g = armed(0);
+    let h = holder(HOLDER, 11, CAP, false);
+    let (seated, on) = mpsc::channel();
+    let (stop, until) = mpsc::channel::<()>();
+    let past = session(VICTIM, 12, move || {
+        let a = ask(SORT, LONG).expect("served");
+        seated.send(a.how).unwrap();
+        let _ = until.recv();
+    });
+    assert_eq!(on.recv().unwrap(), Admitted::Fair);
+    end(h);
+    let alone = session(THIRD, 14, || POOL.admit_need_until(Grant::of(SORT), &|_| CAP + SORT, SHORT, &|| false).map(|a| a.how));
+    assert_eq!(alone.join().unwrap(), Ok(Admitted::Solo));
+    drop(stop);
+    past.join().unwrap();
     disarm();
 }
 

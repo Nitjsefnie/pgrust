@@ -48,11 +48,16 @@ pub const STALL_PROGRESS: u64 = KNOBS[K::StallProgress as usize].default;
 pub const TURN_CAP: core::time::Duration = core::time::Duration::from_millis(KNOBS[K::TurnCapMs as usize].default);
 
 /// How long an ask waits before it may run at its floor past the pool (`fair`): `cut`, the floor is less than it asks (it
-/// may spill, so the wait every ask that cannot fit whole has before it halves comes first).
+/// may spill, so the wait every ask that cannot fit whole has before it halves comes first). `again`: its session's last
+/// grant went past the pool so, and nothing says the pool has room again: no wait, or for a cut ask the short one.
 #[inline]
-pub fn fair_wait(cut: bool) -> core::time::Duration {
+pub fn fair_wait(cut: bool, again: bool) -> core::time::Duration {
     let w = get_ms(K::FairWaitMs);
-    if cut { w.max(bytes_wait()) } else { w }
+    match (cut, again) {
+        (false, true) => core::time::Duration::ZERO,
+        (true, false) => w.max(bytes_wait()),
+        _ => w,
+    }
 }
 
 /// Between two tries of `fair` by one waiter: a try reads every backend account's role.
@@ -77,8 +82,15 @@ pub struct FairView {
 /// role.
 pub fn fair(need: u64, v: FairView) -> bool {
     let past = v.capacity / get(K::FairPastDiv).max(1);
-    let share = if v.mine == 0 { v.lane } else { (v.lane / (v.others + 1)).max(past) };
-    v.others != 0 && v.mine.saturating_add(need) <= share && (v.past_mine == 0 || v.past.saturating_add(need) <= past)
+    fair_draw(need, v) && (v.past_mine == 0 || v.past.saturating_add(need) <= past)
+}
+
+/// Whether a running statement's draw past its grant may take `need` past the pool once the pool refused it: within its
+/// role's share, as `fair`. What a role may hold past the pool this way is its share alone: a draw is touched as it is
+/// taken, so the caller's cancel line sees it, and a refused one would fail its statement.
+pub fn fair_draw(need: u64, v: FairView) -> bool {
+    let share = if v.mine == 0 { v.lane } else { (v.lane / (v.others + 1)).max(v.capacity / get(K::FairPastDiv).max(1)) };
+    v.others != 0 && v.mine.saturating_add(need) <= share
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -579,7 +591,7 @@ mod draw {
 
 #[cfg(test)]
 mod fair_share {
-    use super::{fair, FairView};
+    use super::{fair, fair_draw, fair_wait, FairView};
 
     const MIB: u64 = 1 << 20;
     const V: FairView = FairView { capacity: 800 * MIB, lane: 750 * MIB, mine: 0, others: 1, past: 0, past_mine: 0 };
@@ -602,6 +614,20 @@ mod fair_share {
         assert!(fair(40 * MIB, some));
         assert!(!fair(41 * MIB, some));
         assert!(fair(41 * MIB, FairView { mine: 0, past_mine: 0, ..some }));
+    }
+
+    #[test]
+    fn a_draw_goes_past_the_pool_up_to_its_roles_share() {
+        let v = FairView { mine: 335 * MIB, past: 100 * MIB, past_mine: 100 * MIB, ..V };
+        assert!(fair_draw(40 * MIB, v), "whatever is past the pool already");
+        assert!(!fair_draw(41 * MIB, v));
+        assert!(!fair_draw(MIB, FairView { others: 0, ..v }));
+    }
+
+    #[test]
+    fn a_session_that_went_past_the_pool_does_not_wait_for_it_again() {
+        let ms = core::time::Duration::from_millis;
+        assert_eq!([fair_wait(false, false), fair_wait(true, false), fair_wait(false, true), fair_wait(true, true)], [ms(500), ms(2000), ms(0), ms(500)]);
     }
 }
 
