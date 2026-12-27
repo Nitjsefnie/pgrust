@@ -3101,7 +3101,9 @@ fn compute_scalar_stats<'mcx>(
         };
         // Finfo copy: comparators may re-enter typcache (range_cmp fn_extra
         // fill), so the entry's RefCell must stay unborrowed across the call.
-        let cmp_finfo = core::cell::RefCell::new(entry.cmp_proc_finfo().clone());
+        // The function is looked up anew, as C's shim does: the type cache's record outlives a CREATE OR REPLACE.
+        let cmp_proc = entry.cmp_proc_finfo().fn_oid;
+        let cmp_finfo = core::cell::RefCell::new(fmgr_seams::fmgr_info::call(cmp_proc)?);
         // Armed with col_mcx: packed by-ref args (short numerics) expand there
         // and die at the per-column reset — C's col_context cadence.
         let cmp = |a: Datum, b: Datum| -> PgResult<core::cmp::Ordering> {
