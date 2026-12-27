@@ -754,6 +754,16 @@ impl Ir {
         let r = b.stack_addr(slot);
         // every function-manager window reset: the previous call's rows left the out block (the block holds datum pointers into them)
         let Some(lane) = b.call_host(h, &[owner, ordinal, ctx, r], Some(Type::Ptr)) else { return };
+        // no lane: the entry's unwind is parked, and nothing of the function has run
+        let none = b.iconst(Type::Ptr, 0);
+        let failed = b.icmp(IntCond::Eq, lane, none);
+        let (l_failed, l_entered) = (b.create_block(&[]), b.create_block(&[]));
+        b.mark_cold(l_failed);
+        b.cond_br(failed, (l_failed, &[]), (l_entered, &[]));
+        b.switch_to(l_failed);
+        let e = b.iconst(Type::I64, gravity_abi::status::ERROR);
+        b.ret(&[e]);
+        b.switch_to(l_entered);
         let base = b.load(Type::Ptr, lane, L_REGION);
         let end = b.load(Type::Ptr, lane, L_REGION_END);
         b.store(r, 0, base);
@@ -1115,6 +1125,8 @@ gravity_abi::host! {
 }
 
 gravity_abi::host! {
+    /// The lane of worker `ordinal`, armed; 0 when arming it raised (a refused block: `Ir::enter` leaves the function).
+    #[guard(0)]
     unsafe fn h_enter(owner: u64, ordinal: u64, ctx: u64, slot: u64) -> u64 {
         let o = &mut *(owner as *mut Owner);
         // D3862: worker 0 takes the lane its section's bind gave it (`host_lane0`: lane 0 at the top level, a free pool lane
@@ -1411,6 +1423,46 @@ mod tests {
                 let l = o.lanes.rest_lane(ordinal);
                 super::arm_lane(o, &mut *l, false);
             }
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// A lane whose arming raises (its first block refused by the statement's memory limit) ends its program with ERROR and
+    /// the raised error parked for the caller: never an unwind out of the host, which ends the server.
+    #[test]
+    fn a_refused_lane_ends_its_program_not_the_process() {
+        use gravity_abi::ctx::{ctx_size, hdr};
+        std::thread::spawn(|| {
+            let root = super::hosted_root();
+            let own = mcx::PgVec::new_in(super::raw::product_mcx(&root));
+            let owner = super::owner_of(Vec::new(), super::Progs::Own(own, "test"), false, Vec::new(), None, &gravity_fn::pool_catalog::Reach::new_in(super::raw::product_mcx(&root)), true, Some(root));
+            let mut pb = super::ProgramBuilder::new();
+            let cx = mcx::MemoryContext::new("hir test");
+            let mut hir = Hosted { any: true, ..Hosted::new(&mut [], cx.mcx()) }.declare(&mut pb);
+            let f = pb.declare_func("t", &[super::Type::Ptr], &[super::Type::I64]);
+            {
+                let mut b = pb.define(f);
+                hir.enter(&mut b);
+                let done = b.iconst(super::Type::I64, 7);
+                b.ret(&[done]);
+            }
+            let p = pb.finish();
+            let mut block = vec![0u64; core::mem::size_of::<gravity_abi::program::ProgramBlock>() / 8 + 1];
+            block[super::prog::OWNER / 8] = owner.downcast_ref::<super::Owner>().unwrap() as *const super::Owner as u64;
+            let mut ctx = vec![0u64; ctx_size(1) / 8];
+            ctx[hdr::PROGRAM / 8] = block.as_ptr() as u64;
+            // SAFETY: the header's ordinal lies inside the zeroed context
+            unsafe { ctx.as_mut_ptr().cast::<u8>().add(hdr::WORKER_ORDINAL).cast::<u16>().write(1) };
+            mcx::governor::statement_start(1, false);
+            mcx::governor::arm(true);
+            let r = gravity_interp::Interp::new(&p).run(f, &[ctx.as_mut_ptr() as u64]).expect("runs")[0] as i64;
+            mcx::governor::arm(false);
+            mcx::governor::statement_end();
+            assert_eq!(r, gravity_abi::status::ERROR, "the program ends");
+            let parked = std::panic::catch_unwind(gravity_abi::status::unwind::resume).expect_err("the raise is parked");
+            assert_eq!(parked.downcast_ref::<Box<types_error::PgError>>().expect("a PostgreSQL error").message(), "out of memory");
+            drop(owner);
         })
         .join()
         .unwrap();
