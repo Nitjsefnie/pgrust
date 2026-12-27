@@ -265,6 +265,10 @@ impl gravity_driver::OnDemand for Leader<'_, '_> {
         self.members(members, Nested::Refill)
     }
 
+    fn unfilled(&mut self, ran: &[u16], again: &[u16]) -> Vec<u16> {
+        self.at().1.unfilled(ran, again)
+    }
+
     /// D1035 step 2 (V4R-444): an eager Init's reader starts: when it runs as a section (width >= 2), the members run ahead
     /// by `run_producer` at their widths (the Init's own pipeline, the last, width 1: its end folds into the cell), then true.
     /// An emit the adapter pulls runs on the leader alone: false, and its first read runs the members nested.

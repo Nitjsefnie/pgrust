@@ -59,6 +59,9 @@ struct RerunRt {
     /// `filled`: a run of `run` ended well.
     again: ChargedVec<u16>,
     filled: Cell<bool>,
+    /// The kept members the last run ran empty (an empty side of a set operation or a join over them, which a next run may
+    /// find with rows): PostgreSQL has not filled them either, so the next run does (`Exec::unfilled`).
+    unfilled: RefCell<Vec<u16>>,
     /// D4120: an enclosing set's run changed a param a kept member's fill reads (`raw::stale_sets`): the next run runs `run`
     /// and fills the kept members again (`OnDemand::refill_members`), as PG's ExecReScanAgg rebuilds a kept table whose
     /// input's chgParam is set.
@@ -293,7 +296,7 @@ fn lay_owned<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto],
     let copy = |w: u16| protos.iter().rev().find(|q| q.kind == ProtoKind::Init && q.words.base == w && members.binary_search(&q.pipeline).is_ok()).map_or(NONE, |q| q.pipeline);
     let mut inits: ChargedVec<(usize, i32, u16)> = ChargedVec::new(o, k); // alloc: Exec charged o
     inits.with_vec(|v| v.extend(re.inits.iter().map(|&(w, first)| (w as usize, first, copy(w))))); // alloc: Exec charged o
-    let rt = Box::new(RerunRt { members, run, again, filled: Cell::new(false), stale: Cell::new(false), refills: words_of(&re.refills), inits, sets: words_of(&re.subhash), ctes: words_of(&re.ctes), spools: words_of(&re.spools), windows: words_of(&re.windows), owner, frame: Cell::new(None), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes, words_site }); // alloc: Exec
+    let rt = Box::new(RerunRt { members, run, again, filled: Cell::new(false), unfilled: RefCell::new(Vec::new()), stale: Cell::new(false), refills: words_of(&re.refills), inits, sets: words_of(&re.subhash), ctes: words_of(&re.ctes), spools: words_of(&re.spools), windows: words_of(&re.windows), owner, frame: Cell::new(None), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes, words_site }); // alloc: Exec
     let cell = raw::object(&rt);
     words[base] = cell.as_ptr() as u64;
     nulls[base] = 0;
@@ -429,12 +432,30 @@ fn run(rt: &RerunRt, ctx: *mut Ctx) -> PgResult<()> {
     // unless a param its fill reads changed since (D4120: `stale`)
     let refill = rt.stale.get();
     let first = !rt.filled.get() || refill;
-    let members = if first { &rt.run } else { &rt.again };
-    let r = match (members.is_empty(), refill) {
+    let late = rt.unfilled.take();
+    let mut both: Vec<u16> = Vec::new(); // alloc: Exec
+    let members: &[u16] = match (first, late.is_empty()) {
+        (true, _) => &rt.run,
+        (false, true) => &rt.again,
+        (false, false) => {
+            both.extend(late.iter().chain(rt.again.iter())); // alloc: Exec
+            both.sort_unstable();
+            &both
+        }
+    };
+    let r = match (members.is_empty(), refill || !late.is_empty()) {
         (true, _) => Ok(()),
         (false, false) => run_set(f, &rt.running, members),
         (false, true) => refill_set(f, &rt.running, members),
     };
+    rt.unfilled.replace(match r {
+        Ok(()) if members.len() > rt.again.len() => {
+            let ran: Vec<u16> = members.iter().copied().filter(|m| !rt.again.contains(m)).collect(); // alloc: Exec
+            raw::unfilled(f, &ran, &rt.again)
+        }
+        Ok(()) => Vec::new(), // alloc: Exec
+        Err(_) => late,
+    });
     rt.filled.set(rt.filled.get() || r.is_ok());
     rt.stale.set(refill && r.is_err());
     rt.runs.set(rt.runs.get() + 1);
@@ -519,8 +540,9 @@ mod tests {
     }
 
     /// A frame that records the member runs (`refilled`: the indexes of those that filled kept members again) and answers
-    /// with `then`.
+    /// with `then`; `late`: its answers to `unfilled`, the last first.
     struct Rec {
+        late: Vec<Vec<u16>>,
         runs: Vec<Vec<u16>>,
         refilled: Vec<usize>,
         then: Option<gravity_driver::Error>,
@@ -539,6 +561,11 @@ mod tests {
         fn refill_members(&mut self, members: &[u16]) -> gravity_driver::Result<()> {
             self.refilled.push(self.runs.len()); // alloc: Cold
             self.rerun_members(members)
+        }
+
+        fn unfilled(&mut self, ran: &[u16], _again: &[u16]) -> Vec<u16> {
+            assert!(self.late.is_empty() || ran == [1], "asked for the kept members a run ran: {ran:?}");
+            self.late.pop().unwrap_or_default()
         }
     }
 
@@ -598,7 +625,7 @@ mod tests {
         assert!(ls[0].deferred(1) && ls[0].deferred(3) && !ls[0].deferred(2) && !ls[0].deferred(4));
         assert!(ls[1].deferred(4) && !ls[1].deferred(3));
         assert_eq!((ls[0].rerun_owner(3), ls[0].rerun_owner(2), ls[1].rerun_owner(4)), (Some(5), None, Some(5)));
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
         ls.iter().for_each(|l| l.frame(Some(frame(&mut r))));
         let ctx: *mut Ctx = core::ptr::null_mut();
         for _ in 0..3 {
@@ -613,7 +640,7 @@ mod tests {
     fn a_failed_run_raises_at_the_caller_and_the_next_reopen_runs_again() {
         let (ls, words) = lives(&[proto(0, 1, 0)], 6);
         // (an error the glue maps without the interrupt seam, which a unit test does not install)
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: Some(gravity_driver::Error::Host("a member failed".into())) }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: Some(gravity_driver::Error::Host("a member failed".into())) }; // alloc: Cold
         ls[0].frame(Some(frame(&mut r)));
         let ctx: *mut Ctx = core::ptr::null_mut();
         assert_eq!(unsafe { abi::m8_rerun(ctx as u64, words[1]) }, ERROR);
@@ -629,7 +656,7 @@ mod tests {
         let (mut words, mut nulls, mut n) = (vec![0u64; 8], vec![1u8; 8], 0usize); // alloc: Cold
         let l = lay(&ps[0], &ps, &with_init(), 6, &mut words, &mut nulls, &mut n, Vec::new(), usize::MAX).expect("a set holding an InitPlan").expect("the set's live"); // alloc: Cold
         assert!(l.deferred(1) && l.deferred(2) && l.deferred(3), "every member stays the set's (its slots kept)");
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
         l.frame(Some(frame(&mut r)));
         let ctx: *mut Ctx = core::ptr::null_mut();
         assert_eq!(unsafe { abi::m8_rerun(ctx as u64, words[2]) }, ERROR, "no frame words to clear the InitPlan's pairs in");
@@ -638,7 +665,7 @@ mod tests {
         // a pipeline the lifetimes give the set's run but the set does not hold is a declaration the lowering never makes
         let outside = Lifetimes::new(vec![member(0, Runner::Set(0), RunLife::EveryRun), member(1, Runner::Init(6), RunLife::EveryRun)]).unwrap().with_rearms(vec![SetRearms::default()]); // alloc: Cold
         assert!(lay(&ps[0], &ps, &outside, 6, &mut words, &mut nulls, &mut n, Vec::new(), usize::MAX).is_err()); // alloc: Cold
-        let rt = Box::new(RerunRt { members: cv(&[1u16, 2, 3]), run: cv(&[3u16]), again: cv(&[3u16]), filled: Cell::new(false), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: ChargedVec::none(), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(frame(&mut r))), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }); // alloc: Cold
+        let rt = Box::new(RerunRt { members: cv(&[1u16, 2, 3]), run: cv(&[3u16]), again: cv(&[3u16]), filled: Cell::new(false), unfilled: RefCell::new(Vec::new()), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: ChargedVec::none(), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(frame(&mut r))), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }); // alloc: Cold
         run(&rt, ctx).expect("a set with nothing to re-arm");
         assert_eq!(r.runs, [vec![3u16]], "the set runs only its own members"); // alloc: Cold
     }
@@ -650,7 +677,7 @@ mod tests {
         let ps = [proto(1, 2, 0), proto(2, 2, 0), proto(3, 2, 0)];
         let (mut words, mut nulls, mut n) = (vec![0u64; 8], vec![1u8; 8], 0usize); // alloc: Cold
         let l = lay(&ps[0], &ps, &with_init(), 6, &mut words, &mut nulls, &mut n, Vec::new(), usize::MAX).expect("a set holding an InitPlan").expect("the set's live"); // alloc: Cold
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
         l.frame(Some(frame(&mut r)));
         let ctx: *mut Ctx = core::ptr::null_mut();
         assert_eq!(unsafe { gravity_kernels::contract::entry1::<gravity_kernels::ops::shared::object::raw::RerunRearm>(ctx as u64, words[2]) } as i64, ERROR);
@@ -658,7 +685,7 @@ mod tests {
         assert!(r.runs.is_empty(), "the re-arm ahead runs no member");
         // a set with nothing to re-arm: the re-arm ahead marks the coming run, which clears the mark (a failed gate leaves it
         // for the next re-open's re-arm, which marks it again)
-        let rt = Box::new(RerunRt { members: cv(&[3u16]), run: cv(&[3u16]), again: cv(&[3u16]), filled: Cell::new(false), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: ChargedVec::none(), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(frame(&mut r))), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }); // alloc: Cold
+        let rt = Box::new(RerunRt { members: cv(&[3u16]), run: cv(&[3u16]), again: cv(&[3u16]), filled: Cell::new(false), unfilled: RefCell::new(Vec::new()), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: ChargedVec::none(), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(frame(&mut r))), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }); // alloc: Cold
         decide(&rt, ctx, true).expect("nothing to re-arm");
         decide(&rt, ctx, true).expect("a failed gate's re-open, then the next");
         assert!(rt.armed.get() && r.runs.is_empty());
@@ -691,7 +718,7 @@ mod tests {
         let (ls, words) = lives(&ps, 6);
         assert_eq!(ls.len(), 2, "the kept bit is no part of the set's index");
         assert!(ls[0].deferred(1) && ls[0].deferred(2) && ls[1].deferred(4), "a kept member stays deferred: its first run is the owner's");
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: Some(gravity_driver::Error::Host("the fill failed".into())) }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: Some(gravity_driver::Error::Host("the fill failed".into())) }; // alloc: Cold
         ls.iter().for_each(|l| l.frame(Some(frame(&mut r))));
         let ctx: *mut Ctx = core::ptr::null_mut();
         assert_eq!(unsafe { abi::m8_rerun(ctx as u64, words[2]) }, ERROR);
@@ -712,7 +739,7 @@ mod tests {
         let ms = vec![member(1, Runner::Set(0), RunLife::FirstRun), member(2, Runner::Set(0), RunLife::EveryRun), member(4, Runner::Set(1), RunLife::EveryRun)]; // alloc: Cold
         let l = Lifetimes::new(ms).unwrap().with_rearms(vec![SetRearms::default(), SetRearms { refills: [2].into(), ..SetRearms::default() }]); // alloc: Cold
         let (ls, words) = lives_in(&ps, &l, 6);
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
         ls.iter().for_each(|l| l.frame(Some(frame(&mut r))));
         // a context whose params are the laid handle words
         let mut hdr = [0u64; gravity_abi::ctx::hdr::SIZE / 8];
@@ -765,7 +792,7 @@ mod tests {
     }
 
     fn rt_over(run: &[u16], again: &[u16], f: Frame) -> Box<RerunRt> {
-        Box::new(RerunRt { members: cv(run), run: cv(run), again: cv(again), filled: Cell::new(false), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: ChargedVec::none(), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(f)), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }) // alloc: Cold
+        Box::new(RerunRt { members: cv(run), run: cv(run), again: cv(again), filled: Cell::new(false), unfilled: RefCell::new(Vec::new()), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: ChargedVec::none(), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(f)), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }) // alloc: Cold
     }
 
     #[test]
@@ -794,7 +821,7 @@ mod tests {
         let ps = [proto(1, 2, 0), proto(2, 2, 0)];
         let l = Lifetimes::new(vec![member(1, Runner::Set(0), RunLife::FirstRun), member(2, Runner::Set(0), RunLife::EveryRun)]).unwrap().with_rearms(vec![SetRearms::default()]); // alloc: Cold
         let (ls, words) = lives_in(&ps, &l, 6);
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
         ls[0].frame(Some(frame(&mut r)));
         let ctx: *mut Ctx = core::ptr::null_mut();
         for _ in 0..3 {
@@ -802,6 +829,25 @@ mod tests {
         }
         ls[0].frame(None);
         assert_eq!(r.runs, [vec![1u16, 2], vec![2], vec![2]], "the member declared FirstRun ran once"); // alloc: Cold
+    }
+
+    /// A kept member an empty product ran empty is filled by the next run, a failed run's too, until a run filled it.
+    #[test]
+    fn a_kept_member_that_ran_empty_is_filled_by_a_later_run() {
+        let ps = [proto(1, 2, 0), proto(2, 2, 0)];
+        let l = Lifetimes::new(vec![member(1, Runner::Set(0), RunLife::FirstRun), member(2, Runner::Set(0), RunLife::EveryRun)]).unwrap().with_rearms(vec![SetRearms::default()]); // alloc: Cold
+        let (ls, words) = lives_in(&ps, &l, 6);
+        let mut r = Rec { late: vec![vec![1], vec![1]], runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let ctx: *mut Ctx = core::ptr::null_mut();
+        for fails in [false, false, true, false, false] {
+            r.then = fails.then(|| gravity_driver::Error::Host("a member failed".into())); // alloc: Cold
+            ls[0].frame(Some(frame(&mut r)));
+            assert_eq!(unsafe { abi::m8_rerun(ctx as u64, words[2]) } == ERROR, fails);
+            ls[0].frame(None);
+        }
+        let _ = message();
+        assert_eq!(r.runs, [vec![1u16, 2], vec![1, 2], vec![1, 2], vec![1, 2], vec![2]], "kept once it is filled"); // alloc: Cold
+        assert_eq!(r.refilled, [1, 2, 3], "its slot is reset in place"); // alloc: Cold
     }
 
     /// A set inside an InitPlan's closure (a correlated SubPlan under the InitPlan's scan) runs the members it holds that
@@ -812,7 +858,7 @@ mod tests {
         let nested = SetRearms { nested: [(1, RunLife::FirstRun), (2, RunLife::EveryRun)].into(), ..SetRearms::default() }; // alloc: Cold
         let l = Lifetimes::new(vec![member(0, Runner::Init(6), RunLife::EveryRun), member(1, Runner::Init(6), RunLife::EveryRun), member(2, Runner::Init(6), RunLife::EveryRun)]).unwrap().with_rearms(vec![nested]); // alloc: Cold
         let (ls, words) = lives_in(&ps, &l, 6);
-        let mut r = Rec { runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
         ls[0].frame(Some(frame(&mut r)));
         let ctx: *mut Ctx = core::ptr::null_mut();
         for _ in 0..3 {

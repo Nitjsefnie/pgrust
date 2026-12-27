@@ -946,6 +946,11 @@ impl<D: AsDerive + ?Sized> gravity_driver::OnDemand for Leader<'_, '_, D> {
         self.members(members, true, true)
     }
 
+    fn unfilled(&mut self, ran: &[u16], again: &[u16]) -> Vec<u16> {
+        // SAFETY: as `members`'s: the innermost call's own execution, read alone between its members' runs.
+        unsafe { &*self.at().1 }.unfilled(ran, again)
+    }
+
     /// D1035 step 2 (V4R-444): an eager Init's reader starts: when it runs as a section (width >= 2), the members run ahead
     /// by `run_arm` at their widths (the Init's own pipeline, the last, width 1: its end folds into the cell), then true.
     fn prerun_members(&mut self, reader: usize, members: &[u16]) -> Result<bool> {

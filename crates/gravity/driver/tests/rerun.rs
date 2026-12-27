@@ -198,6 +198,39 @@ fn a_member_one_run_masked_empty_runs_with_its_claims_at_the_next_run() {
     r.entry.end(exec, true);
 }
 
+/// A member whose product is empty names pipelines that run empty with it. The set fills a kept one of them at its next run
+/// (`Exec::unfilled`), unless a kept member named it; one that waits for a row (a lazy build outside the set) has its claims
+/// back when the member runs again, by the set or re-armed with a pulled set. Before the fix each stayed empty for good.
+#[test]
+fn what_an_empty_product_named_is_that_runs_alone() {
+    let _g = serial();
+    let mut r = Run::new(program(2, 1, true));
+    let flag = AtomicU8::new(0);
+    let mut sink = LegSink::new();
+    let mut b = binding(&THR, &[0], &mut sink, &flag);
+    let mut exec = r.entry.start(Some(KEY), &r.program, &mut r.derive, &mut b, lease(Grant::of(8 << 20))).unwrap();
+    r.entry.skip_rerun(&mut exec, 2).unwrap();
+    r.entry.skip_rerun(&mut exec, 2).unwrap();
+    let mut empties = |e: &mut Entry, x: &mut Exec, bd: &mut Binding<'_>| {
+        e.rerun_nested(x, bd, &[0], &mut |_, x, _, p| {
+            x.run_empty_after(p, &[1 << 1]);
+            Ok(())
+        }).unwrap();
+        assert!(x.runs_empty(1), "the pipeline named runs empty in that run");
+    };
+    for _ in 0..2 {
+        empties(&mut r.entry, &mut exec, &mut b);
+        assert_eq!(exec.unfilled(&[1], &[0]), [1u16], "a kept member the next run fills");
+        assert!(exec.unfilled(&[1], &[]).is_empty(), "a kept member named it: PostgreSQL never reads that side either");
+    }
+    r.entry.rerun_nested(&mut exec, &mut b, &[0], &mut |_, _, _, _| Ok(())).unwrap();
+    assert!(!exec.runs_empty(1) && exec.unfilled(&[1], &[0]).is_empty(), "the next run named nothing");
+    empties(&mut r.entry, &mut exec, &mut b);
+    r.entry.rearm_pulled(&mut exec, &[0]).unwrap();
+    assert!(!exec.runs_empty(1), "a pulled set re-armed runs with its claims");
+    r.entry.end(exec, false);
+}
+
 /// `run_nested` alone would run an already-open member again with no reopen, folding the second run into the first's rows.
 #[test]
 fn a_second_run_without_the_reset_is_a_bug_by_name_never_folded_rows() {

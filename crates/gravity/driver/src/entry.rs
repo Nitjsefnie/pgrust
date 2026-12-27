@@ -124,6 +124,9 @@ pub struct Exec {
     /// D4050: the same past pipeline 63 (word w bit b = pipeline 64 (w + 1) + b; `run_empty_words`), sized at the start
     /// by the program's pipelines (`past_words`), so a program of at most 64 pipelines holds none and the run never grows it.
     empty_past: Box<[u64]>,
+    /// The pipelines among them an empty product named, each with the pipeline that made it (`run_empty_after`): what
+    /// `unfilled` reads.
+    empty_by: Vec<(u16, u16)>,
     /// D824: the next `run_pipeline` re-enters the call a `BuildWait` stopped (a producer's too: its calls are batches otherwise).
     resume_next: bool,
     /// D4101 (op 14 in a nested run): the pipeline whose call an out-of-order run holds (`out_of_order`'s `q`, the owner of
@@ -205,14 +208,63 @@ impl Exec {
         }
     }
 
+    /// `run_empty_words` after pipeline `by` ended with nothing in its product. A rerun set keeps what some of its members
+    /// made at its first run, as PostgreSQL keeps a Sort or a Hash no changed param reaches: one that ran empty made nothing
+    /// to keep (`unfilled`).
+    pub fn run_empty_after(&mut self, by: usize, mask: &[u64]) {
+        self.run_empty_words(mask);
+        for (w, &m) in mask.iter().enumerate() {
+            for p in (0..64).filter(|b| m >> b & 1 != 0).map(|b| 64 * w + b) {
+                let e = (p as u16, by as u16);
+                if p > by && self.runs_empty(p) && !self.empty_by.contains(&e) {
+                    self.empty_by.push(e); // alloc: Exec
+                }
+            }
+        }
+    }
+
+    /// The members among `ran` (program order: the kept members a rerun set's run just ran) its next run, of `again` alone,
+    /// has to fill all the same: those that ran empty after members the next run runs again and no other, and those that
+    /// share a slot with one. A member that ran empty after a kept one stays empty: PostgreSQL never reads that side either.
+    pub fn unfilled(&self, ran: &[u16], again: &[u16]) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new(); // alloc: Exec
+        if self.empty_by.is_empty() {
+            return out;
+        }
+        for &m in ran {
+            let mut by = self.empty_by.iter().filter(|e| e.0 == m).map(|e| e.1).peekable();
+            if by.peek().is_some() && by.all(|b| again.contains(&b) || out.contains(&b)) {
+                out.push(m); // alloc: Exec
+            }
+        }
+        let slot = |m: u16| self.node.program().pipelines.get(m as usize).and_then(|p| p.produces());
+        let mates: Vec<u16> = ran.iter().copied().filter(|m| !out.contains(m) && slot(*m).is_some() && out.iter().any(|&o| slot(o) == slot(*m))).collect(); // alloc: Exec
+        out.extend(mates); // alloc: Exec
+        out
+    }
+
     /// Pipeline `p` runs with its claims again (an earlier run's `run_empty` named it).
     fn unmask(&mut self, p: usize) {
+        self.empty_by.retain(|e| e.0 as usize != p);
         match p.checked_sub(64) {
             None => self.empty &= !(1u64 << p),
             Some(q) => {
                 if let Some(e) = self.empty_past.get_mut(q / 64) {
                     *e &= !(1u64 << (q % 64));
                 }
+            }
+        }
+    }
+
+    /// Member `m` of a set runs again: with its claims, and what its earlier empty product alone named has its claims back.
+    /// A pipeline it named may not have run yet (a lazy build outside the set whose probe is a member: `skip_lazy`): the row
+    /// that waits for it in a later run has to find its rows.
+    fn runs_again(&mut self, m: usize) {
+        self.unmask(m);
+        while let Some(i) = self.empty_by.iter().position(|e| e.1 as usize == m) {
+            let p = self.empty_by.swap_remove(i).0;
+            if !self.empty_by.iter().any(|e| e.0 == p) {
+                self.unmask(p as usize);
             }
         }
     }
@@ -383,6 +435,10 @@ pub trait OnDemand {
     /// by name.
     fn refill_members(&mut self, _members: &[u16]) -> Result<()> {
         Err(Error::Refused("gravity: Bug: a refill through a frame that runs none (D4120)".into()))
+    }
+    /// After a rerun set's run: those of the kept members it `ran` its next run has to fill all the same (`Exec::unfilled`).
+    fn unfilled(&mut self, _ran: &[u16], _again: &[u16]) -> Vec<u16> {
+        Vec::new() // alloc: Exec
     }
     /// M8 (RT-2f): a pulled set's `members` (program order; the last one the pulled pipeline, PG's CTE plan under
     /// CteScanNext) run on until the last one stops resumably after the rows its host's budget word allows, or ends
@@ -702,7 +758,7 @@ impl Entry {
             return Err(e);
         }
         let empty_past = past_words(program.pipelines.len());
-        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_past, resume_next: false, nest_owner: NO_OWNER })
+        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER })
     }
 
     pub fn run(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, call: Call) -> Result<Step> {
@@ -1075,7 +1131,7 @@ impl Entry {
             }
             // CAND-M03: a member an earlier run's empty build masked (D276, `run_empty`) runs again with its claims; the
             // mask is that run's (PG skips the outer of an empty build per rescan), never the statement's
-            exec.unmask(m as usize);
+            exec.runs_again(m as usize);
         }
         // D1902 (errorhold): the call's held errors are its own (a member build's, raised by a member probe at the call's
         // first row, PG's rebuild per rescan); one an earlier call held for a member's region, reset above, is dropped
@@ -1227,6 +1283,7 @@ impl Entry {
             if let Some(Some(slot)) = exec.node.program().pipelines.get(m as usize).map(|x| x.produces()) {
                 exec.node.reset_in_place(slot);
             }
+            exec.runs_again(m as usize);
         }
         Ok(())
     }
@@ -1765,7 +1822,7 @@ impl Entry {
         // D732: a COPY mark's scan emits the stopped row's stored datum alone
         node.set_copies(Some(r.positions));
         let empty_past = past_words(node.program().pipelines.len());
-        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_past, resume_next: false, nest_owner: NO_OWNER };
+        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER };
         let mut ran = Ok(());
         while exec.next_pipeline < stopped && ran.is_ok() {
             let q = exec.next_pipeline;

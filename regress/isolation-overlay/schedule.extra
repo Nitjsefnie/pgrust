@@ -496,5 +496,6 @@ test: kept-fill-nested-rerun
 test: initplan-arm-stores
 test: merge-sorted-cte
 test: site-hole
+test: setop-kept-empty
 test: pgrc-deferred-fk
 test: pgrc-fk-serialize

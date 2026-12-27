@@ -117,6 +117,12 @@ pub(super) fn refill_members(mut frame: Frame, members: &[u16]) -> gravity_drive
     unsafe { frame.as_mut() }.refill_members(members)
 }
 
+/// Those of the kept members a run `ran` the next one has to fill (`OnDemand::unfilled`).
+pub(super) fn unfilled(mut frame: Frame, ran: &[u16], again: &[u16]) -> Vec<u16> {
+    // SAFETY: as `rerun_members`'s: the runner's frame, published on this thread for its run, used by nothing else meanwhile.
+    unsafe { frame.as_mut() }.unfilled(ran, again)
+}
+
 /// D4120 (`run`): each nested set `words` names (its handle word) whose kept members a run filled is marked stale, so its
 /// next run fills them again over the params this set's owner just changed. `ctx` is null or the caller's context, bound
 /// for this call. A word that is no rerun object, or a set inside its own run, is a Bug by name.

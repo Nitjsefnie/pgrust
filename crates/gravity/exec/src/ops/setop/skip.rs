@@ -99,7 +99,7 @@ impl Live for SkipLive {
             }
         };
         if empty {
-            exec.run_empty_words(&self.mask);
+            exec.run_empty_after(self.pipeline, &self.mask);
         }
         None
     }

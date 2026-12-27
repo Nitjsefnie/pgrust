@@ -1,0 +1,75 @@
+Parsed test spec with 1 sessions
+
+starting permutation: join in distinct nested recursive sorted cte policy
+step join: SELECT n, (SELECT count(*) FROM (SELECT id FROM ke_t WHERE id < k INTERSECT SELECT t.id FROM ke_t t JOIN ke_p b ON b.id = t.id WHERE b.id <= (SELECT 5)) s) AS c FROM ke_o ORDER BY 1;
+n|c
+-+-
+1|0
+2|5
+3|0
+4|3
+(4 rows)
+
+step in: SELECT n, (SELECT count(*) FROM (SELECT id FROM ke_t WHERE id < k INTERSECT SELECT id FROM ke_t WHERE g IN (SELECT g FROM ke_p WHERE id <= (SELECT 2))) s) AS c FROM ke_o ORDER BY 1;
+n| c
+-+--
+1| 0
+2|10
+3| 0
+4| 2
+(4 rows)
+
+step distinct: SELECT n, (SELECT count(*) FROM (SELECT id FROM ke_t WHERE id < k INTERSECT SELECT DISTINCT id FROM ke_p WHERE id <= (SELECT 5)) s) AS c FROM ke_o ORDER BY 1;
+n|c
+-+-
+1|0
+2|5
+3|0
+4|3
+(4 rows)
+
+step nested: SELECT n, (SELECT count(*) FROM (SELECT id FROM ke_t WHERE id < k EXCEPT (SELECT id FROM ke_t WHERE id < k - 3 INTERSECT SELECT t.id FROM ke_t t JOIN ke_p b ON b.id = t.id WHERE b.id <= (SELECT 5))) s) AS c FROM ke_o ORDER BY 1;
+n| c
+-+--
+1| 0
+2|19
+3| 0
+4| 3
+(4 rows)
+
+step recursive: WITH RECURSIVE c(i, z) AS (SELECT 0, 0 UNION ALL SELECT i + 1, (SELECT count(*)::int FROM (SELECT id FROM ke_t WHERE id <= c.i * 3 INTERSECT SELECT t.id FROM ke_t t JOIN ke_p b ON b.id = t.id WHERE b.id <= (SELECT 5)) s) FROM c WHERE i < 5) SELECT * FROM c ORDER BY 1;
+i|z
+-+-
+0|0
+1|0
+2|3
+3|5
+4|5
+5|5
+(6 rows)
+
+step sorted: SET enable_hashagg = off; SELECT n, (SELECT count(*) FROM (SELECT id FROM ke_t WHERE id < k EXCEPT SELECT id FROM ke_p WHERE id <= (SELECT 5)) s) AS c FROM ke_o ORDER BY 1; RESET enable_hashagg;
+n| c
+-+--
+1| 0
+2|19
+3| 0
+4| 0
+(4 rows)
+
+step cte: SET enable_hashjoin = off; SELECT n, (WITH c AS MATERIALIZED (SELECT id FROM ke_t WHERE id <= k INTERSECT SELECT id FROM ke_p WHERE id <= (SELECT 9)) SELECT count(*) FROM c x JOIN c y ON x.id = y.id) AS c FROM ke_o ORDER BY 1; RESET enable_hashjoin;
+n|c
+-+-
+1|0
+2|9
+3|0
+4|4
+(4 rows)
+
+step policy: SET ROLE regress_ke_reader; SELECT n, k FROM ke_o ORDER BY 1; RESET ROLE;
+n|k
+-+-
+1|0
+3|0
+(2 rows)
+
