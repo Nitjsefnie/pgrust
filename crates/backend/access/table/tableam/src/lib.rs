@@ -2908,6 +2908,15 @@ pub fn table_tuple_fetch_row_version<'mcx>(
     }
 }
 
+/// slot_is_current_xact_tuple for a row version a statement fetched: whether this transaction inserted it. A pgrcolumnar
+/// row's formed tuple has no xmin: it is asked by its position, and the answer may be a true too many.
+pub fn table_tuple_is_current_xact<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tup: &types_tuple::HeapTupleData<'_>) -> PgResult<bool> {
+    match am(rel) {
+        TableAm::Heap => Ok(xact_seams::transaction_id_is_current_transaction_id::call(tup.t_data().xmin_raw())),
+        TableAm::Pgrcolumnar => ::pgrc_front::dml::maybe_own(mcx, rel, &tup.t_self),
+    }
+}
+
 /// TRIGGERS: the stable identity of a pgrcolumnar row at a position its statement minted (`None`: another AM, whose
 /// row positions outlive the statement). A deferrable AFTER row trigger event keeps it to fetch the row at COMMIT.
 pub fn table_tuple_stable_ident<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointerData) -> PgResult<Option<u64>> {

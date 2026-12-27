@@ -1,0 +1,36 @@
+Parsed test spec with 1 sessions
+
+starting permutation: inserted changed savepoint nested see mended held see
+step inserted: BEGIN; INSERT INTO df_c VALUES (1, 99, 0); UPDATE df_c SET x = 1 WHERE id = 1; COMMIT;
+ERROR:  insert or update on table "df_c" violates foreign key constraint "df_c_p_fkey"
+step changed: BEGIN; UPDATE df_c SET p = 99 WHERE id = 10; UPDATE df_c SET x = 1 WHERE id = 10; COMMIT;
+ERROR:  insert or update on table "df_c" violates foreign key constraint "df_c_p_fkey"
+step savepoint: BEGIN; INSERT INTO df_c VALUES (1, 99, 0); SAVEPOINT a; UPDATE df_c SET x = 1 WHERE id = 1; RELEASE a; COMMIT;
+ERROR:  insert or update on table "df_c" violates foreign key constraint "df_c_p_fkey"
+step nested: INSERT INTO df_t VALUES (1, 99, 0);
+ERROR:  insert or update on table "df_t" violates foreign key constraint "df_t_p_fkey"
+step see: SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1;
+id|p|x
+--+-+-
+10|1|0
+(1 row)
+
+step mended: BEGIN; INSERT INTO df_c VALUES (1, 99, 0); UPDATE df_c SET x = 1 WHERE id = 1; UPDATE df_c SET p = 2 WHERE id = 1; COMMIT;
+step held: BEGIN; UPDATE df_c SET x = 2 WHERE id = 10; COMMIT;
+step see: SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1;
+id|p|x
+--+-+-
+ 1|2|1
+10|1|2
+(2 rows)
+
+
+starting permutation: loaded see
+step loaded: BEGIN; INSERT INTO df_c SELECT i, 99, 0 FROM generate_series(1, 300000) i; UPDATE df_c SET x = 1 WHERE p = 99; COMMIT;
+ERROR:  insert or update on table "df_c" violates foreign key constraint "df_c_p_fkey"
+step see: SELECT id, p, x FROM df_c UNION ALL SELECT id, p, x FROM df_t ORDER BY 1;
+id|p|x
+--+-+-
+10|1|0
+(1 row)
+

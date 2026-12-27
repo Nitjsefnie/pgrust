@@ -18545,7 +18545,6 @@ dependencies = [
  "types_tuple",
  "varlena",
  "xact",
- "xact_seams",
 ]
 
 [[package]]

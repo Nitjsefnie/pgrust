@@ -95,6 +95,11 @@ pub fn publish_cid(slot: crate::catalog::RelSlot, gen: u64) -> Option<u32> {
     PUBLISH_CIDS.with(|m| m.borrow().get(&(slot, gen)).copied())
 }
 
+/// Whether this transaction published a generation of `slot`.
+pub fn published(slot: crate::catalog::RelSlot) -> bool {
+    PUBLISH_CIDS.with(|m| m.borrow().keys().any(|k| k.0 == slot))
+}
+
 /// IXBULKSORT: the placements of this transaction's cut bulk parts (ingest.rs).
 pub(crate) fn with_placed<R>(f: impl FnOnce(&mut Vec<crate::ingest::Placement>) -> R) -> R {
     let r = PLACED.with(|p| f(&mut p.borrow_mut()));

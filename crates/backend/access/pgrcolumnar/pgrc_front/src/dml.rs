@@ -7,7 +7,7 @@ use tableam_vocab::{LockTupleMode, LockWaitPolicy, Snapshot, TM_FailureData, TM_
 use types_core::CommandId;
 use types_error::{PgError, PgResult};
 use types_nodes::CmdType;
-use types_rel::Relation;
+use types_rel::{AccessShareLock, NoLock, Relation};
 use types_slot::SlotData;
 use types_tuple::{ItemPointerData, ItemPointerSetMovedPartitions};
 
@@ -29,6 +29,26 @@ pub fn admit(op: CmdType, on_conflict: bool) -> PgResult<()> {
 /// deferred event: the RowIdent survives seals and compactions, the position does not).
 pub fn rowident_of<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointerData) -> PgResult<u64> {
     rowident_at(mcx, rel, tid)
+}
+
+/// Whether the row at `tid` may be this transaction's own: a segment's row carries its inserter; a part's row counts as
+/// own once this transaction published the table (a bulk load), since a part does not say who wrote it.
+pub fn maybe_own<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointerData) -> PgResult<bool> {
+    let mut view = ViewRef::default();
+    let (relid, tid) = match position::locate(mcx, rel, tid, &mut view)? {
+        position::Located::Segment { relid, tid, .. } => (relid, tid),
+        position::Located::Part { .. } => return Ok(pgrc_am::session::published(crate::ring::rel_slot(rel))),
+    };
+    let seg = table::table_open(mcx, relid, AccessShareLock)?;
+    let any = types_snapshot::SnapshotData::sentinel(mcx, types_snapshot::SnapshotType::SNAPSHOT_ANY);
+    let mut res = heapam::heap_fetch(&seg, &any, tid, false)?;
+    // a row that is gone tells nothing
+    let own = res.tuple().is_none_or(|t| xact_seams::transaction_id_is_current_transaction_id::call(t.t_data().xmin_raw()));
+    if let Some(pin) = res.pin.take() {
+        pin.release();
+    }
+    seg.close(NoLock)?;
+    Ok(own)
 }
 
 #[allow(clippy::too_many_arguments)]

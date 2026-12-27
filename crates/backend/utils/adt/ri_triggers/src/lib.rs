@@ -1404,7 +1404,7 @@ fn RI_FKey_pk_upd_check_required<'mcx>(
 
 // RI_FKey_fk_upd_check_required (ri_triggers.c).
 fn RI_FKey_fk_upd_check_required<'mcx>(
-    _mcx: Mcx<'mcx>,
+    mcx: Mcx<'mcx>,
     trigger: &Trigger<'mcx>,
     fk_rel: &Relation<'mcx>,
     old_tup: &HeapTupleData<'_>,
@@ -1431,13 +1431,7 @@ fn RI_FKey_fk_upd_check_required<'mcx>(
     }
     // C: if the old row was inserted by our own transaction, fire anyway
     // (the UPDATE invalidates the INSERT's pending check).
-    if xact_seams::transaction_id_is_current_transaction_id::call(old_tup.t_data().xmin_raw()) {
-        return Ok(true);
-    }
-    if ri_KeysEqual(fk_rel, old_tup, new_tup, &riinfo, false)? {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(!ri_KeysEqual(fk_rel, old_tup, new_tup, &riinfo, false)? || tableam::table_tuple_is_current_xact(mcx, fk_rel, old_tup)?)
 }
 
 fn ri_fkey_check_column<'mcx>(trigger: &Trigger<'mcx>, fk_rel: &Relation<'mcx>) -> PgResult<Option<i16>> {

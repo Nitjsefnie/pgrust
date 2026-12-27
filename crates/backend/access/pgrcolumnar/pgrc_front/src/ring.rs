@@ -18,7 +18,7 @@ pub struct ActiveSeg {
     pub relid: Oid,
 }
 
-fn rel_slot(rel: &Relation<'_>) -> RelSlot {
+pub(crate) fn rel_slot(rel: &Relation<'_>) -> RelSlot {
     let l = rel.rd_locator.get();
     (l.spcOid, l.dbOid, l.relNumber as u64)
 }

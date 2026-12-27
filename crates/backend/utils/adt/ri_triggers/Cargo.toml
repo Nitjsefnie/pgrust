@@ -34,7 +34,6 @@ heapam = { path = "../../../access/heap/heapam" }
 tableam = { path = "../../../access/table/tableam" }
 tableam_vocab = { path = "../../../access/table/tableam_vocab" }
 xact = { path = "../../../access/transam/xact" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
 spi = { path = "../../../executor/spi" }
 miscinit = { path = "../../init/miscinit" }
 superuser = { path = "../../misc/superuser" }
