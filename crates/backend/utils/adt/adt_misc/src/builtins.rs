@@ -660,7 +660,7 @@ pub fn fc_pg_promote(_flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgR
 // Session-level context for the SQL-callable backup functions (xlogfuncs.c's
 // static backup_state / tablespace_map, kept alive across the two calls).
 std::thread_local! {
-    static BACKUP_SESSION: core::cell::RefCell<Option<(xlogbackup::BackupState, Vec<u8>)>> =
+    static BACKUP_SESSION: core::cell::RefCell<Option<Box<(xlogbackup::BackupState, Vec<u8>)>>> =
         const { core::cell::RefCell::new(None) };
 }
 
@@ -689,7 +689,7 @@ pub fn fc_pg_backup_start(_flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -
     transam_xlog::do_pg_backup_start(&backupidstr, fast, None, &mut state, &mut tablespace_map)?;
 
     let startpoint = state.startpoint;
-    BACKUP_SESSION.with(|c| *c.borrow_mut() = Some((state, tablespace_map)));
+    BACKUP_SESSION.with(|c| *c.borrow_mut() = Some(Box::new((state, tablespace_map))));
 
     Ok(Datum::from_i64(startpoint as i64))
 }
@@ -713,7 +713,7 @@ pub fn fc_pg_backup_stop(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> 
         ));
     }
 
-    let (mut state, tablespace_map) = BACKUP_SESSION
+    let (mut state, tablespace_map) = *BACKUP_SESSION
         .with(|c| c.borrow_mut().take())
         .expect("backup session state present when SESSION_BACKUP_RUNNING");
 

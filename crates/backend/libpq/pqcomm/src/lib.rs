@@ -50,7 +50,8 @@ struct PqState {
     comm_busy: Cell<bool>,
     comm_reading_msg: Cell<bool>,
     last_reported_send_errno: Cell<i32>,
-    recv_buffer: UnsafeCell<[u8; PQ_RECV_BUFFER_SIZE]>,
+    // Its own memory from a session's first read to its end: inline, every service thread's start would write it.
+    recv_buffer: Cell<*mut [u8; PQ_RECV_BUFFER_SIZE]>,
 }
 
 struct SendBuf<'mcx> {
@@ -70,7 +71,7 @@ thread_local! {
             comm_busy: Cell::new(false),
             comm_reading_msg: Cell::new(false),
             last_reported_send_errno: Cell::new(0),
-            recv_buffer: UnsafeCell::new([0; PQ_RECV_BUFFER_SIZE]),
+            recv_buffer: Cell::new(core::ptr::null_mut()),
         }
     };
     // C's TopMemoryContext PqSendBuffer, created by pq_init_buffers (C's
@@ -144,9 +145,9 @@ fn send_init_cold(
     Ok(slot.insert(ManuallyDrop::new(new_send_buf()?)))
 }
 
-// Session-memory teardown (FPBUDGET-1): the PqComm send buffer is freed at
-// clean task end (after the exit-callback stack; nothing sends afterwards).
-// Once per session: both init paths call it, only the first registers, and
+// Session-memory teardown (FPBUDGET-1): the send and receive buffers are freed at
+// clean task end (after the exit-callback stack; nothing sends or reads afterwards).
+// Once per session: every path that makes one calls it, only the first registers, and
 // the teardown puts REGISTERED back for the thread's next session (D4245).
 fn register_send_teardown() {
     thread_local! {
@@ -160,6 +161,14 @@ fn register_send_teardown() {
                 // send routine is live at task-end teardown.
                 if let Some(old) = unsafe { &mut *cell.get() }.take() {
                     drop(ManuallyDrop::into_inner(old));
+                }
+            });
+            PQ.with(|st| {
+                (st.recv_pointer.take(), st.recv_length.take());
+                let buf = st.recv_buffer.replace(core::ptr::null_mut());
+                if !buf.is_null() {
+                    // SAFETY: pq_recvbuf's box; no reader is live at task-end teardown, and none finds bytes left.
+                    drop(unsafe { Box::from_raw(buf) });
                 }
             });
         }));
@@ -233,6 +242,10 @@ fn socket_set_nonblocking(nonblocking: bool) -> PgResult<()> {
 }
 
 fn pq_recvbuf() -> PgResult<i32> {
+    if PQ.with(|st| st.recv_buffer.get().is_null()) {
+        register_send_teardown();
+        PQ.with(|st| st.recv_buffer.set(Box::into_raw(Box::new([0; PQ_RECV_BUFFER_SIZE]))));
+    }
     PQ.with(|st| {
         let rp = st.recv_pointer.get();
         if rp > 0 {

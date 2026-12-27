@@ -53,13 +53,14 @@ impl WritebackContext {
 
 thread_local! {
     // C's BackendWritebackContext (one per backend, backend_flush_after).
-    static BACKEND_WB: RefCell<Option<WritebackContext>> = const { RefCell::new(None) };
+    // Boxed: 5 KiB inline would be written by every thread's start.
+    static BACKEND_WB: RefCell<Option<Box<WritebackContext>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn schedule_backend_writeback(io_context: IOContext, tag: &buftag) -> PgResult<()> {
     BACKEND_WB.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let wb = slot.get_or_insert_with(|| WritebackContext::new(crate::gucs::backend_flush_after));
+        let wb = slot.get_or_insert_with(|| Box::new(WritebackContext::new(crate::gucs::backend_flush_after)));
         ScheduleBufferTagForWriteback(wb, io_context, tag)
     })
 }

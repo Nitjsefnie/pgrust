@@ -620,7 +620,8 @@ pub struct Live {
 }
 
 thread_local! {
-    static LIVE: core::cell::RefCell<[Option<Live>; DEPTH]> = const { core::cell::RefCell::new([None; DEPTH]) };
+    // Empty until a statement comes: inline, every service thread's start would write its 4 KiB.
+    static LIVE: core::cell::RefCell<Vec<Option<Live>>> = const { core::cell::RefCell::new(Vec::new()) }; // alloc: Cold
     static REFUSALS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
@@ -671,6 +672,9 @@ pub fn begin(program: u128, shape: u128, width: u16, db: u32, slots: impl Iterat
     }
     LIVE.with(|v| {
         let mut v = v.borrow_mut();
+        if v.is_empty() {
+            v.resize(DEPTH, None); // alloc: Cold
+        }
         let free = v.iter_mut().find(|x| x.is_none())?;
         *free = Some(l);
         Some((l.id, first))

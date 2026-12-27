@@ -170,7 +170,7 @@ pub fn XLogRecoveryResetAfterCrash() {
 
 thread_local! {
     static DO_REQUEST_WALRCV_REPLY: Cell<bool> = const { Cell::new(false) };
-    static RECOVERY: RefCell<Option<Recovery>> = const { RefCell::new(None) };
+    static RECOVERY: RefCell<Option<Box<Recovery>>> = const { RefCell::new(None) };
     // pendingWalRcvRestart + the walreceiver's started-with parameters
     // (xlogrecovery.c file statics). NOT fields of Recovery: PerformWalRecovery
     // takes the struct out of RECOVERY for the whole redo loop, so the SIGHUP
@@ -1784,7 +1784,7 @@ pub fn InitWalRecovery() -> PgResult<InitWalRecoveryResult> {
 
     rec.aborted_rec_ptr = InvalidXLogRecPtr;
     rec.missing_contrec_ptr = InvalidXLogRecPtr;
-    RECOVERY.with(|r| *r.borrow_mut() = Some(rec));
+    RECOVERY.with(|r| *r.borrow_mut() = Some(Box::new(rec)));
 
     Ok(InitWalRecoveryResult {
         was_shutdown,
