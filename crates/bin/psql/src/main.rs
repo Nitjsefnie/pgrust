@@ -5,8 +5,22 @@
 
 #![allow(clippy::too_many_lines)]
 
+// std's panic where the output is closed or full; C goes on.
+macro_rules! print {
+    ($($t:tt)*) => {{ let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($t)*)); }};
+}
+macro_rules! println {
+    () => { print!("\n") };
+    ($($t:tt)*) => {{ print!($($t)*); print!("\n"); }};
+}
+macro_rules! eprintln {
+    ($($t:tt)*) => {{ let _ = std::io::Write::write_all(&mut std::io::stderr(), (format!($($t)*) + "\n").as_bytes()); }};
+}
+
 mod args;
+mod cancel;
 mod commands;
+mod conditional;
 mod connect;
 mod describe;
 mod help;
@@ -46,6 +60,10 @@ pub struct PsqlState {
     pub vars: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The variable ON_ERROR_STOP, which has a hook.
     pub on_error_stop: bool,
+    /// The variable AUTOCOMMIT, which has a hook.
+    pub autocommit: bool,
+    /// The open \if blocks of the current source.
+    pub conditions: Vec<conditional::Condition>,
     /// The key of \restrict while in restricted mode.
     pub restrict_key: Option<Vec<u8>>,
     pub popt: PrintOptions,
@@ -74,9 +92,16 @@ impl PsqlState {
 
     /// psql_get_variable (common.c:190).
     pub fn variable(&self, name: &[u8], quote: Quote) -> Option<Vec<u8>> {
-        let value = self.vars.get(name)?;
+        if !self.branch_active() {
+            return None;
+        }
+        let value = self.vars.get(name);
+        if quote == Quote::Test {
+            return Some(if value.is_some() { b"TRUE".to_vec() } else { b"FALSE".to_vec() });
+        }
+        let value = value?;
         match quote {
-            Quote::Plain => Some(value.clone()),
+            Quote::Plain | Quote::Test => Some(value.clone()),
             Quote::Literal => self.escape_literal(value),
             Quote::Ident => self.escape_with(value, PgConn::escape_identifier),
         }
@@ -111,14 +136,15 @@ impl PsqlState {
             return value.is_none();
         }
         let mut value = value;
-        if name == b"ON_ERROR_STOP" {
-            // bool_substitute_hook, on_error_stop_hook (startup.c).
+        if name == b"ON_ERROR_STOP" || name == b"AUTOCOMMIT" {
+            // bool_substitute_hook, on_error_stop_hook, autocommit_hook (startup.c).
             let set = match value {
                 None => b"off".to_vec(),
                 Some(v) if v.is_empty() => b"on".to_vec(),
                 Some(v) => v,
             };
-            match commands::parse_bool(&set, "ON_ERROR_STOP") {
+            match commands::parse_bool(&set, &String::from_utf8_lossy(&name)) {
+                Some(b) if name == b"AUTOCOMMIT" => self.autocommit = b,
                 Some(b) => self.on_error_stop = b,
                 None => return false,
             }
@@ -156,7 +182,11 @@ fn prompt(st: &PsqlState, scan: &Scanner, first: bool) -> String {
     };
     let superuser = st.conn.as_ref().and_then(|c| c.parameter_status("is_superuser")) == Some("on");
     let mark = if superuser { "#" } else { ">" };
-    let state = if first { '=' } else { scan.prompt2_char() };
+    let state = match first {
+        true if !st.branch_active() => '@',
+        true => '=',
+        false => scan.prompt2_char(),
+    };
     format!("{db}{state}{txn}{mark} ")
 }
 
@@ -313,8 +343,10 @@ fn main() {
         conn: None,
         conninfo: Vec::new(),
         progname,
-        vars: BTreeMap::new(),
+        vars: BTreeMap::from([(b"AUTOCOMMIT".to_vec(), b"on".to_vec())]),
         on_error_stop: false,
+        autocommit: true,
+        conditions: Vec::new(),
         restrict_key: None,
         popt,
         timing: false,
@@ -344,6 +376,7 @@ fn main() {
         log::error(e);
         std::process::exit(EXIT_BADCONN);
     });
+    cancel::setup();
     // The banner comes first, printSSLInfo's line behind it.
     st.conn = Some(conn);
 
@@ -367,23 +400,32 @@ fn main() {
     }
 
     let mut result = 0;
+    let mut cancelled = false;
     for action in &actions {
         result = match action {
             Action::Query(text) => {
                 log::set_terse(true);
+                cancel::clear();
                 i32::from(!query::send_query(&mut st, text, -1))
             }
             Action::Slash(command) => {
                 log::set_terse(true);
                 let mut scan = Scanner::new();
                 scan.setup(command, st.popt.encoding, st.standard_strings());
-                i32::from(commands::handle_slash(&mut st, &mut scan) == commands::Outcome::Error)
+                let failed = commands::handle_slash(&mut st, &mut scan, &mut Vec::new()) == commands::Outcome::Error;
+                st.conditions.clear();
+                i32::from(failed)
             }
             Action::File(name) => mainloop::process_file(&mut st, name.as_deref()),
         };
+        cancelled |= cancel::pressed();
         if result != 0 && st.on_error_stop {
             break;
         }
+    }
+    // As in C, where what follows a cancelled command counts as failed too.
+    if cancelled && result == 0 {
+        result = EXIT_FAILURE;
     }
     if actions.is_empty() {
         log::set_terse(true);

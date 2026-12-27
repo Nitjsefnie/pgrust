@@ -13,7 +13,7 @@ use pgclient::{ExecStatus, PgConn, QueryResult};
 
 use crate::print::Table;
 use crate::query::{check_connection, error_text, print_table, result_to_table};
-use crate::{connect, log, narrow, widen, PsqlState, EXIT_BADCONN};
+use crate::{cancel, connect, log, narrow, print, widen, PsqlState, EXIT_BADCONN};
 
 /// The failure was reported where it was met.
 pub struct Reported;
@@ -27,6 +27,7 @@ fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
         log::error("You are currently not connected to a database.");
         return Err(Reported);
     };
+    let _cancellable = cancel::Cancellable::new(conn);
     let mut last = Err(Reported);
     if conn.send_query(narrow(sql)) {
         while let Ok(Some(r)) = conn.get_result() {
@@ -74,7 +75,7 @@ fn cell(r: &QueryResult, i: usize, j: usize) -> String {
 
 /// None for a NULL, and for what the server left out of its answer.
 fn cell_opt(r: &QueryResult, i: usize, j: usize) -> Option<String> {
-    r.rows.get(i)?.get(j)?.as_ref().map(|b| widen(b))
+    r.rows.get(i)?.get(j)?.as_ref().map(|b| widen(print::c_string(b)))
 }
 
 // ----------------------------------------------------- name pattern -> SQL

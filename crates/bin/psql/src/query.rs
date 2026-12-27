@@ -2,12 +2,12 @@
 
 use std::io::{BufWriter, Write};
 
-use pgclient::{CopyData, ExecStatus, PgConn, QueryResult};
+use pgclient::{CopyData, ExecStatus, PgConn, QueryResult, TransactionStatus};
 
 use crate::input::{os_error, Input};
 use crate::lexer::Scanner;
 use crate::print::{self, PrintOptions};
-use crate::{log, put, PsqlState, EXIT_BADCONN};
+use crate::{cancel, log, put, PsqlState, EXIT_BADCONN};
 
 fn field_align(type_oid: u32) -> char {
     // printquery.c column alignment: numerics are right-aligned.
@@ -105,6 +105,65 @@ pub fn check_connection(st: &mut PsqlState) {
     st.conn = None;
 }
 
+/// command_no_begin (common.c): whether AUTOCOMMIT off sends no BEGIN before
+/// `query`: it controls transactions itself, or cannot run inside one.
+fn no_begin(query: &[u8]) -> bool {
+    let mut rest = query;
+    let mut word = || {
+        rest = skip_blank(rest);
+        let len = rest.iter().position(|b| !b.is_ascii_alphabetic()).unwrap_or(rest.len());
+        let (word, behind) = rest.split_at(len);
+        rest = behind;
+        word.to_ascii_lowercase()
+    };
+    match &word()[..] {
+        b"abort" | b"begin" | b"start" | b"commit" | b"end" | b"rollback" | b"vacuum" => true,
+        b"prepare" => word() == b"transaction",
+        b"cluster" => word().is_empty(),
+        b"alter" => word() == b"system",
+        b"discard" => word() == b"all",
+        b"create" => {
+            let mut what = word();
+            if what == b"unique" {
+                what = word();
+            }
+            matches!(&what[..], b"database" | b"tablespace") || what == b"index" && word() == b"concurrently"
+        }
+        b"drop" | b"reindex" => {
+            let what = word();
+            matches!(&what[..], b"database" | b"system" | b"tablespace")
+                || matches!(&what[..], b"index" | b"table") && word() == b"concurrently"
+        }
+        _ => false,
+    }
+}
+
+/// skip_white_space (common.c): blanks and comments, which may nest.
+fn skip_blank(mut s: &[u8]) -> &[u8] {
+    loop {
+        s = s.trim_ascii_start();
+        if s.starts_with(b"--") {
+            s = &s[s.iter().position(|&b| b == b'\n').unwrap_or(s.len())..];
+        } else if s.starts_with(b"/*") {
+            let mut depth = 0;
+            while !s.is_empty() {
+                let step = match s {
+                    [b'/', b'*', ..] => 1,
+                    [b'*', b'/', ..] => -1,
+                    _ => 0,
+                };
+                depth += step;
+                s = &s[if step == 0 { 1 } else { 2 }..];
+                if depth == 0 {
+                    break;
+                }
+            }
+        } else {
+            return s;
+        }
+    }
+}
+
 /// Send one SQL statement (simple protocol) and render every result, as
 /// psql's SendQuery/ExecQueryAndProcessResults does. Returns success.
 /// `num_copy_from_stdin`: COPY ... FROM STDIN commands in `query`, or -1.
@@ -120,6 +179,19 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
     } else {
         num_copy_from_stdin
     };
+    let cancellable = cancel::Cancellable::new(conn);
+    if !st.autocommit && conn.transaction_status() == TransactionStatus::Idle && !no_begin(query) {
+        let failed = match conn.exec("BEGIN") {
+            Ok(r) if r.status == ExecStatus::CommandOk => None,
+            Ok(r) => Some(error_text(conn, &r, "")),
+            Err(e) => Some(format!("{e:?}").into()),
+        };
+        if let Some(message) = failed {
+            log::info(message);
+            check_connection(st);
+            return false;
+        }
+    }
     let start = std::time::Instant::now();
     if !conn.send_query(query) {
         log::info(conn.error_message());
@@ -186,6 +258,7 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
             }
         }
     }
+    drop(cancellable);
     check_connection(st);
     // upstream 29921259e83b (18.6): eat the in-line data of COPY FROM STDIN
     // command(s) that failed before COPY_IN (text assumed).
@@ -297,4 +370,26 @@ fn handle_copy_out(conn: &mut PgConn) -> bool {
         ok = false;
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_begin;
+
+    #[test]
+    fn begin_is_not_sent_before_what_controls_or_refuses_a_transaction() {
+        for q in [
+            "begin", " /* a /* b */ */ -- c\n START transaction", "end;", "Prepare Transaction 'x'", "vacuum t", "cluster;",
+            "create unique index concurrently i on t(a)", "create database d", "drop index concurrently i",
+            "reindex table concurrently t", "drop database d", "alter system set a=1", "discard all",
+        ] {
+            assert!(no_begin(q.as_bytes()), "{q}");
+        }
+        for q in [
+            "", "beginx", "prepare p as select 1", "cluster t", "create index i on t(a)", "drop table t", "discard plans",
+            "alter table t add a int", "savepoint s", "/* begin", "delete from t",
+        ] {
+            assert!(!no_begin(q.as_bytes()), "{q}");
+        }
+    }
 }

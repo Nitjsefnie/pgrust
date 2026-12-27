@@ -10,7 +10,7 @@ use crate::commands::{handle_slash, Outcome};
 use crate::input::{os_error, Input, Typed};
 use crate::lexer::{Scanned, Scanner};
 use crate::query::send_query;
-use crate::{log, prompt, PsqlState, EXIT_BADCONN, EXIT_FAILURE, EXIT_USER};
+use crate::{cancel, log, prompt, PsqlState, EXIT_BADCONN, EXIT_FAILURE, EXIT_USER};
 
 /// process_file: 0, or what stopped it. `None` is standard input as psql reads
 /// it when told nothing, "-" the same under a name.
@@ -44,6 +44,7 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
     let outer_source = std::mem::replace(&mut st.source, Rc::clone(&source));
     let outer_interactive = std::mem::replace(&mut st.interactive, interactive);
     let outer_line = log::set_line(0);
+    let outer_conditions = std::mem::take(&mut st.conditions);
 
     let mut scan = Scanner::new();
     let mut query: Vec<u8> = Vec::new();
@@ -51,6 +52,13 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
     let mut quit = false;
     let mut die_on_error = false;
     while result == 0 && !quit {
+        if cancel::pressed() {
+            if !interactive {
+                result = EXIT_USER; // a script stopped with Ctrl-C
+                break;
+            }
+            cancel::clear();
+        }
         let _ = std::io::stdout().flush();
         let read = if interactive {
             let p = prompt(st, &scan, query.is_empty());
@@ -64,6 +72,9 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
             Ok(Typed::Interrupt) => {
                 scan.reset();
                 query.clear();
+                if st.conditions.pop().is_some() {
+                    log::error("\\if: escaped");
+                }
                 continue;
             }
             Err(e) => {
@@ -119,6 +130,12 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
         let mut success = true;
         while success || !die_on_error {
             match scan.scan(&mut query, &|name, quote| st.variable(name, quote)) {
+                Scanned::Semicolon if !st.branch_active() => {
+                    if interactive {
+                        log::error("query ignored; use \\endif or Ctrl-C to exit current \\if block");
+                    }
+                    success = true;
+                }
                 Scanned::Semicolon => {
                     success = send_query(st, &query, scan.count_copy_from_stdin());
                     query.clear();
@@ -129,7 +146,7 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
                     if added_newline.take() == Some(query.len()) {
                         query.pop();
                     }
-                    let outcome = handle_slash(st, &mut scan);
+                    let outcome = handle_slash(st, &mut scan, &mut query);
                     success = outcome != Outcome::Error;
                     if outcome == Outcome::Terminate {
                         quit = true;
@@ -147,9 +164,16 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
 
     // A query without its semicolon at the end of a script is run too.
     if !query.is_empty() && !interactive && result == 0 {
-        let success = send_query(st, &query, scan.count_copy_from_stdin());
+        let success = !st.branch_active() || send_query(st, &query, scan.count_copy_from_stdin());
         result = stopped(st, success, die_on_error);
     }
+    if !quit && result != EXIT_USER && !st.conditions.is_empty() {
+        log::error("reached EOF without finding closing \\endif(s)");
+        if die_on_error && !interactive {
+            result = EXIT_USER;
+        }
+    }
+    st.conditions = outer_conditions;
 
     st.source = outer_source;
     st.interactive = outer_interactive;

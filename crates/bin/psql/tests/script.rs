@@ -222,3 +222,38 @@ fn a_backslash_d_outlives_answers_of_too_few_columns() {
         assert_eq!(status(&out), 0, "{i}: {}", stderr(&out));
     }
 }
+
+/// The queries a script sends, and what psql says on standard error.
+fn sent(script: &str) -> (Vec<String>, String) {
+    let server = server();
+    let out = server.psql(&["-q"], script.as_bytes());
+    assert_eq!(status(&out), 0, "{script}");
+    (server.queries(), stderr(&out))
+}
+
+#[test]
+fn a_branch_not_taken_is_not_run() {
+    let script = "\\set v 1\n\\if false\ndrop table a;\n\\set v 2\n\\if true\ndrop table b;\n\\else\ndrop table c;\n\\endif\n\
+                  \\elif :{?none}\ndrop table d;\n\\elif :{?v}\nselect :v;\n\\elif on\ndrop table e;\n\\else\ndrop table f;\n\\endif\n\
+                  select 2 \\if 0 \\\\ + ( 3 \\else \\\\ + 4 \\endif \\\\ + 5;\n";
+    let (queries, err) = sent(script);
+    assert_eq!((queries, err.as_str()), (vec!["select 1;".into(), "select 2  + 4  + 5;".into()], ""));
+    let (queries, err) = sent("\\endif\n\\if maybe\nselect 1;\n");
+    assert!(queries.is_empty());
+    assert_eq!(
+        err,
+        "\\endif: no matching \\if\nunrecognized value \"maybe\" for \"\\if expression\": Boolean expected\n\
+         reached EOF without finding closing \\endif(s)\n"
+    );
+}
+
+#[test]
+fn a_reset_query_is_not_sent() {
+    assert_eq!(sent("drop table a\n\\r\nselect 1;\n").0, ["select 1;"]);
+}
+
+#[test]
+fn without_autocommit_a_statement_begins_a_transaction() {
+    let (queries, _) = sent("\\set AUTOCOMMIT off\ndelete from t;\nvacuum t;\n\\set AUTOCOMMIT on\nselect 1;\n");
+    assert_eq!(queries, ["BEGIN", "delete from t;", "vacuum t;", "select 1;"]);
+}

@@ -105,6 +105,18 @@ fn a_password_is_asked_for_when_the_server_wants_one() {
 }
 
 #[test]
+fn a_server_that_speaks_of_a_missing_password_gets_none() {
+    // The words are pgclient's own for a password it was asked for and has not.
+    for error in [&b"SFATAL\0C28000\0Mfe_sendauth: no password supplied\0\0"[..], b"Mfe_sendauth: no password supplied\0\0"] {
+        let server = Server::with_auth(msg(b'E', error), "UTF8", |_| Vec::new());
+        let out = server.psql_with(&[("PGSSLMODE", "disable")], &[], b"alter role admin password 'secret';\n");
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!((out.status.code(), err.contains("Password")), (Some(2), false), "{err}");
+        assert_eq!((server.seen(STARTUP).len(), server.seen(b'p').len()), (1, 0));
+    }
+}
+
+#[test]
 fn connect_asks_for_the_password_of_another_server() {
     let (first, other) = (password_server(), password_server());
     let start = format!("host=127.0.0.1 port={} user=bob password=pw dbname=shop sslmode=disable", first.port);

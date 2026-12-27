@@ -42,6 +42,8 @@ pub enum Quote {
     Plain,
     Literal,
     Ident,
+    /// `:{?name}`: whether there is such a variable, as TRUE or FALSE.
+    Test,
 }
 
 /// psql_get_variable: the value in the wanted quoting, None to leave the
@@ -90,6 +92,16 @@ pub struct Scanner {
     frames: Vec<Frame>,
     encoding: i32,
     std_strings: bool,
+}
+
+/// PsqlScanStateSave: what \if keeps of the scanner's state to go back to.
+#[derive(Clone)]
+pub struct LexState {
+    paren_depth: u32,
+    begin_depth: u32,
+    copy_stdin_count: i32,
+    init_idents_count: usize,
+    init_idents: [u8; 8],
 }
 
 const SPACE: &[u8] = b" \t\n\r\x0c\x0b";
@@ -154,6 +166,25 @@ impl Scanner {
         self.begin_depth = 0;
         self.copy_stdin_count = 0;
         self.init_idents_count = 0;
+    }
+
+    /// psql_scan_get_lex_state.
+    pub fn lex_state(&self) -> LexState {
+        LexState {
+            paren_depth: self.paren_depth,
+            begin_depth: self.begin_depth,
+            copy_stdin_count: self.copy_stdin_count,
+            init_idents_count: self.init_idents_count,
+            init_idents: self.init_idents,
+        }
+    }
+
+    pub fn set_lex_state(&mut self, saved: &LexState) {
+        self.paren_depth = saved.paren_depth;
+        self.begin_depth = saved.begin_depth;
+        self.copy_stdin_count = saved.copy_stdin_count;
+        self.init_idents_count = saved.init_idents_count;
+        self.init_idents = saved.init_idents;
     }
 
     /// psql_scan_in_quote.
@@ -384,7 +415,7 @@ impl Scanner {
                 }
                 Some((len, quote)) => {
                     self.advance(len);
-                    match variables(&orig[2..len - 1], quote) {
+                    match variables(referenced(&orig[..len], quote), quote) {
                         Some(value) => query.extend_from_slice(&value),
                         None => query.extend_from_slice(&orig[..len]),
                     }
@@ -543,8 +574,7 @@ impl Scanner {
                 }
                 Within::Argument => match variable_reference(rest) {
                     Some((len, quote)) => {
-                        let name = if quote == Quote::Plain { &orig[1..len] } else { &orig[2..len - 1] };
-                        match variables(name, quote) {
+                        match variables(referenced(&orig[..len], quote), quote) {
                             Some(value) => out.extend_from_slice(&value),
                             None => out.extend_from_slice(&orig[..len]),
                         }
@@ -612,6 +642,11 @@ impl Scanner {
         (!out.is_empty() || quoted).then_some((out, quoted))
     }
 
+    /// Whether the next argument begins with a pipe.
+    pub fn at_pipe(&mut self) -> bool {
+        self.here().is_some_and(|(text, _, pos)| text[pos..].iter().find(|b| !SPACE.contains(b)) == Some(&b'|'))
+    }
+
     /// psql_scan_slash_command_end: a double backslash ends the command and is
     /// taken; what follows is SQL again.
     pub fn slash_command_end(&mut self) {
@@ -623,7 +658,18 @@ impl Scanner {
     }
 }
 
-/// `:name`, `:'name'` or `:"name"` at the start of `s`, and its length.
+/// The name in a reference that `variable_reference` found.
+fn referenced(reference: &[u8], quote: Quote) -> &[u8] {
+    let len = reference.len();
+    match quote {
+        Quote::Plain => &reference[1..],
+        Quote::Literal | Quote::Ident => &reference[2..len - 1],
+        Quote::Test => &reference[3..len - 1],
+    }
+}
+
+/// `:name`, `:'name'`, `:"name"` or `:{?name}` at the start of `s`, and its
+/// length.
 fn variable_reference(s: &[u8]) -> Option<(usize, Quote)> {
     let (&colon, name) = s.split_first()?;
     if colon != b':' {
@@ -632,6 +678,10 @@ fn variable_reference(s: &[u8]) -> Option<(usize, Quote)> {
     let quote = match name.first()? {
         b'\'' => Quote::Literal,
         b'"' => Quote::Ident,
+        b'{' if name.get(1) == Some(&b'?') => {
+            let len = span(&name[2..], is_variable_char);
+            return (len > 0 && name.get(2 + len) == Some(&b'}')).then_some((len + 4, Quote::Test));
+        }
         _ => {
             let len = span(name, is_variable_char);
             return (len > 0).then_some((1 + len, Quote::Plain));
@@ -759,9 +809,13 @@ mod tests {
     }
 
     fn lookup(vars: &Vars, name: &[u8], quote: Quote) -> Option<Vec<u8>> {
-        let value = vars.get(name)?;
+        let value = vars.get(name);
+        if quote == Quote::Test {
+            return Some(value.is_some().to_string().into_bytes());
+        }
+        let value = value?;
         Some(match quote {
-            Quote::Plain => value.clone(),
+            Quote::Plain | Quote::Test => value.clone(),
             Quote::Literal => [b"<", &value[..], b">"].concat(),
             Quote::Ident => [b"[", &value[..], b"]"].concat(),
         })

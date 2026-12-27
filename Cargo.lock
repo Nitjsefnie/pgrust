@@ -17479,6 +17479,8 @@ name = "psql"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "mbutils",
+ "pg_locale",
  "pg_path",
  "pgclient",
  "wchar",

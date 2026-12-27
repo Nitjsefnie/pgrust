@@ -5,11 +5,12 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 
+use crate::cancel;
 use crate::input::Input;
 
 /// A line typed at /dev/tty without echo; without a terminal the prompt goes
-/// to stderr and the answer is `stdin`'s next line.
-pub fn password(prompt: &str, stdin: &RefCell<Input>) -> Vec<u8> {
+/// to stderr and the answer is `stdin`'s next line. None: Ctrl-C.
+pub fn password(prompt: &str, stdin: &RefCell<Input>) -> Option<Vec<u8>> {
     let tty = OpenOptions::new()
         .write(true)
         .open("/dev/tty")
@@ -20,15 +21,16 @@ pub fn password(prompt: &str, stdin: &RefCell<Input>) -> Vec<u8> {
     }
 }
 
-fn ask(prompt: &str, fd: i32, out: &mut dyn Write, input: &mut Input) -> Vec<u8> {
+fn ask(prompt: &str, fd: i32, out: &mut dyn Write, input: &mut Input) -> Option<Vec<u8>> {
     let mut line = without_echo(fd, || {
         let _ = out.write_all(prompt.as_bytes());
         let _ = out.flush();
-        input.line().ok().flatten().unwrap_or_default()
+        // On a terminal the poll is for a whole line; `input` holds none yet.
+        (fd == 0 || cancel::wait_input(fd)).then(|| input.line().ok().flatten().unwrap_or_default())
     });
     let _ = out.write_all(b"\n");
-    while line.last() == Some(&b'\r') {
-        line.pop();
+    while line.as_ref().is_some_and(|l| l.last() == Some(&b'\r')) {
+        line.as_mut()?.pop();
     }
     line
 }

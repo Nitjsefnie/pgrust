@@ -5,6 +5,8 @@
 
 use std::io::Write;
 
+use crate::cancel;
+
 pub const FORMAT_ALIGNED: u8 = 0;
 pub const FORMAT_UNALIGNED: u8 = 1;
 
@@ -46,6 +48,15 @@ pub struct Table {
     pub footers: Option<Vec<Vec<u8>>>,
 }
 
+/// PQdsplen, but a control character is one in every encoding: wchar.c gives MULE_INTERNAL's the width of a letter, and
+/// so sent them to the terminal. Later releases, which have no MULE_INTERNAL, do as here.
+fn char_width(encoding: i32, s: &[u8]) -> i32 {
+    if s[0] < 0x20 || s[0] == 0x7f {
+        return -i32::from(s[0] != 0);
+    }
+    wchar::pg_encoding_dsplen(encoding, s)
+}
+
 /// pg_wcswidth: the display width of one line.
 fn dsplen(s: &[u8], encoding: i32) -> usize {
     let mut rest = s;
@@ -55,7 +66,7 @@ fn dsplen(s: &[u8], encoding: i32) -> usize {
         if len > rest.len() {
             break; // invalid string
         }
-        w += wchar::pg_encoding_dsplen(encoding, rest).max(0) as usize;
+        w += char_width(encoding, rest).max(0) as usize;
         rest = &rest[len..];
     }
     w
@@ -107,7 +118,7 @@ fn wcsformat(s: &[u8], encoding: i32) -> Vec<u8> {
         if chlen > rest.len() {
             break;
         }
-        let w = wchar::pg_encoding_dsplen(encoding, rest);
+        let w = char_width(encoding, rest);
         if chlen == 1 {
             if c == b'\n' {
                 // Newline: real line break, reset the running line width.
@@ -188,9 +199,15 @@ fn mbvalidate(s: &mut Vec<u8>, encoding: i32) {
     s.truncate(kept);
 }
 
+/// The text as C has it, up to the first NUL.
+pub fn c_string(s: &[u8]) -> &[u8] {
+    s.split(|&b| b == 0).next().unwrap_or_default()
+}
+
 /// printTable over `t`, whose headers and cells are validated here first.
 pub fn print_table(t: &mut Table, opt: &PrintOptions, out: &mut dyn Write) -> std::io::Result<()> {
     for s in t.headers.iter_mut().chain(t.cells.iter_mut().flatten().flatten()) {
+        s.truncate(c_string(s).len());
         mbvalidate(s, opt.encoding);
     }
     if opt.format == FORMAT_UNALIGNED {
@@ -289,6 +306,9 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     }
 
     for row in &resolved {
+        if cancel::pressed() {
+            return Ok(());
+        }
         if ncols == 0 {
             continue;
         }
@@ -346,6 +366,18 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     Ok(())
 }
 
+/// print_aligned_vertical_line at border 1: a rule over both columns with
+/// their divider, as far as "[ RECORD n ]" leaves them free.
+fn record_line(record: usize, hwidth: usize, dwidth: usize) -> Vec<u8> {
+    let mut line = format!("-[ RECORD {record} ]").into_bytes();
+    let named = line.len();
+    line.resize(named.max(hwidth + 3 + dwidth), b'-');
+    if named <= hwidth + 1 {
+        line[hwidth + 1] = b'+';
+    }
+    line
+}
+
 fn print_aligned_vertical(
     t: &Table,
     opt: &PrintOptions,
@@ -390,11 +422,11 @@ fn print_aligned_vertical(
     dwidth = (hwidth + swidth + dwidth).max(rwidth) - hwidth - swidth;
 
     for (i, row) in resolved.iter().enumerate() {
+        if cancel::pressed() {
+            return Ok(());
+        }
         if !opt.tuples_only {
-            // "-[ RECORD N ]----" padded with '-' out to the full line width
-            // (hwidth + 3 + dwidth), never truncated below its own length.
-            let hdr = format!("-[ RECORD {} ]", i + 1);
-            writeln!(out, "{hdr:-<total$}", total = hwidth + 3 + dwidth)?;
+            writeln_all(out, &[&record_line(i + 1, hwidth, dwidth)])?;
         } else if i > 0 {
             writeln!(out)?;
         }
@@ -440,6 +472,9 @@ fn print_unaligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> s
         record(&t.headers.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
     }
     for row in &t.cells {
+        if cancel::pressed() {
+            return Ok(());
+        }
         record(&row.iter().map(|c| c.as_ref().unwrap_or(&opt.null_string).as_slice()).collect::<Vec<_>>())?;
     }
     match &t.footers {
@@ -463,6 +498,9 @@ fn print_unaligned_vertical(
         writeln_all(out, &[title])?;
     }
     for (i, row) in t.cells.iter().enumerate() {
+        if cancel::pressed() {
+            return Ok(());
+        }
         if i > 0 {
             out.write_all(&opt.recordsep)?;
         }
@@ -507,6 +545,30 @@ mod tests {
         assert_eq!(render(one_cell("1"), &opt), "-[ RECORD 1 ]\na | 1\n\n");
         let topt = PrintOptions { expanded: true, tuples_only: true, ..PrintOptions::default() };
         assert_eq!(render(one_cell("x\ny"), &topt), "a | x+\n  | y\n\n");
+    }
+
+    #[test]
+    fn expanded_record_line_divides_the_columns_and_has_any_length() {
+        assert_eq!(record_line(1, 14, 3), b"-[ RECORD 1 ]--+----");
+        assert_eq!(record_line(1, 12, 3), b"-[ RECORD 1 ]+----");
+        assert_eq!(record_line(1, 11, 3), b"-[ RECORD 1 ]----");
+        let opt = PrintOptions { expanded: true, ..PrintOptions::default() };
+        let wide = "x".repeat(70_000);
+        assert_eq!(render(one_cell(&wide), &opt), format!("-[ RECORD 1 ]{}\na | {wide}\n\n", "-".repeat(70_004 - 13)));
+    }
+
+    #[test]
+    fn no_encoding_shows_a_control_character() {
+        for encoding in [wchar::PG_UTF8, wchar::PG_LATIN1, wchar::PG_MULE_INTERNAL, wchar::PG_SQL_ASCII] {
+            let opt = PrintOptions { tuples_only: true, encoding, ..PrintOptions::default() };
+            assert_eq!(render(one_cell("\x1b[8m"), &opt), " \\x1B[8m\n\n", "{encoding}");
+        }
+    }
+
+    #[test]
+    fn a_nul_ends_a_cell() {
+        let opt = PrintOptions { tuples_only: true, ..PrintOptions::default() };
+        assert_eq!(render(one_cell("a\0b"), &opt), " a\n\n");
     }
 
     #[test]

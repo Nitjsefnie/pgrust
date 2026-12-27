@@ -1,6 +1,8 @@
 //! Connections, all of them libpq's as crates/interfaces/pgclient has it:
 //! startup.c's first one and command.c's \\connect.
 
+use std::io::IsTerminal;
+
 use pgclient::{is_connection_string, opt, parse_conninfo, PgConn, WaitEvents};
 
 use crate::{log, sprompt, PsqlState};
@@ -25,8 +27,12 @@ pub fn open(
             Some(u) => format!("Password for user {u}: "),
             None => "Password: ".into(),
         };
-        String::from_utf8(sprompt::password(&prompt, &st.stdin)).map_err(|_| NOT_UTF8.to_string())
+        // Ctrl-C gives the attempt up without a word.
+        let password = sprompt::password(&prompt, &st.stdin).ok_or_else(String::new)?;
+        String::from_utf8(password).map_err(|_| NOT_UTF8.to_string())
     };
+    let encoding = terminal_encoding(st);
+    let params = &[params, &[("client_encoding", encoding.as_deref())][..]].concat();
     // The password asked for replaces an old one, not a connection string's.
     let resolve = |password: &str| {
         let others = params.iter().copied().filter(|(k, _)| *k != "password");
@@ -44,6 +50,20 @@ pub fn open(
         }
         r => r,
     }
+}
+
+/// "auto", which startup.c:271 and command.c:4173 ask for on a terminal
+/// unless PGCLIENTENCODING is set: the encoding of the user's locale. Whatever
+/// the database holds then reaches the terminal in characters it knows.
+fn terminal_encoding(st: &PsqlState) -> Option<String> {
+    if !st.stdin_is_tty || !std::io::stdout().is_terminal() || std::env::var_os("PGCLIENTENCODING").is_some() {
+        return None;
+    }
+    let set = |name: &&str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(set).unwrap_or_else(|| "C".into());
+    // A locale the system does not have leaves C's setlocale at "C".
+    let id = pg_locale::pg_get_encoding_from_locale(Some(&locale), false).ok()?;
+    Some(mbutils::pg_encoding_to_char(id.max(wchar::PG_SQL_ASCII)).to_string())
 }
 
 /// PQconnectdb or, on the --fd-wire transport, a session over its descriptors.
@@ -125,7 +145,9 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
     let conn = match open_with(st, &opts, user.as_deref()) {
         Ok(c) => c,
         Err(e) if st.interactive => {
-            log::info(e);
+            if !e.is_empty() {
+                log::info(e);
+            }
             if had_conn && st.fd_transport.is_some() {
                 match open_with(st, &st.conninfo, None) {
                     Ok(c) => st.conn = Some(c),

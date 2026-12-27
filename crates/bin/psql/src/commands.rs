@@ -1,7 +1,7 @@
 //! Meta-command (backslash command) parsing and execution, mirroring psql's
 //! command.c semantics for the increment-1 command set:
 //!   \q \c[onnect] \conninfo \l \d \dt \di \dv \ds \df \dn \? \timing \x \a \t
-//!   \echo \i \set \unset \restrict \unrestrict
+//!   \echo \i \set \unset \restrict \unrestrict \if \elif \else \endif \r
 //! Everything else gets psql's "invalid command" error; the deliberately
 //! unimplemented psql features (\copy, \gexec, crosstabview, \h, large
 //! objects) get a clean "not supported" message instead of a half port.
@@ -10,7 +10,7 @@ use std::io::Write;
 
 use crate::lexer::{OptionKind, Scanner};
 use crate::query::discard_copy_data;
-use crate::{connect, describe, help, log, mainloop, print, put, widen, PsqlState};
+use crate::{conditional, connect, describe, help, log, mainloop, print, put, widen, PsqlState};
 
 /// backslashResult, as far as this port's commands go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,29 +32,35 @@ impl From<bool> for Outcome {
 
 /// HandleSlashCmds: `scan` stands behind the backslash; on return it stands
 /// behind the command, or at the line's end after a failed one.
-pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner) -> Outcome {
+pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner, query: &mut Vec<u8>) -> Outcome {
     let cmd = scan.slash_command();
     let outcome = if st.restrict_key.is_some() && cmd != b"unrestrict" {
         log::error("backslash commands are restricted; only \\unrestrict is allowed");
         Outcome::Error
     } else {
-        exec_command(st, &cmd, scan)
+        exec_command(st, &cmd, scan, query)
     };
     if outcome == Outcome::Error {
         // Throw away the rest of the line: a command after the failed one
         // must not run.
         while option(st, scan, OptionKind::WholeLine, false).is_some() {}
     } else {
-        while let Some(arg) = option(st, scan, OptionKind::Normal, false) {
-            log::warning([b"\\", &cmd[..], b": extra argument \"", &arg, b"\" ignored"].concat());
-        }
+        // They are not evaluated.
+        let active = st.branch_active();
+        st.ignoring(scan, |st, scan| {
+            while let Some(arg) = option(st, scan, OptionKind::Normal, false) {
+                if active {
+                    log::warning([b"\\", &cmd[..], b": extra argument \"", &arg, b"\" ignored"].concat());
+                }
+            }
+        });
     }
     scan.slash_command_end();
     let _ = std::io::stdout().flush();
     outcome
 }
 
-fn option(st: &PsqlState, scan: &mut Scanner, kind: OptionKind, semicolon: bool) -> Option<Vec<u8>> {
+pub fn option(st: &PsqlState, scan: &mut Scanner, kind: OptionKind, semicolon: bool) -> Option<Vec<u8>> {
     scan.slash_option(kind, semicolon, &|name, quote| st.variable(name, quote)).map(|(text, _)| text)
 }
 
@@ -96,14 +102,45 @@ fn switch(arg: Option<Vec<u8>>, name: &str, now: &mut bool) -> bool {
     true
 }
 
-fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
+/// A command in a branch that is not taken: only its arguments are passed
+/// over, as far as each command takes them.
+fn ignore_command(st: &PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
+    if st.interactive {
+        log::warning([b"\\", cmd, b" command ignored; use \\endif or Ctrl-C to exit current \\if block"].concat());
+    }
+    let whole_line = match cmd {
+        b"!" | b"copy" | b"h" | b"help" | b"ef" | b"ev" | b"sf" | b"sf+" | b"sv" | b"sv+" | b"unrestrict" => true,
+        // OT_FILEPIPE: a pipe's command is the rest of the line.
+        b"g" | b"gx" | b"o" | b"out" | b"w" | b"write" => scan.at_pipe(),
+        _ => false,
+    };
+    if whole_line {
+        option(st, scan, OptionKind::WholeLine, false);
+    }
+    Outcome::Skip
+}
+
+fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut Vec<u8>) -> Outcome {
     use OptionKind::{Normal, WholeLine};
     let missing = || {
         log::error([b"\\", cmd, b": missing required argument"].concat());
         Outcome::Error
     };
+    if let Some(ok) = conditional::command(st, cmd, scan, query) {
+        return ok.into();
+    }
+    if !st.branch_active() {
+        return ignore_command(st, cmd, scan);
+    }
     match cmd {
         b"q" | b"quit" => return Outcome::Terminate,
+        b"r" | b"reset" => {
+            query.clear();
+            scan.reset();
+            if !st.quiet {
+                println!("Query buffer reset (cleared).");
+            }
+        }
         b"x" => {
             if !switch(option(st, scan, Normal, true), "expanded", &mut st.popt.expanded) {
                 return Outcome::Error;
