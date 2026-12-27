@@ -600,15 +600,27 @@ fn list_finalization_failure_releases_temp_member_refs() {
 #[test]
 fn a_refused_list_bucket_array_is_asked_for_again() {
     let id = fresh_id();
-    // The state is per test thread: the cache keeps the limited context, which its own buckets fit.
-    let was = with_state(|st| st.mcx);
-    let tight = Box::leak(Box::new(mcx::MemoryContext::new("tight").with_limit(48))).mcx();
-    with_state(|st| st.mcx = tight);
+    // The state is per test thread. Its context has no room left, and the statement may take no new block.
+    let full = Box::leak(Box::new(mcx::MemoryContext::new("full"))).mcx();
+    with_state(|st| st.mcx = full);
     testing::init_cache_bare(id, 2, KINDS1, 4, None);
-    with_state(|st| st.mcx = was);
-    for _ in 0..2 {
-        let r = elog::catch_raised(|| SearchCatCacheList(id, 1, oid_key(1259), CatCKey::UNUSED, CatCKey::UNUSED).map(drop));
-        assert!(r.unwrap_err().message().contains("out of memory"));
+    mcx::governor::statement_start(1, false);
+    let refused = |f: &dyn Fn() -> types_error::PgResult<()>| {
+        mcx::governor::arm(true); // a refusal disarms it
+        let r = elog::catch_raised(f);
+        mcx::governor::arm(false);
+        r
+    };
+    let filled = refused(&|| loop {
+        std::mem::forget(mcx::slice_in(full, &[0u8; 64])?);
+    });
+    let lists = [(); 2].map(|()| {
+        refused(&|| crate::list::SearchCatCacheList(id, 1, oid_key(1259), CatCKey::UNUSED, CatCKey::UNUSED).map(drop))
+    });
+    mcx::governor::statement_end();
+    assert!(filled.is_err());
+    for l in lists {
+        assert!(l.unwrap_err().message().contains("out of memory"));
     }
 }
 
