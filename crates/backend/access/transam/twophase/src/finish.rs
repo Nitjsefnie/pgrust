@@ -102,6 +102,7 @@ pub fn FinishPreparedTransaction(gid: &str, is_commit: bool) -> PgResult<()> {
     let latest_xid = transam::TransactionIdLatest(xid, &children);
 
     init_small::globals::HoldInterrupts();
+    let _whole = mcx::governor::unrefused(); // an error past the WAL record is a PANIC (xact's CommitTransaction)
 
     // Order is critical: WAL record, then pg_xact, then ProcArray removal,
     // then the post-commit/post-abort callbacks (which release the locks).

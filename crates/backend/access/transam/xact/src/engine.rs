@@ -495,6 +495,8 @@ fn CommitTransaction(xp: XsPtr) -> PgResult<()> {
     }
 
     init_small::globals::HoldInterrupts();
+    // from here on an error is a PANIC, or an abort inside an abort: no step is refused its memory (C allocates in none)
+    let _whole = mcx::governor::unrefused();
 
     relmapper::AtEOXact_RelationMap(true, is_parallel_worker)?;
 
@@ -668,6 +670,7 @@ fn PrepareTransaction(xp: XsPtr) -> PgResult<()> {
     }
 
     init_small::globals::HoldInterrupts();
+    let _whole = mcx::governor::unrefused(); // as CommitTransaction's
 
     xp.with(|s| s.current_mut().state = TRANS_PREPARE);
 
@@ -819,6 +822,7 @@ fn PrepareTransaction(xp: XsPtr) -> PgResult<()> {
 
 fn AbortTransaction(xp: XsPtr) -> PgResult<()> {
     init_small::globals::HoldInterrupts();
+    let _whole = mcx::governor::unrefused(); // as CommitTransaction's
     init_small::globals::ForgetInterruptRaised();
     init_small::globals::SetRedeliverInterrupts(0);
 
@@ -1989,6 +1993,7 @@ fn CommitSubTransaction() -> PgResult<()> {
 
 fn AbortSubTransaction() -> PgResult<()> {
     init_small::globals::HoldInterrupts();
+    let _whole = mcx::governor::unrefused(); // as CommitTransaction's
     init_small::globals::ForgetInterruptRaised();
 
     AtSubAbort_Memory();
