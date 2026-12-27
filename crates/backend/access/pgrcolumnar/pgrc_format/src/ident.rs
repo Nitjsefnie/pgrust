@@ -37,6 +37,16 @@ pub const fn fold64(acc: u64, word: u64) -> u64 {
     mix64(acc ^ word.wrapping_mul(0x9E37_79B9_7F4A_7C15))
 }
 
+/// [`fold64`] undone: the `acc` from which it absorbed `word` into `folded`.
+pub const fn unfold64(folded: u64, word: u64) -> u64 {
+    let mut z = folded ^ (folded >> 31) ^ (folded >> 62);
+    z = z.wrapping_mul(0x3196_42B2_D24D_8EC3); // the inverse of 0x94D0_49BB_1331_11EB
+    z = z ^ (z >> 27) ^ (z >> 54);
+    z = z.wrapping_mul(0x96DE_1B17_3F11_9089); // the inverse of 0xBF58_476D_1CE4_E5B9
+    z = z ^ (z >> 30) ^ (z >> 60);
+    z ^ word.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
 /// Lane seeds for the two-lane uuid chain (ASCII "pgrcfmt" / "partuuid").
 const UUID_SEED_LO: u64 = 0x7067_7263_3266_6d74;
 const UUID_SEED_HI: u64 = 0x7061_7274_7575_6964;
@@ -61,25 +71,27 @@ pub fn part_uuid(ident: &PartIdent) -> [u8; 16] {
 /// every column, in attno order. A part/manifest whose fingerprint disagrees
 /// with the catalog derivation is refused at open.
 pub fn schema_fingerprint(cols: &[ColSchema]) -> u64 {
-    let mut acc = fold64(UUID_SEED_LO ^ UUID_SEED_HI, cols.len() as u64);
-    for c in cols {
-        acc = fold64(acc, c.attno as u64);
-        acc = fold64(
-            acc,
-            (c.class.id() as u64)
-                | ((c.class.width() as u64) << 8)
-                | ((c.class.signed() as u64) << 16)
-                | ((c.class.fixed_len() as u64) << 24),
-        );
-        acc = fold64(
-            acc,
-            (c.typlen as u16 as u64)
-                | ((c.typbyval as u64) << 16)
-                | ((c.typalign as u64) << 24)
-                | ((c.collation_class.as_u8() as u64) << 32),
-        );
-    }
-    acc
+    cols.iter().fold(schema_fingerprint_start(cols.len()), |acc, c| column_words(c).into_iter().fold(acc, fold64))
+}
+
+/// [`schema_fingerprint`] of `n` columns before the first of them.
+pub const fn schema_fingerprint_start(n: usize) -> u64 {
+    fold64(UUID_SEED_LO ^ UUID_SEED_HI, n as u64)
+}
+
+/// What [`schema_fingerprint`] absorbs of a column, in order.
+pub fn column_words(c: &ColSchema) -> [u64; 3] {
+    [
+        c.attno as u64,
+        (c.class.id() as u64)
+            | ((c.class.width() as u64) << 8)
+            | ((c.class.signed() as u64) << 16)
+            | ((c.class.fixed_len() as u64) << 24),
+        (c.typlen as u16 as u64)
+            | ((c.typbyval as u64) << 16)
+            | ((c.typalign as u64) << 24)
+            | ((c.collation_class.as_u8() as u64) << 32),
+    ]
 }
 
 /// The typalign-free schema fingerprint (M5a.bank-adoption-face,

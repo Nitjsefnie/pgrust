@@ -1,0 +1,84 @@
+Parsed test spec with 1 sessions
+
+starting permutation: pdrop pread padd pins pread pe
+step pdrop: ALTER TABLE pgrc_dp DROP COLUMN e;
+step pread: SELECT count(*), sum(id), max(k) FROM pgrc_dp;
+count|  sum|max
+-----+-----+---
+  300|45150|k99
+(1 row)
+
+step padd: ALTER TABLE pgrc_dp ADD COLUMN e text DEFAULT 'new';
+step pins: INSERT INTO pgrc_dp (id, k) VALUES (9000, 'late');
+step pread: SELECT count(*), sum(id), max(k) FROM pgrc_dp;
+count|  sum|max 
+-----+-----+----
+  301|54150|late
+(1 row)
+
+step pe: SELECT e, count(*) FROM pgrc_dp GROUP BY e ORDER BY e;
+e  |count
+---+-----
+new|  301
+(1 row)
+
+
+starting permutation: pboth pins pread pe
+step pboth: ALTER TABLE pgrc_dp DROP COLUMN e, ADD COLUMN e text DEFAULT 'both';
+step pins: INSERT INTO pgrc_dp (id, k) VALUES (9000, 'late');
+step pread: SELECT count(*), sum(id), max(k) FROM pgrc_dp;
+count|  sum|max 
+-----+-----+----
+  301|54150|late
+(1 row)
+
+step pe: SELECT e, count(*) FROM pgrc_dp GROUP BY e ORDER BY e;
+e   |count
+----+-----
+both|  301
+(1 row)
+
+
+starting permutation: idrop iadd iread
+step idrop: ALTER TABLE pgrc_di DROP COLUMN e;
+step iadd: ALTER TABLE pgrc_di ADD COLUMN e text DEFAULT 'new';
+step iread: SELECT count(*), sum(id), min(e), max(k) FROM pgrc_di;
+count|  sum|min|max
+-----+-----+---+---
+  300|45150|new|k99
+(1 row)
+
+
+starting permutation: wdrop wread wdel wadd wread
+step wdrop: ALTER TABLE pgrc_dw DROP COLUMN a1, DROP COLUMN a2, DROP COLUMN a3, DROP COLUMN a4, DROP COLUMN a5, DROP COLUMN a6, DROP COLUMN a7, DROP COLUMN a8, DROP COLUMN a9, DROP COLUMN a10, DROP COLUMN a11, DROP COLUMN a12;
+step wread: SELECT count(*), sum(id), max(k) FROM pgrc_dw;
+count|  sum|max
+-----+-----+---
+  300|45150|k99
+(1 row)
+
+step wdel: DELETE FROM pgrc_dw WHERE id % 50 = 0;
+step wadd: ALTER TABLE pgrc_dw ADD COLUMN a1 text DEFAULT 'new';
+step wread: SELECT count(*), sum(id), max(k) FROM pgrc_dw;
+count|  sum|max
+-----+-----+---
+  294|44100|k99
+(1 row)
+
+
+starting permutation: cdrop cread cdel cadd cread
+step cdrop: SET client_min_messages = error; DROP DOMAIN pgrc_dd CASCADE;
+step cread: SELECT count(*), sum(id), max(k) FROM pgrc_dc;
+count|  sum|max
+-----+-----+---
+  300|45150|k99
+(1 row)
+
+step cdel: DELETE FROM pgrc_dc WHERE id % 50 = 0;
+step cadd: ALTER TABLE pgrc_dc ADD COLUMN a1 text DEFAULT 'new';
+step cread: SELECT count(*), sum(id), max(k) FROM pgrc_dc;
+count|  sum|max
+-----+-----+---
+  294|44100|k99
+(1 row)
+

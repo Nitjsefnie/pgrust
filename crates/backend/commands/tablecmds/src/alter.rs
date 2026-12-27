@@ -1300,6 +1300,7 @@ fn ATRewriteCatalogs<'mcx>(
                     AlterTableType::AT_DropColumn => {
                         ATExecDropColumn(
                             mcx,
+                            wqueue,
                             &rel,
                             cmd.name.expect("AT_DropColumn name"),
                             cmd.behavior,
@@ -2189,7 +2190,8 @@ fn pgrc_alter_fast<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, old_desc: &TupleD
             let attnum = (i + 1) as AttrNumber;
             if i >= old_natts {
                 add_companion_column(mcx, seg, rel, attnum)?;
-            } else if new.attr(i).attisdropped && !old_desc.attr(i).attisdropped {
+            } else if new.attr(i).attisdropped {
+                // also one that went before this ALTER, with no phase 3 of the table's own: its name may come back below
                 drop_companion_column(mcx, seg, attnum)?;
             }
         }
@@ -3252,6 +3254,7 @@ pub(crate) fn attname_lookup<'mcx>(
 #[allow(clippy::too_many_arguments)]
 fn ATExecDropColumn<'mcx>(
     mcx: Mcx<'mcx>,
+    wqueue: &mut Wqueue<'mcx>,
     rel: &Relation<'mcx>,
     col_name: &str,
     behavior: types_nodes::parsenodes::DropBehavior,
@@ -3366,8 +3369,13 @@ fn ATExecDropColumn<'mcx>(
             let childislocal = childrel.rd_att.attr(childattnum as usize - 1).attislocal;
             if recurse {
                 if childinhcount == 1 && !childislocal {
+                    // a column-store child describes its stored columns in phase 3, as one altered itself
+                    if tableam_vocab::is_pgrcolumnar_am_oid(childrel.rd_rel.relam) {
+                        ATGetQueueEntry(mcx, wqueue, &childrel);
+                    }
                     ATExecDropColumn(
                         mcx,
+                        wqueue,
                         &childrel,
                         col_name,
                         behavior,
