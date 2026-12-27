@@ -853,7 +853,7 @@ impl WriteHost {
                     Ok(Some(Outcome::Recheck))
                 }
             },
-            WriteOp::Delete => match b.delete(mcx, heap, &tid_of(pos), self.cid)? {
+            WriteOp::Delete => match b.delete(mcx, heap, &tid_of(pos), self.cid, false)? {
                 Pre::Go => Ok(None),
                 Pre::Skip => Ok(Some(Outcome::Skipped)),
                 Pre::NotMatched => Ok(Some(Outcome::NotMatched)),
@@ -1230,7 +1230,7 @@ impl WriteHost {
         let tid = tid_of(pos);
         let mut before = self.triggers.as_mut().and_then(|t| t.before.take());
         let pre = match before.as_mut() {
-            Some(b) => b.delete(mcx, heap, &tid, self.cid),
+            Some(b) => b.delete(mcx, heap, &tid, self.cid, true),
             None => Ok(Pre::Go),
         };
         if let Some(t) = self.triggers.as_mut() {

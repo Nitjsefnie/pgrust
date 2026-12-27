@@ -231,8 +231,12 @@ impl BeforeRow {
         Ok(m)
     }
 
-    pub fn delete(&mut self, mcx: Mcx<'static>, heap: &Relation<'static>, otid: &ItemPointerData, cid: CommandId) -> PgResult<Pre> {
-        self.begin_row();
+    /// `moving`: the delete half of an UPDATE's move. The row goes on: `values` may point into `new`, the BEFORE UPDATE
+    /// trigger's returned row, which the insert half still writes, so nothing is reset.
+    pub fn delete(&mut self, mcx: Mcx<'static>, heap: &Relation<'static>, otid: &ItemPointerData, cid: CommandId, moving: bool) -> PgResult<Pre> {
+        if !moving {
+            self.begin_row();
+        }
         if !self.desc.trig_delete_before_row {
             return Ok(Pre::Go);
         }
