@@ -450,7 +450,7 @@ pub(crate) fn open(
     opts: &[(String, String)],
     host: &str,
     direct: bool,
-    wait: &mut dyn FnMut(u32) -> PgResult<()>,
+    wait: &mut dyn FnMut(u32) -> PgResult<Result<(), String>>,
 ) -> PgResult<Result<ClientTls, String>> {
     let Pending { ssl, flags } = pending;
     // The socket BIO (BIO_NOCLOSE) rather than a Rust stream adapter: only
@@ -474,11 +474,15 @@ pub(crate) fn open(
         let stack = ErrorStack::get();
         let msg = match err {
             openssl_sys::SSL_ERROR_WANT_READ => {
-                wait(WL_SOCKET_READABLE)?;
+                if let Err(e) = wait(WL_SOCKET_READABLE)? {
+                    return Ok(Err(e));
+                }
                 continue;
             }
             openssl_sys::SSL_ERROR_WANT_WRITE => {
-                wait(WL_SOCKET_WRITEABLE)?;
+                if let Err(e) = wait(WL_SOCKET_WRITEABLE)? {
+                    return Ok(Err(e));
+                }
                 continue;
             }
             openssl_sys::SSL_ERROR_SYSCALL => {

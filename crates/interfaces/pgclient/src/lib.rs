@@ -156,6 +156,9 @@ pub struct PgConn {
     last_error: Vec<u8>,
     // PQsetNoticeProcessor; None = the message goes to stderr.
     notice_processor: Option<fn(&[u8])>,
+    // While connecting: connect_timeout's end, and whether it was reached.
+    deadline: Option<u64>,
+    timed_out: bool,
     we: WaitEvents,
 }
 
@@ -339,8 +342,9 @@ fn bare_client() -> bool {
     init_small::globals::MyLatch().is_none()
 }
 
+// false = the deadline passed first.
 #[cfg(not(target_family = "wasm"))]
-fn poll_socket(fd: RawFd, events: u32) -> PgResult<()> {
+fn poll_socket(fd: RawFd, events: u32, deadline_ns: Option<u64>) -> bool {
     let mut want = 0;
     if events & WL_SOCKET_READABLE != 0 {
         want |= libc::POLLIN;
@@ -349,16 +353,37 @@ fn poll_socket(fd: RawFd, events: u32) -> PgResult<()> {
         want |= libc::POLLOUT;
     }
     let mut pfd = libc::pollfd { fd, events: want, revents: 0 };
-    // SAFETY: pfd is a valid pollfd for the duration of the call.
-    while unsafe { libc::poll(&mut pfd, 1, -1) } < 0 && last_errno() == libc::EINTR {}
-    Ok(())
+    loop {
+        let timeout_ms = deadline_ns.map_or(-1, |d| {
+            i32::try_from(d.saturating_sub(pg_clock::mono_ns()).div_ceil(1_000_000)).unwrap_or(i32::MAX)
+        });
+        // SAFETY: pfd is a valid pollfd for the duration of the call.
+        let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if rc >= 0 || last_errno() != libc::EINTR {
+            return rc != 0;
+        }
+    }
 }
 
 pub(crate) fn wait_socket(fd: RawFd, events: u32, wait_event_info: u32) -> PgResult<()> {
+    wait_socket_until(fd, events, wait_event_info, None).map(|_| ())
+}
+
+const TIMEOUT_EXPIRED: &str = "timeout expired";
+
+// pqWaitTimed (fe-misc.c:1181): false = connect_timeout is over. Only a client
+// without a latch has a deadline (AddrWalk::start_clock).
+fn wait_socket_until(
+    fd: RawFd,
+    events: u32,
+    wait_event_info: u32,
+    deadline_ns: Option<u64>,
+) -> PgResult<bool> {
     #[cfg(not(target_family = "wasm"))]
     if bare_client() {
-        return poll_socket(fd, events);
+        return Ok(poll_socket(fd, events, deadline_ns));
     }
+    let _ = deadline_ns;
     loop {
         let rc = latch::WaitLatchOrSocket(
             init_small::globals::MyLatch(),
@@ -374,7 +399,7 @@ pub(crate) fn wait_socket(fd: RawFd, events: u32, wait_event_info: u32) -> PgRes
             postgres_seams::check_for_interrupts::call()?;
         }
         if rc & events != 0 {
-            return Ok(());
+            return Ok(true);
         }
     }
 }
@@ -652,22 +677,56 @@ fn last_errno() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
 
-// PQconnectPoll's CONNECTION_NEEDED / CONNECTION_STARTED arms (fe-connect.c
-// :3055, :3480) as libpqsrv_connect_params drives them (libpq-be-fe-helpers.h
-// :193): every resolved address gets a nonblocking connect() whose
-// EINPROGRESS wait rides WaitLatchOrSocket, so a cancel or shutdown ends a
-// black-holed SYN instead of the OS connect timeout. Each failed address
-// appends its own host-identified message.
+/// PQconnectPoll's place in one host's address list (conn->addr, whichaddr).
+#[derive(Default)]
+struct AddrWalk {
+    // The current address first. None = not looked up; a Unix socket, the
+    // only address of its host, never is.
+    addrs: Option<std::collections::VecDeque<ip::PgAddrInfo>>,
+    // The next of encryption_methods to try it with.
+    method: usize,
+    // connect_timeout's end for it.
+    deadline: Option<u64>,
+}
+
+impl AddrWalk {
+    fn done(&self) -> bool {
+        self.addrs.as_ref().is_some_and(|a| a.is_empty())
+    }
+
+    fn next_addr(&mut self) {
+        self.addrs.get_or_insert_default().pop_front();
+        self.method = 0;
+        self.deadline = None;
+    }
+
+    // pqConnectDBComplete (fe-connect.c:2780): each address gets
+    // connect_timeout anew, whatever encryption methods it is tried with.
+    // Only PQconnectdb has the timeout: a backend connects through
+    // PQconnectPoll (libpqsrv_connect), which ignores the parameter.
+    fn start_clock(&mut self, opts: &[(String, String)]) -> Result<(), String> {
+        if self.deadline.is_some() || !bare_client() {
+            return Ok(());
+        }
+        if let Some(v) = opt(opts, "connect_timeout") {
+            let seconds = parse_int_param(v, "connect_timeout")?;
+            if seconds > 0 {
+                self.deadline = Some(pg_clock::mono_ns() + seconds as u64 * 1_000_000_000);
+            }
+        }
+        Ok(())
+    }
+}
+
+// getaddrinfo for one host (fe-connect.c:3017), shuffled for
+// load_balance_hosts=random.
 #[cfg(not(target_family = "wasm"))]
-fn tcp_dial(
-    ch: &ConnHost,
+fn lookup_addrs(
+    name: &str,
+    numeric: bool,
     port: u16,
     prng: Option<&mut pg_prng::PgPrng>,
-    wait_event: u32,
-) -> PgResult<Result<(Stream, RawFd, DialTarget), String>> {
-    use std::os::fd::FromRawFd;
-    let numeric = !ch.hostaddr.is_empty();
-    let name = if numeric { ch.hostaddr.as_str() } else { ch.host.as_str() };
+) -> Result<Vec<ip::PgAddrInfo>, String> {
     let hint = ip::AddrInfoHint {
         flags: if numeric { ip::sys::AI_NUMERICHOST } else { 0 },
         family: ip::sys::AF_UNSPEC,
@@ -678,39 +737,72 @@ fn tcp_dial(
     if rc != 0 || addrs.is_empty() {
         // SAFETY: gai_strerror returns a static NUL-terminated string.
         let why = unsafe { std::ffi::CStr::from_ptr(ip::sys::gai_strerror(rc)) }.to_string_lossy();
-        return Ok(Err(if numeric {
+        return Err(if numeric {
             format!("could not parse network address \"{name}\": {why}")
         } else {
             format!("could not translate host name \"{name}\" to address: {why}")
-        }));
+        });
     }
     if let Some(p) = prng {
         shuffle(&mut addrs, p);
     }
-    let mut errs = String::new();
-    for ai in &addrs {
-        let host_addr = host_addr_text(&ai.addr);
-        // emitHostIdentityInfo (fe-connect.c:2620).
-        let identity = if numeric || host_addr == name {
-            format!("connection to server at \"{name}\", port {port} failed: ")
-        } else {
-            format!("connection to server at \"{name}\" ({host_addr}), port {port} failed: ")
-        };
-        match tcp_connect_addr(ai, wait_event)? {
-            Ok(fd) => {
-                // SAFETY: a connected socket this function owns.
-                let s = unsafe { std::net::TcpStream::from_raw_fd(fd) };
-                let _ = s.set_nodelay(true);
-                return Ok(Ok((Stream::Tcp(s), fd, DialTarget::Tcp(name.to_string(), port))));
+    Ok(addrs)
+}
+
+// PQconnectPoll's CONNECTION_NEEDED / CONNECTION_STARTED arms (fe-connect.c
+// :3055, :3480) as libpqsrv_connect_params drives them (libpq-be-fe-helpers.h
+// :193): the walk's current address gets a nonblocking connect() whose
+// EINPROGRESS wait rides WaitLatchOrSocket, so a cancel or shutdown ends a
+// black-holed SYN instead of the OS connect timeout.
+#[cfg(not(target_family = "wasm"))]
+fn tcp_dial(
+    ch: &ConnHost,
+    port: u16,
+    opts: &[(String, String)],
+    walk: &mut AddrWalk,
+    prng: Option<&mut pg_prng::PgPrng>,
+    wait_event: u32,
+) -> PgResult<Result<(Stream, RawFd, DialTarget), (String, bool)>> {
+    use std::os::fd::FromRawFd;
+    let numeric = !ch.hostaddr.is_empty();
+    let name = if numeric { ch.hostaddr.as_str() } else { ch.host.as_str() };
+    if walk.addrs.is_none() {
+        match lookup_addrs(name, numeric, port, prng) {
+            Ok(addrs) => walk.addrs = Some(addrs.into()),
+            Err(e) => {
+                walk.addrs = Some(Default::default());
+                return Ok(Err((e, false)));
             }
-            Err(e) => append_conn_error(&mut errs, &format!("{identity}{e}")),
         }
     }
-    Ok(Err(errs))
+    let ai = *walk.addrs.as_ref().and_then(|a| a.front()).expect("the walk is not done");
+    let host_addr = host_addr_text(&ai.addr);
+    // emitHostIdentityInfo (fe-connect.c:2620).
+    let identity = if numeric || host_addr == name {
+        format!("connection to server at \"{name}\", port {port} failed: ")
+    } else {
+        format!("connection to server at \"{name}\" ({host_addr}), port {port} failed: ")
+    };
+    if let Err(e) = walk.start_clock(opts) {
+        return Ok(Err((identity + &e, true)));
+    }
+    Ok(match tcp_connect_addr(&ai, wait_event, walk.deadline)? {
+        Ok(fd) => {
+            // SAFETY: a connected socket this function owns.
+            let s = unsafe { std::net::TcpStream::from_raw_fd(fd) };
+            let _ = s.set_nodelay(true);
+            Ok((Stream::Tcp(s), fd, DialTarget::Tcp(name.to_string(), port)))
+        }
+        Err(e) => Err((identity + &e, false)),
+    })
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn tcp_connect_addr(ai: &ip::PgAddrInfo, wait_event: u32) -> PgResult<Result<RawFd, String>> {
+fn tcp_connect_addr(
+    ai: &ip::PgAddrInfo,
+    wait_event: u32,
+    deadline: Option<u64>,
+) -> PgResult<Result<RawFd, String>> {
     // SAFETY: socket syscalls on a descriptor this function owns until it is
     // returned or closed on the failure paths.
     unsafe {
@@ -740,9 +832,16 @@ fn tcp_connect_addr(ai: &ip::PgAddrInfo, wait_event: u32) -> PgResult<Result<Raw
                 libc::close(fd);
                 return Ok(Err(connect_failure_message(e, false)));
             }
-            if let Err(pe) = wait_socket(fd, WL_SOCKET_WRITEABLE, wait_event) {
-                libc::close(fd);
-                return Err(pe);
+            match wait_socket_until(fd, WL_SOCKET_WRITEABLE, wait_event, deadline) {
+                Ok(true) => {}
+                Ok(false) => {
+                    libc::close(fd);
+                    return Ok(Err(TIMEOUT_EXPIRED.into()));
+                }
+                Err(pe) => {
+                    libc::close(fd);
+                    return Err(pe);
+                }
             }
             let mut optval: libc::c_int = 0;
             let mut optlen = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
@@ -1037,8 +1136,9 @@ fn append_conn_error(errs: &mut String, msg: &str) {
     errs.push_str(msg);
 }
 
-// One connhost's socket. Err((message, terminal)): a terminal failure
-// (requirepeer, C's error_return) ends the host walk.
+// A socket to the walk's current address of one connhost. Err((message,
+// terminal)): a terminal failure (requirepeer, C's error_return) ends the
+// host walk.
 // pqConnectOptions2 (fe-connect.c:1323): a nonempty hostaddr is dialed
 // as such whatever host says; else host, a Unix-socket directory when it
 // starts with '/'; else DEFAULT_PGSOCKET_DIR.
@@ -1046,6 +1146,7 @@ fn dial(
     ch: &ConnHost,
     port: u16,
     opts: &[(String, String)],
+    walk: &mut AddrWalk,
     prng: Option<&mut pg_prng::PgPrng>,
     wait_event: u32,
 ) -> PgResult<Result<(Stream, RawFd, DialTarget), (String, bool)>> {
@@ -1060,6 +1161,11 @@ fn dial(
             Ok(d) => d,
             Err(e) => return Ok(Err((e, false))),
         };
+        // shortcut: the connect() before it waits for room in the server's
+        // backlog without a limit; make it nonblocking when that matters.
+        if let Err(e) = walk.start_clock(opts) {
+            return Ok(Err((format!("connection to server on socket \"{path}\" failed: {e}"), true)));
+        }
         // fe-connect.c PQconnectPoll: requirepeer verifies the socket peer's
         // OS identity before the startup packet (and any credential) is
         // sent — the only server authentication available on a Unix socket
@@ -1073,7 +1179,7 @@ fn dial(
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        Ok(tcp_dial(ch, port, prng, wait_event)?.map_err(|e| (e, false)))
+        tcp_dial(ch, port, opts, walk, prng, wait_event)
     }
     #[cfg(target_family = "wasm")]
     {
@@ -1500,18 +1606,20 @@ fn connect_unreserved(
             };
             let display_host = pq_host(ch);
             let methods = encryption_methods(&opts, dial_is_unix(ch));
-            let mut mi = 0;
-            while mi < methods.len() {
-                let method = methods[mi];
-                mi += 1;
-                let (stream, fd, target) = match dial(ch, port, &opts, prng.as_mut(), we.connect)? {
+            let mut walk = AddrWalk::default();
+            while walk.method < methods.len() && !walk.done() {
+                let method = methods[walk.method];
+                walk.method += 1;
+                let dialed = dial(ch, port, &opts, &mut walk, prng.as_mut(), we.connect)?;
+                let (stream, fd, target) = match dialed {
                     Ok(d) => d,
                     Err((e, terminal)) => {
                         append_conn_error(&mut errs, &e);
                         if terminal {
                             return Ok(Err(errs));
                         }
-                        continue 'hosts;
+                        walk.next_addr();
+                        continue;
                     }
                 };
 
@@ -1568,6 +1676,7 @@ fn connect_unreserved(
                 conn.peer = peer;
                 conn.display_host = display_host.clone();
                 conn.display_port = port as i32;
+                conn.deadline = walk.deadline;
 
                 #[cfg(not(target_family = "wasm"))]
                 if method == Enc::Ssl {
@@ -1578,8 +1687,8 @@ fn connect_unreserved(
                             // ENCRYPTION_NEGOTIATION_FAILED: the connection is
                             // still valid, so plaintext (when allowed next)
                             // continues on it.
-                            if methods.get(mi) == Some(&Enc::Plain) {
-                                mi += 1;
+                            if methods.get(walk.method) == Some(&Enc::Plain) {
+                                walk.method += 1;
                             } else {
                                 append_conn_error(
                                     &mut errs,
@@ -1592,7 +1701,11 @@ fn connect_unreserved(
                             // CONNECTION_FAILED: the next method gets a fresh
                             // connection; none left ends the attempt.
                             append_conn_error(&mut errs, &format!("{host_identity}{e}"));
-                            if mi < methods.len() {
+                            if conn.timed_out {
+                                walk.next_addr();
+                                continue;
+                            }
+                            if walk.method < methods.len() {
                                 continue;
                             }
                             return Ok(Err(errs));
@@ -1608,6 +1721,10 @@ fn connect_unreserved(
 
                 if let Err(e) = conn.send_all(&startup_packet(startup_params)) {
                     append_conn_error(&mut errs, &format!("{host_identity}{e}"));
+                    if conn.timed_out {
+                        walk.next_addr();
+                        continue;
+                    }
                     continue 'hosts;
                 }
 
@@ -1619,24 +1736,35 @@ fn connect_unreserved(
                 };
                 match auth::handshake(&mut conn, &user, &auth_opts)? {
                     Ok(()) => match conn.check_target(server_type, &host_identity)? {
-                        TargetCheck::Ok => return Ok(Ok(conn)),
+                        TargetCheck::Ok => {
+                            conn.deadline = None;
+                            return Ok(Ok(conn));
+                        }
                         TargetCheck::NextHost(e) => {
                             append_conn_error(&mut errs, &e);
                             continue 'hosts;
                         }
                         TargetCheck::Fail(e) => {
                             append_conn_error(&mut errs, &e);
+                            if conn.timed_out {
+                                walk.next_addr();
+                                continue;
+                            }
                             return Ok(Err(errs));
                         }
                     },
                     Err(e) => {
                         append_conn_error(&mut errs, &format!("{host_identity}{e}"));
+                        if conn.timed_out {
+                            walk.next_addr();
+                            continue;
+                        }
                         if conn.last_sqlstate == "57P03" {
                             continue 'hosts;
                         }
                         // CONNECTION_FAILED on a server ErrorResponse: the
                         // next encryption method gets a fresh connection.
-                        if !conn.last_sqlstate.is_empty() && mi < methods.len() {
+                        if !conn.last_sqlstate.is_empty() && walk.method < methods.len() {
                             continue;
                         }
                         return Ok(Err(errs));
@@ -1810,6 +1938,8 @@ impl PgConn {
             copy_binary: false,
             last_error: Vec::new(),
             notice_processor: None,
+            deadline: None,
+            timed_out: false,
             we,
         }
     }
@@ -2033,10 +2163,21 @@ impl PgConn {
             }
             events |= WL_SOCKET_READABLE;
         }
-        wait_socket(self.fd, events, self.we.receive).map_err(|pe| {
+        self.wait(events, self.we.receive).unwrap_or_else(|pe| {
             self.conn_ok = false;
-            format!("{pe:?}")
+            Err(format!("{pe:?}"))
         })
+    }
+
+    // Err = connect_timeout is over, which ends the connection.
+    fn wait(&mut self, events: u32, wait_event_info: u32) -> PgResult<Result<(), String>> {
+        if wait_socket_until(self.fd, events, wait_event_info, self.deadline)? {
+            return Ok(Ok(()));
+        }
+        self.timed_out = true;
+        self.conn_ok = false;
+        self.err = TIMEOUT_EXPIRED.into();
+        Ok(Err(self.err.clone()))
     }
 
     // wasm32: the wasi libc crate exposes no send/recv (WASI p1 has no
@@ -2211,7 +2352,11 @@ impl PgConn {
                 let e = last_errno();
                 match e {
                     libc::EINTR => {}
-                    libc::EAGAIN => wait_socket(self.fd, WL_SOCKET_WRITEABLE, self.we.connect)?,
+                    libc::EAGAIN => {
+                        if let Err(e) = self.wait(WL_SOCKET_WRITEABLE, self.we.connect)? {
+                            return Ok(SslNegotiation::Failed(e));
+                        }
+                    }
                     _ => {
                         self.conn_ok = false;
                         return Ok(SslNegotiation::Fatal(format!(
@@ -2222,7 +2367,9 @@ impl PgConn {
                 }
             }
             while self.inpos >= self.inbuf.len() {
-                wait_socket(self.fd, WL_SOCKET_READABLE, self.we.connect)?;
+                if let Err(e) = self.wait(WL_SOCKET_READABLE, self.we.connect)? {
+                    return Ok(SslNegotiation::Failed(e));
+                }
                 if !self.consume_input() {
                     return Ok(SslNegotiation::Fatal(self.err.clone()));
                 }
@@ -2255,7 +2402,7 @@ impl PgConn {
             }
         };
         let (fd, ev) = (self.fd, self.we.connect);
-        let mut wait = |events: u32| wait_socket(fd, events, ev);
+        let mut wait = |events: u32| self.wait(events, ev);
         let tls = match secure::open(pending, fd, opts, host, direct, &mut wait)? {
             Ok(t) => t,
             Err(e) => {
@@ -2402,7 +2549,9 @@ impl PgConn {
                 return Ok(Err(self.socket_dropped()));
             }
             if self.pipe_out.is_none() {
-                wait_socket(self.fd, WL_SOCKET_READABLE, wait_event_info)?;
+                if let Err(e) = self.wait(WL_SOCKET_READABLE, wait_event_info)? {
+                    return Ok(Err(e));
+                }
             }
             if !self.consume_input() {
                 return Ok(Err(self.socket_dropped()));

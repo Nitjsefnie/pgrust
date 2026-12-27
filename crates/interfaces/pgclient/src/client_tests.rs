@@ -200,3 +200,63 @@ fn a_pair_of_pipes_is_a_transport() {
     assert_eq!(query, msg(b'Q', b"select 1\0"));
     assert_eq!(rest, msg(b'X', b""));
 }
+
+// Listens, takes connections into its backlog and says nothing.
+fn silent_server() -> (std::net::TcpListener, u16) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    (l, port)
+}
+
+fn try_connect(conninfo: String) -> Result<PgConn, String> {
+    let opts = parse_conninfo(&conninfo).unwrap();
+    connect(opts, &[("user", "u")], WaitEvents { connect: 0, receive: 0 }).unwrap()
+}
+
+#[test]
+fn connect_timeout_ends_each_attempt_that_gets_no_answer() {
+    let (_silent, p) = silent_server();
+    let start = std::time::Instant::now();
+    // The answer to the SSLRequest, to the ClientHello, to the startup packet.
+    for how in ["sslmode=prefer", "sslmode=require sslnegotiation=direct", "sslmode=disable"] {
+        let err = try_connect(format!("host=127.0.0.1 port={p} connect_timeout=1 {how}")).err().unwrap();
+        assert_eq!(err, format!("connection to server at \"127.0.0.1\", port {p} failed: timeout expired"), "{how}");
+    }
+    let took = start.elapsed().as_secs_f64();
+    assert!((2.9..20.0).contains(&took), "{took}");
+}
+
+#[test]
+fn after_the_timeout_the_next_host_gets_its_turn_and_the_session_has_none() {
+    let (_silent, p) = silent_server();
+    let (live, q) = silent_server();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = live.accept().unwrap();
+        let mut startup = [0u8; 16];
+        s.read_exact(&mut startup).unwrap();
+        s.write_all(&[msg(b'R', &[0; 4]), ready()].concat()).unwrap();
+        let mut query = [0u8; 14];
+        s.read_exact(&mut query).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        s.write_all(&[msg(b'C', b"SELECT 1\0"), ready()].concat()).unwrap();
+        let _ = s.read(&mut query);
+    });
+    let hosts = format!("host=127.0.0.1,127.0.0.1 port={p},{q} connect_timeout=1 sslmode=disable");
+    let mut conn = try_connect(hosts).unwrap();
+    assert_eq!(conn.senderinfo().1, i32::from(q));
+    assert!(conn.send_query("select 1"));
+    assert_eq!(conn.get_result().unwrap().unwrap().cmd_tag, "SELECT 1");
+    drop(conn);
+    t.join().unwrap();
+}
+
+#[test]
+fn a_connect_timeout_that_is_no_number_is_an_error() {
+    let (_silent, p) = silent_server();
+    for v in ["abc", "2x", "''", "99999999999"] {
+        let err = try_connect(format!("host=127.0.0.1 port={p} sslmode=disable connect_timeout={v}")).err().unwrap();
+        let v = v.trim_matches('\'');
+        let want = format!("connection to server at \"127.0.0.1\", port {p} failed: invalid integer value \"{v}\" for connection option \"connect_timeout\"");
+        assert_eq!(err, want);
+    }
+}
