@@ -24526,6 +24526,7 @@ dependencies = [
  "backend_status_seams",
  "be_fsstubs_seams",
  "bufmgr",
+ "cancelpoll",
  "catalog_index_seams",
  "catalog_storage_seams",
  "combocid_seams",

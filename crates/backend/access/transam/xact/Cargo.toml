@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 dynahash = { path = "../../../utils/hash/dynahash" }
+cancelpoll = { path = "../../../../_support/cancelpoll" }
 mcx = { path = "../../../../_support/mcx" }
 datum = { path = "../../../../_support/types/datum" }
 types_core = { path = "../../../../_support/types/types_core" }

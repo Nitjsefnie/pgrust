@@ -132,6 +132,12 @@ pub fn seen() -> bool {
     SEEN.get()
 }
 
+/// The cancel a host loop of this thread stopped for was caught (xact `AbortSubTransaction`): the outer call that goes on
+/// raises its later errors as its own.
+pub fn caught() {
+    SEEN.set(false);
+}
+
 fn mark_seen() {
     SEEN.set(true);
 }

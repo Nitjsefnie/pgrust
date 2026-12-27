@@ -1995,6 +1995,7 @@ fn AbortSubTransaction() -> PgResult<()> {
     init_small::globals::HoldInterrupts();
     let _whole = mcx::governor::unrefused(); // as CommitTransaction's
     init_small::globals::ForgetInterruptRaised();
+    cancelpoll::caught();
 
     AtSubAbort_Memory();
     AtSubAbort_ResourceOwner();

@@ -33,6 +33,21 @@ fn a_nested_kernel_call_lends_its_own_byte_and_hands_its_stop_back() {
     assert!(!cancelpoll::seen());
 }
 
+/// A function called by a statement catches the cancel of a statement of its own: an error of a later row is the outer
+/// statement's, no stop's.
+#[test]
+fn a_caught_stop_is_not_the_outer_calls() {
+    let byte = AtomicU8::new(cancelpoll::ABORT_BIT);
+    cancelpoll::scoped(&byte, || {
+        cancelpoll::scoped(&byte, || assert!(cancelpoll::canceled()));
+        byte.store(0, Ordering::Relaxed);
+        cancelpoll::caught();
+        assert!(!cancelpoll::seen() && !cancelpoll::canceled());
+        byte.store(cancelpoll::ABORT_BIT, Ordering::Relaxed);
+        assert!(cancelpoll::canceled() && cancelpoll::seen(), "the next cancel is seen again");
+    });
+}
+
 #[test]
 fn an_unwind_out_of_the_call_puts_the_previous_byte_back() {
     let byte = AtomicU8::new(cancelpoll::ABORT_BIT);
