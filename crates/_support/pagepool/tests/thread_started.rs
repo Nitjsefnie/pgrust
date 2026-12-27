@@ -48,3 +48,30 @@ fn a_started_thread_keeps_the_pages_it_uses() {
     .join()
     .unwrap();
 }
+
+/// Runs a thread filled and another one emptied go back to the pool at the first's cut, its full runs among them.
+#[test]
+fn a_cut_gives_back_the_runs_another_thread_emptied() {
+    let layout = Layout::from_size_align(112, 8).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<usize>>();
+    let (done, freed) = std::sync::mpsc::channel::<()>();
+    let owner = std::thread::spawn(move || {
+        // SAFETY: a non-zero layout.
+        let all: Vec<usize> = (0..20_000).map(|_| unsafe { A.alloc(layout) } as usize).collect();
+        let before = pagepool::thread_retained();
+        tx.send(all).unwrap();
+        freed.recv().unwrap();
+        pagepool::thread_started();
+        (before, pagepool::thread_retained(), pagepool::small_counts().retired)
+    });
+    for p in rx.recv().unwrap() {
+        // SAFETY: the owner's blocks, freed once.
+        unsafe { A.dealloc(p as *mut u8, layout) };
+    }
+    pagepool::flush_remote();
+    let retired = pagepool::small_counts().retired;
+    done.send(()).unwrap();
+    let (before, after, now) = owner.join().unwrap();
+    // 20,000 blocks fill 34 runs
+    assert!(now >= retired + 30, "{} runs back; the thread holds {after} for {before}", now - retired);
+}

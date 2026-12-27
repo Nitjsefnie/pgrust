@@ -1180,19 +1180,21 @@ fn retire_db_all_pools(dboid: types_core::Oid) {
 }
 
 /// A pooled thread's wait for its next task (`idle`: at most so long): one that has waited `CUT_AFTER` keeps only the
-/// pages it uses (`pagepool::thread_started`), since a task can leave a run of each size class touched whole.
+/// pages it uses (`pagepool::thread_started`), since a task can leave a run of each size class touched whole. It cuts
+/// again each time its wait has doubled: what its task made for another thread is freed by that one, maybe much later.
 fn recv_idle<T>(rx: &pgsync::mpsc::Receiver<T>, idle: Option<std::time::Duration>) -> Result<T, pgsync::mpsc::RecvTimeoutError> {
-    use pgsync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
+    use pgsync::mpsc::RecvTimeoutError::Timeout;
     const CUT_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
-    let first = idle.map_or(CUT_AFTER, |d| d.min(CUT_AFTER));
-    match rx.recv_timeout(first) {
-        Err(Timeout) if idle != Some(first) => {}
-        done => return done,
-    }
-    pagepool::thread_started();
-    match idle {
-        Some(d) => rx.recv_timeout(d - first),
-        None => rx.recv().map_err(|_| Disconnected),
+    let (mut waited, mut next) = (std::time::Duration::ZERO, CUT_AFTER);
+    loop {
+        let step = idle.map_or(next, |d| next.min(d - waited));
+        match rx.recv_timeout(step) {
+            Err(Timeout) if idle != Some(waited + step) => {}
+            done => return done,
+        }
+        pagepool::thread_started();
+        waited += step;
+        next = waited;
     }
 }
 

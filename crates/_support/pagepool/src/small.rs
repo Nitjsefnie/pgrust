@@ -1147,8 +1147,9 @@ pub(crate) fn tail_times() -> (u64, u64, u64, u64, [u64; TAIL_BINS]) {
     (TAIL_CALLS.load(Relaxed), TAIL_NS.load(Relaxed), TAIL_MAX_NS.load(Relaxed), TAIL_STOPS.load(Relaxed), core::array::from_fn(|i| TAIL_HIST[i].load(Relaxed)))
 }
 
-/// Card 10, a session's idle release: each run this thread owns with blocks out (current and partial; a full run has
-/// no free block) gives its pages past its last used block back to the OS, class by class. Before each run after the
+/// Card 10, a session's idle release: first every run whose blocks are all home, freed by other threads too, goes back to
+/// the pool (`trim`); then each run this thread owns with blocks out (current and partial; a full run has no free block)
+/// gives its pages past its last used block back to the OS, class by class. Before each run after the
 /// first, past `TAIL_BUDGET_NS` the cut stops; `resume` goes on from the run it stopped at, else a cut starts at the first
 /// class. A tail in a superpage still PMD-mapped waits for the purger to split its folio (`purger::ask_split`): the pass
 /// then runs again from the first class, up to `TAIL_AGAIN` times. The resident bytes given back, and whether runs are
@@ -1160,9 +1161,12 @@ pub(crate) fn give_idle_tails(resume: bool) -> (usize, bool) {
     }
     let t0 = pg_clock::mono_ns();
     let budget = TAIL_BUDGET_NS.load(Relaxed);
-    flush_all_pending(h);
     let (c0, skip) = if resume { h.tail_at.get() } else { (0, 0) };
-    if !resume {
+    if resume {
+        flush_all_pending(h);
+    } else {
+        // a run filled here and freed by another thread waits on the full list, which the walk below leaves out
+        trim();
         h.tail_again.set(0);
     }
     let (mut bytes, mut stop, mut cuts, mut deferred) = (0, None, 0u32, resume && h.tail_deferred.get());
