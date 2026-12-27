@@ -162,12 +162,36 @@ fn sort_ties(words: &mut [(u64, i32)], cmp: impl Fn(i32, i32) -> Ordering) {
     }
 }
 
-/// Bytes of first-level weights `sort_by_weights` keeps at most.
+/// Bytes of first-level weights `sort_by_weights` keeps at most (texts not all ASCII).
 const WEIGHTS_MAX: usize = 16 << 20;
+/// The most weight bytes a character's table entry has.
+const CHAR: usize = 7;
+/// The ASCII characters' first-level weight bytes, their number last.
+type Chars = [[u8; CHAR + 1]; 128];
+
+/// An ASCII text's first-level weights.
+fn ascii_weights<'a>(chars: &'a Chars, text: &'a [u8]) -> impl Iterator<Item = u8> + 'a {
+    text.iter().flat_map(|&c| {
+        let w = &chars[c as usize];
+        w[..w[CHAR] as usize].iter().copied()
+    })
+}
+
+/// Two ASCII texts by their first-level weights: what they begin with alike weighs alike.
+fn ascii_cmp(chars: &Chars, a: &[u8], b: &[u8]) -> Ordering {
+    let (mut n, end) = (0, a.len().min(b.len()));
+    while n + 8 <= end && a[n..n + 8] == b[n..n + 8] {
+        n += 8;
+    }
+    while n < end && a[n] == b[n] {
+        n += 1;
+    }
+    ascii_weights(chars, &a[n..]).cmp(ascii_weights(chars, &b[n..]))
+}
 
 /// Distinct texts sorted by the first level of their sort images (strxfrm, up to its first separator), ties by the
-/// locale's comparison: a tenth of a strcoll a comparison. An ASCII text's weights are its characters', looked up; that
-/// and the image itself are guesses at the order (contractions; `PgLocale::pg_strxfrm_enabled`), so each pair of
+/// locale's comparison: a tenth of a strcoll a comparison. An ASCII text's weights are its characters', looked up as it
+/// is compared (30,000 long texts' took 8 MiB), another's are kept; that and the image itself are guesses at the order (contractions; `PgLocale::pg_strxfrm_enabled`), so each pair of
 /// neighbours is then compared by the locale: all in order is the sorted order. `false`: a pair is not, or the weights
 /// pass `WEIGHTS_MAX`; the order of `runs` is then arbitrary.
 fn sort_by_weights(
@@ -177,8 +201,8 @@ fn sort_by_weights(
     interrupts: fn() -> PgResult<()>,
 ) -> PgResult<bool> {
     const SEPARATOR: u8 = 1;
-    /// The most weight bytes a character's table entry has.
-    const CHAR: usize = 7;
+    /// The length of an ASCII text's weights, which are not kept.
+    const ASCII: u32 = u32::MAX;
     // the table takes some 64 comparisons' time
     if runs.len() < 64 {
         return Ok(false);
@@ -199,8 +223,7 @@ fn sort_by_weights(
             room = len + 1;
         }
     };
-    // a character's weight bytes, their number last
-    let mut chars = [[0u8; CHAR + 1]; 128];
+    let mut chars: Chars = [[0u8; CHAR + 1]; 128];
     let mut one: PgVec<'_, u8> = PgVec::new_in(mcx);
     for (c, w) in chars.iter_mut().enumerate().skip(1) {
         one.clear();
@@ -216,34 +239,34 @@ fn sort_by_weights(
     let mut order: PgVec<'_, (u64, u32, u32, u32)> = mcx::vec_with_capacity_in(mcx, runs.len())?;
     for (i, r) in runs.iter().enumerate() {
         let (text, at) = (text_bytes(r.0), weights.len());
-        if at + (CHAR + 1) * text.len() > WEIGHTS_MAX {
-            return Ok(false);
-        }
-        if text.is_ascii() {
-            // each entry is written whole and the next one starts behind its weights
-            let mut end = at;
-            mcx::pgvec_reserve(&mut weights, (CHAR + 1) * text.len())?;
-            weights.resize(at + (CHAR + 1) * text.len(), 0);
-            for &c in text {
-                let w = &chars[c as usize];
-                weights[end..end + CHAR + 1].copy_from_slice(w);
-                end += w[CHAR] as usize;
-            }
-            weights.truncate(end);
+        order.push(if text.is_ascii() {
+            let mut first = [0u8; 8];
+            first.iter_mut().zip(ascii_weights(&chars, text)).for_each(|(to, w)| *to = w);
+            (u64::from_be_bytes(first), 0, ASCII, i as u32)
         } else {
-            first_level(text, &mut weights)?;
-        }
-        order.push((prefix(&weights[at..]), at as u32, (weights.len() - at) as u32, i as u32));
+            if at + (CHAR + 1) * text.len() > WEIGHTS_MAX {
+                return Ok(false);
+            }
+            let n = first_level(text, &mut weights)?;
+            (prefix(&weights[at..]), at as u32, n as u32, i as u32)
+        });
         if i % 1024 == 0 {
             interrupts()?;
         }
     }
-    let of = |o: &(u64, u32, u32, u32)| &weights[o.1 as usize..(o.1 + o.2) as usize];
+    let kept = |o: &(u64, u32, u32, u32)| &weights[o.1 as usize..(o.1 + o.2) as usize];
+    let text = |o: &(u64, u32, u32, u32)| text_bytes(runs[o.3 as usize].0);
+    let by_weights = |a: &_, b: &_| match (a, b) {
+        ((_, _, ASCII, _), (_, _, ASCII, _)) => ascii_cmp(&chars, text(a), text(b)),
+        ((_, _, ASCII, _), _) => ascii_weights(&chars, text(a)).cmp(kept(b).iter().copied()),
+        (_, (_, _, ASCII, _)) => kept(a).iter().copied().cmp(ascii_weights(&chars, text(b))),
+        _ => kept(a).cmp(kept(b)),
+    };
     let cmp = SortComparator::TextLocale(locale);
     ::pg_qsort::pg_qsort_arg_interruptible(
         &mut order,
         |a, b| {
-            let c = a.0.cmp(&b.0).then_with(|| of(a).cmp(of(b))) as i32;
+            let c = a.0.cmp(&b.0).then_with(|| by_weights(a, b)) as i32;
             Ok(if c == 0 && a.3 != b.3 { apply_cmp(cmp, runs[a.3 as usize].0, runs[b.3 as usize].0) } else { c })
         },
         interrupts,
