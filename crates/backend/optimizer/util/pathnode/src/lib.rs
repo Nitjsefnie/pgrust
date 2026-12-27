@@ -740,14 +740,19 @@ fn pgrc_hashed_tie(run: &PlannerRun<'_>, new_id: PathId, old_id: PathId) -> Opti
     Some(n)
 }
 
+/// The least cost of a sorted input `hashed_beside_sort` looks at: a sequential scan of 100,000 rows comes to about as much.
+const DEAR_INPUT: f64 = 1_000.0;
+
 /// Of two aggregates one is hashed and the other groups what a Sort of its own ordered. PostgreSQL drops the hashed one when
 /// their costs are within the fuzz factor, since the other's order may be of use. That is nearly always so where the input
 /// costs far more than the grouping, and there its row count is an estimate through many joins: a Sort holds every row that
-/// comes, a hash table one record a group. Both are kept, so the exact costs decide, a Sort of the groups included.
+/// comes, a hash table one record a group. Both are kept, so the exact costs decide, a Sort of the groups included. A cheap
+/// input reads few rows, whatever is expected of it: PostgreSQL's choice stands.
 fn hashed_beside_sort(run: &PlannerRun<'_>, new_id: PathId, old_id: PathId) -> bool {
     let (PathNode::AggPath(a), PathNode::AggPath(b)) = (run.root.path(new_id), run.root.path(old_id)) else { return false };
     let own_sort = |x: &types_pathnodes::AggPath<'_>| {
-        x.aggstrategy == types_pathnodes::AGG_SORTED && x.subpath.is_some_and(|s| matches!(run.root.path(s), PathNode::SortPath(_)))
+        x.aggstrategy == types_pathnodes::AGG_SORTED
+            && x.subpath.is_some_and(|s| matches!(run.root.path(s), PathNode::SortPath(s) if s.path.total_cost >= DEAR_INPUT))
     };
     let hashed = |x: &types_pathnodes::AggPath<'_>| x.aggstrategy == types_pathnodes::AGG_HASHED;
     hashed(a) && own_sort(b) || hashed(b) && own_sort(a)

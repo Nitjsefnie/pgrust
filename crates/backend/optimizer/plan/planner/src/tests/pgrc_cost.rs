@@ -401,6 +401,7 @@ fn a_hashed_aggregate_stays_beside_a_sort_made_for_grouping() {
         }
     }
     assert_eq!(survivors_over(false, true, sorted, (AGG_HASHED, 1_030.0, false)), vec![AGG_SORTED]);
+    assert_eq!(survivors_over(false, true, (AGG_SORTED, 100.0, true), (AGG_HASHED, 99.5, false)), vec![AGG_SORTED], "a cheap input: PostgreSQL's choice");
 }
 
 /// Of a sort of hashed groups and a grouping of sorted rows at one cost the first stays, in either insertion order and
@@ -419,7 +420,7 @@ fn a_sort_of_hashed_groups_wins_the_tie_with_a_grouping_of_sorted_rows() {
         };
         let hashed = run.root.alloc_path(agg_path(mcx, base, AGG_HASHED, 990.0, false));
         let groups = run.root.alloc_path(sort_over(sorted_groups, Some(hashed)));
-        let rows = run.root.alloc_path(sort_over(990.0, None));
+        let rows = run.root.alloc_path(sort_over(1_000.0, None));
         let mut grouping = agg_path(mcx, ordered, AGG_SORTED, 1_000.0, true);
         if let PathNode::AggPath(a) = &mut grouping {
             a.subpath = Some(rows);
