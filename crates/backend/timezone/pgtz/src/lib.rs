@@ -2,7 +2,7 @@
 //!
 //! The cache is PER SESSION like C's `timezone_cache` (pgtz.c:209, freed
 //! with the backend): a thread-local map of shared handles (`PgTzRef`),
-//! released at session exit via mcx session cleanup, no cap on POSIX zones.
+//! released at session exit via mcx session cleanup. Every POSIX zone resolves, `CACHED_ZONES` are kept.
 //! A child thread starts with the postmaster's entries, as a forked backend does
 //! (`timezone_cache_inherit`, by launch_backend's `Inherited`).
 //! Handles, not `&'static` pointers: a zone escapes its session (the
@@ -187,8 +187,17 @@ fn with_cache<R>(f: impl FnOnce(&mut BTreeMap<Box<[u8]>, PgTzRef>) -> R) -> R {
     })
 }
 
+/// A zone is some 40 KiB, and a query can name a new one per row (`at time zone 'A1+1'`): past this many the cache starts
+/// over. More than a session's own zones, fewer than all the tz directory has.
+const CACHED_ZONES: usize = 256;
+
 fn cache_insert(uppername: &[u8], tz: PgTz) -> PgTzRef {
-    with_cache(|map| map.entry(uppername.into()).or_insert_with(|| PgTzRef::new(tz)).clone())
+    with_cache(|map| {
+        if map.len() >= CACHED_ZONES {
+            map.clear();
+        }
+        map.entry(uppername.into()).or_insert_with(|| PgTzRef::new(tz)).clone()
+    })
 }
 
 /// This thread's zones, for a child thread: C's forked backend starts with the postmaster's `timezone_cache` entries.

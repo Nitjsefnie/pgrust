@@ -206,23 +206,32 @@ fn intern_abbrev(abbr: Option<&str>) -> Option<&'static str> {
             None => break,
         }
     }
-    Some(intern_locked(abbr))
+    intern_locked(abbr)
+}
+
+/// The abbreviations a process keeps: a role can make up new ones without end. One past them is no abbreviation to its
+/// readers, which print the offset instead, as for a zone that has none.
+const INTERNED_MAX: usize = 10_000;
+
+fn kept(set: &mut std::collections::BTreeSet<&'static str>, abbr: &str, max: usize) -> Option<&'static str> {
+    if let Some(&s) = set.get(abbr) {
+        return Some(s);
+    }
+    if set.len() >= max {
+        return None;
+    }
+    let leaked: &'static str = Box::leak(abbr.to_owned().into_boxed_str());
+    set.insert(leaked);
+    Some(leaked)
 }
 
 #[cold]
 #[inline(never)]
-fn intern_locked(abbr: &str) -> &'static str {
+fn intern_locked(abbr: &str) -> Option<&'static str> {
     use std::collections::BTreeSet;
     static INTERNED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
     let mut set = ::pgsync::lock(&INTERNED);
-    let s: &'static str = match set.get(abbr) {
-        Some(&s) => s,
-        None => {
-            let leaked: &'static str = Box::leak(abbr.to_owned().into_boxed_str());
-            set.insert(leaked);
-            leaked
-        }
-    };
+    let s = kept(&mut set, abbr, INTERNED_MAX)?;
     // Publish it unless a slot has it already (a reader that scanned before
     // the publish lands here too); only this lock's holder sets a slot.
     for slot in &INTERN_FAST {
@@ -235,7 +244,7 @@ fn intern_locked(abbr: &str) -> &'static str {
             }
         }
     }
-    s
+    Some(s)
 }
 
 fn convert(tx: localtime::PgTm<'_>) -> pg_tm {
@@ -414,4 +423,17 @@ pub fn GetCurrentTimeUsec(
         *tzp = s.tz;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn made_up_abbreviations_are_kept_up_to_the_bound() {
+        let mut set = Default::default();
+        assert_eq!(super::kept(&mut set, "CET", 2), Some("CET"));
+        assert_eq!(super::kept(&mut set, "QA", 2), Some("QA"));
+        assert_eq!(super::kept(&mut set, "QB", 2), None);
+        assert_eq!(super::kept(&mut set, "CET", 2), Some("CET"));
+        assert_eq!(set.len(), 2);
+    }
 }

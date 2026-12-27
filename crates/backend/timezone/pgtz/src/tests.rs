@@ -152,10 +152,10 @@ fn a_child_shares_its_postmasters_zones() {
     assert!(super::cache_lookup(b"EUROPE/PRAGUE").is_some());
 }
 
-// fp-timezone-pgtz#1: no cap on POSIX zones (pgtz.c hash_create, no max);
-// 5000 resolve, and the session-exit release frees all but held handles.
+// fp-timezone-pgtz#1: no cap on the POSIX zones that resolve; the cache keeps the newest of them,
+// and the session-exit release frees all but held handles.
 #[test]
-fn posix_zones_are_uncapped_and_released_with_the_session() {
+fn posix_zones_all_resolve_and_the_cache_is_bounded() {
     setup();
     super::release_session_cache();
     let mut keep = Vec::new();
@@ -167,11 +167,9 @@ fn posix_zones_are_uncapped_and_released_with_the_session() {
             keep.push(tz);
         }
     }
-    assert_eq!(super::session_cache_len(), 5000);
+    assert!((1..=super::CACHED_ZONES).contains(&super::session_cache_len()));
     let weak: Vec<std::sync::Weak<PgTz>> = keep.iter().map(PgTzRef::downgrade).collect();
-    for tz in &keep {
-        assert_eq!(PgTzRef::strong_count(tz), 2, "cache + our handle");
-    }
+    assert_eq!(keep.iter().map(PgTzRef::strong_count).collect::<Vec<_>>(), [1, 1, 1, 1, 2], "the last is cached still");
     super::release_session_cache();
     assert_eq!(super::session_cache_len(), 0);
     for tz in &keep {
