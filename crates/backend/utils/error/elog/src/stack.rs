@@ -790,6 +790,11 @@ pub fn note_plain_panic(file: &str, locked: bool) {
     SESSION_PANIC.with(|c| c.set(Some(c.get() != Some(false) && own && !locked && config::crit_section_count() == 0)));
 }
 
+/// A statement or a pool's claim begins: a note that a dropped panic left behind is none of its own.
+pub fn forget_plain_panic() {
+    SESSION_PANIC.with(|c| c.set(None));
+}
+
 /// An unwrap, an index, an assert: neither a raised error nor a thread's exit.
 pub fn is_plain_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     payload.is::<&'static str>() || payload.is::<String>()

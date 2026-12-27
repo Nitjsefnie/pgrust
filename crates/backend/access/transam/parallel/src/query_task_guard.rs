@@ -623,7 +623,10 @@ impl QueryTaskBindingGuard {
     fn retry_cleanup_after_panic(&mut self) {
         init_small::wretain::refuse_park();
         // unwind-ok: log-then-die
-        let _ = catch_unwind(AssertUnwindSafe(|| self.finish(false)));
+        if catch_unwind(AssertUnwindSafe(|| self.finish(false))).is_err() {
+            // the abort broke off twice and holds its locks still: whatever plain panic is settled next is the crash restart
+            elog::note_plain_panic("", true);
+        }
         self.armed = false;
     }
 }

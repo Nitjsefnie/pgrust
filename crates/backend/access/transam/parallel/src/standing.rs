@@ -1551,6 +1551,7 @@ pub fn install_pool_gate(f: fn() -> bool) {
 /// `pool_serve` (Gravity's sections ride unbound task sets) and needs the
 /// thread's PGPROC (buffer reads through AIO).
 pub fn run_pool_gate() -> Option<bool> {
+    elog::forget_plain_panic();
     POOL_GATE.get().map(|g| g())
 }
 

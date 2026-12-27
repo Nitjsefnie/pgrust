@@ -616,16 +616,28 @@ pub fn panic_payload_to_exit_status(payload: &(dyn std::any::Any + Send)) -> i32
 /// drains the deferred exit callbacks, then frees its session estate as `run_child_task` does,
 /// under the same gate: a real proc_exit whose drain ran whole. Without the free each retire
 /// left the estate live on UNBOUND (~115 MiB per 34 dropped databases).
-fn drain_exit_and_free_estate(code: i32) {
+fn drain_exit_and_free_estate(child_pid: pid_t, code: i32) {
     let clean = ipc::exit_callbacks_pending();
-    // unwind-ok: log-then-die
-    let drained = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ipc::run_deferred_exit_callbacks(code)
-    }));
-    if clean && drained.is_ok() {
+    if drain_exit(child_pid, code) && clean {
         mcxt_stats::run_session_teardown();
         mcx::release_retained_at_exit();
     }
+}
+
+/// Runs a pooled thread's deferred exit callbacks; true when they ran whole. A crash among them (ShutdownPostgres' abort
+/// broke off, its locks and its PGPROC still held) is announced, as `run_child_task` announces a backend's.
+fn drain_exit(child_pid: pid_t, code: i32) -> bool {
+    // unwind-ok: log-then-die
+    let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ipc::run_deferred_exit_callbacks(code)
+    })) else {
+        return true;
+    };
+    let crash = payload.is::<types_error::PanicExitThread>() || payload.is::<ipc::KilledBySignal>();
+    if crash && postmaster_seams::announce_child_exit::is_installed() {
+        postmaster_seams::announce_child_exit::call(child_pid, panic_payload_to_exit_status(payload.as_ref()));
+    }
+    false
 }
 
 /// PGSemaphoreLock's lap hook (D2938). A crash-class exit skips the
@@ -2516,7 +2528,7 @@ pub mod rtpool {
                         // deferred drain (ProcKill, RemoveProcFromArray,
                         // sinval cleanup) releases identity against LIVE
                         // shared memory.
-                        super::drain_exit_and_free_estate(p.code);
+                        super::drain_exit_and_free_estate(child_pid, p.code);
                     } else {
                         // Generic panic with identity possibly held: best-
                         // effort drain (the rtgang leak argument — a leaked
@@ -2537,10 +2549,7 @@ pub mod rtpool {
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             ipc::proc_exit(2, init_small::globals::MyProcPid())
                         }));
-                        // unwind-ok: log-then-die
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            ipc::run_deferred_exit_callbacks(2)
-                        }));
+                        super::drain_exit(child_pid, 2);
                     }
                 }
                 // The pool must never shrink: respawn the slot cold (fresh
@@ -3241,7 +3250,7 @@ pub mod rtgang {
                     return;
                 }
                 if let Some(p) = payload.downcast_ref::<ipc::ProcExitThread>() {
-                    super::drain_exit_and_free_estate(p.code);
+                    super::drain_exit_and_free_estate(child_pid, p.code);
                 } else {
                     // Generic panic: unlike run_child_task there is no exit
                     // announce here (registry-invisible thread), so no
@@ -3263,10 +3272,7 @@ pub mod rtgang {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         ipc::proc_exit(2, init_small::globals::MyProcPid())
                     }));
-                    // unwind-ok: log-then-die
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        ipc::run_deferred_exit_callbacks(2)
-                    }));
+                    super::drain_exit(child_pid, 2);
                 }
             }
         }

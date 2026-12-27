@@ -1102,6 +1102,7 @@ pub(crate) fn pg_error_from_panic(payload: Box<dyn std::any::Any + Send>) -> PgE
 
 fn run_one_iteration_inner<'mcx>(mcx: Mcx<'mcx>, state: &mut LoopState) -> PgResult<()> {
     elog::clear_retired_debug_query_string();
+    elog::forget_plain_panic();
     set_doing_extended_query_message(false);
 
     let mut input_message = StringInfo::new_in(mcx)?;
