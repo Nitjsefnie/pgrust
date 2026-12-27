@@ -57,6 +57,6 @@ mod tests {
         assert_eq!(ret.status, crate::OK);
         // SAFETY: an `OK` payload is a varlena image in `buf`.
         let text = unsafe { View::of_image(ret.val as usize as *const u8) };
-        assert_eq!(text.bytes(), format!("[{lb}:{lb}]").repeat(MAXDIM).as_bytes());
+        assert_eq!(text.bytes(), format!("[{lb}:{lb}]").repeat(MAXDIM).as_bytes()); // alloc: Cold
     }
 }
