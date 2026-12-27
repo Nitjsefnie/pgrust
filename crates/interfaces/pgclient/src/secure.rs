@@ -33,6 +33,8 @@ const ERR_LIB_SSL: libc::c_int = 20;
 const SSL_AD_REASON_OFFSET: libc::c_int = 1000;
 const SSL_AD_NO_APPLICATION_PROTOCOL: libc::c_int = 120;
 const X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY: libc::c_int = 20;
+const BIO_TYPE_SOURCE_SINK: libc::c_int = 0x0400;
+const BIO_FLAGS_IN_EOF: libc::c_int = 0x800;
 const NID_MD5: libc::c_int = 4;
 const NID_SHA1: libc::c_int = 64;
 const PROTO_HINT_REASONS: [libc::c_int; 11] = [
@@ -70,7 +72,8 @@ extern "C" {
     ) -> libc::c_int;
     fn inet_aton(cp: *const libc::c_char, inp: *mut libc::in_addr) -> libc::c_int;
     fn inet_pton(af: libc::c_int, src: *const libc::c_char, dst: *mut libc::c_void) -> libc::c_int;
-    fn SSL_set_fd(ssl: *mut openssl_sys::SSL, fd: libc::c_int) -> libc::c_int;
+    fn BIO_get_new_index() -> libc::c_int;
+    fn BIO_test_flags(b: *const openssl_sys::BIO, flags: libc::c_int) -> libc::c_int;
     fn SSL_set_options(ssl: *mut openssl_sys::SSL, op: u64) -> u64;
     fn SSL_clear_options(ssl: *mut openssl_sys::SSL, op: u64) -> u64;
 }
@@ -442,6 +445,75 @@ pub(crate) fn initialize(opts: &[(String, String)], host: &str) -> Result<Pendin
     Ok(Pending { ssl, flags })
 }
 
+// The socket as OpenSSL's source and sink (fe-secure-openssl.c pgconn_bio_*).
+// OpenSSL's own socket BIO writes with write(2): once the server is gone that
+// raises SIGPIPE, which ends a client that keeps the signal's default.
+unsafe extern "C" fn bio_write(b: *mut openssl_sys::BIO, buf: *const libc::c_char, n: libc::c_int) -> libc::c_int {
+    let fd = openssl_sys::BIO_get_data(b) as usize as RawFd;
+    let r = libc::send(fd, buf.cast(), n as usize, libc::MSG_NOSIGNAL) as libc::c_int;
+    openssl_sys::BIO_clear_retry_flags(b);
+    if r < 0 && matches!(errno(), libc::EINTR | libc::EAGAIN) {
+        openssl_sys::BIO_set_retry_write(b);
+    }
+    r
+}
+
+unsafe extern "C" fn bio_read(b: *mut openssl_sys::BIO, buf: *mut libc::c_char, n: libc::c_int) -> libc::c_int {
+    let fd = openssl_sys::BIO_get_data(b) as usize as RawFd;
+    let r = libc::recv(fd, buf.cast(), n as usize, 0) as libc::c_int;
+    openssl_sys::BIO_clear_retry_flags(b);
+    if r == 0 {
+        openssl_sys::BIO_set_flags(b, BIO_FLAGS_IN_EOF);
+    } else if r < 0 && matches!(errno(), libc::EINTR | libc::EAGAIN) {
+        openssl_sys::BIO_set_retry_read(b);
+    }
+    r
+}
+
+unsafe extern "C" fn bio_ctrl(
+    b: *mut openssl_sys::BIO,
+    cmd: libc::c_int,
+    _: libc::c_long,
+    _: *mut libc::c_void,
+) -> libc::c_long {
+    match cmd {
+        // What turns a peer's hangup into OpenSSL 3's "unexpected eof while
+        // reading" instead of a bare SYSCALL.
+        openssl_sys::BIO_CTRL_EOF => (BIO_test_flags(b, BIO_FLAGS_IN_EOF) != 0).into(),
+        openssl_sys::BIO_CTRL_FLUSH => 1,
+        _ => 0,
+    }
+}
+
+// The descriptor stays the caller's. false = OpenSSL is out of memory.
+fn attach_socket(ssl: &Ssl, fd: RawFd) -> bool {
+    static METHOD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    // SAFETY: the method is made once and never freed; the BIO goes to the
+    // live SSL, which frees it.
+    unsafe {
+        let method = *METHOD.get_or_init(|| {
+            let m = openssl_sys::BIO_meth_new(
+                BIO_get_new_index() | BIO_TYPE_SOURCE_SINK,
+                c"pgclient socket".as_ptr(),
+            );
+            if !m.is_null() {
+                openssl_sys::BIO_meth_set_write__fixed_rust(m, Some(bio_write));
+                openssl_sys::BIO_meth_set_read__fixed_rust(m, Some(bio_read));
+                openssl_sys::BIO_meth_set_ctrl__fixed_rust(m, Some(bio_ctrl));
+            }
+            m as usize
+        }) as *const openssl_sys::BIO_METHOD;
+        let bio = if method.is_null() { std::ptr::null_mut() } else { openssl_sys::BIO_new(method) };
+        if bio.is_null() {
+            return false;
+        }
+        openssl_sys::BIO_set_data(bio, fd as usize as *mut libc::c_void);
+        openssl_sys::BIO_set_init(bio, 1);
+        openssl_sys::SSL_set_bio(ssl.as_ptr(), bio, bio);
+    }
+    true
+}
+
 // open_client_SSL: the nonblocking SSL_connect loop, the direct-SSL ALPN
 // check, the peer certificate, and verify-full's name check.
 pub(crate) fn open(
@@ -453,11 +525,7 @@ pub(crate) fn open(
     wait: &mut dyn FnMut(u32) -> PgResult<Result<(), String>>,
 ) -> PgResult<Result<ClientTls, String>> {
     let Pending { ssl, flags } = pending;
-    // The socket BIO (BIO_NOCLOSE) rather than a Rust stream adapter: only
-    // it answers BIO_CTRL_EOF, which is what turns a peer hangup into
-    // OpenSSL 3's "unexpected eof while reading" instead of a bare SYSCALL.
-    // SAFETY: live SSL; the fd outlives it and stays owned by the caller.
-    if unsafe { SSL_set_fd(ssl.as_ptr(), fd) } != 1 {
+    if !attach_socket(&ssl, fd) {
         return Ok(Err(format!("SSL error: {}", err_now())));
     }
     loop {

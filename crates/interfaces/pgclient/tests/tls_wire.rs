@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openssl::asn1::Asn1Time;
@@ -15,6 +16,7 @@ use openssl::x509::X509;
 
 const SSL_REQUEST: i32 = 80877103;
 const CANCEL_REQUEST: i32 = 80877102;
+const TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
 fn tls_context() -> SslContext {
     let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
@@ -174,27 +176,49 @@ fn an_error_before_authentication_ok_tries_the_next_way_in() {
     assert_eq!(*seen.lock().unwrap(), ["tls startup", "tls startup"]);
 }
 
+/// Lets everybody in, with a key to cancel by, and closes.
+fn login(mut p: Peer) {
+    p.send(&[auth(0), msg(b'K', &[0, 0, 0, 7, 1, 2, 3, 4]), msg(b'Z', b"I")].concat());
+    std::thread::sleep(TICK); // the client has read that by now, and not the end
+}
+
+fn connect(port: u16, options: &str) -> pgclient::PgConn {
+    let we = pgclient::WaitEvents { connect: 0, receive: 0 };
+    let conninfo = format!("host=127.0.0.1 port={port} user=u {options}");
+    pgclient::connect_db(&conninfo, None, we).unwrap().unwrap()
+}
+
 #[test]
 fn a_cancel_request_travels_as_its_connection_does() {
-    fn login(mut p: Peer) {
-        p.send(&[auth(0), msg(b'K', &[0, 0, 0, 7, 1, 2, 3, 4]), msg(b'Z', b"I")].concat());
-    }
-    let connect = |port: u16, sslmode: &str| {
-        let we = pgclient::WaitEvents { connect: 0, receive: 0 };
-        let conninfo = format!("host=127.0.0.1 port={port} user=u sslmode={sslmode}");
-        pgclient::connect_db(&conninfo, None, we).unwrap().unwrap()
-    };
     for (sslmode, how) in [("require", "tls"), ("prefer", "tls"), ("disable", "plain")] {
         let (port, seen) = server(login);
-        assert_eq!(connect(port, sslmode).cancel(10_000).unwrap(), None);
+        assert_eq!(connect(port, &format!("sslmode={sslmode}")).cancel(10_000).unwrap(), None);
         let want = [format!("{how} startup"), format!("{how} cancel [0, 0, 0, 7, 1, 2, 3, 4]")];
         assert_eq!(*seen.lock().unwrap(), want, "{sslmode}");
     }
     // TLS refused where it is demanded: the key stays here.
     let (port, seen) = server_granting(1, login);
-    let conn = connect(port, "require");
+    let conn = connect(port, "sslmode=require");
     let e = conn.cancel(10_000).unwrap().unwrap();
     assert!(e.ends_with("server does not support SSL, but SSL was required"), "{e}");
     drop(conn);
     assert_eq!(*seen.lock().unwrap(), ["tls startup"]);
+}
+
+#[test]
+fn a_server_gone_raises_no_sigpipe() {
+    static RAISED: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn count(_: libc::c_int) {
+        RAISED.fetch_add(1, Ordering::Relaxed);
+    }
+    // SAFETY: an atomic addition is async-signal-safe. The runtime had the signal ignored.
+    unsafe { libc::signal(libc::SIGPIPE, count as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    let (port, _) = server(login);
+    let mut conn = connect(port, "sslmode=require");
+    // The first write to a closed socket is answered by a reset, the next fails.
+    std::thread::sleep(2 * TICK);
+    conn.send_query("select 1");
+    std::thread::sleep(TICK);
+    drop(conn);
+    assert_eq!(RAISED.load(Ordering::Relaxed), 0);
 }
