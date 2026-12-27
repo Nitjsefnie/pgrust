@@ -2258,6 +2258,36 @@ fn governor_trips_record_the_refusal_and_the_allocators_split() {
     governor::publish(0, 0, 0);
 }
 
+/// A block the statement's limit refuses by a raise leaves the context's used bytes as they were: a `SendRoot` that
+/// drops in that unwind leaks itself when it still counts a live byte.
+#[test]
+fn a_raised_refusal_leaves_no_charge() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let _one = GOVERNOR_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::thread::spawn(|| {
+        let ctx = MemoryContext::new("refused");
+        let big = Layout::from_size_align(1 << 20, 8).unwrap();
+        let p = ctx.mcx().alloc_uninit_bytes(big).unwrap();
+        let used = ctx.used();
+        governor::statement_start(1, false);
+        let more = |n: usize| Layout::from_size_align(n, 8).unwrap();
+        let refused = |f: &dyn Fn()| {
+            governor::arm(true);
+            catch_unwind(AssertUnwindSafe(f)).expect_err("refused");
+            assert_eq!(ctx.used(), used);
+        };
+        refused(&|| drop(ctx.mcx().alloc_uninit_bytes(more(2 << 20))));
+        // SAFETY: `p` is live with layout `big`; the refused growth leaves it as it is
+        refused(&|| drop(unsafe { ctx.mcx().grow(p, big, more(2 << 20)) }));
+        governor::arm(false);
+        governor::statement_end();
+        // SAFETY: allocated above with `big`
+        unsafe { ctx.mcx().deallocate(p, big) };
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn statement_ledger_limits_blocks_and_charges() {
     use std::panic::{catch_unwind, AssertUnwindSafe};

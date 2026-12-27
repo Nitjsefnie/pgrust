@@ -2669,6 +2669,12 @@ impl MemoryContext {
         Ok(())
     }
 
+    /// `charge` that a failed allocation gives back, one that unwinds too (`admit_block` raises).
+    fn charged(&self, n: usize) -> Result<Charged<'_>, AllocError> {
+        self.charge(n)?;
+        Ok(Charged(self, n))
+    }
+
     // charge()'s writes past check_limit, which has no effect when limited_path is false: Mcx::alloc_fast's pool hit
     // (D4483) charges with this, so a hit moves self_used / self_peak exactly as charge() does.
     #[inline(always)]
@@ -2691,6 +2697,24 @@ impl MemoryContext {
             acct.self_used.get(),
         );
         acct.self_used.set(acct.self_used.get().saturating_sub(n));
+    }
+}
+
+struct Charged<'a>(&'a MemoryContext, usize);
+
+impl Charged<'_> {
+    #[inline]
+    fn keep<T>(self, r: Result<T, AllocError>) -> Result<T, AllocError> {
+        if r.is_ok() {
+            core::mem::forget(self);
+        }
+        r
+    }
+}
+
+impl Drop for Charged<'_> {
+    fn drop(&mut self) {
+        self.0.uncharge(self.1);
     }
 }
 
@@ -3313,14 +3337,9 @@ impl Mcx<'_> {
         match &self.0.backend {
             Backend::Aset(set) => {
                 let delta = new_layout.size() - old_layout.size();
-                self.0.charge(delta)?;
+                let charged = self.0.charged(delta)?;
                 // SAFETY: single-statement borrow, never re-entered (aset_mut).
-                let result =
-                    unsafe { aset_mut(set) }.realloc(ptr, old_layout, new_layout, &self.0.acct);
-                if result.is_err() {
-                    self.0.uncharge(delta);
-                }
-                result
+                charged.keep(unsafe { aset_mut(set) }.realloc(ptr, old_layout, new_layout, &self.0.acct))
             }
             Backend::Malloc => {
                 let delta = new_layout.size() - old_layout.size();
@@ -3419,13 +3438,9 @@ impl Mcx<'_> {
         self.0.is_reset.set(false);
         match &self.0.backend {
             Backend::Aset(set) => {
-                self.0.charge(layout.size())?;
+                let charged = self.0.charged(layout.size())?;
                 // SAFETY: single-statement borrow, never re-entered (aset_mut).
-                let result = unsafe { aset_mut(set) }.alloc(layout, &self.0.acct);
-                if result.is_err() {
-                    self.0.uncharge(layout.size());
-                }
-                result
+                charged.keep(unsafe { aset_mut(set) }.alloc(layout, &self.0.acct))
             }
             Backend::Malloc => {
                 self.0.charge(layout.size())?;
