@@ -854,11 +854,9 @@ pub(crate) mod ino_reuse {
         }
     }
 
-    /// Seal one single-column int8 part holding exactly `value`; return the
-    /// published part-file bytes.
-    pub(crate) fn part_bytes(value: i64) -> Vec<u8> {
-        let schema = vec![ColSchema {
-            attno: 1,
+    pub(crate) fn int8_schema(attno: u32) -> ColSchema {
+        ColSchema {
+            attno,
             class: StorageClass::ByvalWord {
                 width: 8,
                 signed: true,
@@ -868,7 +866,18 @@ pub(crate) mod ino_reuse {
             typalign: b'd',
             collation_class: CollationClass::C,
             semantics: TypeSemantics::SignedInt,
-        }];
+        }
+    }
+
+    /// Seal one single-column int8 part holding exactly `value`; return the
+    /// published part-file bytes.
+    pub(crate) fn part_bytes(value: i64) -> Vec<u8> {
+        row_part_bytes(&[value])
+    }
+
+    /// The same of one row of int8 columns, attnos from 1.
+    pub(crate) fn row_part_bytes(row: &[i64]) -> Vec<u8> {
+        let schema = (1..=row.len() as u32).map(int8_schema).collect();
         let mut vfs = MemVfs::new();
         vfs.mkdir_path("t").expect("mkdir");
         let mut w = TableWriter::open(
@@ -894,7 +903,7 @@ pub(crate) mod ino_reuse {
             shred_opts: &opts,
         };
         w.append_row(
-            &[RawDatum::Word(value as u64)],
+            &row.iter().map(|&v| RawDatum::Word(v as u64)).collect::<Vec<_>>(),
             &mut NoExternalDetoast,
             &mut env,
         )

@@ -620,4 +620,32 @@ mod tests {
         assert_eq!(cc.entries[j].buf.datums[0] as i64, 22, "b's own column");
         assert_eq!(cc.held(&key, &b), Some(j));
     }
+
+    /// The cursors of a part outlive the statement; a column dropped between two reads moves the later ones down a place
+    /// in the schemas. Each road reads the column it names, not the one whose cursor was opened at that place: before, the
+    /// dropped column's value came back as the next one's (an int8 as the address of a text).
+    #[test]
+    fn cursors_kept_over_a_dropped_column_read_the_column_named() {
+        use crate::scan::{decode_one_column, decode_one_row};
+        use crate::tests::ino_reuse::{int8_schema, row_part_bytes};
+        use pgrc_read::{MemPartIo, PartExpect};
+        let part = Arc::new(OpenPart::open(Box::new(MemPartIo::new(row_part_bytes(&[11, 22]), 0x4D33_4801_0000_0006, 4347)), &PartExpect::none()).expect("open part"));
+        let (before, after) = ([int8_schema(1), int8_schema(2)], [int8_schema(2)]);
+        let b = codec_binding();
+        let mut pc = PartCursors::new(&part, Residency::Cached);
+        let mut one = SliceBuf::new();
+        assert_eq!(decode_one_row(&mut pc, b, 2, 0, &before[0], 0, 0, &mut one).expect("a"), Some(11));
+        assert_eq!(decode_one_row(&mut pc, b, 1, 0, &after[0], 0, 0, &mut one).expect("b"), Some(22), "one row");
+        let mut pc = PartCursors::new(&part, Residency::Cached);
+        let mut buf = ColBuf::new();
+        decode_one_column(&mut pc, b, 2, 0, &before[0], 0, &mut buf).expect("a");
+        decode_one_column(&mut pc, b, 1, 0, &after[0], 0, &mut buf).expect("b");
+        assert_eq!(buf.datums[0], 22, "one column");
+        let mut pc = PartCursors::new(&part, Residency::Cached);
+        let mut cols = [ColBuf::new(), ColBuf::new()];
+        decode_granule(&mut pc, b, &before, 0, &mut cols, None).expect("both");
+        assert_eq!((cols[0].datums[0], cols[1].datums[0]), (11, 22));
+        decode_granule(&mut pc, b, &after, 0, &mut cols[..1], None).expect("b");
+        assert_eq!(cols[0].datums[0], 22, "a granule");
+    }
 }

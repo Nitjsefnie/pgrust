@@ -2754,6 +2754,22 @@ impl PartCursors {
     pub(crate) fn reads(&self, part: &Arc<OpenPart>, residency: Residency) -> bool {
         Arc::ptr_eq(&self.part, part) && self.residency == residency
     }
+
+    /// The cursor of `schema`'s column, the `c`-th of `ncols`, opened on first use. The cursors outlive the statement (the
+    /// row cache's), a column dropped meanwhile moves the later ones down a place: a cursor another column opened there is
+    /// replaced, or its values would be read under this column's type.
+    fn at(&mut self, binding: &'static CodecBinding<'static>, ncols: usize, c: usize, schema: &ColSchema) -> PgResult<&mut StreamCursor<'static>> {
+        if self.cursors.len() < ncols {
+            let more = ncols - self.cursors.len();
+            self.cursors.try_reserve(more).map_err(|_| mcx::oom_named("pgrcolumnar", more * size_of::<Option<StreamCursor<'static>>>()))?;
+            self.cursors.resize_with(ncols, || None);
+        }
+        let at = &mut self.cursors[c];
+        if at.as_ref().is_none_or(|x| x.attno() != schema.attno) {
+            *at = Some(StreamCursor::open(Arc::clone(&self.part), binding, schema.attno, 0).map_err(read_error)?.with_residency(self.residency));
+        }
+        Ok(at.as_mut().expect("just opened"))
+    }
 }
 
 /// FASTADD: the columns a part lacks (`present[c]` false) and what each reads ([`crate::fastadd::Fill`], by column).
@@ -2767,17 +2783,11 @@ pub(crate) struct Lacks<'a> {
 /// and compaction's decode); the granule's row count. FASTADD: a column the part lacks (`lacks`) reads its fill.
 pub(crate) fn decode_granule(pc: &mut PartCursors, binding: &'static CodecBinding<'static>, schemas: &[ColSchema], g: u32, cols: &mut [ColBuf], lacks: Option<Lacks<'_>>) -> PgResult<u32> {
     let mut rows: Option<u32> = None;
-    let more = schemas.len().saturating_sub(pc.cursors.len());
-    pc.cursors.try_reserve(more).map_err(|_| mcx::oom_named("pgrcolumnar", more * size_of::<Option<StreamCursor<'static>>>()))?;
-    pc.cursors.resize_with(schemas.len(), || None);
     for (c, schema) in schemas.iter().enumerate() {
         if lacks.is_some_and(|l| !l.present[c]) {
             continue;
         }
-        if pc.cursors[c].is_none() {
-            pc.cursors[c] = Some(StreamCursor::open(Arc::clone(&pc.part), binding, schema.attno, 0).map_err(read_error)?.with_residency(pc.residency));
-        }
-        let cursor = pc.cursors[c].as_mut().expect("just opened");
+        let cursor = pc.at(binding, schemas.len(), c, schema)?;
         let g_rows = cursor.rows_in_granule(g);
         match rows {
             None => rows = Some(g_rows),
@@ -2804,16 +2814,8 @@ pub(crate) fn decode_granule(pc: &mut PartCursors, binding: &'static CodecBindin
 /// `pc`'s cursor for that column (opened on first use): the column-selective row cache decodes only the columns a
 /// fetch projects. The granule's row count.
 pub(crate) fn decode_one_column(pc: &mut PartCursors, binding: &'static CodecBinding<'static>, ncols: usize, c: usize, schema: &ColSchema, g: u32, buf: &mut ColBuf) -> PgResult<u32> {
-    if pc.cursors.len() < ncols {
-        let more = ncols - pc.cursors.len();
-        pc.cursors.try_reserve(more).map_err(|_| mcx::oom_named("pgrcolumnar", more * size_of::<Option<StreamCursor<'static>>>()))?;
-        pc.cursors.resize_with(ncols, || None);
-    }
-    if pc.cursors[c].is_none() {
-        pc.cursors[c] = Some(StreamCursor::open(Arc::clone(&pc.part), binding, schema.attno, 0).map_err(read_error)?.with_residency(pc.residency));
-    }
     buf.ensure_allocated();
-    decode_column_granule(pc.cursors[c].as_mut().expect("just opened"), schema, g, buf)
+    decode_column_granule(pc.at(binding, ncols, c, schema)?, schema, g, buf)
 }
 
 /// Decode granule `g` of `cursor`'s column (`schema`) into `buf`, holding what its datums alias (`hold_datums`); the
@@ -2897,15 +2899,7 @@ const SLICE_ARENA_INITIAL: usize = 8 << 10;
 /// next slice.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decode_one_row(pc: &mut PartCursors, binding: &'static CodecBinding<'static>, ncols: usize, c: usize, schema: &ColSchema, g: u32, row: u32, buf: &mut SliceBuf) -> PgResult<Option<u64>> {
-    if pc.cursors.len() < ncols {
-        let more = ncols - pc.cursors.len();
-        pc.cursors.try_reserve(more).map_err(|_| mcx::oom_named("pgrcolumnar", more * size_of::<Option<StreamCursor<'static>>>()))?;
-        pc.cursors.resize_with(ncols, || None);
-    }
-    if pc.cursors[c].is_none() {
-        pc.cursors[c] = Some(StreamCursor::open(Arc::clone(&pc.part), binding, schema.attno, 0).map_err(read_error)?.with_residency(pc.residency));
-    }
-    let cursor = pc.cursors[c].as_mut().expect("just opened");
+    let cursor = pc.at(binding, ncols, c, schema)?;
     let Ok(at) = u16::try_from(row) else {
         return Err(Box::new(
             PgError::error(format!("pgrcolumnar: row {row} of column {} granule {g} is past a granule", schema.attno))

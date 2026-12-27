@@ -489,3 +489,4 @@ test: pgrc-fastadd-cascaded
 test: initplan-correlated-subplan
 test: held-error-text
 test: prune-subplan
+test: pgrc-dropped-column-cursor
