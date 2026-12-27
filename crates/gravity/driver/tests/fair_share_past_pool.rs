@@ -120,6 +120,27 @@ fn another_role_runs_at_its_floor_past_a_pool_one_role_holds() {
     disarm();
 }
 
+/// One application role is the usual case: its idle cursor gives nothing back until its client acts, so another session of
+/// the role does not wait for it. A running statement of the role is waited for, and so is the cursor once it runs again.
+#[test]
+fn a_roles_own_idle_cursor_does_not_keep_its_other_sessions_waiting() {
+    let _g = armed(0);
+    let h = holder(HOLDER, 11, CAP, true);
+    let (how, took) = session(HOLDER, 12, || {
+        let t0 = Instant::now();
+        (ask(SORT, LONG).expect("served").how, t0.elapsed())
+    })
+    .join()
+    .unwrap();
+    assert_eq!(how, Admitted::Fair, "after {took:?}");
+    assert!(took < PROMPT, "{took:?}");
+    end(h);
+    let h = holder(HOLDER, 11, CAP, false);
+    assert!(session(HOLDER, 12, || ask(SORT, SHORT).is_err()).join().unwrap(), "a running statement's bytes are its role's");
+    end(h);
+    disarm();
+}
+
 #[test]
 fn a_small_statement_of_another_role_runs_past_a_full_buffer_and_pool() {
     let _g = armed(32 * MIB);
@@ -208,10 +229,10 @@ fn the_governors_bar_and_the_cancel_line_hold_for_it() {
     disarm();
 }
 
-/// What a grouping of `role` seated in a pool of four times its need draws past its grant once `HOLDER`'s idle cursor holds
-/// the rest: whether
+/// What a grouping of `role` seated in a pool of four times its need draws past its grant once `HOLDER`'s statement, an
+/// `idle` cursor or a running one, holds the rest: whether
 /// `past(its reservation)` and then two MiB more were served, and how long both took.
-fn drawn_past(role: u32, past: impl FnOnce(u64) -> u64 + Send + 'static) -> (bool, bool, Duration) {
+fn drawn_past(role: u32, idle: bool, past: impl FnOnce(u64) -> u64 + Send + 'static) -> (bool, bool, Duration) {
     session(role, 22, || {
         let program = Arc::new(p_group_share(4));
         let want = Grant::of(SORT);
@@ -220,7 +241,7 @@ fn drawn_past(role: u32, past: impl FnOnce(u64) -> u64 + Send + 'static) -> (boo
         let r = Rc::new(POOL.admit_need(want, &|g| footprint(g, &program, 1), LONG).expect("seated"));
         assert_eq!(r.how, Admitted::Whole);
         r.set_pool_fraction(gravity_driver::POOL_FRACTION_WHOLE);
-        let h = holder(HOLDER, 11, POOL.capacity() - POOL.held(), true);
+        let h = holder(HOLDER, 11, POOL.capacity() - POOL.held(), idle);
         let (mut derive, mut entry, flag, mut sink) = (FakeDerive::ranges(RangeTable::new(24, 10)), Entry::new(2), AtomicU8::new(0), LegSink::new());
         let mut b = binding(&[8], &[0], &mut sink, &flag);
         let exec = entry.start(None, &program, &mut derive, &mut b, r.clone()).unwrap();
@@ -245,10 +266,11 @@ fn drawn_past(role: u32, past: impl FnOnce(u64) -> u64 + Send + 'static) -> (boo
 fn a_draw_past_the_grant_is_served_past_the_pool_within_the_roles_share() {
     let _g = armed(0);
     // up to half the pool beside the one other role, less a little; two MiB more are served with it
-    let (first, second, took) = drawn_past(VICTIM, |need| need - 4 * MIB);
+    let (first, second, took) = drawn_past(VICTIM, true, |need| need - 4 * MIB);
     assert!(first && second && took < PROMPT, "{first} {second} {took:?}");
-    assert!(!drawn_past(VICTIM, |need| need + MIB).0, "past its share: refused, as before");
-    assert!(!drawn_past(HOLDER, |_| 2 * MIB).0, "the holding role's own: refused, as before");
+    assert!(!drawn_past(VICTIM, true, |need| need + MIB).0, "past its share: refused, as before");
+    assert!(!drawn_past(HOLDER, false, |_| 2 * MIB).0, "beside the role's own running statement: refused, as before");
+    assert!(drawn_past(HOLDER, true, |_| 2 * MIB).0, "beside the role's own idle cursor: served");
     disarm();
 }
 

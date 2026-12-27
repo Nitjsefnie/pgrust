@@ -460,6 +460,10 @@ static HOLDERS: AtomicU64 = AtomicU64::new(0);
 /// PostgreSQL session waits on another's idle cursor); the memory policy shares count them, never cancel them.
 static IDLE_HOLDERS: AtomicU64 = AtomicU64::new(0);
 
+/// Per ledger account: the pool bytes its suspended portals hold (`park_slot` to unpark or drop). `fair_view` counts them as
+/// another role's: they come back when their client acts, so the role's running statements do not wait for them.
+static IDLE_BYTES: [AtomicU64; memledger::ACCOUNT_SLOTS] = [const { AtomicU64::new(0) }; memledger::ACCOUNT_SLOTS];
+
 /// D3982: per ledger account (a worker's draws show on its leader's), its statement's part of the pool for its workers'
 /// draws past W and G: the granted floor in whole MiB above 20 bits of the fraction's parts per million; 0 = no cap.
 static WORKER_TERMS: [AtomicU64; memledger::ACCOUNT_SLOTS] = [const { AtomicU64::new(0) }; memledger::ACCOUNT_SLOTS];
@@ -487,7 +491,7 @@ static ROLES: [AtomicU32; memledger::ACCOUNT_SLOTS] = [const { AtomicU32::new(0)
 
 /// The reservations `take_fair` admitted and still live: (ledger account, bytes). One lock for the decision and its take,
 /// so asks that come together never pass the bound together.
-static FAIR_HELD: pgsync::Mutex<Vec<(u32, u64)>> = pgsync::Mutex::new(Vec::new());
+static FAIR_HELD: pgsync::Mutex<Vec<(u32, u64)>> = pgsync::Mutex::new(Vec::new()); // alloc: Cold
 
 /// `FAIR_HELD`'s bytes in all, for the readers of what the big lane's statements hold (`GrantPool::big_part`).
 static FAIR_BYTES: AtomicU64 = AtomicU64::new(0);
@@ -814,6 +818,8 @@ pub struct Reservation {
     /// The in-flight slot it holds; `parked`: given back while its portal sits suspended (D601), re-taken at the next fetch.
     slot: Cell<bool>,
     parked: Cell<bool>,
+    /// Its part of `IDLE_BYTES` while its portal sits suspended.
+    idled: Cell<u64>,
     /// D2845: the bytes of the last draw past W and G the pool refused (`region::road_region`); 0 when none.
     refused: Cell<u64>,
     id: u64,
@@ -989,7 +995,7 @@ pub use gravity_program::cost::runtime::{POOL_FRACTION_DEFAULT, POOL_FRACTION_WH
 impl Reservation {
     /// A statement outside the pool (tests; the runner's unadmitted pull of a program with breakers): its draws take from the capacity.
     pub fn unadmitted(grant: Grant) -> Reservation {
-        Reservation { grant, asked: grant, reserved: 0, waited_ms: 0, small: false, how: Admitted::Whole, g: None, drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(0), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(false), parked: Cell::new(false), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: false, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger: memledger::current(), owner: memledger::charge::context().0, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
+        Reservation { grant, asked: grant, reserved: 0, waited_ms: 0, small: false, how: Admitted::Whole, g: None, drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(0), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(false), parked: Cell::new(false), idled: Cell::new(0), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: false, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger: memledger::current(), owner: memledger::charge::context().0, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
     }
 
     /// H16 (a): a serial, breakerless, single-pipeline program outside the pool on either protocol, on the premise
@@ -997,7 +1003,7 @@ impl Reservation {
     /// grow under it is `UNADMITTED_DREW` (a debug assertion first). Its arena chunks come from the capacity, as an unadmitted
     /// pull's do (counted in `PoolStats::unadmitted*`).
     pub fn unadmitted_strict(grant: Grant) -> Reservation {
-        Reservation { grant, asked: grant, reserved: 0, waited_ms: 0, small: false, how: Admitted::Whole, g: None, drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(0), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(false), parked: Cell::new(false), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: true, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger: memledger::current(), owner: memledger::charge::context().0, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
+        Reservation { grant, asked: grant, reserved: 0, waited_ms: 0, small: false, how: Admitted::Whole, g: None, drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(0), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(false), parked: Cell::new(false), idled: Cell::new(0), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: true, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger: memledger::current(), owner: memledger::charge::context().0, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
     }
 
     fn new(grant: Grant, asked: Grant, reserved: u64, waited_ms: u64, small: bool, slot: bool, how: Admitted) -> Reservation {
@@ -1008,7 +1014,7 @@ impl Reservation {
         note_fair(how);
         let (owner, release) = memledger::charge::context();
         let room = memledger::Charge::reserve(owner, release, memledger::Kind::Region, memledger::charge::Door::Heap, reserved);
-        Reservation { grant, asked, reserved, waited_ms, small, how, g: Some(StmtCtx::root(reserved, room, mcx::governor::Charge::promise("Gravity grant", reserved as usize))), drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(reserved), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(slot), parked: Cell::new(false), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: false, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger, owner, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
+        Reservation { grant, asked, reserved, waited_ms, small, how, g: Some(StmtCtx::root(reserved, room, mcx::governor::Charge::promise("Gravity grant", reserved as usize))), drawn: Cell::new(0), borrowed: Cell::new(0), grown: Cell::new(0), past: core::cell::OnceCell::new(), charged_peak: Cell::new(reserved), peak: Cell::new(0), hosted: Cell::new(0), slot: Cell::new(slot), parked: Cell::new(false), idled: Cell::new(0), refused: Cell::new(0), id: crate::grant_ledger::next_id(), strict: false, pool_ppm: Cell::new(POOL_FRACTION_DEFAULT), terms_prev: Cell::new(None), ledger, owner, purse: core::cell::RefCell::new(None), purse_depth: Cell::new(0), own: Cell::new(0) }
     }
 
     pub fn is_strict(&self) -> bool {
@@ -1153,6 +1159,7 @@ impl Reservation {
             self.lend();
             if self.g.is_some() {
                 note_idle(true);
+                self.set_idled(self.charged().saturating_sub(self.lent()));
             }
         }
     }
@@ -1163,11 +1170,19 @@ impl Reservation {
         if self.parked.replace(false) {
             if self.g.is_some() {
                 note_idle(false);
+                self.set_idled(0);
             }
             POOL.inflight.fetch_add(1, Ordering::AcqRel);
             SLOTS_HERE.with(|s| s.set(s.get() + 1));
             self.slot.set(true);
             self.unlend();
+        }
+    }
+
+    fn set_idled(&self, bytes: u64) {
+        let was = self.idled.replace(bytes);
+        if let Some(i) = IDLE_BYTES.get(self.ledger.0 as usize) {
+            i.fetch_add(bytes.wrapping_sub(was), Ordering::Relaxed); // wraps: the sum of the parts never does
         }
     }
 
@@ -1786,6 +1801,7 @@ impl Drop for Reservation {
         }
         if self.parked.get() && self.g.is_some() {
             note_idle(false);
+            self.set_idled(0);
         }
         if self.slot.get() {
             pool.inflight.fetch_sub(1, Ordering::AcqRel);
@@ -2621,8 +2637,8 @@ impl GrantPool {
     }
 
     /// `need` held past the big lane's limit for a statement whose login role holds less than its fair share of the pool
-    /// while other roles hold the rest (`policy::fair`), whatever their statements wait for: an idle cursor, a client that
-    /// does not read, a lock. The memory governor's bar (off by default) and the watchdog's cancel line still apply, with what
+    /// while other roles, or its own suspended portals (`IDLE_BYTES`), hold the rest (`policy::fair`), whatever their
+    /// statements wait for: an idle cursor, a client that does not read, a lock. The memory governor's bar (off by default) and the watchdog's cancel line still apply, with what
     /// already runs so counted as if none of it were resident yet: room taken here never gets a statement canceled. Its
     /// reservation's drop ends it (`Admitted::Fair`).
     fn take_fair(&self, need: u64) -> bool {
@@ -2671,15 +2687,20 @@ impl GrantPool {
         if role == 0 {
             return None;
         }
-        let (mut mine, mut others) = (0u64, Vec::new()); // alloc: Cold
+        let (mut mine, mut others, mut own_idle) = (0u64, Vec::new(), false); // alloc: Cold
         for (a, r) in ROLES.iter().enumerate() {
             let r = r.load(Ordering::Relaxed);
             let bytes = if r == 0 { 0 } else { memledger::pool_reserved(memledger::Acct(a as u32)).max(0) as u64 };
             if r == role {
-                mine += bytes;
+                let idle = IDLE_BYTES[a].load(Ordering::Relaxed).min(bytes);
+                mine += bytes - idle;
+                own_idle |= idle != 0;
             } else if bytes != 0 && !others.contains(&r) {
                 others.push(r);
             }
+        }
+        if own_idle {
+            others.push(role); // its suspended portals, as one more role
         }
         let past = held.iter().map(|h| h.1).sum();
         let past_mine = held.iter().filter(|h| role_of(h.0) == role).map(|h| h.1).sum();
