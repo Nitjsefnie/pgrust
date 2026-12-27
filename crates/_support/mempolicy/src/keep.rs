@@ -211,8 +211,8 @@ mod tests {
         let pool = 66u64 << 30;
         assert_eq!((park_bytes(pool), region_depot_bytes(pool), slot_depot_bytes(pool)), (6 << 30, 11 << 30, 22 << 30));
         assert_eq!(park_bytes(0), PARK_BYTES, "no pool installed: the fixed value");
-        assert_eq!(idle_keep(16 << 30), 32 << 20, "a large pool keeps no more between statements than a small one");
-        assert_eq!(idle_keep(64 << 20), 16 << 20);
+        assert_eq!(idle_keep(16 << 30), 2 << 20, "a large pool keeps no more between statements than a small one");
+        assert_eq!(idle_keep(4 << 20), 1 << 20);
     }
 
     #[test]
