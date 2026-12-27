@@ -159,6 +159,11 @@ pub fn run(budget: u64) {
             eprintln!("SKIP: {splits} split(s) the case did not ask for (the purger's own age pass in mode 2) freed the tails while the asked ones were held: {left} of {before} resident");
             return;
         }
+        if left == 0 && splits == 0 && (bytes1 - bytes0) as usize >= before {
+            pagepool::hooks::purger_split_hold(false);
+            eprintln!("SKIP: these tails lay on base pages (THP fell back for them, not for others): the cut gave them back itself, {before} resident before");
+            return;
+        }
         assert!(still, "the deferred tails are still resident: {left} of {before}, {} given", bytes1 - bytes0);
 
         // the purger splits; a later idle period gives the tails back
