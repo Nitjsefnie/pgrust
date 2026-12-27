@@ -174,9 +174,16 @@ pub(crate) fn cte_arm(gx: &Gx<'_, '_>, m: &Merge<'_>, a: usize) -> bool {
     let Source::Breaker { slot } = ps[a].source else { return false };
     !crate::frame::instr::on() && gx.life_of(a, slot).is_some_and(|l| crate::ops::ctescan::lower::stored(gx, l.0 as usize) && matches!(ps[l.0 as usize].ops.last(), Some(Op::Project(_))))
         && crate::ops::append::merge::prune_of(gx, m.reader).is_none()
-        && !crate::rerun::sets::in_owner_set(gx, m.reader)
+        && opened_once(gx, m.reader)
         && (a + 1..=m.reader).all(|q| ps[q].desc.produces() != Some(slot) && !ps[q].desc.consumes.contains(&slot))
         && m.arms.iter().all(|&o| o == a || !ps[o].desc.consumes.contains(&slot))
+}
+
+/// Whether merge reader `r` can take an arm's run as its own: no rerun set re-opens it, and it is no nest's or SubPlan's
+/// inner. An inner reads again for each outer row, and merge_pull_runs.rs `rehome` hands runs to program pipelines only: an
+/// inner would find no run at its consumed index.
+fn opened_once(gx: &Gx<'_, '_>, r: usize) -> bool {
+    r < gx.pipelines().len() && !crate::rerun::sets::in_owner_set(gx, r)
 }
 
 /// An arm's Feed op's position (the ops before it are the arm's own).
@@ -349,7 +356,7 @@ pub(crate) fn merge_pull(gx: &Gx<'_, '_>, m: &Merge<'_>) -> bool {
             gravity_decompose::Source::Breaker { .. } if cte_arm(gx, m, a) => true,
             gravity_decompose::Source::Breaker { slot } => {
                 crate::ops::append::merge::prune_of(gx, m.reader).is_none()
-                    && !crate::rerun::sets::in_owner_set(gx, m.reader)
+                    && opened_once(gx, m.reader)
                     && gx.life_of(a, slot).is_some_and(|l| full_sort(gx, l.0 as usize, slot, a))
                     // the run's slot is held through the reader (merge_pull_runs.rs): no pipeline from the arm to the
                     // reader names its number (decompose frees a slot at its life's end, the arm, and may reuse it), or the
