@@ -30,6 +30,9 @@ impl SpillFactory for FullDisk {
     }
 
     fn map_temp(&self, _bytes: usize) -> gravity_driver::Result<Option<TempMap>> {
+        if RAISES.load(Ordering::Relaxed) {
+            std::panic::panic_any(RAISED);
+        }
         Err(Error::host(FILE_ERROR))
     }
 
@@ -39,6 +42,10 @@ impl SpillFactory for FullDisk {
 }
 
 static FULL_DISK: FullDisk = FullDisk;
+
+/// The factory raises instead (the memory its catalog reads ask for is refused).
+static RAISES: AtomicBool = AtomicBool::new(false);
+const RAISED: &str = "test: out of memory";
 
 /// Whether the kernel's draw was served.
 static GOT: AtomicBool = AtomicBool::new(false);
@@ -60,6 +67,19 @@ unsafe extern "C-unwind" fn k_pin(ctx: *mut gravity_abi::Ctx) -> i64 {
 unsafe extern "C-unwind" fn k_take(ctx: *mut gravity_abi::Ctx) -> i64 {
     // SAFETY: as `k_grow`
     GOT.store(!unsafe { gravity_driver::mem::spill_host::v4::take(ctx, ASK as usize) }.is_null(), Ordering::Relaxed);
+    unsupported(UNSUPPORTED_SCRATCH)
+}
+
+gravity_abi::host! {
+    /// `v4::take` as a host of the lowered IR reaches it: an unwind out of this frame ends the process.
+    unsafe fn take_host(ctx: *mut gravity_abi::Ctx) -> i64 {
+        !gravity_driver::mem::spill_host::v4::take(ctx, ASK as usize).is_null() as i64
+    }
+}
+
+unsafe extern "C-unwind" fn k_take_host(ctx: *mut gravity_abi::Ctx) -> i64 {
+    // SAFETY: as `k_grow`
+    GOT.store(unsafe { take_host(ctx) } != 0, Ordering::Relaxed);
     unsupported(UNSUPPORTED_SCRATCH)
 }
 
@@ -87,6 +107,19 @@ fn a_refused_temp_file_raises_its_own_error() {
         if got || r != Err(Error::host(FILE_ERROR)) {
             wrong.push(format!("{road}: served {got}, {r:?}"));
         }
+        entry.end(exec, false);
+        drop(a);
+    }
+    // a raise while the file is made fails the take, and the statement gets the raised error when its program returns
+    {
+        RAISES.store(true, Ordering::Relaxed);
+        let program = Arc::new(p_code(Code::hand(k_take_host), 1, 0));
+        let a = std::rc::Rc::new(POOL.admit(Grant::of(MIB), 1, 1, Duration::from_millis(10)).unwrap());
+        let mut exec = entry.start(None, &program, &mut derive, &mut b, a.clone()).unwrap();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| entry.run(&mut exec, &mut b, gravity_driver::Call::batch(1))));
+        RAISES.store(false, Ordering::Relaxed);
+        assert!(!GOT.load(Ordering::Relaxed), "no region");
+        assert_eq!(r.expect_err("the raise goes on").downcast_ref::<&str>(), Some(&RAISED));
         entry.end(exec, false);
         drop(a);
     }

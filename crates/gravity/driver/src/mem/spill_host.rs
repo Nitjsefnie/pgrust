@@ -803,21 +803,24 @@ pub mod v4 {
     /// (OutOfMemory when the session has no file road, the file's own error when it refuses).
     /// # Safety — `ctx` is bound.
     unsafe fn map_road(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
-        let n = inner_of(ctx);
-        match crate::hostimpl::arena::map_owners(ctx, bytes) {
-            Ok(m) if !m.is_null() => {
-                SPILL_MAPPED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                return m;
+        // making the file reads the catalog (temp_tablespaces), which raises when memory is refused
+        guarded((*(*ctx).program.ptr()).env.ptr(), || {
+            let n = inner_of(ctx);
+            match crate::hostimpl::arena::map_owners(ctx, bytes) {
+                Ok(m) if !m.is_null() => {
+                    SPILL_MAPPED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    return m;
+                }
+                Ok(_) => {
+                    let pool = &crate::mem::grant::POOL;
+                    n.err.get_or_insert(Error::OutOfMemory { bytes: bytes as u64, held: pool.held(), capacity: pool.capacity(), why: None });
+                }
+                Err(e) => {
+                    n.err.get_or_insert(e);
+                }
             }
-            Ok(_) => {
-                let pool = &crate::mem::grant::POOL;
-                n.err.get_or_insert(Error::OutOfMemory { bytes: bytes as u64, held: pool.held(), capacity: pool.capacity(), why: None });
-            }
-            Err(e) => {
-                n.err.get_or_insert(e);
-            }
-        }
-        core::ptr::null_mut()
+            core::ptr::null_mut()
+        }, |_| core::ptr::null_mut())
     }
 
     /// D3021: the `take`s the grant pool refused that a mapped temp file held instead (process-wide, for tests and reports).
