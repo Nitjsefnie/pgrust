@@ -13,7 +13,7 @@ use pgclient::{ExecStatus, PgConn, QueryResult};
 
 use crate::print::Table;
 use crate::query::{check_connection, error_text, print_table, result_to_table};
-use crate::{connect, log, narrow, widen, PsqlState};
+use crate::{connect, log, narrow, widen, PsqlState, EXIT_BADCONN};
 
 /// The failure was reported where it was met.
 pub struct Reported;
@@ -30,12 +30,18 @@ fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
     let mut last = Err(Reported);
     if conn.send_query(narrow(sql)) {
         while let Ok(Some(r)) = conn.get_result() {
-            if r.status == ExecStatus::Error {
-                log::info(error_text(conn, &r, ""));
-                conn.drain();
-                last = Err(Reported);
-            } else {
-                last = Ok(r);
+            match r.status {
+                ExecStatus::Error => {
+                    log::info(error_text(conn, &r, ""));
+                    conn.drain();
+                    last = Err(Reported);
+                }
+                // No query of these copies: a broken or malicious server, whose copy nobody would read.
+                ExecStatus::CopyIn | ExecStatus::CopyOut | ExecStatus::CopyBoth => {
+                    log::error("unexpected COPY result, aborting connection");
+                    std::process::exit(EXIT_BADCONN);
+                }
+                _ => last = Ok(r),
             }
         }
     } else {
@@ -46,21 +52,20 @@ fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
 }
 
 fn print_result(st: &PsqlState, r: QueryResult, title: &str) -> Done {
-    let conn = st.conn.as_ref().ok_or(Reported)?;
-    print_table(&st.popt, &Table { title: Some(narrow(title)), ..result_to_table(conn, r) });
+    print_table(&st.popt, &mut Table { title: Some(narrow(title)), ..result_to_table(r) });
     Ok(())
 }
 
 /// printTable over text put together in here.
 fn print_text(st: &PsqlState, title: &str, headers: &[&str], cells: Vec<Vec<Option<String>>>, footers: Option<Vec<String>>) {
-    let t = Table {
+    let mut t = Table {
         title: Some(narrow(title)),
         headers: headers.iter().map(|h| narrow(h)).collect(),
         aligns: vec!['l'; headers.len()],
         cells: cells.into_iter().map(|row| row.into_iter().map(|c| c.map(|c| narrow(&c))).collect()).collect(),
         footers: footers.map(|fs| fs.iter().map(|f| narrow(f)).collect()),
     };
-    print_table(&st.popt, &t);
+    print_table(&st.popt, &mut t);
 }
 
 fn cell(r: &QueryResult, i: usize, j: usize) -> String {
@@ -560,7 +565,7 @@ fn describe_sequence(st: &mut PsqlState, oid: &str, nsp: &str, name: &str) -> Do
             "SELECT pg_catalog.format_type(seqtypid, NULL) AS \"Type\",\n       seqstart AS \"Start\",\n       seqmin AS \"Minimum\",\n       seqmax AS \"Maximum\",\n       seqincrement AS \"Increment\",\n       CASE WHEN seqcycle THEN 'yes' ELSE 'no' END AS \"Cycles?\",\n       seqcache AS \"Cache\"\nFROM pg_catalog.pg_sequence\nWHERE seqrelid = '{oid}';"
         ),
     )?;
-    let mut t = result_to_table(st.conn.as_ref().ok_or(Reported)?, r);
+    let mut t = result_to_table(r);
     t.title = Some(narrow(&format!("Sequence \"{nsp}.{name}\"")));
     // Owned-by footer.
     let owned = run(
@@ -574,7 +579,7 @@ fn describe_sequence(st: &mut PsqlState, oid: &str, nsp: &str, name: &str) -> Do
         footers.push(narrow(&format!("Owned by: {}", cell(&owned, 0, 0))));
     }
     t.footers = Some(footers);
-    print_table(&st.popt, &t);
+    print_table(&st.popt, &mut t);
     Ok(())
 }
 

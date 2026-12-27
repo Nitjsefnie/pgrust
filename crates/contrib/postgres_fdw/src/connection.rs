@@ -1766,6 +1766,7 @@ mod tests {
         let res = QueryResult {
             status: pgclient::ExecStatus::Error,
             nfields: 0,
+            columns: Vec::new(),
             rows: Vec::new(),
             cmd_tag: String::new(),
             diag: Some(diag),

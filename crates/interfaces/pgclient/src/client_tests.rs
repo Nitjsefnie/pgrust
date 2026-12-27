@@ -107,9 +107,9 @@ fn text_stays_the_bytes_of_the_client_encoding() {
         ready(),
     ]
     .concat();
-    assert_eq!(conn.get_result().unwrap().unwrap().status, ExecStatus::TuplesOk);
+    let r = conn.get_result().unwrap().unwrap();
+    assert_eq!((r.status, r.columns), (ExecStatus::TuplesOk, vec![(b"\xe9".to_vec(), 25)]));
     assert_eq!(conn.client_encoding_id(), wchar::PG_LATIN1);
-    assert_eq!(conn.result_columns(), [(b"\xe9".to_vec(), 25)]);
     SEEN.with_borrow(|s| assert_eq!(s, b"NOTICE:  n\xe9\n"));
     let r = conn.get_result().unwrap().unwrap();
     assert_eq!(r.diag.unwrap().primary, "at \u{fffd}");
@@ -365,4 +365,24 @@ fn the_protocol_version_is_the_one_asked_for_and_agreed_on() {
         let e = try_login(v30, v32, answer).unwrap_err();
         assert!(e.contains(why), "{e}");
     }
+}
+
+// A result's columns are its own, whatever RowDescription the server sends behind it.
+#[test]
+fn a_result_keeps_its_columns() {
+    let (mut conn, _server) = test_conn();
+    assert!(conn.send_query(b"select 1"));
+    let mut desc = vec![0, 1, b'a', 0];
+    desc.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 0xff, 0xff, 0xff, 0xff, 0, 0]);
+    conn.inbuf = [
+        msg(b'T', &desc),
+        msg(b'D', &[0, 1, 0, 0, 0, 1, b'1']),
+        msg(b'C', b"SELECT 1\0"),
+        msg(b'T', &[0, 0]),
+        ready(),
+    ]
+    .concat();
+    let r = conn.get_result().unwrap().unwrap();
+    assert!(conn.get_result().unwrap().is_none());
+    assert_eq!((r.columns, r.rows), (vec![(b"a".to_vec(), 23)], vec![vec![Some(b"1".to_vec())]]));
 }

@@ -73,6 +73,11 @@ fn cell_lines(s: &[u8]) -> Vec<&[u8]> {
     s.split(|&b| b == b'\n').collect()
 }
 
+/// pg_wcssize's width: that of the widest line.
+fn cell_width(s: &[u8], encoding: i32) -> usize {
+    cell_lines(s).into_iter().map(|l| dsplen(l, encoding)).max().unwrap_or(0)
+}
+
 fn pad(line: &mut Vec<u8>, n: usize) {
     line.resize(line.len() + n, b' ');
 }
@@ -137,7 +142,57 @@ fn wcsformat(s: &[u8], encoding: i32) -> Vec<u8> {
     out
 }
 
-pub fn print_table(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std::io::Result<()> {
+/// utf_charcheck (mbprint.c): the length of the character `s` begins with, None for bytes that make none and for
+/// surrogates and noncharacters. A byte past the end reads as C's terminating NUL.
+fn utf_charcheck(s: &[u8]) -> Option<usize> {
+    let c = |i: usize| s.get(i).copied().unwrap_or(0) as u32;
+    let follows = |i| c(i) & 0xc0 == 0x80;
+    let n = match c(0) {
+        0..0x80 => 1,
+        0xc2..0xe0 if follows(1) => 2,
+        0xe0..0xf0 if follows(1) && follows(2) && (c(0) != 0xe0 || c(1) & 0x20 != 0) => {
+            let (z, yx) = (c(0) & 0x0f, (c(1) & 0x3f) << 6 | c(0) & 0x3f);
+            let gap = yx & 0xffe == 0xffe || yx & 0xf80 == 0xd80 && (0x30..=0x4f).contains(&(yx & 0x7f));
+            if z == 0x0f && gap || z == 0x0d && yx & 0xb00 == 0x800 {
+                return None;
+            }
+            3
+        }
+        0xf0..0xf8 if follows(1) && follows(2) && follows(3) && (1..=0x10).contains(&((c(0) & 7) << 2 | (c(1) & 0x30) >> 4)) => {
+            if c(1) & 0x0f == 0x0f && c(2) & 0x3f == 0x3f && c(3) & 0x3e == 0x3e {
+                return None;
+            }
+            4
+        }
+        _ => return None,
+    };
+    Some(n)
+}
+
+/// mbvalidate (mbprint.c), which printTableAddHeader and printTableAddCell call: the bytes that make no character of a
+/// UTF-8 text are left out, so none of them takes the control character behind it for a part of itself.
+fn mbvalidate(s: &mut Vec<u8>, encoding: i32) {
+    if encoding != wchar::PG_UTF8 || s.is_ascii() {
+        return;
+    }
+    let (mut at, mut kept) = (0, 0);
+    while at < s.len() {
+        match utf_charcheck(&s[at..]) {
+            Some(n) => {
+                s.copy_within(at..at + n, kept);
+                (at, kept) = (at + n, kept + n);
+            }
+            None => at += 1,
+        }
+    }
+    s.truncate(kept);
+}
+
+/// printTable over `t`, whose headers and cells are validated here first.
+pub fn print_table(t: &mut Table, opt: &PrintOptions, out: &mut dyn Write) -> std::io::Result<()> {
+    for s in t.headers.iter_mut().chain(t.cells.iter_mut().flatten().flatten()) {
+        mbvalidate(s, opt.encoding);
+    }
     if opt.format == FORMAT_UNALIGNED {
         if opt.expanded {
             print_unaligned_vertical(t, opt, out)
@@ -170,7 +225,7 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     let headers: Vec<Vec<u8>> = t.headers.iter().map(|h| wcsformat(h, enc)).collect();
 
     // Column widths: max over header and all cell lines.
-    let mut widths: Vec<usize> = headers.iter().map(|h| dsplen(h, enc)).collect();
+    let mut widths: Vec<usize> = headers.iter().map(|h| cell_width(h, enc)).collect();
     // Resolve cell text (NULL replacement) once, then neutralize control chars
     // the same way upstream pg_wcsformat does.
     let resolved: Vec<Vec<Vec<u8>>> = t
@@ -184,12 +239,7 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
         .collect();
     for row in &resolved {
         for (j, cell) in row.iter().enumerate() {
-            for line in cell_lines(cell) {
-                let w = dsplen(line, enc);
-                if w > widths[j] {
-                    widths[j] = w;
-                }
-            }
+            widths[j] = widths[j].max(cell_width(cell, enc));
         }
     }
 
@@ -205,19 +255,24 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     }
     if !opt.tuples_only {
         if ncols > 0 {
-            // Header: centered, extra space to the right; fully padded
-            // including the trailing space of the last column.
-            let mut line = Vec::new();
-            for (j, h) in headers.iter().enumerate() {
-                if j > 0 {
-                    line.push(b'|');
+            // Header: each line centered, extra space to the right; fully
+            // padded, '+' in the trailing space where more lines follow.
+            let split: Vec<Vec<&[u8]>> = headers.iter().map(|h| cell_lines(h)).collect();
+            for ln in 0..split.iter().map(Vec::len).max().unwrap_or(1) {
+                let mut line = Vec::new();
+                for (j, lines) in split.iter().enumerate() {
+                    if j > 0 {
+                        line.push(b'|');
+                    }
+                    let h = lines.get(ln).copied().unwrap_or(b"");
+                    let nb = widths[j] - dsplen(h, enc);
+                    pad(&mut line, 1 + nb / 2);
+                    line.extend_from_slice(h);
+                    pad(&mut line, nb - nb / 2);
+                    line.push(if ln + 1 < lines.len() { b'+' } else { b' ' });
                 }
-                let nb = widths[j].saturating_sub(dsplen(h, enc));
-                pad(&mut line, 1 + nb / 2);
-                line.extend_from_slice(h);
-                pad(&mut line, nb - nb / 2 + 1);
+                writeln_all(out, &[&line])?;
             }
-            writeln_all(out, &[&line])?;
         }
         // Separator ("--" for a zero-column result, as psql prints).
         let mut sep = String::new();
@@ -311,7 +366,7 @@ fn print_aligned_vertical(
     // Neutralize control chars in server-controlled headers and cells exactly
     // as upstream pg_wcsformat does (terminal escape-injection defense).
     let headers: Vec<Vec<u8>> = t.headers.iter().map(|h| wcsformat(h, enc)).collect();
-    let hwidth = headers.iter().map(|h| dsplen(h, enc)).max().unwrap_or(0);
+    let hwidth = headers.iter().map(|h| cell_width(h, enc)).max().unwrap_or(0);
     let resolved: Vec<Vec<Vec<u8>>> = t
         .cells
         .iter()
@@ -324,9 +379,7 @@ fn print_aligned_vertical(
     let mut dwidth = 0usize;
     for row in &resolved {
         for cell in row {
-            for line in cell_lines(cell) {
-                dwidth = dwidth.max(dsplen(line, enc));
-            }
+            dwidth = dwidth.max(cell_width(cell, enc));
         }
     }
     // upstream 07a6c262beee (18.6): psql: Fix expanded aligned output
@@ -346,19 +399,21 @@ fn print_aligned_vertical(
             writeln!(out)?;
         }
         for j in 0..ncols {
-            let name = &headers[j];
+            let names = cell_lines(&headers[j]);
             let lines = cell_lines(&row[j]);
-            for (ln, l) in lines.iter().enumerate() {
-                let more = ln + 1 < lines.len();
-                let label: &[u8] = if ln == 0 { name } else { b"" };
+            for ln in 0..names.len().max(lines.len()) {
+                let label = names.get(ln).copied().unwrap_or(b"");
                 let mut outl = label.to_vec();
                 pad(&mut outl, hwidth - dsplen(label, enc));
-                outl.extend_from_slice(b" | ");
-                outl.extend_from_slice(l);
-                if more {
-                    // Value padded to the data width, wrap marker after.
-                    pad(&mut outl, dwidth.saturating_sub(dsplen(l, enc)));
-                    outl.push(b'+');
+                outl.extend_from_slice(if ln + 1 < names.len() { b"+|" } else { b" |" });
+                if let Some(l) = lines.get(ln) {
+                    outl.push(b' ');
+                    outl.extend_from_slice(l);
+                    if ln + 1 < lines.len() {
+                        // Value padded to the data width, wrap marker after.
+                        pad(&mut outl, dwidth.saturating_sub(dsplen(l, enc)));
+                        outl.push(b'+');
+                    }
                 }
                 writeln_all(out, &[&outl])?;
             }
@@ -428,9 +483,9 @@ fn print_unaligned_vertical(
 mod tests {
     use super::*;
 
-    fn render(t: &Table, opt: &PrintOptions) -> String {
+    fn render(t: Table, opt: &PrintOptions) -> String {
         let mut out = Vec::new();
-        print_table(t, opt, &mut out).unwrap();
+        print_table(&mut { t }, opt, &mut out).unwrap();
         String::from_utf8(out).unwrap()
     }
 
@@ -448,10 +503,10 @@ mod tests {
     #[test]
     fn expanded_narrow_multiline_cell_pads_to_record_header() {
         let opt = PrintOptions { expanded: true, ..PrintOptions::default() };
-        assert_eq!(render(&one_cell("x\ny"), &opt), "-[ RECORD 1 ]\na | x       +\n  | y\n\n");
-        assert_eq!(render(&one_cell("1"), &opt), "-[ RECORD 1 ]\na | 1\n\n");
+        assert_eq!(render(one_cell("x\ny"), &opt), "-[ RECORD 1 ]\na | x       +\n  | y\n\n");
+        assert_eq!(render(one_cell("1"), &opt), "-[ RECORD 1 ]\na | 1\n\n");
         let topt = PrintOptions { expanded: true, tuples_only: true, ..PrintOptions::default() };
-        assert_eq!(render(&one_cell("x\ny"), &topt), "a | x+\n  | y\n\n");
+        assert_eq!(render(one_cell("x\ny"), &topt), "a | x+\n  | y\n\n");
     }
 
     #[test]
@@ -465,7 +520,7 @@ mod tests {
             cells: (1..=12).map(|i| vec![Some(i.to_string().into()), Some("l1\nl2".into())]).collect(),
             footers: None,
         };
-        let s = render(&t, &opt);
+        let s = render(t, &opt);
         assert!(s.starts_with("-[ RECORD 1 ]\nn | 1\nm | l1       +\n  | l2\n-[ RECORD 2 ]\n"), "{s}");
         assert!(s.contains("-[ RECORD 10 ]\nn | 10\nm | l1       +\n  | l2\n"), "{s}");
     }
@@ -481,22 +536,43 @@ mod tests {
             cells: vec![vec![Some("a".into()), Some("b".into())]],
             footers: Some(vec!["foot".into()]),
         };
-        assert_eq!(render(&table("t"), &opt), "    a | b\n\n");
-        assert_eq!(render(&table("t"), &PrintOptions { format: FORMAT_UNALIGNED, ..opt.clone() }), "a|b\n");
-        assert_eq!(render(&table("t"), &PrintOptions { expanded: true, ..opt }), "name | a\nn    | b\n\n");
+        assert_eq!(render(table("t"), &opt), "    a | b\n\n");
+        assert_eq!(render(table("t"), &PrintOptions { format: FORMAT_UNALIGNED, ..opt.clone() }), "a|b\n");
+        assert_eq!(render(table("t"), &PrintOptions { expanded: true, ..opt }), "name | a\nn    | b\n\n");
     }
 
-    // A value the client encoding makes no characters of is printed as it is.
+    // mbvalidate (mbprint.c): only UTF-8 has a check, and it is made for every format.
     #[test]
-    fn bytes_that_are_not_utf8_come_out_unchanged() {
-        let t = |v: &[u8]| Table { cells: vec![vec![Some(v.into())]], ..one_cell("") };
-        let mut out = Vec::new();
+    fn bytes_that_make_no_character_hide_no_control_byte() {
+        let bytes = |v: &[u8]| Table { cells: vec![vec![Some(v.into())]], ..one_cell("") };
         let unaligned = PrintOptions { format: FORMAT_UNALIGNED, tuples_only: true, ..PrintOptions::default() };
-        print_table(&t(b"\xff\xe9 \xc3"), &unaligned, &mut out).unwrap();
-        assert_eq!(out, b"\xff\xe9 \xc3\n");
-        out.clear();
+        for (cell, shown) in [
+            (&b"\xc3\x1b[2J"[..], &b"\x1b[2J"[..]),
+            (b"\xf0\x9f\x1b\x07", b"\x1b\x07"),
+            (b"\xff\xe9 \xc3", b" "),
+            (b"\xed\xa0\x80\xc0\x9b\xe0\x80\x9b.", b"."),
+            ("a\u{e9}\u{20ac}\u{1f600}".as_bytes(), "a\u{e9}\u{20ac}\u{1f600}".as_bytes()),
+        ] {
+            let mut out = Vec::new();
+            print_table(&mut bytes(cell), &unaligned, &mut out).unwrap();
+            assert_eq!(out, [shown, b"\n"].concat());
+        }
+        assert_eq!(render(bytes(b"\xc3\x1b]0;x\x07"), &PrintOptions::default()), "      a       \n--------------\n \\x1B]0;x\\x07\n(1 row)\n\n");
+        let mut out = Vec::new();
         let latin1 = PrintOptions { encoding: wchar::PG_LATIN1, ..PrintOptions::default() };
-        print_table(&t(b"caf\xe9"), &latin1, &mut out).unwrap();
+        print_table(&mut bytes(b"caf\xe9"), &latin1, &mut out).unwrap();
         assert_eq!(out, b"  a   \n------\n caf\xe9\n(1 row)\n\n");
+    }
+
+    // A heading cannot pass for a footer or a prompt: its lines stay in its column.
+    #[test]
+    fn a_heading_of_several_lines() {
+        let t = || Table { headers: vec!["a\n(0 rows)\n\nd=# ".into()], ..one_cell("1") };
+        assert_eq!(
+            render(t(), &PrintOptions::default()),
+            "    a    +\n (0 rows)+\n         +\n   d=#    \n----------\n 1\n(1 row)\n\n"
+        );
+        let expanded = PrintOptions { expanded: true, ..PrintOptions::default() };
+        assert_eq!(render(t(), &expanded), "-[ RECORD 1 ]\na       +| 1\n(0 rows)+|\n        +|\nd=#      |\n\n");
     }
 }

@@ -165,8 +165,6 @@ pub struct PgConn {
     // cmd_queue_head->query: the text of the command in flight, for the
     // error-cursor display (None for PQsendQueryPrepared).
     last_query: Option<Vec<u8>>,
-    // The last RowDescription's body, for result_columns().
-    row_desc: Vec<u8>,
     // CopyInResponse's overall format (PQbinaryTuples).
     copy_binary: bool,
     // The last ErrorResponse's message in the client encoding's bytes.
@@ -220,6 +218,8 @@ pub struct ErrorFields {
 pub struct QueryResult {
     pub status: ExecStatus,
     pub nfields: usize,
+    /// PQfname and PQftype of each column; `get_result` alone fills it.
+    pub columns: Vec<(Vec<u8>, Oid)>,
     pub rows: Vec<Vec<Option<Vec<u8>>>>,
     // CommandComplete tag (PQcmdStatus), e.g. "INSERT 0 1".
     pub cmd_tag: String,
@@ -239,6 +239,7 @@ impl QueryResult {
         QueryResult {
             status: ExecStatus::Error,
             nfields: 0,
+            columns: Vec::new(),
             rows: Vec::new(),
             cmd_tag: String::new(),
             diag: None,
@@ -250,6 +251,7 @@ impl QueryResult {
         QueryResult {
             status,
             nfields: 0,
+            columns: Vec::new(),
             rows: Vec::new(),
             cmd_tag: String::new(),
             diag: None,
@@ -1908,7 +1910,6 @@ impl PgConn {
             params: Vec::new(),
             notifies: std::collections::VecDeque::new(),
             last_query: None,
-            row_desc: Vec::new(),
             copy_binary: false,
             last_error: Vec::new(),
             notice_processor: None,
@@ -1986,12 +1987,6 @@ impl PgConn {
     /// encoding's bytes.
     pub fn last_error(&self) -> &[u8] {
         &self.last_error
-    }
-
-    /// PQfname and PQftype of the last rowset's columns.
-    pub fn result_columns(&self) -> Vec<(Vec<u8>, Oid)> {
-        let columns = row_desc_columns(&self.row_desc).unwrap_or_default();
-        columns.into_iter().map(|(name, oid)| (name.to_vec(), oid)).collect()
     }
 
     /// PQhostaddr: the address the connection was made to.
@@ -2753,6 +2748,7 @@ impl PgConn {
                     result = QueryResult {
                         status: tuples_status(tuples),
                         nfields,
+                        columns: Vec::new(),
                         rows: std::mem::take(&mut rows),
                         cmd_tag: tag,
                         diag: None,
@@ -3036,6 +3032,7 @@ impl PgConn {
                     result = QueryResult {
                         status: tuples_status(tuples),
                         nfields,
+                        columns: Vec::new(),
                         rows: std::mem::take(&mut rows),
                         cmd_tag: tag,
                         diag: None,
@@ -3250,7 +3247,7 @@ impl PgConn {
         if !self.pending_results && !self.in_copy {
             return Ok(None);
         }
-        let mut nfields = 0usize;
+        let mut columns = Vec::new();
         let mut tuples = false;
         let mut rows: Vec<Vec<Option<Vec<u8>>>> = Vec::new();
         loop {
@@ -3260,17 +3257,16 @@ impl PgConn {
             };
             match t {
                 b'T' => {
-                    nfields = match row_desc_nfields(&body) {
-                        Ok(n) => n,
+                    columns = match row_desc_columns(&body) {
+                        Ok(c) => c.into_iter().map(|(name, oid)| (name.to_vec(), oid)).collect(),
                         Err(e) => return Ok(Some(self.proto_error(e))),
                     };
                     tuples = true;
                     rows.clear();
-                    self.row_desc = body;
                 }
                 b'D' => match parse_data_row(&body) {
-                    Ok(r) if r.len() != nfields => {
-                        return Ok(Some(self.proto_error(unexpected_field_count(r.len(), nfields))))
+                    Ok(r) if r.len() != columns.len() => {
+                        return Ok(Some(self.proto_error(unexpected_field_count(r.len(), columns.len()))))
                     }
                     Ok(r) => rows.push(r),
                     Err(e) => return Ok(Some(self.proto_error(e))),
@@ -3280,7 +3276,8 @@ impl PgConn {
                     let status = tuples_status(tuples);
                     return Ok(Some(QueryResult {
                         status,
-                        nfields,
+                        nfields: columns.len(),
+                        columns,
                         rows,
                         cmd_tag: tag,
                         diag: None,
@@ -3401,6 +3398,7 @@ impl PgConn {
                     result = QueryResult {
                         status: tuples_status(tuples),
                         nfields,
+                        columns: Vec::new(),
                         rows: Vec::new(),
                         cmd_tag: tag,
                         diag: None,

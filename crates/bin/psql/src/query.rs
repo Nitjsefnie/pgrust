@@ -17,9 +17,8 @@ fn field_align(type_oid: u32) -> char {
     }
 }
 
-/// `conn` is the connection `r` is the last rowset of.
-pub fn result_to_table(conn: &PgConn, r: QueryResult) -> print::Table {
-    let (headers, types): (Vec<_>, Vec<_>) = conn.result_columns().into_iter().unzip();
+pub fn result_to_table(r: QueryResult) -> print::Table {
+    let (headers, types): (Vec<_>, Vec<_>) = r.columns.into_iter().unzip();
     print::Table {
         title: None,
         headers,
@@ -31,7 +30,7 @@ pub fn result_to_table(conn: &PgConn, r: QueryResult) -> print::Table {
 
 /// PrintQueryTuples: false = the output could not be written, which is
 /// reported here.
-pub fn print_table(popt: &PrintOptions, t: &print::Table) -> bool {
+pub fn print_table(popt: &PrintOptions, t: &mut print::Table) -> bool {
     let mut out = BufWriter::new(std::io::stdout());
     let written = print::print_table(t, popt, &mut out).and_then(|()| out.flush());
     if let Err(e) = &written {
@@ -153,7 +152,7 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
                     continue;
                 }
                 if r.status == ExecStatus::TuplesOk {
-                    ok = print_table(&st.popt, &result_to_table(conn, r));
+                    ok = print_table(&st.popt, &mut result_to_table(r));
                 }
                 if let Some(tag) = tag {
                     put(tag + "\n");

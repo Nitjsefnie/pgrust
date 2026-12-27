@@ -933,6 +933,7 @@ mod tests {
         let mut res = QueryResult {
             status: ExecStatus::TuplesOk,
             nfields: 4,
+            columns: Vec::new(),
             rows: vec![vec![None; 4], vec![None; 4]],
             cmd_tag: String::new(),
             diag: None,

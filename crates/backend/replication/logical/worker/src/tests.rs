@@ -743,6 +743,7 @@ fn tablesync_slot_drop_triages_results_like_c() {
     let ok = QueryResult {
         status: ExecStatus::CommandOk,
         nfields: 0,
+        columns: Vec::new(),
         rows: Vec::new(),
         cmd_tag: "DROP_REPLICATION_SLOT".to_string(),
         diag: None,
