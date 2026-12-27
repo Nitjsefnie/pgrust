@@ -221,8 +221,6 @@ struct ColCache {
     cursors: Option<PartCursors>,
     /// Buffers of evicted entries, reused by the next miss.
     spare: Vec<ColBuf>,
-    /// FASTADD: the buffer a column a part lacks is filled into (never cached: its fill is the descriptor's).
-    fill: Option<ColBuf>,
     /// IXPERF F1: per column (in `schemas` order), what its last slice decoded into.
     slices: Vec<SliceBuf>,
     stats: ColStats,
@@ -382,6 +380,8 @@ pub fn fetch_cols<'mcx>(
         base.tts_values[..natts].fill(datum::Datum::null());
     }
     let cap = COL_CAP;
+    // FASTADD: the values of the columns the part lacks, which the slot addresses until it is materialized
+    let mut lacking: Vec<crate::fastadd::Fill> = Vec::new();
     COLS.with(|cc| -> PgResult<()> {
         let mut cc = cc.borrow_mut();
         let cc = &mut *cc;
@@ -394,13 +394,12 @@ pub fn fetch_cols<'mcx>(
             }
             let base = slot.base_mut();
             if present.as_deref().is_some_and(|p| !p[c]) {
-                let fills = crate::fastadd::fills(desc, std::slice::from_ref(schema))?;
-                let buf = cc.fill.get_or_insert_with(ColBuf::new);
-                buf.fill_const(rows, &fills[0]);
-                if buf.is_valid(row as usize) {
+                let fill = crate::fastadd::fills(desc, std::slice::from_ref(schema))?;
+                if let Some(w) = fill[0].word() {
                     base.tts_isnull[a] = false;
-                    base.tts_values[a] = datum::Datum::from_u64(buf.datums[row as usize]);
+                    base.tts_values[a] = datum::Datum::from_u64(w);
                 }
+                lacking.extend(fill); // alloc: Cold
                 continue;
             }
             let key = ColKey { part: uuid, granule, attno: schema.attno };
@@ -444,7 +443,9 @@ pub fn fetch_cols<'mcx>(
     let base = slot.base_mut();
     base.tts_nvalid = natts as types_core::AttrNumber;
     base.mark_not_empty();
-    exectuples::exec_materialize_slot(slot, mcx)
+    exectuples::exec_materialize_slot(slot, mcx)?;
+    drop(lacking);
+    Ok(())
 }
 
 /// The cache's decoded rows of `relid` (tests).
