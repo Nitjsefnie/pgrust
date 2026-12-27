@@ -12,17 +12,28 @@ mod describe;
 mod help;
 mod input;
 mod lexer;
+mod log;
+mod mainloop;
 mod print;
+mod query;
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
+use std::rc::Rc;
 
-use lexer::{ScanItem, ScanState};
+use input::Input;
+use lexer::{Quote, Scanner};
+use pgclient::{PgConn, TransactionStatus};
 use print::PrintOptions;
-use pgclient::{CopyData, ExecStatus, PgConn, QueryResult, TransactionStatus};
 
 /// The psql version whose behavior this port tracks.
 pub const PSQL_VERSION: &str = "18.7";
+
+// Exit statuses (settings.h).
+pub const EXIT_FAILURE: i32 = 1;
+pub const EXIT_BADCONN: i32 = 2;
+pub const EXIT_USER: i32 = 3;
 
 pub struct PsqlState {
     pub conn: Option<PgConn>,
@@ -31,315 +42,132 @@ pub struct PsqlState {
     pub conninfo: Vec<(String, String)>,
     /// get_progname(argv[0]) (startup.c:152), the fallback application name.
     pub progname: String,
-    pub vars: HashMap<String, String>,
+    pub vars: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// The variable ON_ERROR_STOP, which has a hook.
+    pub on_error_stop: bool,
     pub popt: PrintOptions,
     pub timing: bool,
     pub quiet: bool,
+    /// Whether the current source is one a user types (pset.cur_cmd_interactive).
     pub interactive: bool,
     /// stdin is a terminal (PSQL_INTERACTIVE overrides the fd report).
     pub stdin_is_tty: bool,
-    pub last_error: bool,
+    pub stdin: Rc<RefCell<Input>>,
+    /// Where commands and COPY data come from (pset.cur_cmd_source).
+    pub source: Rc<RefCell<Input>>,
+    pub history: Vec<Vec<u8>>,
     /// wasm raw-fd transport override (fd 3 read / fd 4 write).
     pub fd_transport: Option<(i32, i32)>,
-    /// Lines pending from \i etc. are handled by the caller's input stack.
-    pub quit: bool,
-    pub exit_code: i32,
 }
 
 impl PsqlState {
-    fn var_bool(&self, name: &str) -> bool {
-        matches!(
-            self.vars.get(name).map(|s| s.as_str()),
-            Some("on") | Some("true") | Some("1") | Some("yes")
-        )
+    /// standard_strings (common.c:2642).
+    pub fn standard_strings(&self) -> bool {
+        self.conn.as_ref().and_then(|c| c.parameter_status("standard_conforming_strings")) == Some("on")
     }
-}
 
-// ------------------------------------------------------------ query results
-
-fn field_align(type_oid: u32) -> char {
-    // printquery.c column alignment: numerics are right-aligned.
-    match type_oid {
-        20 | 21 | 23 | 26 | 28 | 29 | 700 | 701 | 790 | 1700 | 5069 => 'r',
-        _ => 'l',
-    }
-}
-
-/// `conn` is the connection `r` is the last rowset of.
-pub fn result_to_table(conn: &PgConn, r: &QueryResult) -> print::Table {
-    let columns = conn.result_columns();
-    print::Table {
-        title: None,
-        headers: columns.iter().map(|(n, _)| String::from_utf8_lossy(n).into_owned()).collect(),
-        aligns: columns.iter().map(|(_, t)| field_align(*t)).collect(),
-        cells: r
-            .rows
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|c| {
-                        c.as_ref().map(|b| String::from_utf8_lossy(b).into_owned())
-                    })
-                    .collect()
-            })
-            .collect(),
-        footers: None,
-    }
-}
-
-/// PrintTiming (common.c).
-fn print_timing(elapsed_ms: f64) {
-    if elapsed_ms < 1000.0 {
-        println!("Time: {elapsed_ms:.3} ms");
-        return;
-    }
-    let seconds = elapsed_ms / 1000.0;
-    if seconds < 60.0 {
-        let minutes = (seconds / 60.0) as i64;
-        println!("Time: {elapsed_ms:.3} ms ({:02}:{:06.3})", minutes, seconds - (minutes as f64) * 60.0);
-        return;
-    }
-    let minutes = (seconds / 60.0) as i64;
-    let seconds = seconds - (minutes as f64) * 60.0;
-    if minutes < 60 {
-        println!("Time: {elapsed_ms:.3} ms ({minutes:02}:{seconds:06.3})");
-        return;
-    }
-    let hours = minutes / 60;
-    let minutes = minutes % 60;
-    if hours < 24 {
-        println!("Time: {elapsed_ms:.3} ms ({hours:02}:{minutes:02}:{seconds:06.3})");
-    } else {
-        let days = hours / 24;
-        let hours = hours % 24;
-        println!(
-            "Time: {elapsed_ms:.3} ms ({days:.0} d {hours:02}:{minutes:02}:{seconds:06.3})"
-        );
-    }
-}
-
-fn print_notifications(conn: &mut PgConn) {
-    while let Some(n) = conn.next_notify() {
-        if n.extra.is_empty() {
-            println!(
-                "Asynchronous notification \"{}\" received from server process with PID {}.",
-                n.channel, n.be_pid
-            );
-        } else {
-            println!(
-                "Asynchronous notification \"{}\" with payload \"{}\" received from server process with PID {}.",
-                n.channel, n.extra, n.be_pid
-            );
+    /// psql_get_variable (common.c:190).
+    pub fn variable(&self, name: &[u8], quote: Quote) -> Option<Vec<u8>> {
+        let value = self.vars.get(name)?;
+        match quote {
+            Quote::Plain => Some(value.clone()),
+            Quote::Literal => self.escape_literal(value),
+            Quote::Ident => Some(double_quotes(value, b'"')),
         }
     }
-    let _ = std::io::stdout().flush();
-}
 
-/// Send one SQL statement (simple protocol) and render every result, as
-/// psql's SendQuery/SendQueryAndProcessResults does. Returns success.
-/// `num_copy_from_stdin`: COPY ... FROM STDIN commands in `query`, or -1.
-pub fn send_query(
-    st: &mut PsqlState,
-    query: &str,
-    input: &mut input::InputStack,
-    num_copy_from_stdin: i32,
-) -> bool {
-    let Some(conn) = st.conn.as_mut() else {
-        eprintln!("You are currently not connected to a database.");
-        return false;
-    };
-    // upstream 29921259e83b (18.6): Teach psql to skip in-line COPY ... FROM STDIN data after a failure.
-    let mut num_copy_from_stdin = if num_copy_from_stdin < 0 {
-        let standard_strings =
-            conn.parameter_status("standard_conforming_strings").map(|v| v == "on").unwrap_or(true);
-        ScanState::count_copy_from_stdin_in_string(query, standard_strings)
-    } else {
-        num_copy_from_stdin
-    };
-    let start = std::time::Instant::now();
-    if !conn.send_query(query) {
-        eprintln!("{}", conn.error_message());
-        st.conn = None;
-        return false;
+    pub fn escape_literal(&self, text: &[u8]) -> Option<Vec<u8>> {
+        Some(double_quotes(text, b'\''))
     }
-    let mut ok = true;
-    let mut suppress_next_tag = false;
-    loop {
-        match conn.get_result_or_copy_in() {
-            Err(e) => {
-                eprintln!("{e:?}");
-                ok = false;
-                break;
-            }
-            Ok(None) => break,
-            Ok(Some(r)) => match r.status {
-                ExecStatus::TuplesOk => {
-                    let t = result_to_table(conn, &r);
-                    let mut out = std::io::stdout();
-                    let _ = print::print_table(&t, &st.popt, &mut out);
-                    let _ = out.flush();
-                    // psql also prints the command tag after RETURNING
-                    // result sets (PrintQueryResult, common.c).
-                    if !st.quiet
-                        && ["INSERT ", "UPDATE ", "DELETE ", "MERGE "]
-                            .iter()
-                            .any(|p| r.cmd_tag.starts_with(p))
-                    {
-                        println!("{}", r.cmd_tag);
-                        let _ = std::io::stdout().flush();
-                    }
-                }
-                ExecStatus::CommandOk => {
-                    if !st.quiet && !st.popt.tuples_only && !r.cmd_tag.is_empty() && !suppress_next_tag {
-                        println!("{}", r.cmd_tag);
-                        let _ = std::io::stdout().flush();
-                    }
-                    suppress_next_tag = false;
-                }
-                ExecStatus::Empty => {}
-                ExecStatus::Error => {
-                    eprintln!("{}", error_text(conn, &r));
-                    ok = false;
-                }
-                ExecStatus::CopyBoth => {
-                    eprintln!("unexpected PQresultStatus: 8");
-                    std::process::exit(2);
-                }
-                ExecStatus::CopyIn => {
-                    // upstream 29921259e83b (18.6): an unrequested COPY_IN
-                    // is a broken or malicious server; C exits EXIT_BADCONN.
-                    if num_copy_from_stdin <= 0 {
-                        eprintln!("unexpected COPY_IN result, aborting connection");
-                        let _ = std::io::stderr().flush();
-                        std::process::exit(2);
-                    }
-                    num_copy_from_stdin -= 1;
-                    handle_copy_in(Some(conn), input);
-                }
-                ExecStatus::CopyOut => {
-                    ok &= handle_copy_out(conn);
-                    suppress_next_tag = true;
-                }
-            },
-        }
-    }
-    if conn.connection_bad() {
-        st.conn = None;
-        if !st.interactive {
-            st.quit = true;
-            st.exit_code = 2;
-        } else {
-            eprintln!("The connection to the server was lost. Attempting reset: Failed.");
-        }
-    }
-    // upstream 29921259e83b (18.6): eat the in-line data of COPY FROM STDIN
-    // command(s) that failed before COPY_IN (text assumed); not from a tty.
-    let discard_from_tty = input.current_is_stdin() && st.stdin_is_tty;
-    while num_copy_from_stdin > 0 {
-        if !discard_from_tty {
-            handle_copy_in(None, input);
-        }
-        num_copy_from_stdin -= 1;
-    }
-    if st.timing {
-        print_timing(start.elapsed().as_secs_f64() * 1000.0);
-    }
-    if let Some(conn) = st.conn.as_mut() {
-        print_notifications(conn);
-    }
-    st.last_error = !ok;
-    ok
-}
 
-/// handleCopyIn: lines of the current input source up to "\." or its EOF
-/// go to the server; with `conn` None they are read and discarded
-/// (upstream 29921259e83b, 18.6: the COPY failed before COPY_IN).
-fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut input::InputStack) {
-    loop {
-        match input.read_line_current() {
-            None => {
-                if let Some(c) = conn.as_deref_mut() {
-                    let _ = c.put_copy_end();
-                }
-                break;
+    /// SetVariable (variables.c:282); None deletes. false = refused, which is
+    /// reported here.
+    pub fn set_variable(&mut self, name: Vec<u8>, value: Option<Vec<u8>>) -> bool {
+        let valid = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_' || *b >= 0x80;
+        if name.is_empty() || !name.iter().all(valid) {
+            if value.is_some() {
+                log::error([b"invalid variable name: \"", &name[..], b"\""].concat());
             }
-            Some(line) => {
-                if line == "\\." {
-                    if let Some(c) = conn.as_deref_mut() {
-                        let _ = c.put_copy_end();
-                    }
-                    break;
-                }
-                if let Some(c) = conn.as_deref_mut() {
-                    let mut data = line.into_bytes();
-                    data.push(b'\n');
-                    let _ = c.put_copy_data(&data);
-                }
-            }
+            return value.is_none();
         }
+        let mut value = value;
+        if name == b"ON_ERROR_STOP" {
+            // bool_substitute_hook, on_error_stop_hook (startup.c).
+            let set = match value {
+                None => b"off".to_vec(),
+                Some(v) if v.is_empty() => b"on".to_vec(),
+                Some(v) => v,
+            };
+            match commands::parse_bool(&set, "ON_ERROR_STOP") {
+                Some(b) => self.on_error_stop = b,
+                None => return false,
+            }
+            value = Some(set);
+        }
+        match value {
+            Some(v) => self.vars.insert(name, v),
+            None => self.vars.remove(&name),
+        };
+        true
     }
 }
 
-/// PQresultErrorMessage: the server's error, or the connection's.
-pub fn error_text(conn: &PgConn, r: &QueryResult) -> String {
-    match r.diag {
-        Some(_) => String::from_utf8_lossy(conn.last_error()).trim_end().to_string(),
-        // pgclient's second line is PQgetResult's inside a server; libpq's
-        // clients see the first alone.
-        None => r.err.strip_suffix("\ninvalid socket").unwrap_or(&r.err).to_string(),
+fn double_quotes(text: &[u8], quote: u8) -> Vec<u8> {
+    let mut out = vec![quote];
+    for &b in text {
+        out.extend(std::iter::repeat_n(b, 1 + usize::from(b == quote)));
     }
+    out.push(quote);
+    out
 }
 
-/// handleCopyOut: false = the server or the connection failed.
-fn handle_copy_out(conn: &mut PgConn) -> bool {
-    let mut out = std::io::stdout();
-    let ok = loop {
-        match conn.get_copy_data() {
-            Ok(CopyData::Msg(d)) => {
-                let _ = out.write_all(&d);
-            }
-            Ok(CopyData::End) => break true,
-            Ok(CopyData::Block) => {
-                if conn.wait_readable().is_err() || !conn.consume_input() {
-                    eprintln!("COPY data transfer failed: {}", conn.error_message());
-                    break false;
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                conn.drain();
-                break false;
-            }
-        }
-    };
-    let _ = out.flush();
-    ok
+/// fputs(text, stdout) for text that need not be UTF-8.
+pub fn put(text: impl AsRef<[u8]>) {
+    let _ = std::io::stdout().write_all(text.as_ref());
 }
 
-// ------------------------------------------------------------------ prompts
+/// Bytes as a String of as many characters, for code that works on `str` and
+/// looks at ASCII ones alone; `narrow` turns it back.
+pub fn widen(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| b as char).collect()
+}
 
-fn prompt(st: &PsqlState, scan: &ScanState, first: bool) -> String {
+pub fn narrow(text: &str) -> Vec<u8> {
+    text.chars().map(|c| c as u8).collect()
+}
+
+fn prompt(st: &PsqlState, scan: &Scanner, first: bool) -> String {
     let db = connect::param(st, "dbname");
     let txn = match st.conn.as_ref().map(PgConn::transaction_status) {
         Some(TransactionStatus::InTrans) => "*",
         Some(TransactionStatus::InError) => "!",
         _ => "",
     };
-    let superuser = st
-        .conn
-        .as_ref()
-        .and_then(|c| c.parameter_status("is_superuser"))
-        .map(|v| v == "on")
-        .unwrap_or(false);
+    let superuser = st.conn.as_ref().and_then(|c| c.parameter_status("is_superuser")) == Some("on");
     let mark = if superuser { "#" } else { ">" };
-    if first {
-        format!("{db}={txn}{mark} ")
-    } else {
-        format!("{db}{}{txn}{mark} ", scan.prompt2_char())
-    }
+    let state = if first { '=' } else { scan.prompt2_char() };
+    format!("{db}{state}{txn}{mark} ")
 }
 
 // --------------------------------------------------------------------- main
+
+/// What -c and -f ask for, in their order (SimpleActionList).
+enum Action {
+    Query(Vec<u8>),
+    /// A backslash command, without its backslash.
+    Slash(Vec<u8>),
+    /// None: standard input, for want of other orders.
+    File(Option<Vec<u8>>),
+}
+
+fn fail(message: &str) -> ! {
+    log::error(message);
+    std::process::exit(EXIT_FAILURE);
+}
+
+fn parameter(value: Vec<u8>) -> String {
+    String::from_utf8(value).unwrap_or_else(|_| fail(connect::NOT_UTF8))
+}
 
 fn main() {
     // C psql runs with SIGPIPE at its default: writing to a closed stdout pipe
@@ -355,22 +183,23 @@ fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    let mut args = std::env::args();
-    let progname = pg_path::get_progname(&args.next().unwrap_or_default()).to_string();
+    let mut args = std::env::args_os().map(|a| a.into_encoded_bytes());
+    let argv0 = args.next().unwrap_or_default();
+    let progname = pg_path::get_progname(&String::from_utf8_lossy(&argv0)).to_string();
+    log::init(&progname);
     let mut host: Option<String> = None;
     let mut port: Option<String> = None;
     let mut user: Option<String> = None;
     let mut dbname: Option<String> = None;
-    let mut commands: Vec<String> = Vec::new();
-    let mut files: Vec<String> = Vec::new();
+    let mut actions: Vec<Action> = Vec::new();
     let mut quiet = false;
-    let mut set_vars: Vec<(String, String)> = Vec::new();
+    let mut set_vars: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     let mut popt = PrintOptions::default();
     let mut fd_transport: Option<(i32, i32)> = None;
-    let mut positional: Vec<String> = Vec::new();
+    let mut positional: Vec<Vec<u8>> = Vec::new();
 
     // startup.c:536 getopt_long: bundled short options, attached or next-word arguments, `--`.
-    let argv: Vec<String> = args.collect();
+    let argv: Vec<Vec<u8>> = args.collect();
     let parsed = args::getopt_long(&argv).unwrap_or_else(|m| {
         eprintln!("psql: {m}");
         eprintln!("psql: hint: Try \"psql --help\" for more information.");
@@ -387,12 +216,18 @@ fn main() {
         // getopt_long hands every argument-taking option its argument.
         let mut need = || val.take().unwrap_or_default();
         match a.as_str() {
-            "-h" | "--host" => host = Some(need()),
-            "-p" | "--port" => port = Some(need()),
-            "-U" | "--username" => user = Some(need()),
-            "-d" | "--dbname" => dbname = Some(need()),
-            "-c" | "--command" => commands.push(need()),
-            "-f" | "--file" => files.push(need()),
+            "-h" | "--host" => host = Some(parameter(need())),
+            "-p" | "--port" => port = Some(parameter(need())),
+            "-U" | "--username" => user = Some(parameter(need())),
+            "-d" | "--dbname" => dbname = Some(parameter(need())),
+            "-c" | "--command" => {
+                let text = need();
+                actions.push(match text.strip_prefix(b"\\") {
+                    Some(command) => Action::Slash(command.to_vec()),
+                    None => Action::Query(text),
+                });
+            }
+            "-f" | "--file" => actions.push(Action::File(Some(need()))),
             "-X" | "--no-psqlrc" => {}
             "-q" | "--quiet" => quiet = true,
             "-t" | "--tuples-only" => popt.tuples_only = true,
@@ -400,16 +235,16 @@ fn main() {
             "-x" | "--expanded" => popt.expanded = true,
             "-v" | "--set" | "--variable" => {
                 let kv = need();
-                match kv.split_once('=') {
-                    Some((k, v)) => set_vars.push((k.to_string(), v.to_string())),
-                    None => set_vars.push((kv, String::new())),
-                }
+                set_vars.push(match kv.iter().position(|&b| b == b'=') {
+                    Some(i) => (kv[..i].to_vec(), Some(kv[i + 1..].to_vec())),
+                    None => (kv, None), // deletes it (startup.c:653)
+                });
             }
             "--fd-wire" => {
                 // Raw-fd/pipe transport: "R,W" fd numbers. Default 4,5 —
                 // NOT 3: in the wasm host (tools/wasm-web/pgrust-wasi.js)
                 // fd 3 is the WASI "/" preopen directory.
-                let v = need();
+                let v = parameter(need());
                 let (r, w) = v.split_once(',').unwrap_or(("4", "5"));
                 fd_transport = Some((r.parse().unwrap_or(4), w.parse().unwrap_or(5)));
             }
@@ -427,14 +262,14 @@ fn main() {
             }
         }
     }
-    // startup.c:715: operands fill dbname, then the user name.
+    // startup.c:733: operands fill dbname, then the user name.
     for p in positional {
         if dbname.is_none() {
-            dbname = Some(p);
+            dbname = Some(parameter(p));
         } else if user.is_none() {
-            user = Some(p);
+            user = Some(parameter(p));
         } else if !quiet {
-            eprintln!("psql: warning: extra command-line argument \"{p}\" ignored");
+            log::warning([b"extra command-line argument \"", &p[..], b"\" ignored"].concat());
         }
     }
 
@@ -453,25 +288,33 @@ fn main() {
         Ok("0") => false,
         _ => std::io::stdin().is_terminal(),
     };
-    let interactive = commands.is_empty() && files.is_empty() && tty;
+    // startup.c:217: without orders a script on standard input is one.
+    if actions.is_empty() && !tty {
+        actions.push(Action::File(None));
+    }
+    let interactive = actions.is_empty();
+    let stdin = Rc::new(RefCell::new(Input::stdin()));
 
     let mut st = PsqlState {
         conn: None,
         conninfo: Vec::new(),
         progname,
-        vars: HashMap::new(),
+        vars: BTreeMap::new(),
+        on_error_stop: false,
         popt,
         timing: false,
         quiet,
         interactive,
         stdin_is_tty: tty,
-        last_error: false,
+        source: Rc::clone(&stdin),
+        stdin,
+        history: Vec::new(),
         fd_transport,
-        quit: false,
-        exit_code: 0,
     };
     for (k, v) in set_vars {
-        st.vars.insert(k, v);
+        if !st.set_variable(k, v) {
+            std::process::exit(EXIT_FAILURE);
+        }
     }
 
     let params = [
@@ -482,8 +325,8 @@ fn main() {
         ("fallback_application_name", Some(st.progname.as_str())),
     ];
     let conn = connect::open(&st, &params, true).unwrap_or_else(|e| {
-        eprintln!("psql: error: {e}");
-        std::process::exit(2);
+        log::error(e);
+        std::process::exit(EXIT_BADCONN);
     });
     // The banner comes first, printSSLInfo's line behind it.
     st.conn = Some(conn);
@@ -507,42 +350,33 @@ fn main() {
         println!();
     }
 
-    // -c commands: each is sent as ONE simple query (psql -c semantics).
-    if !commands.is_empty() {
-        let mut input = input::InputStack::empty();
-        let mut rc = 0;
-        for c in &commands {
-            if let Some(rest) = c.trim_start().strip_prefix('\\') {
-                let mut scan = ScanState::new();
-                commands::exec_meta(&mut st, rest, &mut input, &mut scan);
-            } else if !send_query(&mut st, c, &mut input, -1) {
-                rc = 1;
+    let mut result = 0;
+    for action in &actions {
+        result = match action {
+            Action::Query(text) => {
+                log::set_terse(true);
+                i32::from(!query::send_query(&mut st, text, -1))
             }
-            if st.quit {
-                break;
+            Action::Slash(command) => {
+                log::set_terse(true);
+                let mut scan = Scanner::new();
+                scan.setup(command, st.popt.encoding, st.standard_strings());
+                i32::from(commands::handle_slash(&mut st, &mut scan) == commands::Outcome::Error)
             }
+            Action::File(name) => mainloop::process_file(&mut st, name.as_deref()),
+        };
+        if result != 0 && st.on_error_stop {
+            break;
         }
-        st.conn = None;
-        std::process::exit(if st.exit_code != 0 { st.exit_code } else { rc });
+    }
+    if actions.is_empty() {
+        log::set_terse(true);
+        let stdin = Rc::clone(&st.stdin);
+        result = mainloop::main_loop(&mut st, stdin);
     }
 
-    // -f files then stdin.
-    let mut input = if files.is_empty() {
-        input::InputStack::stdin()
-    } else {
-        match input::InputStack::files(&files) {
-            Ok(i) => i,
-            Err(e) => {
-                eprintln!("psql: error: {e}");
-                std::process::exit(1);
-            }
-        }
-    };
-
-    main_loop(&mut st, &mut input);
-
     st.conn = None; // process::exit runs no destructor: say goodbye here
-    std::process::exit(st.exit_code);
+    std::process::exit(result);
 }
 
 fn server_major(v: &str) -> i32 {
@@ -553,73 +387,13 @@ fn client_major() -> i32 {
     PSQL_VERSION.split('.').next().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
-fn main_loop(st: &mut PsqlState, input: &mut input::InputStack) {
-    let mut scan = ScanState::new();
-    loop {
-        if st.quit {
-            break;
-        }
-        // Track standard_conforming_strings from the server.
-        if let Some(c) = st.conn.as_ref() {
-            scan.standard_strings =
-                c.parameter_status("standard_conforming_strings").map(|v| v == "on").unwrap_or(true);
-        }
-        let line = if st.interactive {
-            let p = prompt(st, &scan, scan.buffer_empty() && scan.buf.is_empty());
-            input.read_line_interactive(&p)
-        } else {
-            input.read_line_raw()
-        };
-        let Some(line) = line else {
-            // EOF: a non-empty query buffer is executed even without its
-            // terminating semicolon (psql MainLoop's EOF arm).
-            if !scan.buffer_empty() {
-                let q = std::mem::take(&mut scan.buf);
-                // upstream 29921259e83b (18.6): a trailing COPY counts too.
-                let ncopy = scan.count_copy_from_stdin();
-                send_query(st, &q, input, ncopy);
-            }
-            scan.reset_buffer();
-            if input.pop() {
-                continue;
-            }
-            break;
-        };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        // Interactive convenience words (psql: only when buffer is empty).
-        if st.interactive && scan.buf.is_empty() {
-            let t = line.trim();
-            if t == "quit" || t == "exit" {
-                break;
-            }
-            if t == "help" {
-                println!("You are using psql, the command-line interface to PostgreSQL.");
-                println!("Type:  \\copyright for distribution terms");
-                println!("       \\h for help with SQL commands");
-                println!("       \\? for help with psql commands");
-                println!("       \\g or terminate with semicolon to execute query");
-                println!("       \\q to quit");
-                continue;
-            }
-        }
-
-        let vars = st.vars.clone();
-        for item in scan.scan_line(&line, &vars) {
-            match item {
-                ScanItem::Statement(s, ncopy) => {
-                    send_query(st, &s, input, ncopy);
-                    if st.var_bool("ON_ERROR_STOP") && st.last_error {
-                        st.quit = true;
-                        st.exit_code = 3;
-                    }
-                }
-                ScanItem::Backslash(rest) => {
-                    commands::exec_meta(st, &rest, input, &mut scan);
-                }
-            }
-            if st.quit {
-                break;
-            }
-        }
+    #[test]
+    fn widened_bytes_come_back() {
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(narrow(&widen(&all)), all);
     }
 }

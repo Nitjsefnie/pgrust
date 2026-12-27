@@ -1,139 +1,56 @@
 //! Meta-command (backslash command) parsing and execution, mirroring psql's
 //! command.c semantics for the increment-1 command set:
-//!   \q \c[onnect] \conninfo \l \d \dt \di \dv \ds \df \dn \? \timing \x \a
+//!   \q \c[onnect] \conninfo \l \d \dt \di \dv \ds \df \dn \? \timing \x \a \t
 //!   \echo \i \set \unset
 //! Everything else gets psql's "invalid command" error; the deliberately
 //! unimplemented psql features (\copy, \gexec, crosstabview, \h, large
 //! objects) get a clean "not supported" message instead of a half port.
 
-use crate::input::InputStack;
-use crate::lexer::ScanState;
-use crate::{connect, describe, help, print, PsqlState};
+use std::io::Write;
 
-/// One parsed option token, with psql's OT_NORMAL quoting: single quotes
-/// stripped (with escape processing), double quotes KEPT (patterns need
-/// them), :var expanded outside quotes.
-fn scan_option(rest: &mut &str, vars: &std::collections::HashMap<String, String>) -> Option<String> {
-    let s = rest.trim_start();
-    if s.is_empty() || s.starts_with('\\') {
-        *rest = s;
-        return None;
-    }
-    let chars: Vec<char> = s.chars().collect();
-    let mut i = 0usize;
-    let n = chars.len();
-    let mut out = String::new();
-    while i < n {
-        let c = chars[i];
-        match c {
-            ' ' | '\t' => break,
-            '\\' => break, // next backslash command starts here
-            '\'' => {
-                i += 1;
-                while i < n {
-                    let q = chars[i];
-                    if q == '\'' {
-                        if i + 1 < n && chars[i + 1] == '\'' {
-                            out.push('\'');
-                            i += 2;
-                            continue;
-                        }
-                        i += 1;
-                        break;
-                    } else if q == '\\' && i + 1 < n {
-                        // C-style escapes inside single quotes.
-                        let e = chars[i + 1];
-                        out.push(match e {
-                            'n' => '\n',
-                            't' => '\t',
-                            'r' => '\r',
-                            'b' => '\u{8}',
-                            'f' => '\u{c}',
-                            _ => e,
-                        });
-                        i += 2;
-                    } else {
-                        out.push(q);
-                        i += 1;
-                    }
-                }
-            }
-            '"' => {
-                // Copied verbatim INCLUDING the quotes.
-                out.push('"');
-                i += 1;
-                while i < n {
-                    let q = chars[i];
-                    out.push(q);
-                    i += 1;
-                    if q == '"' {
-                        break;
-                    }
-                }
-            }
-            ':' if i + 1 < n && (chars[i + 1].is_alphanumeric() || chars[i + 1] == '_') => {
-                let mut j = i + 1;
-                while j < n && (chars[j].is_alphanumeric() || chars[j] == '_') {
-                    j += 1;
-                }
-                let name: String = chars[i + 1..j].iter().collect();
-                if let Some(v) = vars.get(&name) {
-                    out.push_str(v);
-                    i = j;
-                } else {
-                    out.push(':');
-                    i += 1;
-                }
-            }
-            _ => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    *rest = &s[chars[..i].iter().map(|c| c.len_utf8()).sum::<usize>()..];
-    Some(out)
+use crate::lexer::{OptionKind, Scanner};
+use crate::query::discard_copy_data;
+use crate::{connect, describe, help, log, mainloop, print, put, widen, PsqlState};
+
+/// backslashResult, as far as this port's commands go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Outcome {
+    Skip,
+    Terminate,
+    Error,
 }
 
-/// Execute one backslash line (without the leading '\'). May contain a
-/// chained further command after this one's arguments.
-pub fn exec_meta(st: &mut PsqlState, line: &str, input: &mut InputStack, scan: &mut ScanState) {
-    let mut rest = line;
-    // Command word: everything up to whitespace or backslash.
-    let cmd_end = rest
-        .char_indices()
-        .find(|(_, c)| c.is_whitespace() || *c == '\\')
-        .map(|(i, _)| i)
-        .unwrap_or(rest.len());
-    let cmd = &rest[..cmd_end];
-    rest = &rest[cmd_end..];
-    if cmd.is_empty() {
-        // "\\" alone: psql's separator; nothing to do.
-        return;
-    }
-    let vars = st.vars.clone();
-    let mut opts: Vec<String> = Vec::new();
-    let mut opt_rest = rest;
-    // Pre-scan all options (commands consume what they need).
-    loop {
-        let before = opt_rest;
-        match scan_option(&mut opt_rest, &vars) {
-            Some(o) => opts.push(o),
-            None => {
-                opt_rest = before.trim_start();
-                break;
-            }
+impl From<bool> for Outcome {
+    fn from(ok: bool) -> Self {
+        if ok {
+            Outcome::Skip
+        } else {
+            Outcome::Error
         }
     }
-    let chained = opt_rest.strip_prefix('\\').map(|s| s.to_string());
+}
 
-    dispatch(st, cmd, &opts, rest.trim_start(), input, scan);
-
-    if let Some(next) = chained {
-        if !next.is_empty() {
-            exec_meta(st, &next, input, scan);
+/// HandleSlashCmds: `scan` stands behind the backslash; on return it stands
+/// behind the command, or at the line's end after a failed one.
+pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner) -> Outcome {
+    let cmd = scan.slash_command();
+    let outcome = exec_command(st, &cmd, scan);
+    if outcome == Outcome::Error {
+        // Throw away the rest of the line: a command after the failed one
+        // must not run.
+        while option(st, scan, OptionKind::WholeLine, false).is_some() {}
+    } else {
+        while let Some(arg) = option(st, scan, OptionKind::Normal, false) {
+            log::warning([b"\\", &cmd[..], b": extra argument \"", &arg, b"\" ignored"].concat());
         }
     }
+    scan.slash_command_end();
+    let _ = std::io::stdout().flush();
+    outcome
+}
+
+fn option(st: &PsqlState, scan: &mut Scanner, kind: OptionKind, semicolon: bool) -> Option<Vec<u8>> {
+    scan.slash_option(kind, semicolon, &|name, quote| st.variable(name, quote)).map(|(text, _)| text)
 }
 
 fn on_off(b: bool) -> &'static str {
@@ -144,50 +61,58 @@ fn on_off(b: bool) -> &'static str {
     }
 }
 
-fn parse_bool(v: &str, name: &str, cur: bool) -> Option<bool> {
-    match v.to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" | "1" => Some(true),
-        "off" | "false" | "no" | "0" => Some(false),
-        _ => {
-            eprintln!("unrecognized value \"{v}\" for \"{name}\": Boolean expected");
-            let _ = cur;
-            None
-        }
+/// ParseVariableBool: any unambiguous beginning of true, false, yes, no, on
+/// and off, or 1 and 0; anything else is reported.
+pub fn parse_bool(value: &[u8], name: &str) -> Option<bool> {
+    let begins = |word: &str, at_least: usize| {
+        value.len() >= at_least
+            && word.as_bytes().get(..value.len()).is_some_and(|w| w.eq_ignore_ascii_case(value))
+    };
+    if begins("true", 1) || begins("yes", 1) || begins("on", 2) || value == b"1" {
+        Some(true)
+    } else if begins("false", 1) || begins("no", 1) || begins("off", 2) || value == b"0" {
+        Some(false)
+    } else {
+        let shown = [b"unrecognized value \"", value, b"\" for \"", name.as_bytes(), b"\": Boolean expected"];
+        log::error(shown.concat());
+        None
     }
 }
 
-fn dispatch(
-    st: &mut PsqlState,
-    cmd: &str,
-    opts: &[String],
-    raw_rest: &str,
-    input: &mut InputStack,
-    scan: &mut ScanState,
-) {
+/// A switch without an argument is thrown, with one it is set.
+fn switch(arg: Option<Vec<u8>>, name: &str, now: &mut bool) -> bool {
+    match arg {
+        None => *now = !*now,
+        Some(v) => match parse_bool(&v, name) {
+            Some(b) => *now = b,
+            None => return false,
+        },
+    }
+    true
+}
+
+fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
+    use OptionKind::{Normal, WholeLine};
+    let missing = || {
+        log::error([b"\\", cmd, b": missing required argument"].concat());
+        Outcome::Error
+    };
     match cmd {
-        "q" | "quit" => st.quit = true,
-        "x" => {
-            match opts.first() {
-                None => st.popt.expanded = !st.popt.expanded,
-                Some(v) => {
-                    if let Some(b) = parse_bool(v, "\\x", st.popt.expanded) {
-                        st.popt.expanded = b;
-                    } else {
-                        st.last_error = true;
-                        return;
-                    }
-                }
+        b"q" | b"quit" => return Outcome::Terminate,
+        b"x" => {
+            if !switch(option(st, scan, Normal, true), "expanded", &mut st.popt.expanded) {
+                return Outcome::Error;
             }
             if !st.quiet {
                 println!("Expanded display is {}.", on_off(st.popt.expanded));
             }
         }
-        "a" => {
-            if st.popt.format == print::FORMAT_ALIGNED {
-                st.popt.format = print::FORMAT_UNALIGNED;
+        b"a" => {
+            st.popt.format = if st.popt.format == print::FORMAT_ALIGNED {
+                print::FORMAT_UNALIGNED
             } else {
-                st.popt.format = print::FORMAT_ALIGNED;
-            }
+                print::FORMAT_ALIGNED
+            };
             if !st.quiet {
                 if st.popt.format == print::FORMAT_ALIGNED {
                     println!("Output format is aligned.");
@@ -196,166 +121,149 @@ fn dispatch(
                 }
             }
         }
-        "t" => {
-            match opts.first() {
-                None => st.popt.tuples_only = !st.popt.tuples_only,
-                Some(v) => match parse_bool(v, "\\t", st.popt.tuples_only) {
-                    Some(b) => st.popt.tuples_only = b,
-                    None => {
-                        st.last_error = true;
-                        return;
-                    }
-                },
+        b"t" => {
+            if !switch(option(st, scan, Normal, true), "tuples_only", &mut st.popt.tuples_only) {
+                return Outcome::Error;
             }
             if !st.quiet {
                 println!("Tuples only is {}.", on_off(st.popt.tuples_only));
             }
         }
-        "timing" => {
-            match opts.first() {
-                None => st.timing = !st.timing,
-                Some(v) => match parse_bool(v, "\\timing", st.timing) {
-                    Some(b) => st.timing = b,
-                    None => {
-                        st.last_error = true;
-                        return;
-                    }
-                },
-            }
+        b"timing" => {
+            let ok = switch(option(st, scan, Normal, false), "\\timing", &mut st.timing);
             if !st.quiet {
                 println!("Timing is {}.", on_off(st.timing));
             }
+            return ok.into();
         }
-        "echo" => {
-            // \echo [-n] args...  Note: uses the RAW remainder split into
-            // the already-scanned options.
-            let mut items: Vec<&str> = opts.iter().map(|s| s.as_str()).collect();
-            let mut newline = true;
-            if items.first() == Some(&"-n") {
-                newline = false;
-                items.remove(0);
-            }
-            let text = items.join(" ");
-            if newline {
-                println!("{text}");
-            } else {
-                print!("{text}");
-            }
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-            let _ = raw_rest;
-        }
-        "set" => match opts.len() {
-            0 => {
-                let mut names: Vec<&String> = st.vars.keys().collect();
-                names.sort();
-                for n in names {
-                    println!("{n} = '{}'", st.vars[n]);
+        b"echo" => {
+            // \echo [-n] args...
+            let mut items = Vec::new();
+            let mut newline: &[u8] = b"\n";
+            while let Some((item, quoted)) = scan.slash_option(Normal, false, &|n, q| st.variable(n, q)) {
+                if items.is_empty() && !newline.is_empty() && !quoted && item == b"-n" {
+                    newline = b"";
+                } else {
+                    items.push(item);
                 }
             }
-            _ => {
-                let name = opts[0].clone();
-                let value = opts[1..].concat();
-                st.vars.insert(name, value);
-            }
-        },
-        "unset" => match opts.first() {
-            None => {
-                eprintln!("\\unset: missing required argument");
-                st.last_error = true;
-            }
-            Some(n) => {
-                st.vars.remove(n.as_str());
-            }
-        },
-        "i" | "include" => match opts.first() {
-            None => {
-                eprintln!("\\i: missing required argument");
-                st.last_error = true;
-            }
-            Some(f) => {
-                if let Err(e) = input.push_file(f) {
-                    eprintln!("{e}");
-                    st.last_error = true;
+            put([items.join(&b' '), newline.to_vec()].concat());
+        }
+        b"set" => {
+            let Some(name) = option(st, scan, Normal, false) else {
+                for (name, value) in &st.vars {
+                    put([name, &b" = '"[..], value, b"'\n"].concat());
                 }
-            }
-        },
-        "?" => {
-            let db = if st.conn.is_some() { Some(connect::param(st, "dbname")) } else { None };
-            print!("{}", help::slash_usage(db));
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-        }
-        "conninfo" => {
-            describe::conninfo(st);
-        }
-        "c" | "connect" => {
-            connect_command(st, opts);
-        }
-        "l" | "list" | "l+" | "list+" => {
-            let plus = cmd.ends_with('+');
-            if let Err(e) = describe::list_databases(st, opts.first().map(|s| s.as_str()), plus) {
-                eprintln!("{e}");
-                st.last_error = true;
-            }
-        }
-        "d" | "d+" | "dt" | "dt+" | "di" | "di+" | "dv" | "dv+" | "ds" | "ds+" | "dn"
-        | "dn+" | "df" | "df+" => {
-            let plus = cmd.ends_with('+');
-            let base = cmd.trim_end_matches('+');
-            let pattern = opts.first().map(|s| s.as_str());
-            let r = match base {
-                "d" => describe::d_command(st, pattern, plus),
-                "dn" => describe::list_schemas(st, pattern, plus),
-                "df" => describe::list_functions(st, pattern, plus),
-                _ => {
-                    let kinds = &base[1..]; // t / i / v / s
-                    describe::list_relations(st, kinds, pattern, plus)
-                }
+                return Outcome::Skip;
             };
-            if let Err(e) = r {
-                eprintln!("{e}");
-                st.last_error = true;
+            let mut value = Vec::new();
+            while let Some(more) = option(st, scan, Normal, false) {
+                value.extend_from_slice(&more);
             }
+            return st.set_variable(name, Some(value)).into();
+        }
+        b"unset" => {
+            return match option(st, scan, Normal, false) {
+                None => missing(),
+                Some(name) => st.set_variable(name, None).into(),
+            }
+        }
+        b"i" | b"include" => {
+            return match option(st, scan, Normal, true) {
+                None => missing(),
+                Some(name) => (mainloop::process_file(st, Some(&name)) == 0).into(),
+            }
+        }
+        b"?" => {
+            let _ = option(st, scan, Normal, false);
+            let db = st.conn.is_some().then(|| connect::param(st, "dbname"));
+            print!("{}", help::slash_usage(db));
+        }
+        b"conninfo" => describe::conninfo(st),
+        b"c" | b"connect" => return connect_command(st, scan).into(),
+        b"l" | b"list" | b"l+" | b"list+" => {
+            let pattern = option(st, scan, Normal, true);
+            return describe::list_databases(st, pattern.as_deref(), cmd.ends_with(b"+")).is_ok().into();
+        }
+        b"d" | b"d+" | b"dt" | b"dt+" | b"di" | b"di+" | b"dv" | b"dv+" | b"ds" | b"ds+" | b"dn" | b"dn+"
+        | b"df" | b"df+" => {
+            let pattern = option(st, scan, Normal, true);
+            let pattern = pattern.as_deref();
+            let plus = cmd.ends_with(b"+");
+            let done = match cmd.strip_suffix(b"+").unwrap_or(cmd) {
+                b"d" => describe::d_command(st, pattern, plus),
+                b"dn" => describe::list_schemas(st, pattern, plus),
+                b"df" => describe::list_functions(st, pattern, plus),
+                // t / i / v / s
+                base => describe::list_relations(st, &widen(&base[1..]), pattern, plus),
+            };
+            return done.is_ok().into();
         }
         // Deliberately-unsupported psql features (documented in README):
         // clean message, no half implementation.
-        "copy" | "crosstabview" | "gexec" | "gx" | "h" | "help" | "lo_import"
-        | "lo_export" | "lo_list" | "lo_unlink" => {
-            eprintln!("\\{cmd}: not supported by this psql port yet");
-            st.last_error = true;
+        b"copy" | b"crosstabview" | b"gexec" | b"gx" | b"h" | b"help" | b"lo_import" | b"lo_export"
+        | b"lo_list" | b"lo_unlink" => {
+            let args = if cmd == b"copy" { option(st, scan, WholeLine, false) } else { None };
+            log::error([b"\\", cmd, b": not supported by this psql port yet"].concat());
+            // The data of \copy ... from stdin follows in the script, and is
+            // no SQL.
+            let copy = [b"copy ", &args.unwrap_or_default()[..]].concat();
+            if Scanner::count_copy_from_stdin_in(&copy, st.popt.encoding, st.standard_strings()) > 0 {
+                discard_copy_data(st);
+            }
+            return Outcome::Error;
         }
         _ => {
-            eprintln!("invalid command \\{cmd}");
+            log::error([b"invalid command \\", cmd].concat());
             if st.interactive {
-                eprintln!("Try \\? for help.");
+                log::hint("Try \\? for help.");
             }
-            st.last_error = true;
+            return Outcome::Error;
         }
     }
-    let _ = scan;
+    Outcome::Skip
 }
 
 /// exec_command_connect: \c [-reuse-previous=on|off] [dbname [user [host
-/// [port]]]], where '-' keeps the current value.
-fn connect_command(st: &mut PsqlState, opts: &[String]) {
-    let (reuse, opts) = match opts.split_first() {
-        Some((first, rest)) if first.starts_with("-reuse-previous=") => {
-            match parse_bool(&first["-reuse-previous=".len()..], "-reuse-previous", false) {
-                Some(b) => (Some(b), rest),
-                None => {
-                    st.last_error = true;
-                    return;
-                }
-            }
-        }
-        _ => (None, opts),
+/// [port]]]], where an unquoted '-' keeps the current value.
+fn connect_command(st: &mut PsqlState, scan: &mut Scanner) -> bool {
+    let mut arg = || {
+        let given = scan.slash_option(OptionKind::SqlIdHack, true, &|n, q| st.variable(n, q))?;
+        Some(given).filter(|(text, quoted)| *quoted || (!text.is_empty() && text != b"-")).map(|(text, _)| text)
     };
-    let arg = |i: usize| opts.get(i).filter(|s| *s != "-").map(|s| s.trim_matches('"').to_string());
-    if !connect::reconnect(st, reuse, [arg(0), arg(1), arg(2), arg(3)]) {
-        st.last_error = true;
-        if !st.interactive && st.conn.is_none() {
-            // A script left without a connection ends, with status 2.
-            st.quit = true;
-            st.exit_code = 2;
+    let mut first = arg();
+    let mut reuse = None;
+    if let Some(value) = first.as_ref().and_then(|f| f.strip_prefix(b"-reuse-previous=")) {
+        reuse = parse_bool(value, "-reuse-previous");
+        if reuse.is_none() {
+            return false;
+        }
+        first = arg();
+    }
+    let args = [first, arg(), arg(), arg()].map(|a| a.map(String::from_utf8).transpose());
+    match args {
+        [Ok(dbname), Ok(user), Ok(host), Ok(port)] => connect::reconnect(st, reuse, [dbname, user, host, port]),
+        _ => {
+            log::error(connect::NOT_UTF8);
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn booleans_may_be_abbreviated() {
+        for (word, want) in [
+            ("t", true), ("TRUE", true), ("y", true), ("on", true), ("1", true),
+            ("f", false), ("no", false), ("n", false), ("of", false), ("OFF", false), ("0", false),
+        ] {
+            assert_eq!(parse_bool(word.as_bytes(), "x"), Some(want), "{word}");
+        }
+        for word in ["", "o", "truely", "2", "\u{e9}"] {
+            assert_eq!(parse_bool(word.as_bytes(), "x"), None, "{word}");
         }
     }
 }

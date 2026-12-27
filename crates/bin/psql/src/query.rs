@@ -1,0 +1,296 @@
+//! Running a query and showing what comes of it (common.c, copy.c).
+
+use std::io::Write;
+
+use pgclient::{CopyData, ExecStatus, PgConn, QueryResult};
+
+use crate::input::Input;
+use crate::lexer::Scanner;
+use crate::{log, print, put, PsqlState, EXIT_BADCONN};
+
+fn field_align(type_oid: u32) -> char {
+    // printquery.c column alignment: numerics are right-aligned.
+    match type_oid {
+        20 | 21 | 23 | 26 | 28 | 29 | 700 | 701 | 790 | 1700 | 5069 => 'r',
+        _ => 'l',
+    }
+}
+
+/// `conn` is the connection `r` is the last rowset of.
+pub fn result_to_table(conn: &PgConn, r: QueryResult) -> print::Table {
+    let (headers, types): (Vec<_>, Vec<_>) = conn.result_columns().into_iter().unzip();
+    print::Table {
+        title: None,
+        headers,
+        aligns: types.into_iter().map(field_align).collect(),
+        cells: r.rows,
+        footers: None,
+    }
+}
+
+pub fn print_table(st: &PsqlState, t: &print::Table) {
+    let mut out = std::io::stdout();
+    let _ = print::print_table(t, &st.popt, &mut out);
+    let _ = out.flush();
+}
+
+/// PrintTiming (common.c).
+fn print_timing(elapsed_ms: f64) {
+    if elapsed_ms < 1000.0 {
+        println!("Time: {elapsed_ms:.3} ms");
+        return;
+    }
+    let seconds = elapsed_ms / 1000.0;
+    if seconds < 60.0 {
+        let minutes = (seconds / 60.0) as i64;
+        println!("Time: {elapsed_ms:.3} ms ({:02}:{:06.3})", minutes, seconds - (minutes as f64) * 60.0);
+        return;
+    }
+    let minutes = (seconds / 60.0) as i64;
+    let seconds = seconds - (minutes as f64) * 60.0;
+    if minutes < 60 {
+        println!("Time: {elapsed_ms:.3} ms ({minutes:02}:{seconds:06.3})");
+        return;
+    }
+    let hours = minutes / 60;
+    let minutes = minutes % 60;
+    if hours < 24 {
+        println!("Time: {elapsed_ms:.3} ms ({hours:02}:{minutes:02}:{seconds:06.3})");
+    } else {
+        let days = hours / 24;
+        let hours = hours % 24;
+        println!(
+            "Time: {elapsed_ms:.3} ms ({days:.0} d {hours:02}:{minutes:02}:{seconds:06.3})"
+        );
+    }
+}
+
+fn print_notifications(conn: &mut PgConn) {
+    while let Some(n) = conn.next_notify() {
+        let payload: &[&[u8]] =
+            if n.extra.is_empty() { &[] } else { &[b" with payload \"", &n.raw_extra, b"\""] };
+        put([b"Asynchronous notification \"", &n.raw_channel[..], b"\"", &payload.concat()].concat());
+        println!(" received from server process with PID {}.", n.be_pid);
+    }
+    let _ = std::io::stdout().flush();
+}
+
+/// PQresultErrorMessage: the server's error, or the connection's. `told` is
+/// what pgclient's message, which grows over a query, held before.
+pub fn error_text(conn: &PgConn, r: &QueryResult, told: &str) -> Vec<u8> {
+    if r.diag.is_some() {
+        return conn.last_error().to_vec();
+    }
+    let new = r.err.strip_prefix(told).unwrap_or(&r.err).trim_start_matches('\n');
+    // This line is PQgetResult's inside a server; other clients see none.
+    new.strip_suffix("\ninvalid socket").unwrap_or(new).into()
+}
+
+/// CheckConnection: a script whose connection is lost ends here; an
+/// interactive session goes on without one.
+pub fn check_connection(st: &mut PsqlState) {
+    if !st.conn.as_ref().is_some_and(PgConn::connection_bad) {
+        return;
+    }
+    if !st.interactive {
+        log::error("connection to server was lost");
+        std::process::exit(EXIT_BADCONN);
+    }
+    eprintln!("The connection to the server was lost. Attempting reset: Failed.");
+    st.conn = None;
+}
+
+/// Send one SQL statement (simple protocol) and render every result, as
+/// psql's SendQuery/ExecQueryAndProcessResults does. Returns success.
+/// `num_copy_from_stdin`: COPY ... FROM STDIN commands in `query`, or -1.
+pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) -> bool {
+    let std_strings = st.standard_strings();
+    let Some(conn) = st.conn.as_mut() else {
+        log::error("You are currently not connected to a database.");
+        return false;
+    };
+    // upstream 29921259e83b (18.6): Teach psql to skip in-line COPY ... FROM STDIN data after a failure.
+    let mut num_copy_from_stdin = if num_copy_from_stdin < 0 {
+        Scanner::count_copy_from_stdin_in(query, st.popt.encoding, std_strings)
+    } else {
+        num_copy_from_stdin
+    };
+    let start = std::time::Instant::now();
+    if !conn.send_query(query) {
+        log::info(conn.error_message());
+        check_connection(st);
+        return false;
+    }
+    let mut ok = true;
+    // COPY OUT's tag would go to the same place as its data just went.
+    let mut hide_tag = false;
+    let mut told = String::new();
+    loop {
+        let r = match conn.get_result_or_copy_in() {
+            Ok(Some(r)) => r,
+            Ok(None) => break,
+            Err(e) => {
+                log::error(format!("{e:?}"));
+                ok = false;
+                break;
+            }
+        };
+        match r.status {
+            ExecStatus::TuplesOk | ExecStatus::CommandOk => {
+                // Of rows' tags only INSERT, UPDATE, DELETE and MERGE
+                // RETURNING's are shown (PrintQueryStatus).
+                let returning = ["INSERT", "UPDATE", "DELETE", "MERGE"].iter().any(|p| r.cmd_tag.starts_with(p));
+                let tag = (!st.quiet && !hide_tag && (r.status == ExecStatus::CommandOk || returning))
+                    .then(|| r.cmd_tag.clone());
+                hide_tag = false;
+                if !ok {
+                    continue;
+                }
+                if r.status == ExecStatus::TuplesOk {
+                    let mut out = std::io::stdout();
+                    let _ = print::print_table(&result_to_table(conn, r), &st.popt, &mut out);
+                    let _ = out.flush();
+                }
+                if let Some(tag) = tag {
+                    println!("{tag}");
+                    let _ = std::io::stdout().flush();
+                }
+            }
+            ExecStatus::Empty => {}
+            ExecStatus::Error => {
+                log::info(error_text(conn, &r, &told));
+                told = r.err;
+                ok = false;
+            }
+            ExecStatus::CopyBoth => {
+                log::error("unexpected PQresultStatus: 8");
+                std::process::exit(EXIT_BADCONN);
+            }
+            ExecStatus::CopyIn => {
+                // upstream 29921259e83b (18.6): an unrequested COPY_IN
+                // is a broken or malicious server; C exits EXIT_BADCONN.
+                if num_copy_from_stdin <= 0 {
+                    log::info("unexpected COPY_IN result, aborting connection");
+                    std::process::exit(EXIT_BADCONN);
+                }
+                num_copy_from_stdin -= 1;
+                let binary = conn.copy_is_binary();
+                ok &= handle_copy_in(Some(conn), &mut st.source.borrow_mut(), binary);
+            }
+            ExecStatus::CopyOut => {
+                ok &= handle_copy_out(conn);
+                hide_tag = true;
+            }
+        }
+    }
+    check_connection(st);
+    // upstream 29921259e83b (18.6): eat the in-line data of COPY FROM STDIN
+    // command(s) that failed before COPY_IN (text assumed).
+    for _ in 0..num_copy_from_stdin {
+        discard_copy_data(st);
+    }
+    if st.timing {
+        print_timing(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    if let Some(conn) = st.conn.as_mut() {
+        // SET client_encoding takes effect on what is read and shown next.
+        st.popt.encoding = conn.client_encoding_id();
+        if st.fd_transport.is_none() {
+            conn.consume_input(); // on descriptors that block it would wait
+        }
+        print_notifications(conn);
+    }
+    ok
+}
+
+/// The in-line data of a COPY that does not happen is read and dropped; a
+/// terminal is not asked for any.
+pub fn discard_copy_data(st: &PsqlState) {
+    let mut source = st.source.borrow_mut();
+    if !(source.is_stdin && st.stdin_is_tty) {
+        handle_copy_in(None, &mut source, false);
+    }
+}
+
+const COPYBUFSIZ: usize = 8192;
+
+/// handleCopyIn: the current command source up to "\." or its end goes to the
+/// server as it is, or nowhere when `conn` is None.
+fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool) -> bool {
+    let mut read_ok = true;
+    let mut sent = true;
+    let mut buf = Vec::with_capacity(COPYBUFSIZ);
+    let mut at_line_begin = true;
+    let mut done = false;
+    while !done && sent {
+        if binary {
+            match input.read_some() {
+                Ok(b) => buf = b,
+                Err(_) => read_ok = false,
+            }
+            done = buf.is_empty() || !read_ok;
+        } else {
+            let start = buf.len();
+            match input.fgets(COPYBUFSIZ - start, &mut buf) {
+                Ok(more) => done = !more,
+                Err(_) => (done, read_ok) = (true, false),
+            }
+            if !done {
+                let ends = buf.last() == Some(&b'\n');
+                if ends && at_line_begin && matches!(&buf[start..], b"\\.\n" | b"\\.\r\n") {
+                    done = true;
+                    buf.truncate(start);
+                }
+                if ends {
+                    log::next_line();
+                }
+                at_line_begin = ends;
+            }
+        }
+        // Room is left for a marker, so that no two reads share one.
+        if binary || buf.len() >= COPYBUFSIZ - 5 || done {
+            if let Some(c) = conn.as_deref_mut().filter(|_| !buf.is_empty()) {
+                sent = c.put_copy_data(&buf).is_ok();
+            }
+            buf.clear();
+        }
+    }
+    let Some(conn) = conn else { return read_ok };
+    // The result, good or bad, is the caller's to fetch.
+    let ended = if read_ok { conn.put_copy_end() } else { conn.put_copy_fail("aborted because of read failure") };
+    read_ok && sent && ended.is_ok()
+}
+
+/// handleCopyOut: false = the server, the connection or the output failed.
+fn handle_copy_out(conn: &mut PgConn) -> bool {
+    let mut out = std::io::stdout();
+    let mut ok = true;
+    let mut written = |r: std::io::Result<()>| {
+        if let (true, Err(e)) = (ok, r) {
+            log::error(format!("could not write COPY data: {}", crate::input::os_error(&e)));
+            ok = false; // complain only once, keep reading
+        }
+    };
+    let failure = loop {
+        match conn.get_copy_data() {
+            Ok(CopyData::Msg(d)) => written(out.write_all(&d)),
+            Ok(CopyData::End) => break None,
+            Ok(CopyData::Block) => {
+                if conn.wait_readable().is_err() || !conn.consume_input() {
+                    break Some([b"COPY data transfer failed: ", conn.error_message().as_bytes()].concat());
+                }
+            }
+            Err(_) if conn.connection_bad() => {
+                break Some([b"COPY data transfer failed: ", conn.error_message().as_bytes()].concat());
+            }
+            Err(_) => break Some(conn.last_error().to_vec()),
+        }
+    };
+    written(out.flush());
+    if let Some(message) = failure {
+        log::info(message);
+        conn.drain(); // the error was the result; nothing but its end follows
+        ok = false;
+    }
+    ok
+}

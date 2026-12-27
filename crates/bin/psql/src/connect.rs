@@ -3,7 +3,10 @@
 
 use pgclient::{is_connection_string, opt, parse_conninfo, PgConn, WaitEvents};
 
-use crate::PsqlState;
+use crate::{log, PsqlState};
+
+/// pgclient takes parameters as UTF-8; other bytes are refused, not changed.
+pub const NOT_UTF8: &str = "connection parameters must be valid UTF-8";
 
 type Options = Vec<(String, String)>;
 
@@ -15,7 +18,9 @@ pub fn open(st: &PsqlState, params: &[(&str, Option<&str>)], expand_dbname: bool
         Some((rfd, wfd)) => pgclient::connect_pipe(rfd, wfd, opts),
         None => pgclient::connect_resolved(opts, None, WaitEvents { connect: 0, receive: 0 }),
     };
-    conn.map_err(|e| format!("{e:?}"))?
+    let mut conn = conn.map_err(|e| format!("{e:?}"))??;
+    conn.set_notice_processor(|notice| log::info(notice));
+    Ok(conn)
 }
 
 fn open_with(st: &PsqlState, opts: &Options) -> Result<PgConn, String> {
@@ -56,12 +61,12 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
     let [dbname, user, host, port] = &args;
     let conn_string = dbname.as_deref().is_some_and(is_connection_string);
     if conn_string && (user.is_some() || host.is_some() || port.is_some()) {
-        eprintln!("Do not give user, host, or port separately when using a connection string");
+        log::error("Do not give user, host, or port separately when using a connection string");
         return false;
     }
     let reuse = reuse.unwrap_or(!conn_string);
     if reuse && st.conninfo.is_empty() {
-        eprintln!("No database connection exists to re-use parameters from");
+        log::error("No database connection exists to re-use parameters from");
         return false;
     }
     let old = if reuse { st.conninfo.clone() } else { Options::new() };
@@ -69,7 +74,7 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
     let mut opts = match connect_options(&old, dbname.as_deref(), others) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("{e}");
+            log::error(e);
             return false;
         }
     };
@@ -86,20 +91,20 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
     let conn = match open_with(st, &opts) {
         Ok(c) => c,
         Err(e) if st.interactive => {
-            eprintln!("{e}");
+            log::info(e);
             if had_conn && st.fd_transport.is_some() {
                 match open_with(st, &st.conninfo) {
                     Ok(c) => st.conn = Some(c),
-                    Err(e) => eprintln!("\\connect: {e}"),
+                    Err(e) => log::error(format!("\\connect: {e}")),
                 }
             }
             if st.conn.is_some() {
-                eprintln!("Previous connection kept");
+                log::info("Previous connection kept");
             }
             return false;
         }
         Err(e) => {
-            eprintln!("\\connect: {e}");
+            log::error(format!("\\connect: {e}"));
             st.conn = None;
             st.conninfo.clear();
             return false;
@@ -129,6 +134,7 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
 /// The session goes on over `conn`; the connection it replaces is closed.
 pub fn adopt(st: &mut PsqlState, conn: PgConn) {
     st.conninfo = conn.conn_options().to_vec();
+    st.popt.encoding = conn.client_encoding_id();
     st.conn = Some(conn);
     print_ssl_info(st);
 }

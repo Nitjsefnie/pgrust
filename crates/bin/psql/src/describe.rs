@@ -4,182 +4,148 @@
 //! against PGDG psql 18 byte-for-byte; keep any query change aligned with
 //! describe.c.
 
-use crate::print::{self, Table};
-use crate::{connect, error_text, result_to_table, PsqlState};
+//!
+//! Names and definitions come in the client encoding. In here each of their
+//! bytes stands as one `char` (`widen`), so that text can be put together with
+//! format!, and `narrow` makes the bytes of it again on the way out.
+
 use pgclient::{ExecStatus, PgConn, QueryResult};
 
+use crate::print::Table;
+use crate::query::{check_connection, error_text, print_table, result_to_table};
+use crate::{connect, log, narrow, widen, PsqlState};
+
+/// The failure was reported where it was met.
+pub struct Reported;
+
+type Done = Result<(), Reported>;
+
 /// PSQLexec-alike: run one catalog query over the simple protocol; the
-/// caller renders. Errors come back as the psql-shaped message text.
-fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, String> {
+/// caller renders.
+fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
     let Some(conn) = st.conn.as_mut() else {
-        return Err("You are currently not connected to a database.".into());
+        log::error("You are currently not connected to a database.");
+        return Err(Reported);
     };
-    if !conn.send_query(sql) {
-        return Err(conn.error_message());
-    }
-    let mut last: Option<QueryResult> = None;
-    let mut err: Option<String> = None;
-    loop {
-        match conn.get_result() {
-            Err(e) => return Err(format!("{e:?}")),
-            Ok(None) => break,
-            Ok(Some(r)) => {
-                if r.status == ExecStatus::Error {
-                    err = Some(error_text(conn, &r));
-                } else {
-                    last = Some(r);
-                }
+    let mut last = Err(Reported);
+    if conn.send_query(narrow(sql)) {
+        while let Ok(Some(r)) = conn.get_result() {
+            if r.status == ExecStatus::Error {
+                log::info(error_text(conn, &r, ""));
+                conn.drain();
+                last = Err(Reported);
+            } else {
+                last = Ok(r);
             }
         }
+    } else {
+        log::info(conn.error_message());
     }
-    if let Some(e) = err {
-        return Err(e.trim_end().to_string());
-    }
-    last.ok_or_else(|| "no result".to_string())
+    check_connection(st);
+    last
 }
 
-fn print_result(st: &PsqlState, r: &QueryResult, title: &str) {
-    let Some(conn) = st.conn.as_ref() else { return };
-    let mut t = result_to_table(conn, r);
-    if !title.is_empty() {
-        t.title = Some(title.to_string());
-    }
-    let mut out = std::io::stdout();
-    let _ = print::print_table(&t, &st.popt, &mut out);
-    let _ = std::io::Write::flush(&mut out);
+fn print_result(st: &PsqlState, r: QueryResult, title: &str) -> Done {
+    let conn = st.conn.as_ref().ok_or(Reported)?;
+    print_table(st, &Table { title: Some(narrow(title)), ..result_to_table(conn, r) });
+    Ok(())
+}
+
+/// printTable over text put together in here.
+fn print_text(st: &PsqlState, title: &str, headers: &[&str], cells: Vec<Vec<Option<String>>>, footers: Option<Vec<String>>) {
+    let t = Table {
+        title: Some(narrow(title)),
+        headers: headers.iter().map(|h| narrow(h)).collect(),
+        aligns: vec!['l'; headers.len()],
+        cells: cells.into_iter().map(|row| row.into_iter().map(|c| c.map(|c| narrow(&c))).collect()).collect(),
+        footers: footers.map(|fs| fs.iter().map(|f| narrow(f)).collect()),
+    };
+    print_table(st, &t);
 }
 
 fn cell(r: &QueryResult, i: usize, j: usize) -> String {
-    r.rows[i][j].as_ref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
+    cell_opt(r, i, j).unwrap_or_default()
 }
 
 fn cell_opt(r: &QueryResult, i: usize, j: usize) -> Option<String> {
-    r.rows[i][j].as_ref().map(|b| String::from_utf8_lossy(b).into_owned())
+    r.rows[i][j].as_ref().map(|b| widen(b))
 }
 
 // ----------------------------------------------------- name pattern -> SQL
 
-/// Port of processSQLNamePattern (fe_utils/string_utils.c): shell-style
-/// pattern -> anchored regex clauses. Returns WHERE-fragment lines (without
-/// leading WHERE/AND).
-pub struct PatternClauses {
-    pub clauses: Vec<String>,
-}
-
-pub fn process_pattern(
-    pattern: Option<&str>,
-    schemavar: &str,
+/// Port of processSQLNamePattern (fe_utils/string_utils.c): a shell-style
+/// pattern as conditions on the schema and the name, without WHERE or AND. A
+/// pattern the client encoding does not allow is reported.
+fn process_pattern(
+    st: &PsqlState,
+    pattern: Option<&[u8]>,
+    schemavar: Option<&str>,
     namevar: &str,
     visibilityrule: Option<&str>,
-) -> PatternClauses {
+) -> Result<Vec<String>, Reported> {
     let mut clauses = Vec::new();
-    let Some(pattern) = pattern else {
-        if let Some(v) = visibilityrule {
-            clauses.push(v.to_string());
-        }
-        return PatternClauses { clauses };
-    };
-
-    // Split on dots outside double quotes; keep the last two parts as
-    // schema.name (db part validated-and-ignored by psql; we ignore too).
-    let mut parts: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '"' {
-            if in_quotes && i + 1 < chars.len() && chars[i + 1] == '"' {
-                cur.push('"');
-                cur.push('"');
-                i += 2;
-                continue;
-            }
-            in_quotes = !in_quotes;
-            cur.push('"');
-        } else if c == '.' && !in_quotes {
-            parts.push(std::mem::take(&mut cur));
-            i += 1;
-            continue;
-        } else {
-            cur.push(c);
-        }
-        i += 1;
+    let mut parts = Vec::new();
+    if let Some(p) = pattern {
+        // A database name before the schema's is let pass.
+        parts = pattern_to_regexes(p, st.popt.encoding, if schemavar.is_some() { 3 } else { 1 });
     }
-    parts.push(cur);
-    let (schema_pat, name_pat) = if parts.len() >= 2 {
-        (Some(parts[parts.len() - 2].clone()), parts[parts.len() - 1].clone())
-    } else {
-        (None, parts.pop().unwrap())
-    };
-
-    let name_re = pattern_part_to_regex(&name_pat);
-    if !name_re.is_empty() {
-        clauses.push(format!(
-            "{namevar} OPERATOR(pg_catalog.~) '^({name_re})$' COLLATE pg_catalog.default"
-        ));
-    }
-    match schema_pat {
-        Some(sp) => {
-            let re = pattern_part_to_regex(&sp);
-            if !re.is_empty() {
-                clauses.push(format!(
-                    "{schemavar} OPERATOR(pg_catalog.~) '^({re})$' COLLATE pg_catalog.default"
-                ));
-            }
-        }
-        None => {
-            if let Some(v) = visibilityrule {
-                clauses.push(v.to_string());
-            }
+    let name = parts.pop();
+    let schema = parts.pop();
+    for (var, regex) in [(Some(namevar), name), (schemavar, schema.clone())] {
+        let (Some(var), Some(regex)) = (var, regex) else { continue };
+        if regex != b"^(.*)$" && regex != b"^()$" {
+            let literal = st.escape_literal(&regex).ok_or(Reported)?;
+            clauses.push(format!(
+                "{var} OPERATOR(pg_catalog.~) {} COLLATE pg_catalog.default",
+                widen(&literal)
+            ));
         }
     }
-    PatternClauses { clauses }
+    if schema.is_none() {
+        clauses.extend(visibilityrule.map(str::to_string));
+    }
+    Ok(clauses)
 }
 
-fn pattern_part_to_regex(part: &str) -> String {
-    let mut re = String::new();
-    let chars: Vec<char> = part.chars().collect();
+/// patternToSQLRegex: an anchored regular expression for each of the pattern's
+/// dotted parts, `max` at most; further dots stay in the last one.
+fn pattern_to_regexes(pattern: &[u8], encoding: i32, max: usize) -> Vec<Vec<u8>> {
+    let mut parts: Vec<Vec<u8>> = vec![b"^(".to_vec()];
     let mut in_quotes = false;
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '"' {
-            if in_quotes && i + 1 < chars.len() && chars[i + 1] == '"' {
-                re.push('"');
-                i += 2;
-                continue;
+    let mut rest = pattern;
+    while let Some(&c) = rest.first() {
+        let count = parts.len();
+        let part = parts.last_mut().expect("never empty");
+        let mut len = 1;
+        match c {
+            b'"' if in_quotes && rest.get(1) == Some(&b'"') => {
+                part.push(b'"');
+                len = 2;
             }
-            in_quotes = !in_quotes;
-            i += 1;
-            continue;
-        }
-        if !in_quotes && c == '*' {
-            re.push_str(".*");
-        } else if !in_quotes && c == '?' {
-            re.push('.');
-        } else {
-            let c = if in_quotes { c } else { lower_char(c) };
-            if "|*+?()[]{}.^$\\".contains(c) {
-                re.push('\\');
+            b'"' => in_quotes = !in_quotes,
+            b'A'..=b'Z' if !in_quotes => part.push(c.to_ascii_lowercase()),
+            b'*' if !in_quotes => part.extend_from_slice(b".*"),
+            b'?' if !in_quotes => part.push(b'.'),
+            b'.' if !in_quotes && count < max => {
+                part.extend_from_slice(b")$");
+                parts.push(b"^(".to_vec());
             }
-            // SQL-literal escaping of the regex happens at embed time.
-            re.push(c);
+            // Always taken for itself: identifiers may hold it.
+            b'$' => part.extend_from_slice(b"\\$"),
+            _ => {
+                let special = in_quotes && b"|*+?()[]{}.^$\\".contains(&c);
+                // "[]" is an array type's name rather than a bracket.
+                if special || rest.starts_with(b"[]") {
+                    part.push(b'\\');
+                }
+                len = (wchar::pg_encoding_mblen(encoding, rest).max(1) as usize).min(rest.len());
+                part.extend_from_slice(&rest[..len]);
+            }
         }
-        i += 1;
+        rest = &rest[len..];
     }
-    // Escape single quotes for direct embedding in a SQL literal.
-    re.replace('\'', "''")
-}
-
-fn lower_char(c: char) -> char {
-    // downcase_identifier: ASCII lowercase (locale-independent here).
-    if c.is_ascii_uppercase() {
-        c.to_ascii_lowercase()
-    } else {
-        c
-    }
+    parts.last_mut().expect("never empty").extend_from_slice(b")$");
+    parts
 }
 
 fn where_clause(clauses: &[String], extra_first: &str) -> String {
@@ -199,8 +165,8 @@ fn where_clause(clauses: &[String], extra_first: &str) -> String {
 
 // ------------------------------------------------------------------ \l
 
-pub fn list_databases(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> Result<(), String> {
-    let pat = process_pattern(pattern, "", "d.datname", None);
+pub fn list_databases(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done {
+    let pat = process_pattern(st, pattern, None, "d.datname", None)?;
     let mut sql = String::from(
         "SELECT\n  d.datname as \"Name\",\n  pg_catalog.pg_get_userbyid(d.datdba) as \"Owner\",\n  pg_catalog.pg_encoding_to_char(d.encoding) as \"Encoding\",\n  CASE d.datlocprovider WHEN 'b' THEN 'builtin' WHEN 'c' THEN 'libc' WHEN 'i' THEN 'icu' END AS \"Locale Provider\",\n  d.datcollate as \"Collate\",\n  d.datctype as \"Ctype\",\n  d.datlocale as \"Locale\",\n  d.daticurules as \"ICU Rules\",\n  CASE WHEN pg_catalog.array_length(d.datacl, 1) = 0 THEN '(none)' ELSE pg_catalog.array_to_string(d.datacl, E'\\n') END AS \"Access privileges\"",
     );
@@ -222,20 +188,19 @@ pub fn list_databases(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> 
     if plus {
         sql.push_str("\n  JOIN pg_catalog.pg_tablespace t on d.dattablespace = t.oid");
     }
-    if !pat.clauses.is_empty() {
+    if !pat.is_empty() {
         sql.push('\n');
-        sql.push_str(&where_clause(&pat.clauses, ""));
+        sql.push_str(&where_clause(&pat, ""));
     }
     sql.push_str("\nORDER BY 1;");
     let r = run(st, &sql)?;
-    print_result(st, &r, "List of databases");
-    Ok(())
+    print_result(st, r, "List of databases")
 }
 
 // ------------------------------------------------------------------ \dn
 
-pub fn list_schemas(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> Result<(), String> {
-    let pat = process_pattern(pattern, "", "n.nspname", None);
+pub fn list_schemas(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done {
+    let pat = process_pattern(st, pattern, None, "n.nspname", None)?;
     let mut sql = String::from(
         "SELECT n.nspname AS \"Name\",\n  pg_catalog.pg_get_userbyid(n.nspowner) AS \"Owner\"",
     );
@@ -250,11 +215,10 @@ pub fn list_schemas(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> Re
     } else {
         "n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'".to_string()
     };
-    sql.push_str(&where_clause(&pat.clauses, &base));
+    sql.push_str(&where_clause(&pat, &base));
     sql.push_str("\nORDER BY 1;");
     let r = run(st, &sql)?;
-    print_result(st, &r, "List of schemas");
-    Ok(())
+    print_result(st, r, "List of schemas")
 }
 
 // --------------------------------------------------------- \dt \di \dv \ds
@@ -263,29 +227,24 @@ pub fn list_schemas(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> Re
 pub fn list_relations(
     st: &mut PsqlState,
     kinds: &str,
-    pattern: Option<&str>,
+    pattern: Option<&[u8]>,
     plus: bool,
-) -> Result<(), String> {
+) -> Done {
     let mut relkinds: Vec<&str> = Vec::new();
-    let mut showed: Vec<&str> = Vec::new();
     if kinds.is_empty() || kinds.contains('t') {
         relkinds.extend(["'r'", "'p'"]);
-        showed.push("tables");
     }
     if kinds.is_empty() || kinds.contains('v') {
         relkinds.extend(["'v'"]);
-        showed.push("views");
     }
     if kinds.is_empty() || kinds.contains('m') {
         relkinds.extend(["'m'"]);
     }
     if kinds.is_empty() || kinds.contains('s') {
         relkinds.extend(["'S'"]);
-        showed.push("sequences");
     }
     if kinds.contains('i') {
         relkinds.extend(["'i'", "'I'"]);
-        showed.push("indexes");
     }
     if kinds.is_empty() {
         relkinds.extend(["'f'"]);
@@ -321,13 +280,14 @@ pub fn list_relations(
         );
     }
     let pat = process_pattern(
+        st,
         pattern,
-        "n.nspname",
+        Some("n.nspname"),
         "c.relname",
         Some("pg_catalog.pg_table_is_visible(c.oid)"),
-    );
+    )?;
     sql.push('\n');
-    sql.push_str(&where_clause(&pat.clauses, &base));
+    sql.push_str(&where_clause(&pat, &base));
     sql.push_str("\nORDER BY 1,2;");
 
     let r = run(st, &sql)?;
@@ -339,27 +299,21 @@ pub fn list_relations(
         "s" => "sequences",
         _ => "relations",
     };
-    if r.rows.is_empty() {
-        match pattern {
-            Some(p) => {
-                if word == "relations" {
-                    eprintln!("Did not find any relations named \"{p}\".");
-                } else {
-                    eprintln!("Did not find any {word} named \"{p}\".");
-                }
-            }
-            None => eprintln!("Did not find any {word}."),
+    if r.rows.is_empty() && !st.quiet {
+        let mut message = format!("Did not find any {word}").into_bytes();
+        if let Some(p) = pattern {
+            message.extend_from_slice(&[b" named \"", p, b"\""].concat());
         }
-        let _ = showed;
+        message.push(b'.');
+        log::error(message);
         return Ok(());
     }
-    print_result(st, &r, &format!("List of {word}"));
-    Ok(())
+    print_result(st, r, &format!("List of {word}"))
 }
 
 // ------------------------------------------------------------------ \df
 
-pub fn list_functions(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> Result<(), String> {
+pub fn list_functions(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done {
     let mut sql = String::from(
         "SELECT n.nspname as \"Schema\",\n  p.proname as \"Name\",\n  pg_catalog.pg_get_function_result(p.oid) as \"Result data type\",\n  pg_catalog.pg_get_function_arguments(p.oid) as \"Argument data types\",\n CASE p.prokind\n  WHEN 'a' THEN 'agg'\n  WHEN 'w' THEN 'window'\n  WHEN 'p' THEN 'proc'\n  ELSE 'func'\n END as \"Type\"",
     );
@@ -379,40 +333,43 @@ pub fn list_functions(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> 
         );
     }
     let pat = process_pattern(
+        st,
         pattern,
-        "n.nspname",
+        Some("n.nspname"),
         "p.proname",
         if pattern.is_some() { Some("pg_catalog.pg_function_is_visible(p.oid)") } else { None },
-    );
+    )?;
     sql.push('\n');
-    sql.push_str(&where_clause(&pat.clauses, &base));
+    sql.push_str(&where_clause(&pat, &base));
     sql.push_str("\nORDER BY 1, 2, 4;");
     let r = run(st, &sql)?;
-    print_result(st, &r, "List of functions");
-    Ok(())
+    print_result(st, r, "List of functions")
 }
 
 // ------------------------------------------------------------------ \d
 
-pub fn d_command(st: &mut PsqlState, pattern: Option<&str>, plus: bool) -> Result<(), String> {
+pub fn d_command(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done {
     let Some(pattern) = pattern else {
         // \d with no argument = \dtvmsE ("List of relations").
         return list_relations(st, "", None, plus);
     };
     let pat = process_pattern(
+        st,
         Some(pattern),
-        "n.nspname",
+        Some("n.nspname"),
         "c.relname",
         Some("pg_catalog.pg_table_is_visible(c.oid)"),
-    );
+    )?;
     let sql = format!(
         "SELECT c.oid,\n  n.nspname,\n  c.relname\nFROM pg_catalog.pg_class c\n     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\n{}\nORDER BY 2, 3;",
-        where_clause(&pat.clauses, "")
+        where_clause(&pat, "")
     );
     let r = run(st, &sql)?;
     if r.rows.is_empty() {
-        eprintln!("Did not find any relation named \"{pattern}\".");
-        return Ok(());
+        if !st.quiet {
+            log::error([b"Did not find any relation named \"", pattern, b"\"."].concat());
+        }
+        return Err(Reported);
     }
     for i in 0..r.rows.len() {
         let oid = cell(&r, i, 0);
@@ -429,7 +386,7 @@ fn describe_one(
     nsp: &str,
     name: &str,
     plus: bool,
-) -> Result<(), String> {
+) -> Done {
     // Basic relation info.
     let info = run(
         st,
@@ -590,34 +547,20 @@ fn describe_one(
         }
     }
 
-    let t = Table {
-        title: Some(title),
-        headers: vec![
-            "Column".into(),
-            "Type".into(),
-            "Collation".into(),
-            "Nullable".into(),
-            "Default".into(),
-        ],
-        aligns: vec!['l', 'l', 'l', 'l', 'l'],
-        cells,
-        footers: if footers.is_empty() { Some(Vec::new()) } else { Some(footers) },
-    };
-    let mut out = std::io::stdout();
-    let _ = print::print_table(&t, &st.popt, &mut out);
-    let _ = std::io::Write::flush(&mut out);
+    let headers = ["Column", "Type", "Collation", "Nullable", "Default"];
+    print_text(st, &title, &headers, cells, Some(footers));
     Ok(())
 }
 
-fn describe_sequence(st: &mut PsqlState, oid: &str, nsp: &str, name: &str) -> Result<(), String> {
+fn describe_sequence(st: &mut PsqlState, oid: &str, nsp: &str, name: &str) -> Done {
     let r = run(
         st,
         &format!(
             "SELECT pg_catalog.format_type(seqtypid, NULL) AS \"Type\",\n       seqstart AS \"Start\",\n       seqmin AS \"Minimum\",\n       seqmax AS \"Maximum\",\n       seqincrement AS \"Increment\",\n       CASE WHEN seqcycle THEN 'yes' ELSE 'no' END AS \"Cycles?\",\n       seqcache AS \"Cache\"\nFROM pg_catalog.pg_sequence\nWHERE seqrelid = '{oid}';"
         ),
     )?;
-    let mut t = result_to_table(st.conn.as_ref().ok_or("no connection")?, &r);
-    t.title = Some(format!("Sequence \"{nsp}.{name}\""));
+    let mut t = result_to_table(st.conn.as_ref().ok_or(Reported)?, r);
+    t.title = Some(narrow(&format!("Sequence \"{nsp}.{name}\"")));
     // Owned-by footer.
     let owned = run(
         st,
@@ -627,12 +570,10 @@ fn describe_sequence(st: &mut PsqlState, oid: &str, nsp: &str, name: &str) -> Re
     )?;
     let mut footers = Vec::new();
     if !owned.rows.is_empty() {
-        footers.push(format!("Owned by: {}", cell(&owned, 0, 0)));
+        footers.push(narrow(&format!("Owned by: {}", cell(&owned, 0, 0))));
     }
     t.footers = Some(footers);
-    let mut out = std::io::stdout();
-    let _ = print::print_table(&t, &st.popt, &mut out);
-    let _ = std::io::Write::flush(&mut out);
+    print_table(st, &t);
     Ok(())
 }
 
@@ -642,7 +583,7 @@ fn describe_index(
     nsp: &str,
     name: &str,
     relkind: &str,
-) -> Result<(), String> {
+) -> Done {
     let meta = run(
         st,
         &format!(
@@ -683,16 +624,8 @@ fn describe_index(
         qual.push_str("unique, ");
     }
     let footer = format!("{qual}{amname}, for table \"{tabnsp}.{tabname}\"");
-    let t = Table {
-        title: Some(format!("{kindword} \"{nsp}.{name}\"")),
-        headers: vec!["Column".into(), "Type".into(), "Key?".into(), "Definition".into()],
-        aligns: vec!['l', 'l', 'l', 'l'],
-        cells,
-        footers: Some(vec![footer]),
-    };
-    let mut out = std::io::stdout();
-    let _ = print::print_table(&t, &st.popt, &mut out);
-    let _ = std::io::Write::flush(&mut out);
+    let title = format!("{kindword} \"{nsp}.{name}\"");
+    print_text(st, &title, &["Column", "Type", "Key?", "Definition"], cells, Some(vec![footer]));
     Ok(())
 }
 
@@ -738,14 +671,25 @@ pub fn conninfo(st: &mut PsqlState) {
     for (label, name) in [("Superuser", "is_superuser"), ("Hot Standby", "in_hot_standby")] {
         rows.push((label, conn.parameter_status(name).unwrap_or("unknown").into()));
     }
-    let t = Table {
-        title: Some("Connection Information".into()),
-        headers: vec!["Parameter".into(), "Value".into()],
-        aligns: vec!['l', 'l'],
-        cells: rows.into_iter().map(|(a, b)| vec![Some(a.into()), Some(b)]).collect(),
-        footers: None,
-    };
-    let mut out = std::io::stdout();
-    let _ = print::print_table(&t, &st.popt, &mut out);
-    let _ = std::io::Write::flush(&mut out);
+    let cells = rows.into_iter().map(|(a, b)| vec![Some(a.into()), Some(widen(b.as_bytes()))]).collect();
+    print_text(st, "Connection Information", &["Parameter", "Value"], cells, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn regexes(pattern: &str, max: usize) -> Vec<String> {
+        let parts = pattern_to_regexes(pattern.as_bytes(), wchar::PG_UTF8, max);
+        parts.into_iter().map(|p| String::from_utf8(p).unwrap()).collect()
+    }
+
+    #[test]
+    fn patterns_become_anchored_regular_expressions() {
+        assert_eq!(regexes("Foo*.b?r", 3), ["^(foo.*)$", "^(b.r)$"]);
+        assert_eq!(regexes("\"A.b\"\"*\\\"", 3), ["^(A\\.b\"\\*\\\\)$"]);
+        assert_eq!(regexes("a|b$ int[]", 3), ["^(a|b\\$ int\\[])$"]);
+        assert_eq!(regexes("a.b", 1), ["^(a.b)$"]);
+        assert_eq!(pattern_to_regexes(b"\x83\x5c", wchar::PG_SJIS, 1), [b"^(\x83\x5c)$"]);
+    }
 }

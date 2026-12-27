@@ -9,7 +9,7 @@
 //! - `--` ends the options: every later word is an operand; a lone `-` is an operand.
 //!
 //! Each option comes back under one spelling: `-X` for a short option, `--name` for a long one
-//! (the spellings main.rs matches). Options C psql does not know fail here with glibc's text;
+//! (the spellings main.rs matches); arguments and operands are bytes. Options C psql does not know fail here with glibc's text;
 //! options C knows but this port does not implement are main.rs's to refuse.
 
 /// startup.c:536's optstring: the short options C psql knows, `:` after one that takes an argument.
@@ -60,8 +60,8 @@ const LONG_OPTIONS: &[(&str, bool)] = &[
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Arg {
     /// `-X` or `--name`, with its argument when it takes one (or `--name=value` gave one).
-    Opt(String, Option<String>),
-    Operand(String),
+    Opt(String, Option<Vec<u8>>),
+    Operand(Vec<u8>),
 }
 
 /// Some(true) = takes an argument, Some(false) = a flag, None = not in the optstring.
@@ -75,58 +75,45 @@ fn short_takes_arg(c: char) -> Option<bool> {
 
 /// Splits argv (without argv[0]) into options and operands. Err = glibc's message for an
 /// option C psql does not know or an argument that is missing.
-pub(crate) fn getopt_long(argv: &[String]) -> Result<Vec<Arg>, String> {
+pub(crate) fn getopt_long(argv: &[Vec<u8>]) -> Result<Vec<Arg>, String> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < argv.len() {
-        let a = &argv[i];
-        i += 1;
-        if a == "--" {
-            out.extend(argv[i..].iter().cloned().map(Arg::Operand));
+    let mut words = argv.iter();
+    while let Some(a) = words.next() {
+        if a == b"--" {
+            out.extend(words.cloned().map(Arg::Operand));
             break;
         }
-        if let Some(long) = a.strip_prefix("--") {
-            let (name, inline) = match long.split_once('=') {
-                Some((n, v)) => (n, Some(v.to_string())),
+        if let Some(long) = a.strip_prefix(b"--") {
+            let (name, inline) = match long.iter().position(|&b| b == b'=') {
+                Some(i) => (&long[..i], Some(long[i + 1..].to_vec())),
                 None => (long, None),
             };
-            let Some(&(_, takes)) = LONG_OPTIONS.iter().find(|(n, _)| *n == name) else {
-                return Err(format!("unrecognized option '{a}'"));
+            let Some(&(name, takes)) = LONG_OPTIONS.iter().find(|(n, _)| n.as_bytes() == name) else {
+                return Err(format!("unrecognized option '{}'", String::from_utf8_lossy(a)));
             };
-            let value = if takes {
-                match inline {
-                    Some(v) => Some(v),
-                    None if i < argv.len() => {
-                        i += 1;
-                        Some(argv[i - 1].clone())
-                    }
-                    None => return Err(format!("option '--{name}' requires an argument")),
-                }
-            } else if inline.is_some() && name != "help" {
+            if !takes && inline.is_some() && name != "help" {
                 return Err(format!("option '--{name}' doesn't allow an argument"));
-            } else {
-                inline
-            };
+            }
+            let value = if takes { inline.or_else(|| words.next().cloned()) } else { inline };
+            if takes && value.is_none() {
+                return Err(format!("option '--{name}' requires an argument"));
+            }
             out.push(Arg::Opt(format!("--{name}"), value));
             continue;
         }
-        if a.len() < 2 || !a.starts_with('-') {
+        let Some(body) = a.strip_prefix(b"-").filter(|b| !b.is_empty()) else {
             out.push(Arg::Operand(a.clone()));
             continue;
-        }
-        let body = &a[1..];
-        for (k, c) in body.char_indices() {
+        };
+        for (k, &b) in body.iter().enumerate() {
+            let c = b as char;
             match short_takes_arg(c) {
                 None => return Err(format!("invalid option -- '{c}'")),
                 Some(false) => out.push(Arg::Opt(format!("-{c}"), None)),
                 Some(true) => {
-                    let rest = &body[k + c.len_utf8()..];
-                    let value = if !rest.is_empty() {
-                        rest.to_string()
-                    } else if i < argv.len() {
-                        i += 1;
-                        argv[i - 1].clone()
-                    } else {
+                    let rest = &body[k + 1..];
+                    let value = if rest.is_empty() { words.next().cloned() } else { Some(rest.to_vec()) };
+                    let Some(value) = value else {
                         return Err(format!("option requires an argument -- '{c}'"));
                     };
                     out.push(Arg::Opt(format!("-{c}"), Some(value)));
@@ -143,13 +130,13 @@ mod tests {
     use super::{getopt_long, Arg};
 
     fn run(v: &[&str]) -> Result<Vec<Arg>, String> {
-        getopt_long(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        getopt_long(&v.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>())
     }
     fn o(n: &str, v: Option<&str>) -> Arg {
-        Arg::Opt(n.to_string(), v.map(str::to_string))
+        Arg::Opt(n.to_string(), v.map(|v| v.as_bytes().to_vec()))
     }
     fn p(s: &str) -> Arg {
-        Arg::Operand(s.to_string())
+        Arg::Operand(s.as_bytes().to_vec())
     }
 
     #[test]
@@ -211,6 +198,17 @@ mod tests {
         assert_eq!(run(&["--command"]), Err("option '--command' requires an argument".to_string()));
         assert_eq!(run(&["--quiet=1"]), Err("option '--quiet' doesn't allow an argument".to_string()));
         assert_eq!(run(&["-:"]), Err("invalid option -- ':'".to_string()));
+    }
+
+    #[test]
+    fn arguments_are_any_bytes() {
+        let argv = [b"-csel\xe9".to_vec(), b"--set=a=\xff".to_vec(), b"\xfe".to_vec()];
+        let want = vec![
+            Arg::Opt("-c".into(), Some(b"sel\xe9".to_vec())),
+            Arg::Opt("--set".into(), Some(b"a=\xff".to_vec())),
+            Arg::Operand(b"\xfe".to_vec()),
+        ];
+        assert_eq!(getopt_long(&argv), Ok(want));
     }
 
     #[test]

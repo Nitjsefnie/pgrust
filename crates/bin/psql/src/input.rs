@@ -1,173 +1,142 @@
-//! Input sources: stdin, script files (-f, \i), and a small interactive
-//! line editor with history (arrows/backspace/Ctrl-C/Ctrl-D) — deliberately
-//! dependency-free per repo convention. Tab completion is out of scope
-//! (increment 1); tabs insert literally.
+//! Input sources: stdin and script files, read as C reads them (fgets), and a
+//! small interactive line editor with history (arrows/backspace/Ctrl-C/Ctrl-D)
+//! — deliberately dependency-free per repo convention. Tab completion is out
+//! of scope (increment 1); tabs insert literally.
+//!
+//! Lines are bytes: which characters they are is the server's to say.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::os::fd::FromRawFd;
 
-enum Source {
-    Stdin(BufReader<std::io::Stdin>),
-    File(BufReader<std::fs::File>),
+/// A FILE * that psql reads commands and COPY data from.
+pub struct Input {
+    reader: BufReader<File>,
+    pub is_stdin: bool,
 }
 
-impl Source {
-    fn read_line(&mut self) -> Option<String> {
-        let mut s = String::new();
-        let n = match self {
-            Source::Stdin(r) => r.read_line(&mut s),
-            Source::File(r) => r.read_line(&mut s),
-        };
-        match n {
-            Ok(0) | Err(_) => None,
-            Ok(_) => {
-                while s.ends_with('\n') || s.ends_with('\r') {
-                    s.pop();
+impl Input {
+    /// The process's standard input; there is one, as there is one `stdin`.
+    pub fn stdin() -> Input {
+        // SAFETY: descriptor 0 is open (the Rust runtime sees to it) and stays
+        // so: this Input lives as long as the process.
+        Input { reader: BufReader::new(unsafe { File::from_raw_fd(0) }), is_stdin: true }
+    }
+
+    pub fn open(path: &[u8]) -> std::io::Result<Input> {
+        // SAFETY: on Unix and WASI a path is any bytes.
+        let path = unsafe { OsStr::from_encoded_bytes_unchecked(path) };
+        Ok(Input { reader: BufReader::new(File::open(path)?), is_stdin: false })
+    }
+
+    /// fgets(buf, size, stream), appended to `out`: at most size - 1 bytes, up
+    /// to and with a newline. The caller sees them as C does, up to the first
+    /// NUL, so that a NUL takes the rest of this read with it. false = EOF.
+    pub fn fgets(&mut self, size: usize, out: &mut Vec<u8>) -> std::io::Result<bool> {
+        let start = out.len();
+        let mut left = size - 1;
+        let mut done = false;
+        while left > 0 && !done {
+            let chunk = match self.reader.fill_buf() {
+                Ok(c) => &c[..c.len().min(left)],
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    out.truncate(start);
+                    return Err(e);
                 }
-                Some(s)
+            };
+            let newline = chunk.iter().position(|&b| b == b'\n');
+            let n = newline.map_or(chunk.len(), |i| i + 1);
+            done = newline.is_some() || n == 0;
+            out.extend_from_slice(&chunk[..n]);
+            self.reader.consume(n);
+            left -= n;
+        }
+        let got = out.len() > start;
+        if let Some(nul) = out[start..].iter().position(|&b| b == 0) {
+            out.truncate(start + nul);
+        }
+        Ok(got)
+    }
+
+    /// gets_fromFile (input.c:186): the next line, without its newline.
+    pub fn line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        let mut line = Vec::new();
+        while self.fgets(1024, &mut line)? {
+            if line.last() == Some(&b'\n') {
+                line.pop();
+                return Ok(Some(line));
             }
         }
-    }
-}
-
-pub struct InputStack {
-    sources: Vec<Source>,
-    history: Vec<String>,
-}
-
-impl InputStack {
-    pub fn empty() -> Self {
-        InputStack { sources: Vec::new(), history: Vec::new() }
+        Ok(Some(line).filter(|l| !l.is_empty()))
     }
 
-    pub fn stdin() -> Self {
-        InputStack {
-            sources: vec![Source::Stdin(BufReader::new(std::io::stdin()))],
-            history: Vec::new(),
-        }
-    }
-
-    pub fn files(paths: &[String]) -> Result<Self, String> {
-        let mut sources = Vec::new();
-        // Stack pops from the end: push in reverse order.
-        for p in paths.iter().rev() {
-            if p == "-" {
-                sources.push(Source::Stdin(BufReader::new(std::io::stdin())));
-            } else {
-                let p = pg_path::canonicalize_path(p);
-                let f = std::fs::File::open(&p)
-                    .map_err(|e| format!("{p}: {}", io_errmsg(&e)))?;
-                sources.push(Source::File(BufReader::new(f)));
-            }
-        }
-        Ok(InputStack { sources, history: Vec::new() })
-    }
-
-    /// Push an include file (\i) on top of the stack.
-    pub fn push_file(&mut self, path: &str) -> Result<(), String> {
-        let path = pg_path::canonicalize_path(path);
-        let f = std::fs::File::open(&path).map_err(|e| format!("{path}: {}", io_errmsg(&e)))?;
-        self.sources.push(Source::File(BufReader::new(f)));
-        Ok(())
-    }
-
-    /// Pop the exhausted top source. Returns true if sources remain.
-    pub fn pop(&mut self) -> bool {
-        self.sources.pop();
-        !self.sources.is_empty()
-    }
-
-    /// One line from the current (top) source only; None at its EOF (COPY
-    /// data never runs past the file or \i include that carries it).
-    pub fn read_line_current(&mut self) -> Option<String> {
-        self.sources.last_mut()?.read_line()
-    }
-
-    /// True when the current (top) source is the process's stdin.
-    pub fn current_is_stdin(&self) -> bool {
-        matches!(self.sources.last(), Some(Source::Stdin(_)))
-    }
-
-    /// Plain line read from the current (top) source; None at its EOF.
-    pub fn read_line_raw(&mut self) -> Option<String> {
+    /// fread: some bytes, none at EOF.
+    pub fn read_some(&mut self) -> std::io::Result<Vec<u8>> {
         loop {
-            let src = self.sources.last_mut()?;
-            match src.read_line() {
-                Some(l) => return Some(l),
-                None => {
-                    // Only auto-pop nested sources; the bottom source's EOF
-                    // is the caller's EOF.
-                    if self.sources.len() > 1 {
-                        self.sources.pop();
-                        continue;
-                    }
-                    return None;
+            match self.reader.fill_buf() {
+                Ok(c) => {
+                    let bytes = c.to_vec();
+                    self.reader.consume(bytes.len());
+                    return Ok(bytes);
                 }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
             }
         }
     }
 
-    /// Interactive read with prompt + line editing + history. Falls back to
-    /// a plain read when stdin is not a terminal-editable stream.
-    pub fn read_line_interactive(&mut self, prompt: &str) -> Option<String> {
-        // If the top of stack is a file (\i from interactive), read plainly.
-        if self.sources.len() > 1 {
-            return self.read_line_raw();
-        }
-        match read_line_edited(prompt, &mut self.history) {
-            Some(EditResult::Line(l)) => {
-                if !l.trim().is_empty() {
-                    self.history.push(l.clone());
+    /// gets_interactive: a line with prompt, editing and history, or a plain
+    /// read where standard input is no terminal.
+    pub fn line_interactive(&mut self, prompt: &[u8], history: &mut Vec<Vec<u8>>) -> std::io::Result<Typed> {
+        if let Some(typed) = read_line_edited(prompt, history) {
+            if let Typed::Line(l) = &typed {
+                if !l.trim_ascii().is_empty() {
+                    history.push(l.clone());
                 }
-                Some(l)
             }
-            Some(EditResult::Interrupt) => Some(String::new()),
-            None => None,
+            return Ok(typed);
         }
+        crate::put(prompt);
+        let _ = std::io::stdout().flush();
+        Ok(self.line()?.map_or(Typed::Eof, Typed::Line))
     }
 }
 
-fn io_errmsg(e: &std::io::Error) -> String {
-    // strerror-style text, matching what psql shows ("No such file or
-    // directory").
-    #[cfg(unix)]
-    {
-        if let Some(code) = e.raw_os_error() {
-            unsafe {
-                let p = libc::strerror(code);
-                if !p.is_null() {
-                    return std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
-                }
-            }
-        }
-    }
-    e.to_string()
+/// strerror's text, without the "(os error N)" Rust adds.
+pub fn os_error(e: &std::io::Error) -> String {
+    let Some(code) = e.raw_os_error() else { return e.to_string() };
+    // SAFETY: strerror returns a NUL-terminated string, copied out at once.
+    unsafe { std::ffi::CStr::from_ptr(libc::strerror(code)) }.to_string_lossy().into_owned()
 }
 
-enum EditResult {
-    Line(String),
+pub enum Typed {
+    Line(Vec<u8>),
+    /// Ctrl-C: the line and the query so far are given up.
     Interrupt,
+    Eof,
 }
 
+// The terminal line's characters: UTF-8 ones, and any other byte by itself.
 #[cfg(unix)]
-fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResult> {
-    use std::os::fd::AsRawFd;
-    let stdin_fd = std::io::stdin().as_raw_fd();
+fn characters(text: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for chunk in text.utf8_chunks() {
+        out.extend(chunk.valid().chars().map(|c| c.to_string().into_bytes()));
+        out.extend(chunk.invalid().iter().map(|&b| vec![b]));
+    }
+    out
+}
+
+/// None: standard input is no terminal.
+#[cfg(unix)]
+fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
+    let stdin_fd = 0;
     // Raw mode.
     let mut orig: libc::termios = unsafe { std::mem::zeroed() };
     if unsafe { libc::tcgetattr(stdin_fd, &mut orig) } != 0 {
-        // Not a tty after all: plain read.
-        print!("{prompt}");
-        let _ = std::io::stdout().flush();
-        let mut s = String::new();
-        return match std::io::stdin().read_line(&mut s) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => {
-                while s.ends_with('\n') || s.ends_with('\r') {
-                    s.pop();
-                }
-                Some(EditResult::Line(s))
-            }
-        };
+        return None;
     }
     let mut raw = orig;
     raw.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ISIG);
@@ -178,21 +147,20 @@ fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResul
         libc::tcsetattr(stdin_fd, libc::TCSANOW, orig);
     };
 
-    let mut buf: Vec<char> = Vec::new();
+    let mut buf: Vec<Vec<u8>> = Vec::new();
     let mut pos = 0usize;
     let mut hist_idx = history.len();
-    let mut saved_line: Option<Vec<char>> = None;
+    let mut saved_line: Option<Vec<Vec<u8>>> = None;
     let mut out = std::io::stdout();
-    let redraw = |out: &mut std::io::Stdout, buf: &[char], pos: usize| {
-        let line: String = buf.iter().collect();
-        let _ = write!(out, "\r\x1b[K{prompt}{line}");
+    let redraw = |out: &mut std::io::Stdout, buf: &[Vec<u8>], pos: usize| {
+        let _ = out.write_all(&[b"\r\x1b[K", prompt, &buf.concat()].concat());
         let back = buf.len() - pos;
         if back > 0 {
             let _ = write!(out, "\x1b[{back}D");
         }
         let _ = out.flush();
     };
-    let _ = write!(out, "{prompt}");
+    let _ = out.write_all(prompt);
     let _ = out.flush();
 
     let mut byte = [0u8; 1];
@@ -202,7 +170,7 @@ fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResul
         if n <= 0 {
             restore(&orig);
             let _ = writeln!(out);
-            return if buf.is_empty() { None } else { Some(EditResult::Line(buf.iter().collect())) };
+            return Some(if buf.is_empty() { Typed::Eof } else { Typed::Line(buf.concat()) });
         }
         let b = byte[0];
         match b {
@@ -210,21 +178,22 @@ fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResul
                 restore(&orig);
                 let _ = writeln!(out);
                 let _ = out.flush();
-                return Some(EditResult::Line(buf.iter().collect()));
+                buf.push(pending); // a character the line's end cut short
+                return Some(Typed::Line(buf.concat()));
             }
             0x03 => {
                 // Ctrl-C: abandon the line.
                 restore(&orig);
                 let _ = writeln!(out, "^C");
                 let _ = out.flush();
-                return Some(EditResult::Interrupt);
+                return Some(Typed::Interrupt);
             }
             0x04 => {
                 // Ctrl-D on empty line = EOF.
                 if buf.is_empty() {
                     restore(&orig);
                     let _ = writeln!(out);
-                    return None;
+                    return Some(Typed::Eof);
                 }
             }
             0x7f | 0x08 => {
@@ -272,7 +241,7 @@ fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResul
                                 saved_line = Some(buf.clone());
                             }
                             hist_idx -= 1;
-                            buf = history[hist_idx].chars().collect();
+                            buf = characters(&history[hist_idx]);
                             pos = buf.len();
                             redraw(&mut out, &buf, pos);
                         }
@@ -283,7 +252,7 @@ fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResul
                             buf = if hist_idx == history.len() {
                                 saved_line.take().unwrap_or_default()
                             } else {
-                                history[hist_idx].chars().collect()
+                                characters(&history[hist_idx])
                             };
                             pos = buf.len();
                             redraw(&mut out, &buf, pos);
@@ -322,56 +291,67 @@ fn read_line_edited(prompt: &str, history: &mut Vec<String>) -> Option<EditResul
                 }
             }
             _ => {
-                // Assemble UTF-8 sequences.
                 pending.push(b);
-                if let Ok(s) = std::str::from_utf8(&pending) {
-                    if let Some(c) = s.chars().next() {
-                        buf.insert(pos, c);
-                        pos += 1;
-                        pending.clear();
-                        redraw(&mut out, &buf, pos);
-                    }
-                } else if pending.len() >= 4 {
-                    pending.clear();
+                // An unfinished UTF-8 sequence waits for its next byte.
+                if std::str::from_utf8(&pending).is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none()) {
+                    continue;
                 }
+                for c in characters(&std::mem::take(&mut pending)) {
+                    buf.insert(pos, c);
+                    pos += 1;
+                }
+                redraw(&mut out, &buf, pos);
             }
         }
     }
 }
 
 #[cfg(not(unix))]
-fn read_line_edited(prompt: &str, _history: &mut Vec<String>) -> Option<EditResult> {
-    print!("{prompt}");
-    let _ = std::io::stdout().flush();
-    let mut s = String::new();
-    match std::io::stdin().read_line(&mut s) {
-        Ok(0) | Err(_) => None,
-        Ok(_) => {
-            while s.ends_with('\n') || s.ends_with('\r') {
-                s.pop();
-            }
-            Some(EditResult::Line(s))
-        }
-    }
+fn read_line_edited(_prompt: &[u8], _history: &[Vec<u8>]) -> Option<Typed> {
+    None
 }
 
-// Keep Read imported on non-unix builds.
-#[allow(unused)]
-fn _read_marker<R: Read>(_r: R) {}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::InputStack;
+    use super::*;
 
-    // command.c:4934 canonicalize_path_enc runs before fopen for -f and \i:
-    // ".." resolves lexically and the message names the canonical path.
+    fn input(name: &str, content: &[u8]) -> Input {
+        let p = std::env::temp_dir().join(format!("psql_input_{name}_{}", std::process::id()));
+        std::fs::write(&p, content).unwrap();
+        let i = Input::open(p.as_os_str().as_encoded_bytes()).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        i
+    }
+
+    fn lines(name: &str, content: &[u8]) -> Vec<Vec<u8>> {
+        let mut i = input(name, content);
+        std::iter::from_fn(|| i.line().unwrap()).collect()
+    }
+
     #[test]
-    fn script_paths_are_canonicalized_before_open() {
-        let raw = "no_such_dir_b181/../b181_missing.sql";
-        let err = InputStack::files(&[raw.to_string()]).err().expect("open fails");
-        assert!(err.starts_with("b181_missing.sql: "), "{err}");
-        let mut st = InputStack::stdin();
-        let err = st.push_file(raw).unwrap_err();
-        assert!(err.starts_with("b181_missing.sql: "), "{err}");
+    fn lines_are_bytes_and_end_at_the_newline_alone() {
+        assert_eq!(lines("bytes", b"caf\xe9\n\xff\xfe\n\nx\r\nlast"), [&b"caf\xe9"[..], b"\xff\xfe", b"", b"x\r", b"last"]);
+        let long = [vec![b'y'; 5000], b"\nz".to_vec()].concat();
+        assert_eq!(lines("long", &long), [vec![b'y'; 5000], b"z".to_vec()]);
+    }
+
+    // A NUL ends the text of one fgets, and its newline is in that text too.
+    #[test]
+    fn a_nul_hides_the_rest_of_its_read() {
+        assert_eq!(lines("nul", b"ab\0cd\nef\n\0\ngh\n"), [&b"abef"[..], b"gh"]);
+        let far = [b"a\0".to_vec(), vec![b'b'; 1021], b"tail\n".to_vec()].concat();
+        assert_eq!(lines("far", &far), [b"atail".to_vec()]);
+    }
+
+    #[test]
+    fn a_read_error_is_not_the_end_of_the_file() {
+        let mut dir = Input::open(b"/").unwrap();
+        assert_eq!(os_error(&dir.line().unwrap_err()), "Is a directory");
+    }
+
+    #[test]
+    fn typed_characters_that_are_not_utf8_are_kept() {
+        assert_eq!(characters("a\u{e9}".as_bytes()), [&b"a"[..], "\u{e9}".as_bytes()]);
+        assert_eq!(characters(b"a\xe9b\xc3"), [&b"a"[..], b"\xe9", b"b", b"\xc3"]);
     }
 }

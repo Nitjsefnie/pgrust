@@ -242,6 +242,9 @@ pub struct Notify {
     pub channel: String,
     pub be_pid: i32,
     pub extra: String,
+    // Both as the server sent them, in the client encoding.
+    pub raw_channel: Vec<u8>,
+    pub raw_extra: Vec<u8>,
 }
 
 pub enum CopyData {
@@ -2453,7 +2456,9 @@ impl PgConn {
                 let be_pid = be_i32(pid_bytes);
                 let (channel, next) = cstr_at(body, 4);
                 let (extra, _) = cstr_at(body, next);
-                self.notifies.push_back(Notify { channel, be_pid, extra });
+                let raw = |from: usize| body[from.min(body.len())..].split(|&b| b == 0).next().unwrap_or_default().to_vec();
+                let (raw_channel, raw_extra) = (raw(4), raw(next));
+                self.notifies.push_back(Notify { channel, be_pid, extra, raw_channel, raw_extra });
             }
             b'N' => {
                 // defaultNoticeProcessor (fe-connect.c:7857): remote notices
