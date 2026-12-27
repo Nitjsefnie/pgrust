@@ -389,23 +389,25 @@ impl<'m> Hosted<'m> {
             drop(lists);
             return None;
         }
+        // the roots before what lives in them: a refused block unwinds the locals from the last to the first
+        let (mut root, lists) = (root, lists);
+        let keep = keep;
         let mut programs = Vec::new(); // alloc: Program
         for e in exs {
             programs.push(e.c);
         }
         let mut states = self.states;
-        let (programs, root) = match shared_descs(&programs, keep.as_deref(), self.any) {
-            Ok(descs) => (make_template(raw::for_template(programs), &mut states, descs, self.stamps, self.any, self.lazy, &self.catalog), root),
+        let programs = match shared_descs(&programs, keep.as_deref(), self.any) {
+            Ok(descs) => make_template(raw::for_template(programs), &mut states, descs, self.stamps, self.any, self.lazy, &self.catalog),
             // Each program's lists move into the owner's product root, the cells re-pointed at them
             Err(why) => {
-                let root = root.unwrap_or_else(hosted_root);
-                let m = raw::product_mcx(&root);
+                let m = raw::product_mcx(root.get_or_insert_with(hosted_root));
                 let mut own = reserved_in(programs.len(), m);
                 own.extend_in(programs.into_iter().map(|c| raw::hosted_program(c, m)));
                 for (s, c) in states.iter_mut().zip(own.iter_mut()) {
                     s.rebind_all(c);
                 }
-                (Progs::Own(own, why), Some(root))
+                Progs::Own(own, why)
             }
         };
         // memsig E-prog: every list is compacted out of the lowering's lists root: it drops now
@@ -529,6 +531,8 @@ fn prog_bytes(p: &gravity_expr::Program<'_>) -> usize {
 /// recursion holds its owner).
 fn owner_of(states: Vec<EmitState<'_>>, programs: Progs, base: bool, argtypes: Vec<Box<[Oid]>>, keep: Option<Box<dyn Any>>, catalog: &gravity_fn::pool_catalog::Reach<'_>, lazy: bool, root: Option<PinnedContext>) -> Rc<dyn Any> {
     let root = root.unwrap_or_else(hosted_root);
+    // after the root, whose blocks they hold: a refused block unwinds the locals from the last to the first, then the parameters
+    let (programs, keep) = (programs, keep);
     let m = raw::product_mcx(&root);
     let mut st = reserved_in(states.len(), m);
     st.extend_in(states.into_iter().map(|s| s.into_in(m))); // the cells move into the owner's root; each state's own buffer is where it is
@@ -1463,6 +1467,64 @@ mod tests {
             let parked = std::panic::catch_unwind(gravity_abi::status::unwind::resume).expect_err("the raise is parked");
             assert_eq!(parked.downcast_ref::<Box<types_error::PgError>>().expect("a PostgreSQL error").message(), "out of memory");
             drop(owner);
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// An owner's build refused at any of its blocks (the statement's memory limit, raised in steps of 1 KiB until the build
+    /// passes) unwinds with the programs and what the owner keeps gone before the product root that holds the programs' lists.
+    #[test]
+    fn a_refused_owner_drops_its_programs_before_their_root() {
+        /// At its drop: whether the statement still holds the product root.
+        struct Kept(memledger::Owner, std::rc::Rc<core::cell::Cell<Option<bool>>>);
+        impl Drop for Kept {
+            fn drop(&mut self) {
+                self.1.set(Some(memledger::charge::owner_ctx(self.0).0 > 0));
+            }
+        }
+        std::thread::spawn(|| {
+            let a = memledger::Acct::backend(4071);
+            memledger::bind_backend(4071, 9000 + 4071);
+            memledger::statement_begin();
+            let stmt = memledger::Owner::Statement { acct: a, stmt: memledger::running_statement(a) };
+            let mut refused = 0;
+            for limit in 1..4096 {
+                let cx = mcx::MemoryContext::new("hir test");
+                let mut lists = mcx::MemoryContext::new("hir test lists");
+                let seen = std::rc::Rc::new(core::cell::Cell::new(None));
+                // a private owner's program: its nodes, names and an owned image, each list with drop glue
+                let mut prog = gravity_expr::Program::empty_in(lists.mcx());
+                mcx::GrowIn::resize_in(&mut prog.oids, 600, 7);
+                mcx::GrowIn::push_in(&mut prog.owned, vec![7u8; 64].into());
+                let c = gravity_expr::Compiled { prog, state: gravity_expr::State::empty(), root: gravity_expr::NodeId(0), params: types_portal::params::ParamBind::NONE, callback_arg: core::ptr::null_mut(), result_type: 0 };
+                let ex = super::Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), volatile: false, late: None };
+                let hosted = Hosted { any: true, base: true, ..Hosted::new(&mut [], cx.mcx()) };
+                let keep = Box::new(Kept(stmt, seen.clone())) as Box<dyn core::any::Any>;
+                mcx::governor::statement_start(limit, false);
+                mcx::governor::arm(true);
+                let built = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| hosted.finish_keeping([ex], Some(keep), Some(super::hosted_root()), None)));
+                mcx::governor::arm(false);
+                mcx::governor::statement_end();
+                match built {
+                    Ok(owner) => {
+                        assert_eq!(seen.get(), None, "a built owner keeps what it was given");
+                        drop(owner);
+                        assert_eq!(seen.get(), Some(true), "{limit} KiB: built, dropped before the root");
+                        break;
+                    }
+                    Err(e) => {
+                        assert_eq!(e.downcast_ref::<Box<types_error::PgError>>().expect("a PostgreSQL error").message(), "out of memory");
+                        refused += seen.get().is_some() as usize;
+                        assert_ne!(seen.get(), Some(false), "{limit} KiB: the root went before what lives in it");
+                    }
+                }
+                lists.reset();
+            }
+            assert!(refused > 0, "no limit refused the build");
+            assert_eq!(memledger::charge::owner_ctx(stmt).0, 0, "no refused build leaves a block");
+            memledger::statement_end();
+            memledger::unbind_backend();
         })
         .join()
         .unwrap();
