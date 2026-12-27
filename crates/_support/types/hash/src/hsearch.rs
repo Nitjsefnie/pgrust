@@ -28,6 +28,10 @@ pub const NUM_FREELISTS: usize = 32;
 #[repr(C)]
 pub struct FreeListData {
     pub mutex: AtomicI32,
+    /// How many elements never handed out lie one behind the other from the list's last one on, itself counted (0: that
+    /// one is a returned element). C links every element as it allocates them, which writes to every page of a shared
+    /// table at start. In C's padding, so that a shared table's size stays C's.
+    pub nfresh: i32,
     pub nentries: i64,
     pub freeList: *mut HASHELEMENT,
 }

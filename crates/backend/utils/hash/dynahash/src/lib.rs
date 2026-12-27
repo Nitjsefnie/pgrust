@@ -492,7 +492,7 @@ unsafe fn hdefault(hashp: *mut HTAB) {
 }
 
 fn choose_nelem_alloc(entrysize: Size) -> i32 {
-    let element_size = MAXALIGN(size_of::<HASHELEMENT>()) + MAXALIGN(entrysize);
+    let element_size = element_size(entrysize);
     let mut alloc_size: usize = 32 * 4;
     let mut nelem_alloc: i32;
     loop {
@@ -579,7 +579,7 @@ pub fn hash_estimate_size(num_entries: i64, entrysize: Size) -> PgResult<Size> {
     )?;
     let element_alloc_cnt = choose_nelem_alloc(entrysize) as i64;
     let n_element_allocs = (num_entries - 1) / element_alloc_cnt + 1;
-    let element_size = MAXALIGN(size_of::<HASHELEMENT>()) + MAXALIGN(entrysize);
+    let element_size = element_size(entrysize);
     size = add_size(
         size,
         mul_size(n_element_allocs as usize, mul_size(element_alloc_cnt as usize, element_size)?)?,
@@ -879,6 +879,29 @@ pub fn hash_update_hash_key(
     }
 }
 
+fn element_size(entrysize: Size) -> Size {
+    MAXALIGN(size_of::<HASHELEMENT>()) + MAXALIGN(entrysize)
+}
+
+/// A free element of list `idx`, null when it has none. The list's mutex is held where the table is partitioned.
+#[inline]
+unsafe fn pop_free(hctl: *mut HASHHDR, idx: usize) -> *mut HASHELEMENT {
+    let list = &mut (*hctl).freeList[idx];
+    let el = list.freeList;
+    if el.is_null() {
+        return el;
+    }
+    list.freeList = (*el).link;
+    if list.freeList.is_null() && list.nfresh > 0 {
+        list.nfresh -= 1;
+        if list.nfresh > 0 {
+            list.freeList = el.byte_add(element_size((*hctl).entrysize));
+            (*list.freeList).link = ptr::null_mut();
+        }
+    }
+    el
+}
+
 unsafe fn get_hash_entry(hashp: *mut HTAB, freelist_idx: usize) -> *mut HASHELEMENT {
     let hctl = (*hashp).hctl;
     let mut new_element: *mut HASHELEMENT;
@@ -888,7 +911,7 @@ unsafe fn get_hash_entry(hashp: *mut HTAB, freelist_idx: usize) -> *mut HASHELEM
             SpinLockAcquire(&mut (*hctl).freeList[freelist_idx].mutex);
         }
 
-        new_element = (*hctl).freeList[freelist_idx].freeList;
+        new_element = pop_free(hctl, freelist_idx);
 
         if !new_element.is_null() {
             break;
@@ -911,10 +934,9 @@ unsafe fn get_hash_entry(hashp: *mut HTAB, freelist_idx: usize) -> *mut HASHELEM
                 }
 
                 SpinLockAcquire(&mut (*hctl).freeList[borrow_from_idx].mutex);
-                new_element = (*hctl).freeList[borrow_from_idx].freeList;
+                new_element = pop_free(hctl, borrow_from_idx);
 
                 if !new_element.is_null() {
-                    (*hctl).freeList[borrow_from_idx].freeList = (*new_element).link;
                     SpinLockRelease(&mut (*hctl).freeList[borrow_from_idx].mutex);
 
                     // Count the borrowed element in its hashcode's freelist.
@@ -932,7 +954,6 @@ unsafe fn get_hash_entry(hashp: *mut HTAB, freelist_idx: usize) -> *mut HASHELEM
         }
     }
 
-    (*hctl).freeList[freelist_idx].freeList = (*new_element).link;
     (*hctl).freeList[freelist_idx].nentries += 1;
 
     if IS_PARTITIONED(hctl) {
@@ -1193,29 +1214,29 @@ unsafe fn element_alloc(hashp: *mut HTAB, nelem: i32, freelist_idx: usize) -> bo
         return false;
     }
 
-    let element_size = MAXALIGN(size_of::<HASHELEMENT>()) + MAXALIGN((*hctl).entrysize);
+    let element_size = element_size((*hctl).entrysize);
 
-    let first_element = hash_alloc(hashp, nelem as usize * element_size);
+    let first_element = hash_alloc(hashp, nelem as usize * element_size) as *mut HASHELEMENT;
     if first_element.is_null() {
         return false;
     }
-
-    let mut prev_element: *mut HASHELEMENT = ptr::null_mut();
-    let mut tmp = first_element;
-    for _ in 0..nelem {
-        let el = tmp as *mut HASHELEMENT;
-        (*el).link = prev_element;
-        prev_element = el;
-        tmp = tmp.add(element_size);
-    }
-    let first = first_element as *mut HASHELEMENT;
 
     if IS_PARTITIONED(hctl) {
         SpinLockAcquire(&mut (*hctl).freeList[freelist_idx].mutex);
     }
 
-    (*first).link = (*hctl).freeList[freelist_idx].freeList;
-    (*hctl).freeList[freelist_idx].freeList = prev_element;
+    let list = &mut (*hctl).freeList[freelist_idx];
+    if list.freeList.is_null() {
+        (*first_element).link = ptr::null_mut();
+        (list.freeList, list.nfresh) = (first_element, nelem);
+    } else {
+        // another backend refilled the list meanwhile
+        for i in 0..nelem as usize {
+            let el = first_element.byte_add(i * element_size);
+            (*el).link = list.freeList;
+            list.freeList = el;
+        }
+    }
 
     if IS_PARTITIONED(hctl) {
         SpinLockRelease(&mut (*hctl).freeList[freelist_idx].mutex);
