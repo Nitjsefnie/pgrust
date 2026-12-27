@@ -89,8 +89,8 @@ struct RerunRt {
     frame: Cell<Option<Frame>>,
     /// A run in progress (a re-open inside the set's own run is a Bug by name).
     running: Cell<bool>,
-    /// D2611: the owner's gated re-open re-armed the InitPlans ahead of its one-time gates (`OP_RERUN_REARM`): the run that
-    /// follows a passing gate re-arms nothing (PG re-decides an InitPlan once per rescan) and clears it.
+    /// D2611: the owner's gated re-open re-armed the set (`rearm`) ahead of its one-time gates (`OP_RERUN_REARM`): the run
+    /// that follows a passing gate re-arms nothing (PG re-arms once per rescan) and clears it.
     armed: Cell<bool>,
     /// The runs so far this execution (EXPLAIN-free; the tests read it).
     runs: Cell<u64>,
@@ -363,23 +363,37 @@ fn exec_params(pstmt: &'static PlannedStmt<'static>, index: u16, cx: &Prepare<'_
     out
 }
 
-/// L0-h: every prune of the set decided over the params as the owner wrote them in `ctx`'s frame words (lowerv4
-/// params.rs `word`: pair `2 * id`, value then flags; `SET` 1, `NULL` 2). D1262 (PG's ExecReScanSetParamPlan): first, each
-/// InitPlan the set holds re-armed: its cell goes stale (exec initplan `rearm`) and its params' frame pairs are cleared, so
-/// the next read runs it again through `m8_init_run`, never this run. D2611 (`ahead`, `OP_RERUN_REARM`): a gated nest
-/// inner's re-open, before its one-time gates (PG's ExecReScan re-arms the node's InitPlans at the rescan, and the Result's
-/// gate reads them at its first call after): only the re-arm, marked `armed`, so a gate reads this re-open's values also
-/// when it fails and the set never runs; the run after a passing gate then re-arms nothing, and what the gate read is what
-/// the members read.
+/// Everything the set makes on demand armed again, once per re-open, as PG's ExecReScan marks a node's parts at the rescan
+/// and each runs when it is next asked: its InitPlans (D1262, PG's ExecReScanSetParamPlan: the cell goes stale, exec
+/// initplan `rearm`, and its params' frame pairs are cleared, so the next read runs it through `m8_init_run`), its LAZY
+/// hashed sets (subplan/raw.rs), its CTEs (setop_rec-0043, ops/ctescan/raw.rs: the next pull runs the plan again, into its
+/// spools emptied, their counts the owner run's, with their copies restarted), its windows whose pulled fill is a member
+/// (D4237) and the nested sets whose kept fill reads what changed (D4120). None of their members runs here.
+fn rearm(rt: &RerunRt, ctx: *mut Ctx) -> PgResult<()> {
+    if !rt.inits.is_empty() {
+        raw::rearm_inits(ctx, rt.words_site, &rt.inits)?;
+    }
+    crate::ops::subplan::raw::rearm_sets(ctx, &rt.sets)?;
+    crate::ops::ctescan::raw::rearm_ctes(ctx, &rt.ctes)?;
+    crate::ops::material::raw::restart_spools(ctx, &rt.spools)?;
+    crate::ops::window::raw::rearm_windows(ctx, &rt.windows)?;
+    raw::stale_sets(ctx, &rt.refills)
+}
+
+/// The re-open's `rearm`, then (L0-h) every prune of the set decided over the params as the owner wrote them in `ctx`'s
+/// frame words (lowerv4 params.rs `word`: pair `2 * id`, value then flags; `SET` 1, `NULL` 2). D2611 (`ahead`,
+/// `OP_RERUN_REARM`): a gated nest inner's re-open, before its one-time gates, which may read an InitPlan, a hashed set or
+/// a CTE of the set (PG's Result asks them at its first call after the rescan): only the re-arm, marked `armed`, so a gate
+/// reads this re-open's values also when the one before failed and its run never came; the run after a passing gate then
+/// re-arms nothing, and what the gate read is what the members read.
 ///
 /// `ctx` is the caller's context, bound for this call, as `frame_param` needs it.
 fn decide(rt: &RerunRt, ctx: *mut Ctx, ahead: bool) -> PgResult<()> {
     if ahead && rt.running.get() {
         return Err(bad("m8_rerun_rearm: a rerun set re-armed inside its own run (D2611)"));
     }
-    let rearm = ahead || !rt.armed.replace(false);
-    if rearm && !rt.inits.is_empty() {
-        raw::rearm_inits(ctx, rt.words_site, &rt.inits)?;
+    if ahead || !rt.armed.replace(false) {
+        rearm(rt, ctx)?;
     }
     if ahead {
         rt.armed.set(true);
@@ -419,15 +433,6 @@ fn run(rt: &RerunRt, ctx: *mut Ctx) -> PgResult<()> {
     };
     // `ctx` is the caller's (m8_rerun's first argument), bound while its call runs
     decide(rt, ctx, false)?;
-    // a LAZY hashed set the set builds is re-armed, never run here (subplan/raw.rs)
-    crate::ops::subplan::raw::rearm_sets(ctx, &rt.sets)?;
-    // setop_rec-0043: a CTE the set re-arms, likewise: its next pull runs its plan again (ops/ctescan/raw.rs), into its
-    // spools emptied (their counts the owner run's) with their copies restarted (ops/material/raw.rs)
-    crate::ops::ctescan::raw::rearm_ctes(ctx, &rt.ctes)?;
-    crate::ops::material::raw::restart_spools(ctx, &rt.spools)?;
-    // D4237: a window whose pulled fill is a member, likewise: its spool emptied, its next pull runs the fill again
-    crate::ops::window::raw::rearm_windows(ctx, &rt.windows)?;
-    raw::stale_sets(ctx, &rt.refills)?;
     // D1018 item 9 (b): a kept member runs until a run fills it (PG keeps what its first rescan filled), never again
     // unless a param its fill reads changed since (D4120: `stale`)
     let refill = rt.stale.get();
@@ -480,11 +485,6 @@ fn pull(rt: &RerunRt, ctx: *mut Ctx, budget: u64, first: bool) -> PgResult<i64> 
     }
     if first {
         decide(rt, ctx, false)?;
-        crate::ops::subplan::raw::rearm_sets(ctx, &rt.sets)?;
-        crate::ops::ctescan::raw::rearm_ctes(ctx, &rt.ctes)?;
-        crate::ops::material::raw::restart_spools(ctx, &rt.spools)?;
-        crate::ops::window::raw::rearm_windows(ctx, &rt.windows)?;
-        raw::stale_sets(ctx, &rt.refills)?;
         raw::rearm_pulled(f, &rt.run).map_err(glue::pg_error)?;
         rt.runs.set(rt.runs.get() + 1);
     }
@@ -694,6 +694,20 @@ mod tests {
         assert_eq!(r.runs, [vec![3u16]]); // alloc: Cold
         rt.running.set(true);
         assert!(decide(&rt, ctx, true).is_err(), "a re-arm inside the set's own run is a Bug by name");
+    }
+
+    /// A gate may ask a hashed set of the set: the re-arm ahead arms it too (here, with no context to find it in, it fails
+    /// by its name), and the run after a passing gate, which built it, leaves it alone.
+    #[test]
+    fn a_gated_reopen_re_arms_the_hashed_sets_ahead_of_the_gate() {
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        let ctx: *mut Ctx = core::ptr::null_mut();
+        let rt = Box::new(RerunRt { members: cv(&[3u16]), run: cv(&[3u16]), again: cv(&[3u16]), filled: Cell::new(false), unfilled: RefCell::new(Vec::new()), stale: Cell::new(false), refills: ChargedVec::none(), inits: ChargedVec::none(), sets: cv(&[7usize]), ctes: ChargedVec::none(), spools: ChargedVec::none(), windows: ChargedVec::none(), owner: 5, frame: Cell::new(Some(frame(&mut r))), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes: ChargedVec::none(), words_site: usize::MAX }); // alloc: Cold
+        assert!(decide(&rt, ctx, true).is_err_and(|e| e.message().contains("a LAZY hashed set to re-arm")));
+        assert!(!rt.armed.get() && run(&rt, ctx).is_err(), "an ungated run arms it itself");
+        rt.armed.set(true);
+        run(&rt, ctx).expect("the run after a passing gate");
+        assert_eq!(r.runs, [vec![3u16]]); // alloc: Cold
     }
 
     #[test]

@@ -320,6 +320,12 @@ pub(crate) fn lazy_build(d: &SubPlanDesc<'_>) -> bool {
     eager_build(d).is_none()
 }
 
+/// W8 and the gates: whether build pipeline `kb` of `d` waits for its first probe though `eager_build` licenses it: its plan
+/// holds a no-order-proc Sort, or a one-time gate asks the set before its rerun set runs (rerun/sets.rs `asked_by_gate`).
+fn waits(gx: &Gx<'_, '_>, kb: usize, d: &SubPlanDesc<'_>) -> bool {
+    crate::ops::sort::sort_noproc::no_proc_set(gx, kb) || crate::rerun::sets::asked_by_gate(gx, kb, d.plan_id)
+}
+
 /// The end of pipeline `k`, a hashed SubPlan's set (graph.rs `set_kind`).
 pub(crate) fn make_end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
     let gx = px.gx;
@@ -372,7 +378,7 @@ pub(crate) fn make_end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMe
     // W8-EQUIVCLASS-SORTOP (v0.4): a set whose plan holds a no-order-proc Sort raises at its build's first merge inner
     // fetch: it builds at its first probe, as PG's buildSubPlanHash runs at the first ExecHashSubPlan (an empty outer
     // never builds it)
-    let lazy = lazy_build(d) || !raising.is_empty() || cols.iter().any(|c| matches!(c.1, KeyCol::User { .. })) || crate::ops::sort::sort_noproc::no_proc_set(gx, k);
+    let lazy = lazy_build(d) || !raising.is_empty() || cols.iter().any(|c| matches!(c.1, KeyCol::User { .. })) || waits(gx, k, d);
     let ahead = if lazy { None } else { crate::ops::subplan::ahead::reader(gx, d.plan_id, k) };
     // construct C2 (b): a set built before its probe (EAGER at its open, or AHEAD at its one reader's start) runs under
     // `eager_build`'s licence, asked with the whole SubPlan's effects (its test, args and plan): the run-ahead tracer reads
@@ -862,7 +868,7 @@ fn probe_of<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, j: usize, d: &SubPlanDesc<'p>
     if !px.protos.iter().any(|p| p.kind == ProtoKind::SubHash && p.pipeline as usize == kb) {
         bug(node, "a hashed SubPlan's probe made before its set's end");
     }
-    let lazy_set = build_of(&gx.pipelines()[kb], Some(d.plan_id)).is_some_and(lazy_build) || crate::ops::sort::sort_noproc::no_proc_set(gx, kb); // W8: as make_end
+    let lazy_set = build_of(&gx.pipelines()[kb], Some(d.plan_id)).is_some_and(|b| lazy_build(b) || waits(gx, kb, b));
     let ex: &'static ExprFace = crate::frame::iface::expr_face(&node);
     let (val, flags) = (px.frame_word(WordKey::Open { face: Face::Nest, k, j: crate::frame::px::key_j(j), i: 0 }) as i32 * 8, px.frame_word(WordKey::Open { face: Face::Nest, k, j: crate::frame::px::key_j(j), i: 1 }) as i32 * 8);
     let clauses = test_clauses(gx, d, node);

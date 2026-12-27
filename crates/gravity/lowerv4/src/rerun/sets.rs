@@ -154,11 +154,22 @@ impl Rerun {
     }
 }
 
-/// D2611: whether rerun set `set` holds an InitPlan's own pipeline (non-CTE), which its run re-arms (D1262; exec rerun.rs
-/// `inits_of` reads the same membership from the Init protos).
-pub(crate) fn holds_init(gx: &crate::graph::Gx<'_, '_>, set: usize) -> bool {
+/// D2611: whether rerun set `set` holds what a one-time gate may ask for and the set's re-open arms again (exec rerun
+/// `rearm`): an InitPlan's own pipeline or a CTE's (D1262, setop_rec-0043), or a hashed SubPlan's build.
+pub(crate) fn holds_asked(gx: &crate::graph::Gx<'_, '_>, set: usize) -> bool {
     let ps = &gx.graph.reruns[set].pipelines;
-    gx.graph.init_plans.iter().any(|i| !matches!(i.link, SubLink::Cte) && ps.contains(&i.pipeline))
+    let build = |q: usize| matches!(gx.pipelines()[q].ops.last(), Some(Op::SubPlan(d)) if matches!(d.form, SubForm::Build));
+    gx.graph.init_plans.iter().any(|i| ps.contains(&i.pipeline)) || ps.iter().any(|&q| build(q as usize))
+}
+
+/// Whether a one-time gate of a nest's (or nested SubPlan's) inner asks hashed SubPlan `plan_id`, whose set pipeline `kb`
+/// builds as a member of that inner's own rerun set. The gates run at the re-open ahead of the set's run (PG's Result
+/// checks them before it pulls its outer), so the set is LAZY: the gate's probe builds it.
+pub(crate) fn asked_by_gate(gx: &crate::graph::Gx<'_, '_>, kb: usize, plan_id: i32) -> bool {
+    let ps = gx.pipelines();
+    let holds = |ik: usize| owner_set_at(gx, ik).is_some_and(|s| gx.graph.reruns[s].pipelines.contains(&(kb as u16)));
+    let asks = |p: &PipelineNode<'_>| p.ops.iter().any(|op| matches!(op, Op::Gate(q) if gravity_decompose::ops::shared::subplan::refers(*q, plan_id)));
+    ps.inners().iter().enumerate().any(|(i, x)| asks(x.1) && holds(ps.len() + i))
 }
 
 /// D1337(A): whether every member of a nested SubPlan's rerun set `set` (owner `k`) is re-run by a proven road: each reader
@@ -783,6 +794,11 @@ impl Rerun {
     #[allow(dead_code)] // nest/inner.rs's open (M8-NEST's D1018 hook row) and nest.subplan (M8-SUB B2) call it
     pub(crate) fn run(&self, b: &mut FunctionBuilder<'_>, env: &Env) {
         self.reset(b, env);
+        self.run_armed(b, env);
+    }
+
+    /// `run` after this re-open's `rearm`, which stored the owner-run words: a CTE a gate pulled keeps its rows.
+    pub(crate) fn run_armed(&self, b: &mut FunctionBuilder<'_>, env: &Env) {
         if self.runs {
             self.call(b, env, "m8_rerun", m8::m8_rerun as *const () as usize);
         }
@@ -797,11 +813,13 @@ impl Rerun {
         }
     }
 
-    /// D2611: the set's InitPlans re-armed now, `m8_rerun_rearm(ctx, h)` (kernels subplan/raw.rs `RerunRearm`): a gated
-    /// inner's re-open, before its one-time gates read an InitPlan's param (PG re-arms at the rescan, before the Result's
-    /// first call), so a failed gate, which skips `run`, still leaves the next re-open reading its own values; the `run`
-    /// after a passing gate re-arms nothing. A status below zero leaves by the raise exit with the host's stashed error.
+    /// D2611: the owner-run words stored and what the set makes on demand re-armed now, `m8_rerun_rearm(ctx, h)` (kernels
+    /// subplan/raw.rs `RerunRearm`): a gated inner's re-open, before its one-time gates ask for an InitPlan's param, a hashed
+    /// set or a CTE (PG re-arms at the rescan, before the Result's first call), so a failed gate, which skips `run_armed`,
+    /// still leaves the next re-open reading its own values; the run after a passing gate re-arms nothing. A status below
+    /// zero leaves by the raise exit with the host's stashed error.
     pub(crate) fn rearm(&self, b: &mut FunctionBuilder<'_>, env: &Env) {
+        self.reset(b, env);
         if self.runs {
             self.call(b, env, "m8_rerun_rearm", gravity_kernels::contract::entry1::<RerunRearm> as *const () as usize);
         }

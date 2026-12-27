@@ -65,9 +65,9 @@ pub(crate) struct Inner<'g> {
     resets: crate::lifetime::RunResets,
     /// The inner's rerun set (nest.rerun, M8-RERUN): the breaker it reads is refilled at every re-open, after the gates.
     rerun: Option<Rerun>,
-    /// D2611: the inner has gates and its set holds an InitPlan (`sets::holds_init`): each re-open re-arms the InitPlans
-    /// before the gates read them (PG's ExecReScan re-arms them at the rescan, before the Result's first call), also when a
-    /// gate fails and the set never runs; the set's run after a passing gate re-arms nothing.
+    /// D2611: the inner has gates and its set holds what they may ask for (`sets::holds_asked`): each re-open re-arms it
+    /// before the gates run (PG's ExecReScan re-arms at the rescan, before the Result's first call), also when a gate fails
+    /// and the set never runs; the set's run after a passing gate re-arms nothing.
     rearm: bool,
     /// nest.memo (M8-MEMO-CTE): the Memoize and its fill step's index in `steps`.
     memo: Option<(usize, crate::ops::memoize::lower::Memo<'g>)>,
@@ -639,7 +639,7 @@ impl<'g> Inner<'g> {
     }
 
     /// The re-open: the inner's per-open words, its gates (each while every earlier one was true; a false or NULL one sets
-    /// the gate word and the source is not opened; D2611: the set's InitPlans re-armed first, `rearm`), then its source's
+    /// the gate word and the source is not opened; D2611: the set re-armed first, `rearm`), then its source's
     /// open; the status (negative: leave the row with it).
     pub(crate) fn open(&self, b: &mut FunctionBuilder<'_>, env: &mut Env) -> Value {
         let none = (PgVec::new_in(env.mcx), None, None);
@@ -698,7 +698,7 @@ impl<'g> Inner<'g> {
         };
         let none = RowVals { row: crate::cell::Row::new_in(env.mcx), vals: PgVec::new_in(env.mcx), cols: PgVec::new_in(env.mcx), carry: Carry::new(env.zero, env.mcx), next: env.zero, at: env.zero };
         let (l_shut, l_open) = (b.create_block(&[]), b.create_block(&[Type::I64]));
-        // D2611: the set's InitPlans re-armed before any gate reads one (a failed gate never reaches the set's run)
+        // D2611: the set re-armed before any gate asks it for a value (a failed gate never reaches the set's run)
         if self.rearm {
             self.rerun.iter().for_each(|r| r.rearm(b, env));
         }
@@ -729,7 +729,7 @@ impl<'g> Inner<'g> {
             }
         }
         crate::frame::instr::count_loops(b, env.ctx, &|n| self.below.contains(&n), env.mcx);
-        self.rerun.iter().for_each(|r| r.run(b, env));
+        self.rerun.iter().for_each(|r| if self.rearm { r.run_armed(b, env) } else { r.run(b, env) });
         let r = self.source.open(b, env);
         b.br(l_open, &[r]);
         b.switch_to(l_shut);

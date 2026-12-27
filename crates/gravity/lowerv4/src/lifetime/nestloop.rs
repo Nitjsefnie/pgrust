@@ -6,7 +6,7 @@
 //! set's (`Scope::OwnerRun`, stored by rerun/sets.rs before each run) come from their own declarations; a union's
 //! counters past its arm marker live for a union run (`OpenAt::Union`), not for the re-open. What the re-open runs
 //! before its set does: its LIMIT's count when it may be 0 (`count_before_run`; where it cannot, a count of 0 refuses:
-//! `zero_count`) and its set's InitPlans re-armed ahead of its gates (`rearm_before_gates`); the set then runs, before
+//! `zero_count`) and its set re-armed ahead of its gates (`rearm_before_gates`); the set then runs, before
 //! the source opens. A set operation's two fills run again at every re-open only as the set's members (`setop_refilled`).
 //! Which ops an inner may hold at all is decided here too (`reopens`, D1018): each one the re-open runs again from its
 //! start, as PG's rescan of that node does; any other refuses by rerun/inner.rs INNER_BEYOND_FORMS.
@@ -110,11 +110,11 @@ pub(crate) fn setop_kept(gx: &crate::graph::Gx<'_, '_>, (k, j): (usize, usize), 
         && kept(*right)
 }
 
-/// D2611: a gated re-open (a one-time gate, or `count_before_run`) re-arms its rerun set's InitPlans before the gates read
-/// one (rerun/sets.rs `holds_init`), as PostgreSQL re-arms them at the rescan, ahead of the Result's first call; a failed
-/// gate then skips the set's run and the next re-open still reads its own values.
+/// D2611: a gated re-open (a one-time gate, or `count_before_run`) re-arms its rerun set before the gates ask it for an
+/// InitPlan, a hashed set or a CTE (rerun/sets.rs `holds_asked`), as PostgreSQL re-arms them at the rescan, ahead of the
+/// Result's first call; a failed gate then skips the set's run and the next re-open still reads its own values.
 pub(crate) fn rearm_before_gates(gx: &crate::graph::Gx<'_, '_>, set: Option<usize>, gated: bool) -> bool {
-    gated && set.is_some_and(|s| crate::rerun::sets::holds_init(gx, s))
+    gated && set.is_some_and(|s| crate::rerun::sets::holds_asked(gx, s))
 }
 
 /// What a nest inner holds besides its ops, as rerun/inner.rs `make_through` reads it, for `reopens`.

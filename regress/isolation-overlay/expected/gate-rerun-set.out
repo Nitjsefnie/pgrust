@@ -1,0 +1,156 @@
+Parsed test spec with 1 sessions
+
+starting permutation: raising
+step raising: SELECT t.id, EXISTS (SELECT FROM gr_o WHERE t.id IN (SELECT 12 / (12 / t.id)) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|t     
+ 2|t     
+ 3|t     
+ 4|t     
+ 5|f     
+ 6|t     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
+
+starting permutation: notin
+step notin: SELECT t.id, EXISTS (SELECT FROM gr_o WHERE t.id NOT IN (SELECT 12 / (12 / t.id)) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|f     
+ 3|f     
+ 4|f     
+ 5|t     
+ 6|f     
+ 7|t     
+ 8|t     
+ 9|t     
+(9 rows)
+
+
+starting permutation: quiet
+step quiet: SELECT t.id, EXISTS (SELECT FROM gr_o WHERE t.id IN (SELECT CASE WHEN t.id IN (2, 5, 6) THEN t.id END) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|t     
+ 3|f     
+ 4|f     
+ 5|t     
+ 6|t     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
+
+starting permutation: text
+step text: SELECT t.id, EXISTS (SELECT FROM gr_o WHERE t.x NOT IN (SELECT 'x' || 12 / (12 / t.id)) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|f     
+ 3|f     
+ 4|f     
+ 5|t     
+ 6|f     
+ 7|t     
+ 8|t     
+ 9|t     
+(9 rows)
+
+
+starting permutation: two
+step two: SELECT t.id, EXISTS (SELECT FROM gr_o WHERE (t.id, t.x) IN (SELECT 12 / (12 / t.id), t.x) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|t     
+ 2|t     
+ 3|t     
+ 4|t     
+ 5|f     
+ 6|t     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
+
+starting permutation: lateral
+step lateral: SELECT t.id, l.id FROM gr_t t CROSS JOIN LATERAL (SELECT o.id FROM gr_o o WHERE t.id IN (SELECT 36 / t.id) OFFSET 0) l ORDER BY 1, 2;
+id|id
+--+--
+ 6| 1
+ 6| 2
+ 6| 3
+ 6| 4
+(4 rows)
+
+
+starting permutation: nested
+step nested: SELECT t.id, EXISTS (SELECT FROM gr_o a JOIN gr_o b ON a.id = b.id WHERE t.id IN (SELECT CASE WHEN o.id < 3 THEN 2 * o.id END FROM gr_o o WHERE o.id < t.id) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|t     
+ 3|f     
+ 4|t     
+ 5|f     
+ 6|f     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
+
+starting permutation: cte
+step cte: SELECT t.id, EXISTS (WITH w AS MATERIALIZED (SELECT t.id % 4 * 2 AS v FROM gr_o LIMIT 3) SELECT FROM gr_o WHERE t.id IN (SELECT v FROM w) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|f     
+ 3|f     
+ 4|f     
+ 5|f     
+ 6|f     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
+
+starting permutation: scalar
+step scalar: SELECT t.id, EXISTS (WITH w AS MATERIALIZED (SELECT t.id % 4 * 2 AS v FROM gr_o LIMIT 3) SELECT FROM gr_o WHERE t.id = (SELECT max(v) FROM w) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|f     
+ 3|f     
+ 4|f     
+ 5|f     
+ 6|f     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
+
+starting permutation: both
+step both: SELECT t.id, EXISTS (SELECT FROM gr_o WHERE t.id IN (SELECT 12 / (12 / t.id)) AND t.id < (SELECT max(o.id) + t.id % 3 FROM gr_o o) OFFSET 0) FROM gr_t t ORDER BY 1;
+id|exists
+--+------
+ 1|t     
+ 2|t     
+ 3|t     
+ 4|t     
+ 5|f     
+ 6|f     
+ 7|f     
+ 8|f     
+ 9|f     
+(9 rows)
+
