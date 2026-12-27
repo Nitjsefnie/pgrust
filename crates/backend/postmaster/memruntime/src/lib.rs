@@ -2396,7 +2396,11 @@ fn refresh_cancel_by(limit: u64, resident: u64, largest: LargestLive) {
     let pct = guc_tables::backing::pgrust_memory_cancel_threshold();
     // a busy registry or pins table: the next sample retries
     match mcx::governor::try_cancel_largest_victim(past, least) {
-        Ok(Some(v)) => cancel_raised(v, resident, limit, pct, None),
+        Ok(Some(v)) => {
+            CANCELED_AT.store(resident, Ordering::Relaxed);
+            LOWEST_SINCE_CANCEL.store(resident, Ordering::Relaxed);
+            cancel_raised(v, resident, limit, pct, None)
+        }
         Ok(None) => no_victim(past, resident, limit, pct, mempolicy::watchdog::tiers(guc_tables::backing::pgrust_memory_watchdog_threshold())[2], None),
         Err(_) => {}
     }
@@ -2443,6 +2447,11 @@ fn note_pool_hold(read: u64, limit: u64, pct: i32, pool: u64) {
     }
 }
 
+/// The memory at the backstop's last cancel and the least sampled since: what it fell by has landed and holds no further
+/// cancel (`backstop_cancels`), or a statement that fills the freed memory within `cancel_landing_ms` is let to the top tier.
+static CANCELED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LOWEST_SINCE_CANCEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The backstop's sample past the cancel line (the ladder off): its rungs, then whether it cancels: `Some((past, least))`
 /// for the victim pick, None while under the line, a bystander's, held by the cancels or the pool's R1 ask landing, or
 /// with the ladder on.
@@ -2451,6 +2460,8 @@ fn backstop_cancels(limit: u64, resident: u64, largest: LargestLive) -> Option<(
     if !mempolicy::watchdog::cancel_armed(pct) {
         return None;
     }
+    let lowest = LOWEST_SINCE_CANCEL.fetch_min(resident, Ordering::Relaxed).min(resident);
+    let landed = CANCELED_AT.load(Ordering::Relaxed).saturating_sub(lowest);
     let Some((past, mut least)) = mempolicy::watchdog::cancel_at(resident, limit, pct) else {
         BACKSTOP_TRIMMED.store(false, Ordering::Relaxed);
         BYSTANDER_LOGGED.store(false, Ordering::Relaxed);
@@ -2483,7 +2494,7 @@ fn backstop_cancels(limit: u64, resident: u64, largest: LargestLive) -> Option<(
     // pagepool P3: the pool's R1 ask its purger has not served yet holds a cancel as an ask landing does. D4886: read
     // after this sample's ask (`backstop_sample`'s R1): read before it, the sample that first crossed the line (the first
     // to ask) saw none landing and canceled in the same sample
-    let (pending, pool) = (mcx::governor::decide_inputs().pending, pool_r1_landing());
+    let (pending, pool) = (mcx::governor::decide_inputs().pending.saturating_sub(landed), pool_r1_landing());
     if mempolicy::watchdog::landing_holds(resident, limit, pct, top, pending.saturating_add(pool)) {
         if pool != 0 && !mempolicy::watchdog::landing_holds(resident, limit, pct, top, pending) {
             note_pool_hold(resident, limit, pct, pool);
@@ -3928,6 +3939,55 @@ mod tests {
         make_room(1000 * M, 890 * M);
         assert_eq!(WANTED.take(), 0, "nothing asked");
         guc_tables::backing::set_pgrust_memory_cancel_threshold(0);
+        mcx::governor::publish_limit(0);
+        mcx::governor::publish(0, 0, mcx::global_footprint::bytes());
+    }
+
+    /// A cancel's bytes hold the next cancel while they land; once the memory fell by them they do not, so a statement that
+    /// fills the freed memory at once is canceled at the line, not at the top tier.
+    #[test]
+    fn what_a_cancel_freed_holds_no_further_cancel() {
+        let _one = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        const M: u64 = 1 << 20;
+        let limit = 1000 * M;
+        *POOL_LANDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(|| 0);
+        sampled(90, 850);
+        LAST_OWN.store(0, Ordering::Relaxed);
+        let (ready_tx, ready) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let victim = std::thread::spawn(move || {
+            mcx::governor::statement_start(0, true);
+            let ctx = mcx::MemoryContext::new("victim");
+            ctx.mcx().alloc_uninit_bytes(std::alloc::Layout::from_size_align(600 << 20, 8).unwrap()).unwrap();
+            ready_tx.send(()).unwrap();
+            wait.recv().unwrap();
+            drop(ctx);
+            mcx::governor::statement_end();
+        });
+        ready.recv().unwrap();
+        let cancels = |read: u64| {
+            BACKSTOP_TRIMMED.store(false, Ordering::Relaxed);
+            backstop_cancels(limit, read * M, busy).is_some()
+        };
+        // the pick retries while another test holds the registry
+        for _ in 0..10_000 {
+            BACKSTOP_TRIMMED.store(false, Ordering::Relaxed);
+            refresh_cancel(limit, 920 * M);
+            if CANCELED_AT.load(Ordering::Relaxed) == 920 * M {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(CANCELED_AT.load(Ordering::Relaxed), 920 * M, "the victim is canceled");
+        assert!(!cancels(930), "its bytes still land");
+        assert!(!cancels(300), "under the line");
+        assert!(cancels(910), "they landed: the memory filled again is another statement's");
+        go.send(()).unwrap();
+        victim.join().unwrap();
+        *POOL_LANDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        guc_tables::backing::set_pgrust_memory_cancel_threshold(0);
+        CANCELED_AT.store(0, Ordering::Relaxed);
+        BACKSTOP_TRIMMED.store(false, Ordering::Relaxed);
         mcx::governor::publish_limit(0);
         mcx::governor::publish(0, 0, mcx::global_footprint::bytes());
     }
