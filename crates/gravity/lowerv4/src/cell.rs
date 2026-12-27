@@ -74,10 +74,10 @@ impl CellLife {
     /// "a Life claim reaches only the same LifeId; anything else copies"): a record's `Life` cell reaches `Life` only in its
     /// own record; every other pair decides by `until` as `reaches` does.
     pub fn reaches_into(self, until: Until, life: LifeId) -> bool {
-        match self.home {
-            CellHome::Record(l) if self.until == Until::Life && until == Until::Life => l == life,
-            _ => self.reaches(until),
+        if self.until == Until::Life && until == Until::Life {
+            return matches!(self.home, CellHome::Record(l) if l == life);
         }
+        self.reaches(until)
     }
 }
 
