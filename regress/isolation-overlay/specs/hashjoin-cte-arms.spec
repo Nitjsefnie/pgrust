@@ -17,5 +17,7 @@ step distinct	{ WITH c AS (SELECT 1 a UNION SELECT 2) SELECT * FROM (SELECT c.a 
 step last	{ WITH c AS (SELECT 1 a UNION SELECT 2) SELECT * FROM (SELECT a FROM c UNION ALL SELECT c.a FROM c JOIN ca_r r ON r.a = c.a) x ORDER BY 1; }
 step three	{ WITH c AS (SELECT a FROM ca_t WHERE a < 2 UNION SELECT b FROM ca_t UNION SELECT 7) SELECT * FROM (SELECT c.a FROM c JOIN ca_r r ON r.a = c.a UNION ALL SELECT a FROM c) x ORDER BY 1; }
 step fed	{ WITH c AS (SELECT a FROM (SELECT a, count(*) FROM ca_t GROUP BY a) g UNION SELECT b FROM ca_t) SELECT * FROM (SELECT c.a FROM c JOIN ca_r r ON r.a = c.a UNION ALL SELECT a FROM c) x ORDER BY 1; }
+# without an ORDER BY the first arm hands its rows on before the join's build has read the CTE's table
+step streamed	{ WITH c AS (SELECT 1 a UNION SELECT 2) SELECT a FROM c UNION ALL SELECT c.a FROM c JOIN ca_r r ON r.a = c.a; }
 
-permutation distinct last three fed
+permutation distinct last three fed streamed

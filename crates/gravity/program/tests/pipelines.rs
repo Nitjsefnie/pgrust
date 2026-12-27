@@ -359,6 +359,24 @@ mod wide {
         assert_eq!((p.slots.share_live(Some(2)), p.slots.share_live(Some(1)), p.slots.max_live), (4, 4, 4));
     }
 
+    /// A slot that a lazy build and a later pipeline before its probe both read is freed after the probe, where the build
+    /// ran, not after the reader that is last in program order; one the build alone reads is freed with the build.
+    #[test]
+    fn a_slot_a_lazy_build_shares_with_a_reader_before_its_probe_lives_through_the_probe() {
+        let arena = Arena::new(1 << 16);
+        let a = arena.handle();
+        let mut lazy = Pipeline::eligible(0, produce(1), 10).consuming_in(a, 0);
+        lazy.lazy_for = 3;
+        let first = Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite).consuming_in(a, 0);
+        let other = Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite);
+        let probe = Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite).consuming_in(a, 1);
+        let shared = build(&[Pipeline::eligible(0, produce(0), 10), lazy, first, probe]);
+        assert_eq!((shared.last_consumer(0), shared.last_consumer(1)), (3, 3));
+        assert!(shared.slots.is_live(3, 0), "counted beside the probe");
+        let alone = build(&[Pipeline::eligible(0, produce(0), 10), lazy, other, probe]);
+        assert_eq!(alone.last_consumer(0), 1);
+    }
+
     /// Each copied consumed-slot slice takes whole arena words: two multi-slot consumers (2 + 3 slots, one word summed, two taken)
     /// once left the slot plan's live words past the arena (a 40-byte allocation failure aborted the server: L4b's staged Grace form).
     #[test]

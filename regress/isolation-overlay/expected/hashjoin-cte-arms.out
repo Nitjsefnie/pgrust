@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: distinct last three fed
+starting permutation: distinct last three fed streamed
 step distinct: WITH c AS (SELECT 1 a UNION SELECT 2) SELECT * FROM (SELECT c.a FROM c JOIN ca_r r ON r.a = c.a UNION ALL SELECT a FROM c) x ORDER BY 1;
 a
 -
@@ -44,4 +44,13 @@ a
 4
 4
 (9 rows)
+
+step streamed: WITH c AS (SELECT 1 a UNION SELECT 2) SELECT a FROM c UNION ALL SELECT c.a FROM c JOIN ca_r r ON r.a = c.a;
+a
+-
+1
+2
+1
+2
+(4 rows)
 
