@@ -332,7 +332,7 @@ pub fn SimpleLruInit(
             for i in 0..nlsn_entries {
                 lsn.add(i).write(InvalidXLogRecPtr);
             }
-            core::ptr::write_bytes(base.add(pages_off), 0, nslots_u * BLCKSZ);
+            // The pages stay unwritten, as in C: fresh shared memory is zero, and a page's memory is backed once it is used.
         } else {
             debug_assert!(num_slots_ptr.read() == nslots);
         }
