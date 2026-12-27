@@ -156,6 +156,8 @@ pub struct PgConn {
     versions: std::ops::RangeInclusive<u32>,
     server_version: i32,
     used_password: bool,
+    // A password was asked for, and there is none (PQconnectionNeedsPassword).
+    needs_password: bool,
     // The server sent AuthenticationOk.
     authenticated: bool,
     // conn->last_sqlstate: the SQLSTATE of the last ErrorResponse.
@@ -309,6 +311,11 @@ pub(crate) fn cstr_at(b: &[u8], pos: usize) -> (String, usize) {
     let pos = pos.min(b.len());
     let end = b[pos..].iter().position(|&c| c == 0).map(|e| pos + e).unwrap_or(b.len());
     (String::from_utf8_lossy(&b[pos..end]).into_owned(), end + 1)
+}
+
+/// A result's cmdStatus: libpq keeps 63 bytes of it (CMDSTATUS_LEN).
+fn command_tag(body: &[u8]) -> String {
+    cstr_at(&body[..body.len().min(63)], 0).0
 }
 
 pub(crate) fn parse_diag(body: &[u8]) -> ErrorFields {
@@ -1467,7 +1474,8 @@ pub fn connect(
     we: WaitEvents,
 ) -> PgResult<Result<PgConn, String>> {
     let reserved = reserve_external_fd()?;
-    match connect_unreserved(opts, startup_params, we) {
+    let mut needs_password = false;
+    match connect_unreserved(opts, startup_params, we, &mut needs_password) {
         Ok(Ok(mut conn)) => {
             conn.external_fd = reserved;
             Ok(Ok(conn))
@@ -1476,9 +1484,18 @@ pub fn connect(
             if reserved {
                 file_seams::release_external_fd::call();
             }
-            other
+            Ok(other?.map_err(|e| own_words(e, needs_password)))
         }
     }
+}
+
+/// PQconnectionNeedsPassword: only an error of our own for want of a password ends with NO_PASSWORD_SUPPLIED. A server's
+/// that says the same gets a newline: a client that asks for a password upon it could be made to send anything.
+fn own_words(mut e: String, needs_password: bool) -> String {
+    if !needs_password && e.ends_with(NO_PASSWORD_SUPPLIED) {
+        e.push('\n');
+    }
+    e
 }
 
 /// What a failed attempt leaves to be tried.
@@ -1556,6 +1573,7 @@ fn connect_unreserved(
     opts: Vec<(String, String)>,
     startup_params: &[(&str, &str)],
     we: WaitEvents,
+    needs_password: &mut bool,
 ) -> PgResult<Result<PgConn, String>> {
     // libpq connectOptions2 (fe-connect.c): sslmode is validated BEFORE any
     // socket is opened. This client carries no TLS implementation, so — exactly
@@ -1718,6 +1736,7 @@ fn connect_unreserved(
                         }
                     },
                     Err(e) => {
+                        *needs_password = conn.needs_password;
                         append_conn_error(&mut errs, &format!("{host_identity}{e}"));
                         if conn.timed_out {
                             walk.next_addr();
@@ -1811,7 +1830,9 @@ pub fn connect_pipe(rfd: RawFd, wfd: RawFd, opts: Vec<(String, String)>) -> PgRe
         policy,
         passfile: None,
     };
-    Ok(auth::handshake(&mut conn, &user, &auth_opts)?.map(|()| conn))
+    let done = auth::handshake(&mut conn, &user, &auth_opts)?;
+    let needs_password = conn.needs_password;
+    Ok(done.map(|()| conn).map_err(|e| own_words(e, needs_password)))
 }
 
 fn startup_packet(version: u32, params: &[(&str, &str)]) -> Vec<u8> {
@@ -1905,6 +1926,7 @@ impl PgConn {
             versions: PG_PROTOCOL_3_0..=PG_PROTOCOL_3_0,
             server_version: 0,
             used_password: false,
+            needs_password: false,
             authenticated: false,
             last_sqlstate: String::new(),
             params: Vec::new(),
@@ -2744,7 +2766,7 @@ impl PgConn {
                     Err(e) => return Ok(self.proto_error(e)),
                 },
                 b'C' => {
-                    let (tag, _) = cstr_at(&mbody, 0);
+                    let tag = command_tag(&mbody);
                     result = QueryResult {
                         status: tuples_status(tuples),
                         nfields,
@@ -3028,7 +3050,7 @@ impl PgConn {
                 },
                 b'C' | b's' => {
                     let tag =
-                        if t == b'C' { cstr_at(&mbody, 0).0 } else { String::new() };
+                        if t == b'C' { command_tag(&mbody) } else { String::new() };
                     result = QueryResult {
                         status: tuples_status(tuples),
                         nfields,
@@ -3272,7 +3294,7 @@ impl PgConn {
                     Err(e) => return Ok(Some(self.proto_error(e))),
                 },
                 b'C' | b's' => {
-                    let tag = if t == b'C' { cstr_at(&body, 0).0 } else { String::new() };
+                    let tag = if t == b'C' { command_tag(&body) } else { String::new() };
                     let status = tuples_status(tuples);
                     return Ok(Some(QueryResult {
                         status,
@@ -3389,7 +3411,7 @@ impl PgConn {
                     sink.row(&cols)?;
                 }
                 b'C' => {
-                    let (tag, _) = cstr_at(&body, 0);
+                    let tag = command_tag(&body);
                     if tuples && !started {
                         // Empty resultset still announces its shape (C's
                         // "if empty resultset, fill tuplestore header").
@@ -4712,6 +4734,19 @@ mod tests {
         // NotificationResponse whose channel runs to the end un-terminated.
         conn.note_async(b'A', b"\0\0\0\x07chan");
         assert!(conn.next_notify().is_some());
+    }
+
+    #[test]
+    fn a_command_tag_keeps_63_bytes() {
+        assert_eq!(command_tag(b"INSERT 0 1\0"), "INSERT 0 1");
+        assert_eq!(command_tag(&[b'x'; 100]), "x".repeat(63));
+    }
+
+    #[test]
+    fn only_our_own_want_of_a_password_says_so() {
+        let said = format!("connection to server failed: {NO_PASSWORD_SUPPLIED}");
+        assert_eq!(own_words(said.clone(), true), said);
+        assert!(!own_words(said, false).ends_with(NO_PASSWORD_SUPPLIED));
     }
 
     #[test]

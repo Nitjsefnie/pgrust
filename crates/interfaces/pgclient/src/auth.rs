@@ -478,6 +478,7 @@ pub(crate) fn handshake(
                     AUTH_REQ_PASSWORD => {
                         conn.used_password = true;
                         let Some(pw) = password else {
+                            conn.needs_password = true;
                             return Ok(Err(NO_PASSWORD_SUPPLIED.into()));
                         };
                         let mut b = pw.as_bytes().to_vec();
@@ -491,6 +492,7 @@ pub(crate) fn handshake(
                     AUTH_REQ_MD5 => {
                         conn.used_password = true;
                         let Some(pw) = password else {
+                            conn.needs_password = true;
                             return Ok(Err(NO_PASSWORD_SUPPLIED.into()));
                         };
                         let salt = match md5_salt(&mbody) {
@@ -530,6 +532,7 @@ pub(crate) fn handshake(
                         // client key was supplied (fe-auth.c:597
                         // "password_needed && !scram_client_key_binary").
                         if auth.keys.client.is_none() && password.is_none() {
+                            conn.needs_password = true;
                             return Ok(Err(NO_PASSWORD_SUPPLIED.into()));
                         }
                         if let Err(e) = scram_exchange(conn, password, &auth.keys, &auth.policy, mech)? {
