@@ -95,8 +95,11 @@ impl<'mcx> TupleTableSlot<'mcx> {
     pub fn set_descriptor(&mut self, mcx: Mcx<'mcx>, desc: Rc<TupleDescData<'mcx>>) {
         debug_assert!(self.is_empty());
         let natts = desc.natts as usize;
-        self.tts_values = vec_from_elem_in(mcx, Datum::null(), natts);
-        self.tts_isnull = vec_from_elem_in(mcx, true, natts);
+        // both made before either is set: a refused one unwinds past the slot, whose lists then share one context
+        let values = vec_from_elem_in(mcx, Datum::null(), natts);
+        let isnull = vec_from_elem_in(mcx, true, natts);
+        self.tts_values = values;
+        self.tts_isnull = isnull;
         self.tts_tupleDescriptor = Some(desc);
         self.tts_nvalid = 0;
     }

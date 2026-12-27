@@ -487,3 +487,43 @@ gravity_abi::host! {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A RECORD store's descriptor the read slot takes while the statement is refused memory (in steps of 1 KiB until it
+    /// passes): the slot never keeps a list of the refused descriptor's context, which the unwind drops, so the set's own
+    /// drop frees nothing there.
+    #[test]
+    fn a_refused_read_slot_keeps_nothing_of_the_refused_descriptor() {
+        std::thread::spawn(|| {
+            let cx = Box::new(MemoryContext::new_bump("srf test"));
+            // SAFETY: the slot drops before `cx` (declared after it), and before each context it takes a descriptor from
+            let of = |cx: &MemoryContext| unsafe { core::mem::transmute::<Mcx<'_>, Mcx<'static>>(cx.mcx()) };
+            let wide = tupdesc::CreateTemplateTupleDesc(cx.mcx(), 1600).unwrap();
+            let mut slot = exectuples::make_tuple_table_slot(of(&cx), TupleSlotKind::MinimalTuple, None);
+            let mut refused = 0;
+            for limit in 1..4096 {
+                let record_cx = Box::new(MemoryContext::new_bump("gravity_fn fmgr record"));
+                let desc = Rc::new(tupdesc::CreateTupleDescCopy(of(&record_cx), &wide).unwrap());
+                mcx::governor::statement_start(limit, false);
+                mcx::governor::arm(true);
+                let set = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| exectuples::exec_set_slot_descriptor(&mut slot, of(&record_cx), desc)));
+                mcx::governor::arm(false);
+                mcx::governor::statement_end();
+                if set.is_ok() {
+                    drop(slot);
+                    assert!(refused > 1, "the limit refused {refused} of the slot's lists");
+                    return;
+                }
+                refused += 1;
+                let base = slot.base();
+                assert_eq!((base.tts_values.capacity(), base.tts_isnull.capacity()), (0, 0), "{limit} KiB: a list of the refused descriptor's context");
+            }
+            panic!("no limit passed");
+        })
+        .join()
+        .unwrap();
+    }
+}
