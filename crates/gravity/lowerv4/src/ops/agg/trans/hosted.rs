@@ -480,7 +480,7 @@ pub(crate) fn hosted_slot(l: &RecordLayout, g: &GroupDecl<'_>, d: &AggDecl<'_>) 
     (l.nslots() - usize::from(l.flags & LAYOUT_IMPLICIT_COUNT != 0) - s + i) as u16
 }
 
-/// Group `g`'s arena handle word: its Agg's `agg.arena` (V4R-269, face/aggcall.rs `arena`'s declaration) declared by the
+/// Group `g`'s arena handle word: its Agg's `agg.arena` (V4R-269) declared by the
 /// first end or drain of a hosted class, found by the next; frame/program.rs orders it after the width protocols. D1370: a
 /// grouping set's arm has an arena of its own (the Proto argument `node | (arm + 1) << 32`; exec reads the Agg from the low
 /// word), so each set's keyed homes, states and grant charge are its own, as PG's per-set hash tables. D1596: bit 62 marks a

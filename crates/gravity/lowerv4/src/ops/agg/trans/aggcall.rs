@@ -3,8 +3,8 @@
 //! face/srf.rs pattern). Decision 4, declared by registry/m6.d/face_aggcall.path (cards/M6.md, M6-changes.md §1). Owner
 //! M6-HOSTS.
 //!
-//! A class that folds an aggregate PG runs through fmgr declares the Agg's arena once (`arena`: kind `agg.arena`,
-//! V4R-269, exec v4/m6.rs), keeps one state slot per group (`SHAPE`: a zeroed slot is a group not yet initialized, the
+//! A class that folds an aggregate PG runs through fmgr declares its group's arena once (hosted.rs `arena_word`: kind
+//! `agg.arena`, V4R-269, exec v4/m6.rs), keeps one state slot per group (`SHAPE`: a zeroed slot is a group not yet initialized, the
 //! host applies the initcond at its first call), and calls `step` per input row and `finish` per group. The host keeps
 //! PG's rules (strictness, the first input as a strict transfn's state, the by-reference copy into the aggregate
 //! context); an error raises `HOST` with PG's error stashed. The arena is the leader's: a program that declares it runs
@@ -15,23 +15,13 @@
 use gravity_abi::status::raise;
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{ConvOp, HostFlags, IntCond, Type, Value};
-use gravity_kernels::ops::agg::trans::hosted::{m6_agg_final, m6_agg_final_direct, m6_agg_fold, m6_agg_trans, AGG_STATE_BYTES, AGG_WORDS, AGG_W_HEAD};
-use gravity_program::protos::{Proto, ProtoKind};
+use gravity_kernels::ops::agg::trans::hosted::{m6_agg_final, m6_agg_final_direct, m6_agg_fold, m6_agg_trans, AGG_STATE_BYTES};
 
 use crate::face::fold::AccShape;
 use crate::frame::env::Env;
-use crate::frame::px::Px;
 
 /// A hosted aggregate's accumulator: one slot in the group's record, never registers.
 pub(crate) const SHAPE: AccShape = AccShape { words: 0, bytes: AGG_STATE_BYTES, align: 8 };
-
-/// Agg `node`'s arena for pipeline `k`: `agg.arena` declared (once per Agg node, after the program's width protocols),
-/// the index of the parameter word holding its handle returned.
-pub(crate) fn arena(px: &mut Px<'_, '_>, k: usize, node: i32) -> u16 {
-    let base = px.proto_words(AGG_WORDS);
-    px.declare_proto(Proto::new(ProtoKind::AggArena, k as u16).words(base, AGG_WORDS).arg(node as u32 as u64));
-    base + AGG_W_HEAD as u16
-}
 
 /// One transition of aggregate `aggno` (the Aggref's) over the state slot at `state`: `args` its transition inputs in
 /// the Aggref's order, each (datum, NULL flag).
