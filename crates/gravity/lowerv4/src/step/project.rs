@@ -311,7 +311,8 @@ impl<'g> StepMech for Project<'g> {
                 env.aggs = a;
             }
             let null = b.int_bin(IntBinOp::Xor, valid, t);
-            cells.push_in(Cell::of_expr(e.out, at, at, Nullable::Maybe));
+            let cell = Cell::of_expr(e.out, at, at, Nullable::Maybe);
+            cells.push_in(Cell { life: crate::step::expr::life_over(env, row, ex, &cell), ..cell });
             vals.push_in((v, Some(null)));
             cols.push_in(Some(at));
         }
