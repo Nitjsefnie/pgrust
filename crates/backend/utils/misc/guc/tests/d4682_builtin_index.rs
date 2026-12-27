@@ -53,6 +53,22 @@ fn a_registry_on_the_shared_builtin_index_finds_every_name_where_its_own_would()
         })
         .unwrap();
     }
+    // the variables themselves are shared until written: a write is this registry's alone, a session-exact copy keeps them
+    let shared = guc::store::shared_builtin_vars();
+    assert!(shared * 10 > reference.len() * 8, "{shared} of {} shared", reference.len());
+    let before = guc::store::capture_exact_guc_state();
+    guc::store::with_store_mut(|r| r[work_mem].gen_mut().sourceline = 7).unwrap();
+    assert_eq!(guc::store::shared_builtin_vars(), shared - 1);
+    std::thread::spawn(move || {
+        guc::store::initialize_guc_options().unwrap();
+        assert_eq!(guc::store::with_store(|r| r[work_mem].gen().sourceline), Some(0), "another thread's write");
+        assert_eq!(guc::store::shared_builtin_vars(), shared);
+    })
+    .join()
+    .unwrap();
+    guc::store::replace_exact_guc_state(&before);
+    assert_eq!(guc::store::with_store(|r| r[work_mem].gen().sourceline), Some(0));
+    assert_eq!(guc::store::shared_builtin_vars(), shared);
     guc::store::set_share_builtin_index(false);
     guc::store::initialize_guc_options().unwrap();
     guc::store::with_store(|r| assert_eq!(r.own_index().len(), reference.len(), "sharing off: its own index again")).unwrap();

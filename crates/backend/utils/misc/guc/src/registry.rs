@@ -71,12 +71,82 @@ impl GucVariable {
     }
 }
 
+/// A registry's variables. One is some 300 bytes and every thread of the server has a registry of some 400, so a variable
+/// a thread leaves as the process's first registry built it is that registry's (`BuiltinVars`); the first write through
+/// `IndexMut` gives this registry a copy of its own.
+#[derive(Clone, Debug, Default)]
+struct Vars(Vec<std::sync::Arc<GucVariable>>);
+
+/// The built-in variables as the process's first registry defined them; None for one with a check hook's extra, whose
+/// content is opaque: every registry builds its own.
+pub type BuiltinVars = Vec<Option<std::sync::Arc<GucVariable>>>;
+
+impl Vars {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn get(&self, idx: usize) -> Option<&GucVariable> {
+        self.0.get(idx).map(|v| &**v)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &GucVariable> {
+        self.0.iter().map(|v| &**v)
+    }
+}
+
+impl core::ops::Index<usize> for Vars {
+    type Output = GucVariable;
+    fn index(&self, i: usize) -> &GucVariable {
+        &self.0[i]
+    }
+}
+
+impl core::ops::IndexMut<usize> for Vars {
+    fn index_mut(&mut self, i: usize) -> &mut GucVariable {
+        std::sync::Arc::make_mut(&mut self.0[i])
+    }
+}
+
+/// Neither its value nor its reset value has a check hook's extra.
+fn plain(v: &GucVariable) -> bool {
+    let reset = match v {
+        GucVariable::Bool(c) => &c.reset_extra,
+        GucVariable::Int(c) => &c.reset_extra,
+        GucVariable::Real(c) => &c.reset_extra,
+        GucVariable::String(c) => &c.reset_extra,
+        GucVariable::Enum(c) => &c.reset_extra,
+    };
+    v.gen().extra.is_none() && reset.is_none()
+}
+
+/// Whether two builds of one built-in variable came out the same: all that its boot value and check hook decide.
+fn built_alike(a: &GucVariable, b: &GucVariable) -> bool {
+    let (g, h) = (a.gen(), b.gen());
+    std::ptr::eq(g.name.as_ptr(), h.name.as_ptr())
+        && (g.flags, g.status, g.source, g.reset_source, g.scontext, g.reset_scontext) == (h.flags, h.status, h.source, h.reset_source, h.scontext, h.reset_scontext)
+        && plain(a)
+        && plain(b)
+        && match (a, b) {
+            (GucVariable::Bool(x), GucVariable::Bool(y)) => (x.value, x.boot_val, x.reset_val) == (y.value, y.boot_val, y.reset_val),
+            (GucVariable::Int(x), GucVariable::Int(y)) => (x.value, x.boot_val, x.reset_val, x.min, x.max) == (y.value, y.boot_val, y.reset_val, y.min, y.max),
+            (GucVariable::Real(x), GucVariable::Real(y)) => (x.value.map(f64::to_bits), x.boot_val.to_bits(), x.reset_val.to_bits()) == (y.value.map(f64::to_bits), y.boot_val.to_bits(), y.reset_val.to_bits()),
+            (GucVariable::String(x), GucVariable::String(y)) => (&x.value, &x.boot_val, &x.reset_val) == (&y.value, &y.boot_val, &y.reset_val),
+            (GucVariable::Enum(x), GucVariable::Enum(y)) => (x.value, x.boot_val, x.reset_val) == (y.value, y.boot_val, y.reset_val),
+            _ => false,
+        }
+}
+
 // guc_hashtab plus the three intrusive lists (guc.c:226): guc_stack_list and
 // guc_report_list make AtEOXact_GUC / ReportChangedGUCOptions O(changed) not
 // O(~400); guc_nondef_list makes ResetAllOptions walk only non-default vars.
 #[derive(Clone, Debug, Default)]
 pub struct GucRegistry {
-    vars: Vec<GucVariable>,
+    vars: Vars,
     // D4682 step 2 (a): the built-in variables' names, shared by the registries a process builds after its first
     // (`adopt_builtin_index`): the built-ins are defined in one fixed order, so their indexes are the same in every
     // registry, and `index` then holds only what is defined past them (custom variables and placeholders). None: `index`
@@ -142,21 +212,24 @@ impl GucRegistry {
 
     /// Room for the `n` built-in variables at once: grown a push at a time the values were copied from block to block.
     pub fn reserve_builtins(&mut self, n: usize) -> PgResult<()> {
-        self.vars.try_reserve_exact(n).map_err(|_| oom())?;
+        self.vars.0.try_reserve_exact(n).map_err(|_| oom())?;
         self.nondef.try_grow(n).map_err(|_| oom())
     }
 
     /// The built-in loop's define: with an adopted index the variable's slot is the one the index names (checked in debug
-    /// builds) and only its value is built; without one, `define`.
-    pub fn define_builtin(&mut self, var: GucVariable) -> PgResult<()> {
+    /// builds) and only its value is built; without one, `define`. A variable built as in `shared` is that one.
+    pub fn define_builtin(&mut self, var: GucVariable, shared: Option<&BuiltinVars>) -> PgResult<()> {
         let Some(builtins) = &self.builtins else {
             return self.define(var);
         };
         let idx = self.vars.len();
         debug_assert_eq!(builtins.get(fold_name(var.name()).as_str()).copied(), Some(idx), "the built-in definition order moved");
-        self.vars.try_reserve(1).map_err(|_| oom())?;
+        self.vars.0.try_reserve(1).map_err(|_| oom())?;
         self.nondef.try_grow(idx + 1).map_err(|_| oom())?;
-        self.vars.push(var);
+        self.vars.0.push(match shared.and_then(|b| b.get(idx)?.as_ref()).filter(|b| built_alike(b, &var)) {
+            Some(b) => std::sync::Arc::clone(b),
+            None => std::sync::Arc::new(var),
+        });
         Ok(())
     }
 
@@ -185,6 +258,26 @@ impl GucRegistry {
         self.index.clone()
     }
 
+    /// Copies of its variables, for the registries built after it (`define_builtin`'s `shared`); read right after the
+    /// built-in loop.
+    pub fn own_vars(&self) -> BuiltinVars {
+        self.vars.iter().map(|v| plain(v).then(|| std::sync::Arc::new(v.clone()))).collect()
+    }
+
+    /// The first registry itself on the copies it published, still unwritten: its own go.
+    pub fn adopt_vars(&mut self, shared: &BuiltinVars) {
+        for (own, copy) in self.vars.0.iter_mut().zip(shared) {
+            if let Some(copy) = copy {
+                *own = std::sync::Arc::clone(copy);
+            }
+        }
+    }
+
+    /// The variables this registry shares with `shared`.
+    pub fn shared_vars(&self, shared: &BuiltinVars) -> usize {
+        self.vars.0.iter().zip(shared).filter(|(own, copy)| copy.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(own, c))).count()
+    }
+
     fn lookup(&self, key: &str) -> Option<usize> {
         if let Some(i) = self.builtins.as_ref().and_then(|b| b.get(key)) {
             return Some(*i);
@@ -195,10 +288,10 @@ impl GucRegistry {
     pub fn define(&mut self, var: GucVariable) -> PgResult<()> {
         let idx = self.vars.len();
         let key = fold_name(var.name()).into_boxed_str();
-        self.vars.try_reserve(1).map_err(|_| oom())?;
+        self.vars.0.try_reserve(1).map_err(|_| oom())?;
         self.index.try_reserve(1).map_err(|_| oom())?;
         self.nondef.try_grow(idx + 1).map_err(|_| oom())?;
-        self.vars.push(var);
+        self.vars.0.push(std::sync::Arc::new(var));
         self.index.insert(key, idx);
         Ok(())
     }
@@ -223,7 +316,7 @@ impl GucRegistry {
         self.stacked.retain(|&i| i != idx);
         self.reported.retain(|&i| i != idx);
         self.nondef.remove(idx);
-        match std::mem::replace(&mut self.vars[idx], var) {
+        match std::sync::Arc::unwrap_or_clone(std::mem::replace(&mut self.vars.0[idx], std::sync::Arc::new(var))) {
             GucVariable::String(holder) => Ok(Some(holder)),
             _ => unreachable!("a placeholder is a string variable"),
         }
@@ -296,7 +389,7 @@ impl GucRegistry {
         };
         let key = fold_name(var.name()).into_boxed_str();
         self.index.try_reserve(1).map_err(|_| oom())?;
-        self.vars[idx] = var;
+        self.vars.0[idx] = std::sync::Arc::new(var);
         self.index.insert(key, idx);
         Ok(idx)
     }
@@ -350,12 +443,6 @@ impl GucRegistry {
     pub fn iter(&self) -> impl Iterator<Item = &GucVariable> {
         self.vars
             .iter()
-            .filter(|v| v.gen().status & crate::model::GUC_REMOVED == 0)
-    }
-
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut GucVariable> {
-        self.vars
-            .iter_mut()
             .filter(|v| v.gen().status & crate::model::GUC_REMOVED == 0)
     }
 
@@ -1508,11 +1595,26 @@ fn stored_value(record: &GucVariable) -> config_var_val {
     }
 }
 
+/// Whether `record` holds `value` itself, not by its boot value.
+fn holds(record: &GucVariable, value: &config_var_val) -> bool {
+    match (record, value) {
+        (GucVariable::Bool(c), config_var_val::Boolval(v)) => c.value == Some(*v),
+        (GucVariable::Int(c), config_var_val::Intval(v)) => c.value == Some(*v),
+        (GucVariable::Real(c), config_var_val::Realval(v)) => c.value.map(f64::to_bits) == Some(v.to_bits()),
+        (GucVariable::String(c), config_var_val::Stringval(v)) => c.value.as_ref() == Some(v),
+        (GucVariable::Enum(c), config_var_val::Enumval(v)) => c.value == Some(*v),
+        _ => false,
+    }
+}
+
 pub(crate) fn clone_current_state(reg: &GucRegistry) -> GucRegistry {
     let mut cloned = reg.clone();
-    for (dst, src) in cloned.vars.iter_mut().zip(&reg.vars) {
-        let value = current_value(src);
-        match (dst, value) {
+    for idx in 0..reg.vars.len() {
+        let (src, value) = (&reg.vars[idx], current_value(&reg.vars[idx]));
+        if holds(src, &value) {
+            continue; // unwritten, it stays shared
+        }
+        match (&mut cloned.vars[idx], value) {
             (GucVariable::Bool(c), config_var_val::Boolval(v)) => c.value = Some(v),
             (GucVariable::Int(c), config_var_val::Intval(v)) => c.value = Some(v),
             (GucVariable::Real(c), config_var_val::Realval(v)) => c.value = Some(v),
@@ -1528,7 +1630,8 @@ pub(crate) fn activate_current_values(
     reg: &mut GucRegistry,
     deferred_hooks: &mut Vec<DeferredAssignHook>,
 ) {
-    for record in &mut reg.vars {
+    for idx in 0..reg.vars.len() {
+        let record = &reg.vars[idx];
         let value = stored_value(record);
         if !current_value_differs(record, &value) {
             continue;
@@ -1537,7 +1640,7 @@ pub(crate) fn activate_current_values(
         let extra = gen.extra.clone();
         let context = gen.scontext;
         let role = gen.srole;
-        if let Some(hook) = apply_value(record, value, extra, context, role) {
+        if let Some(hook) = apply_value(&mut reg.vars[idx], value, extra, context, role) {
             deferred_hooks.push(hook);
         }
     }

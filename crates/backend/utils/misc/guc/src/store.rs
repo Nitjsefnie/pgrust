@@ -206,9 +206,16 @@ pub fn initialize_guc_options_for_child_base(
 // builds only the values (every variable, its hooks, the boot and base values: nothing of a previous session).
 static SHARE_BUILTIN_INDEX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static BUILTIN_INDEX: pgsync::OnceLock<std::sync::Arc<crate::registry::BuiltinIndex>> = pgsync::OnceLock::new();
+// The first registry's built-in variables themselves, shared where a later registry builds the same (`define_builtin`).
+static BUILTIN_VARS: pgsync::OnceLock<crate::registry::BuiltinVars> = pgsync::OnceLock::new();
 // The one publish: a registry that finds the index unpublished takes this and looks again, so two first sessions racing
 // build it once (a lock and a second look rather than get_or_init: the determinism lint ratchets raw once sites).
 static PUBLISH_BUILTIN_INDEX: pgsync::Mutex<()> = pgsync::Mutex::new(());
+
+/// How many of this thread's variables are the process's shared ones (tests).
+pub fn shared_builtin_vars() -> usize {
+    BUILTIN_VARS.get().and_then(|shared| with_store(|r| r.shared_vars(shared))).unwrap_or(0)
+}
 
 pub fn set_share_builtin_index(on: bool) {
     SHARE_BUILTIN_INDEX.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -224,6 +231,7 @@ fn initialize_guc_options_impl(publish: impl Fn(&str) -> bool) -> PgResult<()> {
     if let Some(builtins) = BUILTIN_INDEX.get().filter(|_| share) {
         reg.adopt_builtin_index(std::sync::Arc::clone(builtins));
     }
+    let shared = BUILTIN_VARS.get().filter(|_| share);
     for setting in all_settings() {
         let Some(mut var) = build_variable(setting) else {
             continue;
@@ -243,7 +251,7 @@ fn initialize_guc_options_impl(publish: impl Fn(&str) -> bool) -> PgResult<()> {
                         .into_error(),
                 )
             })?;
-        reg.define_builtin(var)?;
+        reg.define_builtin(var, shared)?;
     }
     reg.settle_builtin_index()?;
     if share && BUILTIN_INDEX.get().is_none() {
@@ -252,7 +260,11 @@ fn initialize_guc_options_impl(publish: impl Fn(&str) -> bool) -> PgResult<()> {
         let _publish = PUBLISH_BUILTIN_INDEX.lock().unwrap_or_else(|e| e.into_inner());
         if BUILTIN_INDEX.get().is_none() {
             let _home = memledger::Home::of(memledger::Acct::UNBOUND).enter();
+            let _ = BUILTIN_VARS.set(reg.own_vars());
             let _ = BUILTIN_INDEX.set(std::sync::Arc::new(reg.own_index()));
+        }
+        if let Some(shared) = BUILTIN_VARS.get() {
+            reg.adopt_vars(shared);
         }
     }
     STORE_MUTATIONS.set(STORE_MUTATIONS.get().wrapping_add(1));
