@@ -990,7 +990,7 @@ fn replan_from_within_planning_keeps_the_query_arena() {
     let mut qlist = PgVec::new_in(qmcx);
     qlist.push(select_query(qmcx, false));
     qlist.push(call_stmt_query_with_regclass_arg(qmcx));
-    CompleteCachedPlan(h, qlist, &[], types_portal::CURSOR_OPT_PARALLEL_OK, true).unwrap();
+    CompleteCachedPlan(h, qlist, &[], types_portal::CURSOR_OPT_PARALLEL_OK, false).unwrap(); // re-analysis yields one query
     SaveCachedPlan(h).unwrap();
     let pending = move || with_cache(|pc| source_mut(pc, h).pending_query_ctxs.len());
 
