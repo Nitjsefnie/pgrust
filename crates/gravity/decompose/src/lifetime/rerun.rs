@@ -489,12 +489,17 @@ pub(crate) fn sub_kept_fills(b: &Builder<'_, '_>, p0: usize, node_id: i32, plan_
     let cx = crate::effects::Cx::new(b.stmt, b.facts, b.arena);
     let mut keep: ArenaVec<u16> = ArenaVec::new_in(b.arena); // alloc: Cold
     for &(s, at) in reads.iter() {
-        for q in fills(s, at) {
+        let arms = fills(s, at);
+        // a union's arms fill one table, so they stay out together: a CTE's InitPlan names the last of its arms alone
+        if arms.iter().any(|&q| init(q)) {
+            continue;
+        }
+        for q in arms {
             if held(q) || keep.contains(&(q as u16)) {
                 continue;
             }
             let end = match ps[q].desc.ends_in { gravity_program::End::Breaker(br) => Some(br.kind), _ => None };
-            if init(q) || sub_build(b, q) || matches!(end, None | Some(BreakerKind::HashBuild | BreakerKind::Materialize)) {
+            if sub_build(b, q) || matches!(end, None | Some(BreakerKind::HashBuild | BreakerKind::Materialize)) {
                 continue;
             }
             let Some(&closer) = b.closers.get(q) else { return ArenaVec::new_in(b.arena) }; // alloc: Cold

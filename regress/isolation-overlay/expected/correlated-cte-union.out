@@ -1,0 +1,33 @@
+Parsed test spec with 1 sessions
+
+starting permutation: except exists distinct sum
+step except: SELECT k, (SELECT count(*) FROM (SELECT id, x, n, g FROM cu_t WHERE id < o.k EXCEPT ALL (WITH w AS MATERIALIZED (SELECT id, x, n, g FROM cu_r UNION SELECT g, max(x), sum(n), count(*)::int FROM cu_t GROUP BY g) SELECT id, x, n, g FROM w WHERE id <= o.k + 3)) s) AS n FROM (VALUES (0), (12), (0), (25)) o(k);
+ k| n
+--+--
+ 0| 0
+12|11
+ 0| 0
+25|20
+(4 rows)
+
+step exists: SELECT k, EXISTS (SELECT id, x, n, g FROM cu_t WHERE id < o.k EXCEPT ALL (WITH w AS MATERIALIZED (SELECT id, x, n, g FROM cu_r UNION SELECT g, max(x), sum(n), count(*)::int FROM cu_t GROUP BY g) SELECT id, x, n, g FROM w WHERE id <= o.k + 3)) AS e FROM (VALUES (0), (12)) o(k);
+ k|e
+--+-
+ 0|f
+12|t
+(2 rows)
+
+step distinct: SELECT k FROM (VALUES (0), (12)) o(k) WHERE EXISTS (SELECT id, x, n, g FROM cu_t WHERE id < o.k EXCEPT ALL (WITH w AS MATERIALIZED ((SELECT DISTINCT id, x, n, g FROM cu_r WHERE id > 15) UNION (SELECT abs(g) % 30 + 1, max(x), sum(n), count(*)::int FROM cu_t WHERE g = 3 AND 100 / id > 8 GROUP BY g)) SELECT id, x, n, g FROM w WHERE id <= o.k + 3));
+ k
+--
+12
+(1 row)
+
+step sum: SELECT k, (WITH w AS MATERIALIZED (SELECT id, x, n, g FROM cu_r UNION SELECT g, max(x), sum(n), count(*)::int FROM cu_t GROUP BY g) SELECT sum(id) FROM w WHERE id <= o.k + 3) AS n FROM (VALUES (0), (12), (0)) o(k);
+ k|  n
+--+---
+ 0|  6
+12|120
+ 0|  6
+(3 rows)
+
