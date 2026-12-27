@@ -188,6 +188,7 @@ pub fn ExecuteQuery<'mcx>(
 ) -> PgResult<()> {
     let name = stmt.name.expect("EXECUTE has a name");
     let entry = FetchPreparedStatement(name, true)?.expect("throwError returned entry");
+    let pin = plancache::PinCachedPlanSource(entry.plansource);
     let info = plancache::CachedPlanSourceExecInfo(entry.plansource);
 
     if !info.fixed_result {
@@ -202,6 +203,11 @@ pub fn ExecuteQuery<'mcx>(
     } else {
         ParamListHandle::NULL
     };
+    // a parameter's expression deallocated the statement
+    if pin.is_dropped() {
+        types_portal::params::free(param_li);
+        return Err(no_such_statement(name));
+    }
 
     // C's paramLI dies with the transaction's memory context; the registry
     // slot has no abort hook, so every exit below must reach the free.
@@ -403,6 +409,16 @@ pub fn StorePreparedStatement(
     plancache::SaveCachedPlan(plansource)
 }
 
+#[cold]
+fn no_such_statement(stmt_name: &str) -> Box<types_error::PgError> {
+    ereport(ERROR)
+        .errcode(ERRCODE_UNDEFINED_PSTATEMENT)
+        .errmsg(format!("prepared statement \"{stmt_name}\" does not exist"))
+        .into_error()
+        .with_funcname("FetchPreparedStatement")
+        .into()
+}
+
 pub fn FetchPreparedStatement(
     stmt_name: &str,
     throw_error: bool,
@@ -423,12 +439,7 @@ pub fn FetchPreparedStatement(
         }
     };
     if entry.is_none() && throw_error {
-        return Err(ereport(ERROR)
-            .errcode(ERRCODE_UNDEFINED_PSTATEMENT)
-            .errmsg(format!("prepared statement \"{stmt_name}\" does not exist"))
-            .into_error()
-            .with_funcname("FetchPreparedStatement")
-            .into());
+        return Err(no_such_statement(stmt_name));
     }
     Ok(entry)
 }
@@ -521,6 +532,7 @@ pub fn ExplainExecuteQuery<'mcx>(
 
     let name = stmt.name.expect("EXECUTE has a name");
     let entry = FetchPreparedStatement(name, true)?.expect("throwError returned entry");
+    let pin = plancache::PinCachedPlanSource(entry.plansource);
 
     if !plancache::CachedPlanFixedResult(entry.plansource) {
         return Err(ereport(ERROR)
@@ -535,6 +547,11 @@ pub fn ExplainExecuteQuery<'mcx>(
     } else {
         ParamListHandle::NULL
     };
+    // a parameter's expression deallocated the statement
+    if pin.is_dropped() {
+        types_portal::params::free(param_li);
+        return Err(no_such_statement(name));
+    }
 
     let cplan = match plancache::GetCachedPlan(entry.plansource, param_li, None, query_env) {
         Ok(cplan) => cplan,

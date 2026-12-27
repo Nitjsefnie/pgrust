@@ -104,6 +104,8 @@ struct CachedPlanSource {
     pending_query_ctxs: Vec<(i32, *mut MemoryContext)>,
     // O(1) drop/release with many saved plans (C unlinks a dlist node).
     live_plans: u32,
+    // Uses that run a user's code before they are done with the source (`SourcePin`).
+    pins: u32,
     saved_pos: usize,
 }
 
@@ -511,6 +513,7 @@ fn create_cached_plan_flags(
             dead: false,
             generation: 0,
             live_plans: 0,
+            pins: 0,
             saved_pos: 0,
             generic_cost: -1.0,
             total_custom_cost: 0.0,
@@ -649,22 +652,64 @@ pub fn DropCachedPlan(h: CachedPlanSourceHandle) {
     });
     ReleaseGenericPlan(h);
     let ctxs = with_cache(|pc| {
-        // A surviving refcounted plan (pipelined portal) tombstones the source; ReleaseCachedPlan of the last survivor frees it.
-        if source_mut(pc, h).live_plans > 0 {
-            source_mut(pc, h).dead = true;
-            return None;
-        }
-        let (idx, _) = decode(h.0);
-        let src = pc.sources[idx].take().expect("checked by source_mut");
-        pc.source_free.push(idx as u32);
-        Some((src.source_ctx, src.query_ctx, src.pending_query_ctxs))
+        // A surviving refcounted plan (pipelined portal) or a pin tombstones the source; the last survivor's release frees it.
+        source_mut(pc, h).dead = true;
+        take_dead_source(pc, h)
     });
-    if let Some((source_ctx, query_ctx, pending)) = ctxs {
-        for (_, ctx) in pending {
+    for ctx in ctxs {
+        reclaim_ctx(ctx);
+    }
+}
+
+/// The contexts of `h`, its slot freed, once it is dropped and neither a plan nor a pin is left; else nothing.
+fn take_dead_source(pc: &mut PlanCache, h: CachedPlanSourceHandle) -> Vec<*mut MemoryContext> {
+    let src = source_mut(pc, h);
+    if !src.dead || src.live_plans > 0 || src.pins > 0 {
+        return Vec::new();
+    }
+    let (idx, _) = decode(h.0);
+    let src = pc.sources[idx].take().expect("checked by source_mut");
+    pc.source_free.push(idx as u32);
+    let mut ctxs: Vec<_> = src.pending_query_ctxs.into_iter().map(|(_, c)| c).collect();
+    ctxs.push(src.query_ctx);
+    ctxs.push(src.source_ctx);
+    ctxs
+}
+
+/// Keeps a source's slot and arenas while its user runs code of the session's (a parameter's expression or input
+/// function, an immutable function the planner folds), which may DEALLOCATE that very statement.
+pub struct SourcePin(CachedPlanSourceHandle);
+
+pub fn PinCachedPlanSource(h: CachedPlanSourceHandle) -> SourcePin {
+    with_source(h, |src| src.pins += 1);
+    SourcePin(h)
+}
+
+impl SourcePin {
+    pub fn is_dropped(&self) -> bool {
+        with_source(self.0, |src| src.dead)
+    }
+}
+
+impl Drop for SourcePin {
+    fn drop(&mut self) {
+        let h = self.0;
+        let late_plan = with_cache(|pc| {
+            if pc.torn_down {
+                return None;
+            }
+            let src = source_mut(pc, h);
+            src.pins -= 1;
+            // a generic plan made after the drop: the drop's own release did not see it
+            if src.dead && src.pins == 0 { src.gplan.take() } else { None }
+        });
+        let ctxs = match late_plan {
+            Some(plan) => return ReleaseCachedPlan(plan),
+            None => with_cache(|pc| if pc.torn_down { Vec::new() } else { take_dead_source(pc, h) }),
+        };
+        for ctx in ctxs {
             reclaim_ctx(ctx);
         }
-        reclaim_ctx(query_ctx);
-        reclaim_ctx(source_ctx);
     }
 }
 
@@ -708,21 +753,15 @@ pub fn ReleaseCachedPlan(cplan: CachedPlanHandle) {
             let mut ctxs = vec![plan.plan_ctx];
             let (sidx, sgen) = decode(plan.source.0);
             let mut src_dead = false;
-            let mut src_unpinned = false;
             if let Some(s) = pc.sources.get_mut(sidx).and_then(Option::as_mut) {
                 if s.handle_gen == sgen {
                     s.live_plans -= 1;
                     src_dead = s.dead;
-                    src_unpinned = s.live_plans == 0;
                 }
             }
-            if src_dead && src_unpinned {
-                let src = pc.sources[sidx].take().expect("checked above");
-                pc.source_free.push(sidx as u32);
-                ctxs.extend(src.pending_query_ctxs.into_iter().map(|(_, c)| c));
-                ctxs.push(src.query_ctx);
-                ctxs.push(src.source_ctx);
-            } else if !src_dead {
+            if src_dead {
+                ctxs.extend(take_dead_source(pc, plan.source));
+            } else {
                 ctxs.extend(drain_pending_arenas(pc, plan.source));
             }
             ctxs
@@ -882,6 +921,7 @@ pub fn GetCachedPlan(
         );
     }
 
+    let _pin = PinCachedPlanSource(h);
     RevalidateCachedQuery(h, queryEnv, true)?;
 
     let mut customplan = choose_custom_plan(h, boundParams);

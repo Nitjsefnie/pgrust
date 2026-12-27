@@ -750,6 +750,30 @@ fn drop_with_live_plan_reference_defers_source_free() {
     ReleaseCachedPlan(p);
 }
 
+// A parameter's expression, or an immutable function the planner folds, may DEALLOCATE the statement it runs for.
+#[test]
+fn drop_under_a_pin_defers_source_free() {
+    install();
+    push_snapshot();
+    let h = make_saved_source(false);
+    let pin = PinCachedPlanSource(h);
+    assert!(!pin.is_dropped());
+    DropCachedPlan(h);
+    assert!(pin.is_dropped());
+    // the planning went on: its generic plan goes with the pin, a user's reference to it keeps the source
+    let p = GetCachedPlan(h, ParamListHandle::NULL, None, QueryEnvHandle::NULL).unwrap();
+    drop(pin);
+    assert!(!CachedPlanStmtList(p).is_empty());
+    ReleaseCachedPlan(p);
+    assert!(std::panic::catch_unwind(|| CachedPlanIsValid(h)).is_err(), "the last reference frees the source");
+
+    let h = make_saved_source(false);
+    let pin = PinCachedPlanSource(h);
+    DropCachedPlan(h);
+    drop(pin);
+    assert!(std::panic::catch_unwind(|| CachedPlanIsValid(h)).is_err(), "a pin alone frees it too");
+}
+
 // The t30 sqlsmith strict-count site (plancache lib.rs:173, "stale
 // CachedPlanHandle ... (released)"): launch_backend runs the on_proc_exit
 // ceremony (which reclaims this registry) BEFORE the session-teardown phases

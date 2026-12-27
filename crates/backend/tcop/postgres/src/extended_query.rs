@@ -570,6 +570,7 @@ pub fn exec_bind_message<'mcx>(
     }
 
     let psrc = lookup_plansource(stmt_name.as_str())?;
+    let pin = plancache::PinCachedPlanSource(psrc);
     let query_string = plancache::CachedPlanQueryString(psrc);
     let save_log_statement_stats = log_statement_stats();
 
@@ -879,6 +880,10 @@ pub fn exec_bind_message<'mcx>(
         pqformat::pq_getmsgend(input_message)?;
         crate::stmt_trace::probe("b.params");
 
+        // a parameter's input function (a domain's check) deallocated the statement: the lookup reports it
+        if pin.is_dropped() {
+            lookup_plansource(stmt_name.as_str())?;
+        }
         let cplan = plancache::GetCachedPlan(psrc, params, None, QueryEnvHandle::NULL)?;
         crate::stmt_trace::probe("b.plan");
 
