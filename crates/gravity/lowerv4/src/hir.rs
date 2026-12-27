@@ -1488,7 +1488,7 @@ mod tests {
             memledger::bind_backend(4071, 9000 + 4071);
             memledger::statement_begin();
             let stmt = memledger::Owner::Statement { acct: a, stmt: memledger::running_statement(a) };
-            let mut refused = 0;
+            let (mut refused, mut passed) = (0, false);
             for limit in 1..4096 {
                 let cx = mcx::MemoryContext::new("hir test");
                 let mut lists = mcx::MemoryContext::new("hir test lists");
@@ -1501,9 +1501,12 @@ mod tests {
                 let ex = super::Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), volatile: false, late: None };
                 let hosted = Hosted { any: true, base: true, ..Hosted::new(&mut [], cx.mcx()) };
                 let keep = Box::new(Kept(stmt, seen.clone())) as Box<dyn core::any::Any>;
-                mcx::governor::statement_start(limit, false);
+                mcx::governor::statement_start(limit << 10, false);
+                // never refused, and a block of it taken: the statement holds bytes exactly while the root is there
+                let root = super::hosted_root();
+                core::mem::forget(mcx::slice_in(super::raw::product_mcx(&root), &[0u8; 16]).unwrap());
                 mcx::governor::arm(true);
-                let built = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| hosted.finish_keeping([ex], Some(keep), Some(super::hosted_root()), None)));
+                let built = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| hosted.finish_keeping([ex], Some(keep), Some(root), None)));
                 mcx::governor::arm(false);
                 mcx::governor::statement_end();
                 match built {
@@ -1511,6 +1514,7 @@ mod tests {
                         assert_eq!(seen.get(), None, "a built owner keeps what it was given");
                         drop(owner);
                         assert_eq!(seen.get(), Some(true), "{limit} KiB: built, dropped before the root");
+                        passed = true;
                         break;
                     }
                     Err(e) => {
@@ -1521,7 +1525,7 @@ mod tests {
                 }
                 lists.reset();
             }
-            assert!(refused > 0, "no limit refused the build");
+            assert!(refused > 0 && passed, "{refused} limits refused the build, passed: {passed}");
             assert_eq!(memledger::charge::owner_ctx(stmt).0, 0, "no refused build leaves a block");
             memledger::statement_end();
             memledger::unbind_backend();

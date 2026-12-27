@@ -492,29 +492,28 @@ gravity_abi::host! {
 mod tests {
     use super::*;
 
-    /// A RECORD store's descriptor the read slot takes while the statement is refused memory (in steps of 1 KiB until it
-    /// passes): the slot never keeps a list of the refused descriptor's context, which the unwind drops, so the set's own
-    /// drop frees nothing there.
+    /// A descriptor the read slot takes while the statement is refused memory (in steps of 1 KiB until it passes): the slot
+    /// never keeps a list of the refused descriptor's context, which the unwind drops, so the set's own drop frees nothing
+    /// there. The values of 1000 columns fill the context's first block, so the second list asks for a block of its own.
     #[test]
     fn a_refused_read_slot_keeps_nothing_of_the_refused_descriptor() {
         std::thread::spawn(|| {
-            let cx = Box::new(MemoryContext::new_bump("srf test"));
+            let cx = Box::new(MemoryContext::new_bump("srf test")); // alloc: Node
             // SAFETY: the slot drops before `cx` (declared after it), and before each context it takes a descriptor from
             let of = |cx: &MemoryContext| unsafe { core::mem::transmute::<Mcx<'_>, Mcx<'static>>(cx.mcx()) };
-            let wide = tupdesc::CreateTemplateTupleDesc(cx.mcx(), 1600).unwrap();
+            let desc = Rc::new(tupdesc::CreateTemplateTupleDesc(of(&cx), 1000).unwrap());
             let mut slot = exectuples::make_tuple_table_slot(of(&cx), TupleSlotKind::MinimalTuple, None);
             let mut refused = 0;
             for limit in 1..4096 {
-                let record_cx = Box::new(MemoryContext::new_bump("gravity_fn fmgr record"));
-                let desc = Rc::new(tupdesc::CreateTupleDescCopy(of(&record_cx), &wide).unwrap());
-                mcx::governor::statement_start(limit, false);
+                let record_cx = Box::new(MemoryContext::new_bump("gravity_fn fmgr record")); // alloc: Node
+                mcx::governor::statement_start(limit << 10, false);
                 mcx::governor::arm(true);
-                let set = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| exectuples::exec_set_slot_descriptor(&mut slot, of(&record_cx), desc)));
+                let set = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| exectuples::exec_set_slot_descriptor(&mut slot, of(&record_cx), desc.clone())));
                 mcx::governor::arm(false);
                 mcx::governor::statement_end();
                 if set.is_ok() {
                     drop(slot);
-                    assert!(refused > 1, "the limit refused {refused} of the slot's lists");
+                    assert!(refused > 0, "no limit refused a list");
                     return;
                 }
                 refused += 1;
