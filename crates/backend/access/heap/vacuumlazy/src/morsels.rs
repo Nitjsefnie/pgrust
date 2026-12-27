@@ -46,6 +46,7 @@
 //! zero-launch) resume the serial cursor machine at `resume_block`.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -59,7 +60,7 @@ use ::types_core::{BlockNumber, ForkNumber, OffsetNumber, Oid};
 use ::types_error::{PgError, PgResult, ERROR, WARNING};
 use ::types_rel::lock::ShareUpdateExclusiveLock;
 use ::types_rel::RelationData;
-use ::types_storage::buf::{BufferAccessStrategy, BufferAccessStrategyType};
+use ::types_storage::buf::{BufferAccessStrategy, BufferAccessStrategyData, BufferAccessStrategyType};
 use ::types_storage::bufpage::PageRef;
 use ::types_storage::ReadBufferMode;
 use ::vacuum_morsels::{
@@ -365,7 +366,7 @@ pub(crate) fn scan_rounds(vacrel: &mut LVRelState<'_, '_>, k: i32) -> PgResult<S
         }
 
         let source = Arc::new(source);
-        let shared = Arc::new(VacScanShared::new(vacrel, rt, Arc::clone(&source)));
+        let shared = Arc::new(VacScanShared::new(vacrel, rt, k, Arc::clone(&source)));
         let t_round = std::time::Instant::now();
         match run_round(vacrel, rt, k, &shared, &mut clock)? {
             RoundOutcome::Refused => {
@@ -380,6 +381,7 @@ pub(crate) fn scan_rounds(vacrel: &mut LVRelState<'_, '_>, k: i32) -> PgResult<S
             }
             RoundOutcome::Completed => {}
         }
+        shared.join_ring(&vacrel.bstrategy);
         rounds += 1;
 
         // Helper threads may have EXTENDED the relation's VM and FSM forks
@@ -822,7 +824,11 @@ pub(crate) struct VacScanShared {
     nindexes: usize,
     keep_items: bool,
     do_index_vacuuming: bool,
-    ring_nbuffers: i32,
+    /// The command's ring in one part a worker, so that they reuse its buffers together and the command stays at
+    /// `vacuum_buffer_usage_limit`; a part's first place in the ring beside it.
+    ring: Mutex<Vec<(usize, BufferAccessStrategyData)>>,
+    /// Buffers of a part.
+    ring_part: i32,
     /// C's shared cost-balance discipline, verbatim (decision 2 / doc §7).
     cost: Arc<VacuumSharedCost>,
     delay_ns: Arc<AtomicI64>,
@@ -860,12 +866,41 @@ pub(crate) struct VacScanShared {
     query_id: i64,
 }
 
+/// `ring` cut into at most `k` parts of one buffer or more, each with its first place in the ring.
+pub(crate) fn split_ring(ring: &BufferAccessStrategy, k: i32) -> Vec<(usize, BufferAccessStrategyData)> {
+    let Some(s) = ring else { return Vec::new() };
+    let s = s.borrow();
+    let n = s.buffers.len();
+    let k = (k.max(1) as usize).min(n);
+    (0..k)
+        .map(|i| {
+            let (lo, hi) = (i * n / k, (i + 1) * n / k);
+            (lo, BufferAccessStrategyData { btype: s.btype, nbuffers: (hi - lo) as i32, current: 0, buffers: s.buffers[lo..hi].to_vec() })
+        })
+        .collect()
+}
+
+/// Puts the parts that came back into `ring`; the places of one that did not keep the buffers they had.
+pub(crate) fn join_ring(ring: &BufferAccessStrategy, parts: &[(usize, BufferAccessStrategyData)]) {
+    let Some(s) = ring else { return };
+    let mut s = s.borrow_mut();
+    for (at, p) in parts {
+        s.buffers[*at..*at + p.buffers.len()].copy_from_slice(&p.buffers);
+    }
+}
+
 impl VacScanShared {
+    fn join_ring(&self, ring: &BufferAccessStrategy) {
+        join_ring(ring, &self.ring.lock().unwrap_or_else(|p| p.into_inner()));
+    }
+
     fn new(
         vacrel: &LVRelState<'_, '_>,
         rt: &'static Arc<runtime::Runtime>,
+        k: i32,
         source: Arc<VacuumBlockSource>,
     ) -> VacScanShared {
+        let ring = split_ring(&vacrel.bstrategy, k);
         VacScanShared {
             rt,
             rg: OnceLock::new(),
@@ -878,7 +913,8 @@ impl VacScanShared {
             nindexes: vacrel.nindexes,
             keep_items: vacrel.keep_items,
             do_index_vacuuming: vacrel.do_index_vacuuming,
-            ring_nbuffers: bufmgr_seams::get_access_strategy_buffer_count::call(&vacrel.bstrategy),
+            ring_part: ring.iter().map(|(_, s)| s.nbuffers).min().unwrap_or(0),
+            ring: Mutex::new(ring),
             cost: Arc::new(VacuumSharedCost {
                 cost_balance: std::sync::atomic::AtomicU32::new(0),
                 active_nworkers: std::sync::atomic::AtomicU32::new(0),
@@ -1411,10 +1447,17 @@ fn worker_drive_inner(shared: &Arc<VacScanShared>) -> PgResult<()> {
     let _delay_sink = ::commands_vacuum::WorkerDelaySink::install(Arc::clone(&shared.delay_ns));
     shared.cost.active_nworkers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-    let bstrategy = bufmgr_seams::get_access_strategy_with_size::call(
-        BufferAccessStrategyType::BasVacuum,
-        shared.ring_nbuffers * (::types_core::BLCKSZ as i32 / 1024),
-    );
+    let part = shared.ring.lock().unwrap_or_else(|p| p.into_inner()).pop();
+    let (ring_at, bstrategy) = match part {
+        Some((at, s)) => (Some(at), Some(Rc::new(RefCell::new(s)))),
+        None => (
+            None,
+            bufmgr_seams::get_access_strategy_with_size::call(
+                BufferAccessStrategyType::BasVacuum,
+                shared.ring_part * (::types_core::BLCKSZ as i32 / 1024),
+            ),
+        ),
+    };
     // Worker-derived vistest, AFTER the leader's OldestXmin capture — every
     // removal decision within C's envelope (doc §5.1). GlobalVisTestFor
     // returns a handle to THREAD-LOCAL cached horizons, which on a reused
@@ -1464,6 +1507,9 @@ fn worker_drive_inner(shared: &Arc<VacScanShared>) -> PgResult<()> {
     shared.cost.active_nworkers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     set_vacuum_shared_cost(None);
     let strategy = core::mem::take(&mut wcx.bstrategy);
+    if let (Some(at), Some(s)) = (ring_at, &strategy) {
+        shared.ring.lock().unwrap_or_else(|p| p.into_inner()).push((at, s.borrow().clone()));
+    }
     if strategy.is_some() {
         bufmgr_seams::free_access_strategy::call(strategy);
     }

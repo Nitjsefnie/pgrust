@@ -1155,3 +1155,23 @@ fn helper_error_rethrown_by_the_leader_keeps_one_scan_context() {
     let e = err.attach_err(morsels::leader_rethrow(&err, e));
     assert_eq!(e.context(), Some("while scanning block 3 of relation \"public.t\""));
 }
+
+/// The scan's workers share the command's ring: its parts tile it, and what comes back lies where it was taken.
+#[test]
+fn the_scan_workers_share_one_ring() {
+    use ::types_storage::buf::{BufferAccessStrategyData, BufferAccessStrategyType};
+    let ring = Some(std::rc::Rc::new(std::cell::RefCell::new(BufferAccessStrategyData {
+        btype: BufferAccessStrategyType::BasVacuum,
+        nbuffers: 10,
+        current: 7,
+        buffers: (1..=10).collect(),
+    })));
+    let mut parts = morsels::split_ring(&ring, 3);
+    assert_eq!(parts.iter().map(|(at, p)| (*at, p.nbuffers, p.buffers.len())).collect::<Vec<_>>(), [(0, 3, 3), (3, 3, 3), (6, 4, 4)]);
+    parts[2].1.buffers[0] = 70;
+    parts.remove(1);
+    morsels::join_ring(&ring, &parts);
+    assert_eq!(ring.as_ref().unwrap().borrow().buffers, [1, 2, 3, 4, 5, 6, 70, 8, 9, 10]);
+    assert_eq!(morsels::split_ring(&ring, 64).len(), 10);
+    assert!(morsels::split_ring(&None, 4).is_empty());
+}
