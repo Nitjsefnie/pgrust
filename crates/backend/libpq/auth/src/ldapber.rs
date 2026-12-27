@@ -272,6 +272,7 @@ fn unescape_value(s: &str) -> Result<Vec<u8>, ()> {
 struct FilterParser<'a> {
     b: &'a [u8],
     pos: usize,
+    depth: u32,
 }
 
 impl<'a> FilterParser<'a> {
@@ -295,6 +296,11 @@ impl<'a> FilterParser<'a> {
     }
     fn parse(&mut self) -> Result<Filter, ()> {
         self.expect(b'(')?;
+        // a referral's filter is its server's text: each level is a stack frame here and in encode_filter
+        self.depth += 1;
+        if self.depth > 100 {
+            return Err(());
+        }
         self.skip_spaces();
         let f = match self.peek().ok_or(())? {
             b'&' | b'|' => {
@@ -326,6 +332,7 @@ impl<'a> FilterParser<'a> {
             _ => self.parse_item()?,
         };
         self.expect(b')')?;
+        self.depth -= 1;
         Ok(f)
     }
     fn parse_item(&mut self) -> Result<Filter, ()> {
@@ -427,6 +434,7 @@ pub fn parse_search_filter(s: &str) -> Result<Filter, ()> {
     let mut p = FilterParser {
         b: s.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     p.skip_spaces();
     let f = if p.peek() == Some(b'(') {
@@ -1501,6 +1509,15 @@ mod ber_tests {
         assert_eq!(ber_int(0x02, -1), vec![0x02, 0x01, 0xff]);
         assert_eq!(decode_int(&[0x00, 0x80]).unwrap(), 128);
         assert_eq!(decode_int(&[0xff]).unwrap(), -1);
+    }
+
+    #[test]
+    fn filter_nesting_is_bounded() {
+        let nested = |n: usize| format!("{}(a=b){}", "(!".repeat(n), ")".repeat(n));
+        assert!(parse_search_filter(&nested(50)).is_ok());
+        assert!(parse_search_filter(&"(!".repeat(2_000_000)).is_err());
+        // siblings do not add up
+        assert!(parse_search_filter(&format!("(|{})", "(a=b)".repeat(500))).is_ok());
     }
 
     #[test]
