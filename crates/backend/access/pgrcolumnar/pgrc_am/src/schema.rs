@@ -423,8 +423,8 @@ pub fn col_schemas_of(relname: &str, atts: &[FormData_pg_attribute]) -> PgResult
 /// typbyval, typalign, collation class); type semantics are not in it. The match is the proof: every candidate holds
 /// the live columns at the storage the reader decodes them with, so a candidate whose fingerprint is the stored one
 /// says the parts hold the live columns so. A wrong pick needs a candidate column list other than the written one with
-/// the same 64-bit fingerprint: with at most [`STAMP_CANDIDATES_MAX`] = 4096 candidates that is at most 4096 / 2^64,
-/// about 2.2e-16 per rebuild for a well-mixed 64-bit hash (the odds a part's own fingerprint check at open already
+/// the same 64-bit fingerprint: with at most [`STAMP_CANDIDATES_MAX`] = 2^20 candidates tried that is at most 2^-44,
+/// about 5.7e-14 per rebuild for a well-mixed 64-bit hash (the odds a part's own fingerprint check at open already
 /// accepts are 2^-64 per open).
 ///
 /// A stamp the book already holds, or a relation with no dropped attribute, books nothing and passes (the caller's
@@ -450,15 +450,17 @@ pub fn book_dropped_stamp_of(relname: Option<&str>, atts: &[FormData_pg_attribut
     }
 }
 
-/// The candidate product [`stamped_of`] searches, at most. A dropped column has at most 4 candidates (absent, or one of
-/// at most three by-value classes; absent, or a varlena under one of the three collation classes when collatable), so
-/// six dropped columns of the widest kind always fit and a seventh of that kind is past it.
-const STAMP_CANDIDATES_MAX: usize = 4096;
+/// The candidates [`stamped_of`] tries, at most (some tenths of a second). A dropped column has at most 4 candidates
+/// (absent, or one of at most three by-value classes; absent, or a varlena under one of the three collation classes when
+/// collatable). Those with the fewest dropped columns present are tried first: most were gone before the parts were
+/// written, so a table that dropped a hundred over time and one more by a cascade is found at once; ten that all went
+/// after the parts fit as well.
+const STAMP_CANDIDATES_MAX: usize = 1 << 20;
 
 /// Why [`stamped_of`] rebuilt no stamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StampMiss {
-    /// The candidate product (saturating) is past [`STAMP_CANDIDATES_MAX`]: none was tried.
+    /// None of the first [`STAMP_CANDIDATES_MAX`] of the `candidates` (saturating) has the stored fingerprint.
     OverCap { candidates: usize },
     /// None of the `candidates` has the stored fingerprint (0: a live column has no storage class).
     NoMatch { candidates: usize },
@@ -469,7 +471,7 @@ enum StampMiss {
 fn stamp_refusal(relname: Option<&str>, stored_fp: u64, miss: StampMiss) -> Box<PgError> {
     let rel = relname.map_or_else(|| "a pgrcolumnar relation".to_owned(), |n| format!("relation \"{n}\""));
     let why = match miss {
-        StampMiss::OverCap { candidates } => format!("{candidates} candidate schemas, past the cap of {STAMP_CANDIDATES_MAX}"),
+        StampMiss::OverCap { candidates } => format!("none of the first {STAMP_CANDIDATES_MAX} of {candidates} candidate schemas has its fingerprint"),
         StampMiss::NoMatch { candidates } => format!("none of {candidates} candidate schemas has its fingerprint"),
         StampMiss::Alloc(e) => format!("{e}"),
     };
@@ -482,13 +484,12 @@ fn stamp_refusal(relname: Option<&str>, stored_fp: u64, miss: StampMiss) -> Box<
 
 /// The column list among `atts`' stamp candidates whose fingerprint is `stored_fp` ([`book_dropped_stamp`]).
 fn stamped_of(atts: &[FormData_pg_attribute], stored_fp: u64) -> Result<Vec<ColSchema>, StampMiss> {
-    use pgrc_format::ident::schema_fingerprint;
     const COLLATIONS: [CollationClass; 3] = [CollationClass::C, CollationClass::OtherDeterministic, CollationClass::Nondeterministic];
-    let mut slots: Vec<Vec<Option<ColSchema>>> = pgrc_format::try_vec(atts.len(), "schema").map_err(StampMiss::Alloc)?;
+    let mut slots: Vec<Stamped> = pgrc_format::try_vec(atts.len(), "schema").map_err(StampMiss::Alloc)?;
     for att in atts {
         if !att.attisdropped {
             let Ok(s) = derive_one(att) else { return Err(StampMiss::NoMatch { candidates: 0 }) };
-            slots.push(vec![Some(s)]);
+            slots.push(Stamped::Live(s));
             continue;
         }
         let classes: Vec<StorageClass> = if att.attbyval {
@@ -506,10 +507,10 @@ fn stamped_of(atts: &[FormData_pg_attribute], stored_fp: u64) -> Result<Vec<ColS
         // D2189: attcollation 0 is written C ([`collation_class`]); a collatable column's class came from
         // its collation, which the cascade may have dropped, so each of the three
         let collations = if att.attcollation == 0 { &COLLATIONS[..1] } else { &COLLATIONS[..] };
-        let mut c: Vec<Option<ColSchema>> = vec![None];
+        let mut c: Vec<ColSchema> = Vec::new();
         for class in classes {
             for &collation_class in collations {
-                let s = Some(ColSchema {
+                let s = ColSchema {
                     attno: att.attnum as u32,
                     class,
                     typlen: att.attlen,
@@ -517,33 +518,62 @@ fn stamped_of(atts: &[FormData_pg_attribute], stored_fp: u64) -> Result<Vec<ColS
                     typalign: att.attalign as u8,
                     collation_class,
                     semantics: TypeSemantics::Opaque,
-                });
+                };
                 if !c.contains(&s) {
                     c.push(s);
                 }
             }
         }
-        slots.push(c);
+        slots.push(Stamped::Gone(c));
     }
-    let total = slots.iter().fold(1usize, |n, c| n.saturating_mul(c.len()));
-    if total > STAMP_CANDIDATES_MAX {
-        return Err(StampMiss::OverCap { candidates: total });
-    }
+    let gone = || slots.iter().filter_map(|s| if let Stamped::Gone(c) = s { Some(c.len()) } else { None });
+    let candidates = gone().fold(1usize, |n, c| n.saturating_mul(c + 1));
     let mut cur: Vec<ColSchema> = pgrc_format::try_vec(slots.len(), "schema").map_err(StampMiss::Alloc)?;
-    for n in 0..total {
-        let mut k = n;
-        cur.clear();
-        for c in &slots {
-            if let Some(s) = c[k % c.len()] {
-                cur.push(s);
-            }
-            k /= c.len();
-        }
-        if schema_fingerprint(&cur) == stored_fp {
+    let mut left = STAMP_CANDIDATES_MAX;
+    for present in 0..=gone().filter(|&c| c > 0).count() {
+        if stamped_with(&slots, present, &mut cur, &mut left, stored_fp) {
             return Ok(cur);
         }
     }
-    Err(StampMiss::NoMatch { candidates: total })
+    Err(if candidates > STAMP_CANDIDATES_MAX { StampMiss::OverCap { candidates } } else { StampMiss::NoMatch { candidates } })
+}
+
+/// An attribute in a stamp: a live one, or a dropped one's candidates beside its absence.
+enum Stamped {
+    Live(ColSchema),
+    Gone(Vec<ColSchema>),
+}
+
+/// Whether `cur` followed by `slots`, `present` of the dropped ones among them in it, has the fingerprint `fp` in one of
+/// at most `left` candidates: that one is left in `cur`, else `cur` is as it was.
+fn stamped_with(slots: &[Stamped], present: usize, cur: &mut Vec<ColSchema>, left: &mut usize, fp: u64) -> bool {
+    let base = cur.len();
+    for (i, s) in slots.iter().enumerate() {
+        match s {
+            Stamped::Live(c) => cur.push(*c),
+            Stamped::Gone(classes) if present > 0 => {
+                for c in classes {
+                    cur.push(*c);
+                    if stamped_with(&slots[i + 1..], present - 1, cur, left, fp) {
+                        return true;
+                    }
+                    cur.pop();
+                }
+            }
+            Stamped::Gone(_) => {}
+        }
+        if *left == 0 {
+            break;
+        }
+    }
+    if present == 0 && *left > 0 {
+        *left -= 1;
+        if pgrc_format::ident::schema_fingerprint(cur) == fp {
+            return true;
+        }
+    }
+    cur.truncate(base);
+    false
 }
 
 /// The 1-based attnos of the relation's jsonb columns — the TY-3 shred
@@ -860,9 +890,9 @@ mod dropped_tests {
         }
     }
 
-    /// D2189, fail closed: past the 4096-candidate cap (seven dropped collatable columns: 4^7 = 16384
-    /// candidates) nothing is tried and the named refusal (XX001) is raised, nothing booked; at the cap (six: 4^6 =
-    /// 4096) the stamp is found, and a stamp no candidate gives is the same refusal; a stamp the book already holds
+    /// D2189, fail closed: eleven dropped collatable columns that were all written (the last of 4^11 candidates) are past
+    /// the cap and the named refusal (XX001) is raised, nothing booked; seven are found, and so is one dropped after forty
+    /// that were gone before the parts; a stamp no candidate gives is the same refusal; a stamp the book already holds
     /// passes whatever the count.
     #[test]
     fn past_the_cap_or_with_no_match_the_rebuild_fails_closed() {
@@ -887,19 +917,27 @@ mod dropped_tests {
             atts
         };
 
-        let seven = table(7);
-        let stamp7 = written(&seven);
-        let gone7 = drop_all(seven.clone());
-        assert_eq!(stamped_of(&gone7, stamp7), Err(StampMiss::OverCap { candidates: 16384 }));
-        let e = book_dropped_stamp_of(Some("t7"), &gone7, stamp7).expect_err("past the cap: refused");
+        let eleven = table(11);
+        let stamp11 = written(&eleven);
+        let gone11 = drop_all(eleven.clone());
+        assert_eq!(stamped_of(&gone11, stamp11), Err(StampMiss::OverCap { candidates: 1 << 22 }));
+        let e = book_dropped_stamp_of(Some("t11"), &gone11, stamp11).expect_err("past the cap: refused");
         assert_eq!(e.sqlstate(), types_error::ERRCODE_DATA_CORRUPTED);
-        assert!(e.message().starts_with("pgrc read: dropped-column stamp ") && e.message().contains("of relation \"t7\" not rebuilt: 16384 candidate schemas, past the cap of 4096"), "{}", e.message());
-        assert!(crate::fastadd::schema_of(stamp7).is_none(), "nothing booked past the cap");
+        assert!(e.message().starts_with("pgrc read: dropped-column stamp ") && e.message().contains("of relation \"t11\" not rebuilt: none of the first 1048576 of 4194304 candidate schemas has its fingerprint"), "{}", e.message());
+        assert!(crate::fastadd::schema_of(stamp11).is_none(), "nothing booked past the cap");
+
+        let seven = table(7);
+        assert!(stamped_of(&drop_all(seven.clone()), written(&seven)).is_ok(), "seven dropped after their writes");
+        let wide = drop_all(table(41));
+        let mut last = derive_all(&wide[..1]);
+        last.push(ColSchema { attno: 42, collation_class: CollationClass::OtherDeterministic, ..derive_all(&table(1))[1] });
+        let got = stamped_of(&wide, schema_fingerprint(&last)).expect("one present of forty-one dropped");
+        assert_eq!(got.iter().map(|c| c.attno).collect::<Vec<_>>(), [1, 42]);
 
         let six = table(6);
         let stamp6 = written(&six);
         let gone6 = drop_all(six);
-        let got = stamped_of(&gone6, stamp6).expect("at the cap: found");
+        let got = stamped_of(&gone6, stamp6).expect("found");
         assert_eq!(schema_fingerprint(&got), stamp6);
         let e = book_dropped_stamp_of(None, &gone6, stamp6 ^ 1).expect_err("no candidate: refused");
         assert_eq!(e.sqlstate(), types_error::ERRCODE_DATA_CORRUPTED);
@@ -909,10 +947,10 @@ mod dropped_tests {
         assert!(crate::fastadd::schema_of(stamp6).is_some(), "booked");
 
         // a described stamp is the book's, never searched
-        let mut cols7 = derive_all(&seven);
-        cols7[1..].iter_mut().for_each(|c| c.collation_class = CollationClass::OtherDeterministic);
-        crate::fastadd::note(&cols7);
-        book_dropped_stamp_of(Some("t7"), &gone7, stamp7).expect("a described stamp passes");
+        let mut cols11 = derive_all(&eleven);
+        cols11[1..].iter_mut().for_each(|c| c.collation_class = CollationClass::OtherDeterministic);
+        crate::fastadd::note(&cols11);
+        book_dropped_stamp_of(Some("t11"), &gone11, stamp11).expect("a described stamp passes");
         // a table with no dropped column books nothing and passes (the presence check answers as before)
         book_dropped_stamp_of(Some("t"), &table(1), 0x1234).expect("no dropped column: nothing to rebuild");
         assert!(crate::fastadd::schema_of(0x1234).is_none());
