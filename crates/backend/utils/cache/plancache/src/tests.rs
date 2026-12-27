@@ -1019,7 +1019,7 @@ fn a_plan_does_not_reach_into_the_query_arena() {
     SaveCachedPlan(h).unwrap();
     let p = GetCachedPlan(h, ParamListHandle::NULL, None, QueryEnvHandle::NULL).unwrap();
     let own = SourceQueryList(h)[0].utilityStmt.unwrap();
-    assert!(!core::ptr::eq(own, CachedPlanStmtList(p)[0].utilityStmt.unwrap()));
+    assert!(!own.ptr_eq(CachedPlanStmtList(p)[0].utilityStmt.unwrap()));
     ReleaseCachedPlan(p);
     DropCachedPlan(h);
 }
