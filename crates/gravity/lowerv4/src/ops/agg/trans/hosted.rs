@@ -488,6 +488,8 @@ pub(crate) fn hosted_slot(l: &RecordLayout, g: &GroupDecl<'_>, d: &AggDecl<'_>) 
 /// (kernels `AGG_ORDERED_FED`) a group whose aggpresorted ORDER BY aggregates fold per row (effects `ordered_fed`,
 /// `ordered_fed_acting`), bit 60
 /// (`AGG_STREAMED`) a streamed sorted group's (ops/group/stream.rs: one open group, its context reset at the next group).
+/// The Proto's `peer` is the group's producer, by which exec finds its breaker. A SubPlan is planned once for each grouping set
+/// that calls it: each copy's group has a producer, and so an arena, of its own, which its own re-opens reset.
 pub(crate) fn arena_word(px: &mut Px<'_, '_>, k: usize, g: &GroupDecl<'_>) -> u16 {
     let fed = u64::from(crate::ops::agg::trans::plain::fed(px, g)) * gravity_kernels::ops::agg::trans::hosted::AGG_PRESORTED_FED; // D1596
     let gx = px.gx;
@@ -495,11 +497,12 @@ pub(crate) fn arena_word(px: &mut Px<'_, '_>, k: usize, g: &GroupDecl<'_>) -> u1
     let fed = fed | u64::from(ordered) * AGG_ORDERED_FED; // presorted ORDER BY aggregates advanced per row
     let fed = fed | u64::from(gx.streams().any(|s| core::ptr::eq(s, g))) * AGG_STREAMED; // one open group at a time (group/stream.rs)
     let arg = g.node_id as u32 as u64 | g.set.map_or(0, |s| (s.arm as u64 + 1) << 32) | fed;
-    let base = match px.protos.iter().find(|p| p.kind == ProtoKind::AggArena && p.arg == arg) {
+    let producer = g.producer.0;
+    let base = match px.protos.iter().find(|p| p.kind == ProtoKind::AggArena && p.arg == arg && p.peer == producer) {
         Some(p) => p.words.base,
         None => {
             let base = px.proto_words(AGG_WORDS);
-            px.declare_proto(Proto::new(ProtoKind::AggArena, k as u16).words(base, AGG_WORDS).arg(arg));
+            px.declare_proto(Proto::new(ProtoKind::AggArena, k as u16).peer(producer).words(base, AGG_WORDS).arg(arg));
             base
         }
     };

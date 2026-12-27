@@ -200,7 +200,8 @@ kinds! {
     /// expr.volatile (M2 L2, D439): the program evaluates a VOLATILE call per row, so a pull (driver pull.rs: a cursor's
     /// FETCH, a portal's Execute with max_rows) asks each call for no more rows than it still owes: none evaluated ahead.
     Volatile = 2, "expr.volatile";
-    /// agg.arena (M6 H3, V4R-269): the hosted aggregate calls' arena (exec v4/m6.rs; `arg` = the Agg's plan_node_id),
+    /// agg.arena (M6 H3, V4R-269): the hosted aggregate calls' arena (exec v4/m6.rs; `arg` = the Agg's plan_node_id,
+    /// `peer` = the pipeline whose breaker holds the group's records),
     /// made and freed on the leader: a program that declares it runs width 1.
     AggArena = 6, "agg.arena";
     /// join.follows (M7-DRAIN, V4R-377): `pipeline` (a drain) opens only after `peer` (its probe) ran

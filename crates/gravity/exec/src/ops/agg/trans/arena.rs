@@ -78,8 +78,8 @@ impl Protocol for Arena {
         if !keyed && agg.as_agg().is_some_and(|a| a.aggstrategy == AGG_PLAIN && a.groupingSets.is_nil()) {
             arena.plain_fed(); // D2332: one group per open, each final's image in its aggregate's own buffer
         }
-        let plain = agg.as_agg().is_some_and(|a| a.aggstrategy == AGG_PLAIN || !a.groupingSets.is_nil());
-        let pipelines = plain_ends(cx.program, p.pipeline as usize, plain, cx.owner);
+        // a streamed group's records lie in no breaker: the one its step's pipeline ends in is another Agg's
+        let pipelines = plain_ends(cx.program, p.pipeline as usize, (!streamed).then_some(p.peer as usize), cx.owner);
         if !arena.parallel() || keyed {
             // a serial arena has one slot (a named serial reason: no combinefn or not PARALLEL SAFE, PG's rule; or a keyed
             // hosted record, V4R-375): the pipelines that reach its states run width 1. D3062: only those; every other
@@ -179,34 +179,30 @@ fn streams(program: &Program, k: usize, arg: u64) -> bool {
     arg & AGG_STREAMED != 0 && !program.pipelines.get(k).is_some_and(holds)
 }
 
-/// The pipelines ending in the plain breaker whose aggregate declared agg.arena on `k` (`k`'s own end, else the plain end
-/// whose breaker slot the drain `k` consumes): each arm of an Append under the aggregate ends in that one breaker, so each
-/// arm's partials meet the leader's held states (D806: only the declaring arm's merge combined them, the other arms' took
-/// the runner's fold, which raised on two held states). aggtrans T3c: only the drain of a plain Agg or a grouping set's
-/// plain arm (`plain`) finds its end by a consumed slot; a keyed group's pipeline reads a correlated SubPlan's plain
-/// breaker (record_consumed_at), which taken as this arena's made each SubPlan re-open reset the group's states and
-/// homes under its records (D2289's `reopen`).
-fn plain_ends(program: &Program, k: usize, plain: bool, owner: Option<(memledger::Owner, memledger::Kind)>) -> memledger::ChargedVec<usize> {
-    let slot_of = |q: usize| match program.pipelines[q].ends_in {
+/// The pipelines ending in the plain breaker that holds the records of the group whose agg.arena is declared on `k`: each arm
+/// of an Append under the aggregate ends in that one breaker, so each arm's partials meet the leader's held states (D806: only
+/// the declaring arm's merge combined them, the other arms' took the runner's fold, which raised on two held states).
+/// `producer` is the group's own (the Proto's `peer`); none for a keyed group's. Every other plain breaker `k` reads is
+/// another aggregate's, a correlated SubPlan's among them, whose re-opens leave this arena's states alone (D2289's `reopen`).
+fn plain_ends(program: &Program, k: usize, producer: Option<usize>, owner: Option<(memledger::Owner, memledger::Kind)>) -> memledger::ChargedVec<usize> {
+    let slot_of = |q: usize| match program.pipelines.get(q)?.ends_in {
         End::Breaker(Breaker { kind: BreakerKind::PlainAgg, slot, .. }) => Some(slot),
         _ => None,
     };
-    arm_run(&slot_of, if plain { program.pipelines[k].consumes } else { &[] }, k, program.pipelines.len(), owner)
+    arm_run(&slot_of, producer, k, program.pipelines.len(), owner)
 }
 
-/// `plain_ends` over `slot_of(q)` (pipeline `q`'s plain breaker slot, if it ends in one) of `n` pipelines, `k` consuming
-/// `consumes`.
-fn arm_run(slot_of: &dyn Fn(usize) -> Option<u8>, consumes: &[u8], k: usize, n: usize, owner: Option<(memledger::Owner, memledger::Kind)>) -> memledger::ChargedVec<usize> {
+/// `plain_ends` over `slot_of(q)` (pipeline `q`'s plain breaker slot, if it ends in one) of `n` pipelines.
+fn arm_run(slot_of: &dyn Fn(usize) -> Option<u8>, producer: Option<usize>, k: usize, n: usize, owner: Option<(memledger::Owner, memledger::Kind)>) -> memledger::ChargedVec<usize> {
     let (who, kind) = owner.map_or((None, memledger::Kind::Region), |(o, kd)| (Some(o), kd));
     let mut out: memledger::ChargedVec<usize> = memledger::ChargedVec::new(who, kind); // alloc: Exec charged who
-    // the anchor: `k`, else the last plain end before the drain `k` on a slot it consumes
-    let at = if slot_of(k).is_some() { Some(k) } else { consumes.iter().find_map(|&s| (0..k).rev().find(|&q| slot_of(q) == Some(s))) };
-    let Some(at) = at else { return out };
+    let Some((at, slot)) = producer.and_then(|q| Some((q, slot_of(q)?))) else { return out };
+    // the anchor: `k` where it is an arm itself, else (a drain) the producer
+    let at = if slot_of(k) == Some(slot) { k } else { at };
     // the arms are consecutive pipelines ending in the one breaker (lowerv4 source/append.rs one_run); a later breaker on a
     // reused slot number is not this one
-    let slot = slot_of(at);
-    let first = (0..at).rev().take_while(|&q| slot_of(q) == slot).last().unwrap_or(at);
-    let last = (at + 1..n).take_while(|&q| slot_of(q) == slot).last().unwrap_or(at);
+    let first = (0..at).rev().take_while(|&q| slot_of(q) == Some(slot)).last().unwrap_or(at);
+    let last = (at + 1..n).take_while(|&q| slot_of(q) == Some(slot)).last().unwrap_or(at);
     out.with_vec(|v| v.extend(first..=last)); // alloc: Exec charged owner
     out
 }
@@ -354,12 +350,13 @@ mod tests {
         // pipelines: 0 other end, 1..=3 the arms (slot 2), 4 the drain consuming slot 2, 5 another plain end on slot 2
         let ends = [None, Some(2u8), Some(2), Some(2), None, Some(2)];
         let slot_of = |q: usize| ends[q];
-        assert_eq!(arm_run(&slot_of, &[], 1, ends.len(), None).as_slice(), [1, 2, 3], "the declaring first arm");
-        assert_eq!(arm_run(&slot_of, &[], 3, ends.len(), None).as_slice(), [1, 2, 3], "a later arm");
-        assert_eq!(arm_run(&slot_of, &[2], 4, ends.len(), None).as_slice(), [1, 2, 3], "the drain");
-        assert_eq!(arm_run(&slot_of, &[7], 4, ends.len(), None).as_slice(), Vec::<usize>::new(), "a drain of no plain end");
-        assert_eq!(arm_run(&slot_of, &[], 4, ends.len(), None).as_slice(), Vec::<usize>::new(), "T3c: a keyed group reading a SubPlan's plain breaker");
-        assert_eq!(arm_run(&slot_of, &[], 5, ends.len(), None).as_slice(), [5], "the reused slot's own breaker");
+        let run = |producer: Option<usize>, k: usize| arm_run(&slot_of, producer, k, ends.len(), None).as_slice().to_vec(); // alloc: Cold
+        assert_eq!(run(Some(3), 1), [1, 2, 3], "the declaring first arm");
+        assert_eq!(run(Some(3), 3), [1, 2, 3], "a later arm");
+        assert_eq!(run(Some(3), 4), [1, 2, 3], "the drain");
+        assert_eq!(run(Some(4), 4), [0usize; 0], "a keyed group's fold (4), which reads a SubPlan's plain breaker");
+        assert_eq!(run(None, 5), [0usize; 0], "a streamed group whose step feeds another Agg's plain breaker");
+        assert_eq!(run(Some(5), 5), [5], "the reused slot's own breaker");
     }
 
     /// D3062: a hash build (0), a probe folding into a keyed hosted record (1), an independent native keyed fold (2), and the
