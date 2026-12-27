@@ -14,6 +14,7 @@ use stringinfo::StringInfo;
 use types_error::{
     ereturn, PgError, PgResult, SoftErrorContext, ERRCODE_DIVISION_BY_ZERO,
     ERRCODE_INVALID_TEXT_REPRESENTATION, ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE,
+    ERRCODE_PROGRAM_LIMIT_EXCEEDED,
 };
 
 pub type Cash = i64;
@@ -234,8 +235,16 @@ pub fn cash_out_into(value: Cash, out: &mut [u8; CASH_OUT_BUFLEN]) -> PgResult<u
         )
     };
 
+    // shortcut: symbols that do not fit the buffers are an error, a growing buffer when a real locale has such
+    let mut numbuf = [0u8; 100];
+    let digits_most = (20 + points + 1) as usize + (20 / mon_group) as usize * ssymbol.len();
+    if digits_most > numbuf.len() || digits_most + csymbol.len() + signsymbol.len() + 2 > out.len() {
+        return Err(PgError::error("the symbols of \"lc_monetary\" are too long")
+            .with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED)
+            .into());
+    }
+
     let mut uvalue = value.unsigned_abs();
-    let mut numbuf = [0u8; 64];
     let mut bp = numbuf.len();
     let mut digit_pos = points;
     loop {
