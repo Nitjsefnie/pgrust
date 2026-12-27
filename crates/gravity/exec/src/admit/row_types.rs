@@ -271,7 +271,7 @@ mod tests {
         let value = |t| Node::mk_const(m, t, -1, 0, 4, datum::Datum::from_i32(1), false, true).unwrap();
         let null = Node::mk_const(m, INT4OID, -1, 0, 4, datum::Datum::null(), true, true).unwrap();
         let var = |a, t| Node::mk_var(m, 1, a, t, -1, 0, 0).unwrap();
-        let detail = |r: PgResult<()>| r.unwrap_err().detail.unwrap().to_string();
+        let detail = |r: PgResult<()>| r.unwrap_err().detail.unwrap().to_string(); // alloc: Cold
 
         assert!(fit(1, &targets(m, &[var(1, INT4OID), var(2, TEXTOID)]), &desc));
         assert!(!fit(1, &targets(m, &[var(2, INT4OID)]), &desc), "an int that is a text now");
