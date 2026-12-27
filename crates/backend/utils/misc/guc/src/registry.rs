@@ -156,6 +156,8 @@ pub struct GucRegistry {
     stacked: Vec<usize>,
     reported: Vec<usize>,
     nondef: crate::nondef_list::NondefList,
+    // The placeholders removed (GUC_REMOVED) and not defined again: with none a new one needs no walk over `vars`.
+    tombstones: usize,
 }
 
 impl GucRegistry {
@@ -264,10 +266,10 @@ impl GucRegistry {
         self.vars.iter().map(|v| plain(v).then(|| std::sync::Arc::new(v.clone()))).collect()
     }
 
-    /// The first registry itself on the copies it published, still unwritten: its own go.
+    /// A registry built before the copies were published on those that came out as its own: its own go.
     pub fn adopt_vars(&mut self, shared: &BuiltinVars) {
         for (own, copy) in self.vars.0.iter_mut().zip(shared) {
-            if let Some(copy) = copy {
+            if let Some(copy) = copy.as_ref().filter(|c| built_alike(c, own)) {
                 *own = std::sync::Arc::clone(copy);
             }
         }
@@ -377,11 +379,8 @@ impl GucRegistry {
             reset_val: None,
             reset_extra: None,
         });
-        let reusable = self.vars.iter().position(|v| {
-            let g = v.gen();
-            g.status & crate::model::GUC_REMOVED != 0
-                && g.flags & types_guc::GUC_CUSTOM_PLACEHOLDER != 0
-        });
+        let removed = |v: &GucVariable| v.gen().status & crate::model::GUC_REMOVED != 0;
+        let reusable = if self.tombstones == 0 { None } else { self.vars.iter().position(removed) };
         let Some(idx) = reusable else {
             let idx = self.vars.len();
             self.define(var)?;
@@ -390,6 +389,7 @@ impl GucRegistry {
         let key = fold_name(var.name()).into_boxed_str();
         self.index.try_reserve(1).map_err(|_| oom())?;
         self.vars.0[idx] = std::sync::Arc::new(var);
+        self.tombstones -= 1;
         self.index.insert(key, idx);
         Ok(idx)
     }
@@ -412,6 +412,7 @@ impl GucRegistry {
             let g = self.vars[idx].gen_mut();
             g.status &= !GUC_NEEDS_REPORT;
             g.status |= crate::model::GUC_REMOVED;
+            self.tombstones += 1;
         }
     }
 
@@ -470,6 +471,7 @@ impl GucRegistry {
             let g = self.vars[idx].gen_mut();
             g.status &= !GUC_NEEDS_REPORT;
             g.status |= crate::model::GUC_REMOVED;
+            self.tombstones += 1;
             removed.push(name);
         }
         removed
