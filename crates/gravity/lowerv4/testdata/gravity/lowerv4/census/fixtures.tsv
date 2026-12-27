@@ -9,7 +9,7 @@ aggs-007	class.stats,class.word,end.sink,expr.core,keyed.emit_group,keyed.hashag
 aggs-008	class.num_packed,class.num_varlena,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.varlena.datum,rep.word.datum,rep.word.hash,src.heap,step.project	heap,numeric,seq
 aggs-009	class.other,class.text,class.word,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.fixed.datum,rep.varlena.datum,rep.word.datum,rep.word.hash,src.heap,step.project	heap,seq
 aggs-010	class.collect,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.varlena.datum,rep.word.datum,rep.word.hash,src.heap,step.project	heap,jsonb,seq
-aggs-011	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,lane_key,seq
+aggs-011	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,seq
 aggs-012	class.collect,class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.varlena.datum,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,lane_key,seq
 aggs-013	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.hosted.hash,rep.hosted.order,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,fp_sortkey,heap,lane_key,seq
 aggs-014	class.collect,class.float,class.word,end.sink,expr.core,rep.varlena.datum,rep.varlena.order,rep.word.datum,rep.word.hash,rep.word.order,runs.group,runs.sort,src.heap,step.project	fp_sortkey,heap,lane_key,seq
@@ -42,7 +42,7 @@ aggs-040	class.word,end.sink,expr.core,keyed.distinct_plain,rep.word.datum,rep.w
 aggs-041	class.word,end.sink,expr.core,keyed.distinct_plain,rep.code.datum,rep.code.hash,rep.word.datum,src.pgrc,step.project	code,count,pgrc,seq
 aggs-042	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,lane_key,seq
 aggs-043	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,lane_key,seq
-aggs-044	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,lane_key,seq
+aggs-044	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,seq
 bench-001	end.sink,expr.core,rep.word.datum,src.heap,step.filter,step.project	filter,heap,seq
 bench-002	end.sink,expr.core,rep.word.datum,src.heap,step.filter,step.project	filter,heap,seq
 bench-003	end.sink,expr.core,rep.word.datum,src.heap,step.filter,step.project	filter,heap,seq
@@ -112,7 +112,7 @@ bench-066	class.word,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.word.
 bench-067	class.word,end.sink,expr.core,rep.varlena.datum,rep.varlena.hash,rep.varlena.order,rep.word.datum,runs.group,src.heap,step.project	count,heap,hosted,seq
 bench-068	class.float,class.word,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	heap,seq
 bench-069	class.word,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.word.datum,rep.word.hash,rep.word.order,runs.topk_groups,src.heap,step.limit,step.project	count,expr_key,heap,mod_key,seq
-bench-070	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,lane_key,order_expr,seq
+bench-070	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	count,heap,seq
 bench-071	end.sink,expr.core,rep.varlena.datum,rep.varlena.order,rep.word.datum,runs.topk_rows,src.heap,step.limit,step.project	fp_sortkey,heap,seq
 bench-072	end.sink,expr.core,rep.word.datum,rep.word.order,runs.topk_rows,src.heap,step.limit,step.project	heap,seq,topk_wide
 bench-073	end.sink,expr.core,rep.varlena.datum,rep.word.datum,rep.word.order,runs.topk_rows,src.heap,step.filter,step.limit,step.project	filter,heap,seq
@@ -761,7 +761,7 @@ regress-089	end.sink,expr.core,rep.word.datum,src.bitmap,src.bitmap_tree,step.pr
 regress-090	end.sink,expr.core,rep.word.datum,src.bitmap,src.bitmap_tree,step.project	heap
 regress-091	end.sink,expr.core,rep.word.datum,src.tid,step.project	heap
 regress-092	end.sink,expr.core,rep.word.datum,src.sample,step.filter,step.project	filter,heap
-regress-093	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	heap,lane_key,seq
+regress-093	class.word,end.sink,expr.core,keyed.distinct_grouped,keyed.emit_group,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.project	heap,seq
 regress-094	class.num_packed,class.word,end.sink,expr.core,fold.plain,rep.varlena.datum,rep.word.datum,src.heap,step.project	count,heap,numeric,seq
 regress-095	class.num_packed,end.sink,expr.core,keyed.emit_group,keyed.hashagg,rep.varlena.datum,rep.word.datum,rep.word.hash,src.heap,step.project	heap,hosted,numeric,seq
 setops-001	class.word,end.sink,expr.core,fold.plain,nest.cte,nest.initplan,rep.word.datum,setop.recursive,src.heap,step.project	count,heap,seq
@@ -842,7 +842,7 @@ tpch-012	class.word,end.sink,expr.core,expr.saop,join.inner,rep.varlena.datum,re
 tpch-013	class.word,end.sink,expr.core,join.drain,join.inner,join.right,keyed.emit_group,keyed.hashagg,rep.varlena.datum,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.filter,step.project	count,expr_key,filter,heap,hosted,like,seq
 tpch-014	class.num_packed,end.sink,expr.core,fold.plain,join.inner,rep.varlena.datum,rep.word.datum,rep.word.hash,src.heap,step.filter,step.project	case,filter,heap,hosted,like,numeric,seq
 tpch-015	class.num_packed,class.num_varlena,end.sink,expr.core,fold.plain,join.inner,keyed.emit_group,keyed.hashagg,nest.cte,nest.initplan,rep.varlena.datum,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.filter,step.project	filter,heap,hosted,lane_key,numeric,seq
-tpch-016	class.word,end.sink,expr.core,expr.saop,join.inner,keyed.distinct_grouped,keyed.emit_group,nest.subplan,rep.varlena.datum,rep.varlena.hash,rep.varlena.order,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.filter,step.project	count,filter,fp_sortkey,heap,hosted,lane_key,like,seq
+tpch-016	class.word,end.sink,expr.core,expr.saop,join.inner,keyed.distinct_grouped,keyed.emit_group,nest.subplan,rep.varlena.datum,rep.varlena.hash,rep.varlena.order,rep.word.datum,rep.word.hash,rep.word.order,runs.sort,src.heap,step.filter,step.project	count,filter,fp_sortkey,heap,hosted,like,seq
 tpch-017	class.num_packed,end.sink,expr.core,fold.plain,join.chain,join.inner,keyed.emit_group,keyed.hashagg,nest.catalog,nest.loop,nest.param,rep.varlena.datum,rep.word.datum,rep.word.hash,src.heap,src.index,step.filter,step.project	filter,heap,hosted,numeric,seq,text_eq
 tpch-018	class.num_packed,end.sink,expr.core,join.chain,join.inner,keyed.emit_group,keyed.hashagg,rep.hosted.order,rep.varlena.datum,rep.varlena.hash,rep.word.datum,rep.word.hash,rep.word.order,runs.topk_groups,src.heap,step.filter,step.limit,step.project	having,heap,hosted,numeric,seq
 tpch-019	class.num_packed,end.sink,expr.core,expr.saop,fold.plain,nest.loop,nest.param,rep.varlena.datum,rep.word.datum,src.heap,src.index,step.filter,step.project	filter,heap,hosted,numeric,seq,text_eq
