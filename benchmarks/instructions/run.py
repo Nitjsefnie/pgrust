@@ -6,23 +6,29 @@ One container an image, one after the other, all with the same settings. For eve
   nothing of the client;
 - peak memory: the largest sum of anonymous and shared memory of that cgroup, read every 5 ms. The page cache is left out;
 - answer: a digest of the rows, sorted, so that a query that answers differently shows.
-A query runs three times: the first runs, where a server compiles what it keeps, are summed as an item of their own, and
-the lower count of the other two stands for the query. Needs Linux with cgroup v2 and systemd's docker driver, root, perf,
+The queries come in families of five, each an equal part of the whole: 15 of TPC-H (REPORTS; the other seven repeat a
+shape) and those of shapes.sql. A query runs three times: the first runs, where a server compiles what it keeps, are
+summed as an item of their own, and the lower count of the other two stands for the query. One that a server other than
+the first refuses is kept as its error. Needs Linux with cgroup v2 and systemd's docker driver, root, perf,
 psql and pgbench. DATA_DIR is what data.py wrote.
 """
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 DATA, PORT, NAME = Path(sys.argv[1]).resolve(), "55490", "pgrust-bench"
+SCRATCH = tempfile.TemporaryDirectory(prefix="pgrust-bench-")
 SETTINGS = ["work_mem=64MB", "max_wal_size=8GB", "checkpoint_timeout=1h", "autovacuum=off"]
 ENV = {**os.environ, "PGPASSWORD": "bench", "PGHOST": "127.0.0.1", "PGPORT": PORT, "PGUSER": "postgres", "PGDATABASE": "postgres"}
 PSQL = ["psql", "-XAtq", "-v", "ON_ERROR_STOP=1"]
+REPORTS = {"Reports over joins": (1, 9, 10, 12, 13), "Reports against a total": (2, 11, 15, 17, 18), "Reports with conditions": (16, 19, 20, 21, 22)}
 TABLES = {
     "region": "r_regionkey int primary key, r_name char(25) not null, r_comment varchar(152)",
     "nation": "n_nationkey int primary key, n_name char(25) not null, n_regionkey int not null, n_comment varchar(152)",
@@ -38,15 +44,37 @@ alter table lineitem add primary key (l_orderkey, l_linenumber); create index on
 create index on orders (o_custkey); create index on partsupp (ps_suppkey)"""
 
 
+class Refused(Exception):
+    pass
+
+
 def run(args, **kw):
     r = subprocess.run(args, env=ENV, capture_output=True, text=True, **kw)
     if r.returncode:
-        sys.exit(f"{args}: {r.stderr[-2000:]}")
+        raise Refused(f"{args}: {r.stderr[-2000:]}")
     return r.stdout
 
 
 def sql(text):
     return run(PSQL + ["-c", text])
+
+
+def script(text):
+    """The arguments that run `text` as a script, statement by statement, each answering its rows or its tag."""
+    with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False, dir=SCRATCH.name) as f:
+        f.write(text)
+    return ["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-f", f.name]
+
+
+def shapes():
+    """The families: [(name, set-up, [(query's name, what runs before it, query)])]."""
+    out = [(name, "", [(f"query {n}", "", (DATA / f"q{n:02}.sql").read_text()) for n in ns]) for name, ns in REPORTS.items()]
+    for part in re.split(r"^--- ", Path(__file__).with_name("shapes.sql").read_text(), flags=re.M)[1:]:
+        name, _, body = part.partition("\n")
+        setup, *queries = re.split(r"^-- (?!before$|run$)", body, flags=re.M)
+        split = lambda q: re.fullmatch(r"([^\n]*)\n(?:-- before\n(.*?)-- run\n)?(.*)", q, re.S).groups("")
+        out.append((name, setup.strip(), [split(q) for q in queries]))
+    return out
 
 
 class Server:
@@ -79,16 +107,30 @@ class Server:
         t = threading.Thread(target=sample)
         t.start()
         out = "/tmp/pgrust-bench.perf"
-        text = run(["perf", "stat", "-a", "-x", ";", "-o", out, "-e", "instructions:u,instructions:k", "-G",
-                    f"{self.cgroup},{self.cgroup}", "--", *args], **kw)
-        done.set()
-        t.join()
+        try:
+            text = run(["perf", "stat", "-a", "-x", ";", "-o", out, "-e", "instructions:u,instructions:k", "-G",
+                        f"{self.cgroup},{self.cgroup}", "--", *args], **kw)
+        finally:
+            done.set()
+            t.join()
         counts = [int(x.split(";")[0]) for x in Path(out).read_text().splitlines() if "instructions" in x]
         assert len(counts) == 2, Path(out).read_text()
         return text, {"instructions": round(sum(counts) / 1e9, 4), "peak_mib": round(peak[0])}
 
 
-def measure(image):
+def query(s, before, text):
+    """The first run of a query and the item its next two make."""
+    args, runs = script(text), []
+    for _ in range(3):
+        if before:
+            run(script(before + "\ncheckpoint;"))
+        runs.append(s.count(args))
+    (_, once), (rows, a), (_, b) = runs
+    return once, {"instructions": min(a["instructions"], b["instructions"]), "peak_mib": max(a["peak_mib"], b["peak_mib"]),
+                  "answer": hashlib.md5("\n".join(sorted(rows.splitlines())).encode()).hexdigest()}
+
+
+def measure(image, must):
     s, items = Server(image), {}
     version = sql("select version()").strip()
     items["idle"] = {"peak_mib": round(s.memory())}
@@ -100,23 +142,33 @@ def measure(image):
             items["bulk: COPY lineitem"] = r
     _, items["bulk: build 6 indexes"] = s.count(PSQL + ["-c", INDEXES])
     _, items["bulk: VACUUM ANALYZE"] = s.count(PSQL + ["-c", "vacuum analyze"])
-    first = items["first: all 22 queries together"] = {"instructions": 0, "peak_mib": 0}
-    for f in sorted(DATA.glob("q*.sql")):
-        args = PSQL + ["-f", str(f)]
-        (_, once), (rows, a), (_, b) = s.count(args), s.count(args), s.count(args)
-        first["instructions"] = round(first["instructions"] + once["instructions"], 4)
-        first["peak_mib"] = max(first["peak_mib"], once["peak_mib"])
-        items[f.stem] = {"instructions": min(a["instructions"], b["instructions"]), "peak_mib": max(a["peak_mib"], b["peak_mib"]),
-                         "answer": hashlib.md5("\n".join(sorted(rows.splitlines())).encode()).hexdigest()}
+    first = items["first: every query"] = {"instructions": 0, "peak_mib": 0}
+    for family, setup, queries in shapes():
+        try:
+            run(script(setup))
+        except Refused as e:
+            if must:
+                raise
+            print(family, e, flush=True)
+        for name, before, text in queries:
+            try:
+                once, items[f"{family}: {name}"] = query(s, before, text)
+            except Refused as e:
+                if must:
+                    raise
+                items[f"{family}: {name}"] = {"error": str(e)[-300:]}
+                continue
+            first["instructions"] = round(first["instructions"] + once["instructions"], 4)
+            first["peak_mib"] = max(first["peak_mib"], once["peak_mib"])
     for name, text in (("bulk: INSERT .. SELECT all orders", "create table o2 (like orders including all); insert into o2 select * from orders"),
                        ("bulk: UPDATE all orders", "update o2 set o_totalprice = o_totalprice * 1.1"),
                        ("bulk: DELETE half the orders", "delete from o2 where o_orderkey % 2 = 0")):
         _, items[name] = s.count(PSQL + ["-c", text])
     run(["pgbench", "-i", "-q", "-s", "10"])
     sql("vacuum analyze")
-    for name, clients, each, script in (("oltp: point reads", 1, 20000, ["-S"]), ("oltp: read-write", 1, 5000, []),
+    for name, clients, each, kind in (("oltp: point reads", 1, 20000, ["-S"]), ("oltp: read-write", 1, 5000, []),
                                         ("oltp: point reads, 50 connections", 50, 1000, ["-S"])):
-        args = ["pgbench", "-n", "-c", str(clients), "-j", "2", "-t", str(each), *script]
+        args = ["pgbench", "-n", "-c", str(clients), "-j", "2", "-t", str(each), *kind]
         run(args)
         _, r = s.count(args)
         items[name] = {**r, "transactions": clients * each}
@@ -128,6 +180,6 @@ if __name__ == "__main__":
     result = {"settings": SETTINGS, "servers": {}}
     for arg in sys.argv[3:]:
         name, image = arg.split("=", 1)
-        result["servers"][name] = measure(image)
+        result["servers"][name] = measure(image, must=not result["servers"])
         Path(sys.argv[2]).write_text(json.dumps(result, indent=1) + "\n")
         print(name, "done", time.strftime("%H:%M:%S"), flush=True)
