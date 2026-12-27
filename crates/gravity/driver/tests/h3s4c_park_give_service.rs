@@ -87,6 +87,15 @@ fn reaping() -> i64 {
     memledger::account_row(Acct::REAPING).account_bytes
 }
 
+/// Waits until the reaper has unmapped what the test dropped: its bytes are on REAPING until then.
+fn reaped(base: i64) {
+    let t0 = Instant::now();
+    while reaping() != base {
+        assert!(t0.elapsed() < Duration::from_secs(10), "the reaper still holds {} bytes", reaping() - base);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn account(a: Acct) -> i64 {
     memledger::fold();
     memledger::account_row(a).account_bytes
@@ -211,6 +220,7 @@ fn h3s4c_a_park_gives_its_committed_pages_back_on_the_service_then_parks_and_a_t
     assert_eq!((again.as_ptr() as usize, again.len(), again.committed(), again.writable()), (put.p, SHARE, 0, keep), "the region back, as uncommit leaves it");
     assert_eq!(giveback::counts().park_take_misses, misses, "no miss once the job parked it");
     drop(again);
+    reaped(base);
 
     // a draw's trim (`reap::drain`) with no service draining: no wait, nothing given back on its own thread, the job still
     // the service's, which parks the region
@@ -228,6 +238,7 @@ fn h3s4c_a_park_gives_its_committed_pages_back_on_the_service_then_parks_and_a_t
     assert_eq!(PROBE_RESIDENT.load(Ordering::Relaxed), 0, "its pages given back before its pool bytes");
     assert_eq!(prot_at(put.p + keep), "---", "parked with its tail closed");
     drop(park_witness_take(SHARE, RESERVE).expect("parked by the service"));
+    reaped(base);
 
     // past the cancel line a put parks on its caller as before (counted, no job)
     mcx::ladder::publish_cancel_line(1000);
@@ -246,5 +257,5 @@ fn h3s4c_a_park_gives_its_committed_pages_back_on_the_service_then_parks_and_a_t
     assert_eq!(put.c1, put.c0, "give_back_spill 0: nothing here runs");
     assert!(put.took.is_some(), "parked at once");
     REGIONS.trim();
-    assert_eq!(reaping() - base, 0, "REAPING back to its base");
+    reaped(base);
 }
