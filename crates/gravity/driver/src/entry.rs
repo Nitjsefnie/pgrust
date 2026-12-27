@@ -420,14 +420,12 @@ fn fed_lazy(program: &Program, p: usize, b: usize, q: usize) -> bool {
     p == b || program.pipelines[p].lazy_for as usize == q && (p + 1..=b).any(|m| (program.producers_of(m).any(|x| x == p) || run_mate(program, p, m) || feed_mate(program, p, m)) && fed_lazy(program, m, b, q))
 }
 
-/// D2652: pipeline `p` is a deferred producer whose production no pipeline reads (`last_consumer`): a settled union's feed
-/// before its last (lowerv4 rerun/union_arms.rs: each feed appends its rows to the record the union's emit reads, whose
-/// slot names its last feed alone as the producer; D1005's renumbering gives each deferred feed a slot of its own). It is
-/// fed with `m`, the next pipeline deferred for the same probe (the next feed, or the first pipeline of the next arm), so
-/// it runs in exactly one wait: a lazy Hash over `Result(f(x)) <- Append(scan, scan)` lost every feed but the last.
+/// D2652: pipeline `m` is the settled union's feed after its feed `p` (`ProtoKind::Feeds`): each feed appends its rows to the
+/// record the union's emit reads, whose slot names its last feed alone as the producer. A lazy Hash over
+/// `Result(f(x)) <- Append(scan, scan)` lost every feed but the last. The edge is read, never inferred from an unread slot:
+/// inside an InitPlan every slot lives to the InitPlan's end (`Pipeline::live_through`).
 fn feed_mate(program: &Program, p: usize, m: usize) -> bool {
-    let ps = &program.pipelines;
-    ps[p].produces().is_some() && program.last_consumer(p) == p && (p + 1..ps.len()).find(|&x| ps[x].lazy_for == ps[p].lazy_for) == Some(m)
+    program.v4.as_deref().is_some_and(|v4| v4.protos.iter().any(|x| x.kind == gravity_program::protos::ProtoKind::Feeds && x.pipeline as usize == m && x.peer as usize == p))
 }
 
 /// D2622: pipeline `p` is an earlier arm of the append.arms run holding pipeline `m` (D393: consecutive pipelines producing
@@ -2050,11 +2048,12 @@ mod tests {
     }
 
     /// D2652: two lazy builds of probe 6, each over a settled union (p0 / p1 feed the record p2 reads; p3 / p4 the record
-    /// p5 reads; each earlier feed's renumbered slot read by none): each wait runs its own union's every feed, the other's
-    /// none.
+    /// p5 reads; each earlier feed's renumbered slot read by none, p0's alive to the end as an InitPlan's are): each wait
+    /// runs its own union's every feed, the other's none.
     #[test]
     fn a_lazy_builds_wait_runs_every_feed_of_its_settled_union_and_no_other() {
         use gravity_abi::breaker::{Breaker, BreakerKind};
+        use gravity_program::protos::{Proto, ProtoKind, V4Descs};
         use gravity_program::{Arena, Code, End, Layout, Pipeline, Reason, WritePlan};
         unsafe extern "C-unwind" fn noop(_: *mut gravity_abi::Ctx) -> i64 {
             0
@@ -2068,7 +2067,7 @@ mod tests {
         };
         let probe = Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite).consuming_in(a, 0).consuming_in(a, 1);
         let ps = [
-            lazy(BreakerKind::Materialize, 3, None),
+            Pipeline { live_through: 6, ..lazy(BreakerKind::Materialize, 3, None) },
             lazy(BreakerKind::Materialize, 2, None),
             lazy(BreakerKind::HashBuild, 0, Some(2)),
             lazy(BreakerKind::Materialize, 5, None),
@@ -2077,6 +2076,8 @@ mod tests {
             probe,
         ];
         let program = Program::with_declared_pipelines(Layout { nsites: 0, out_natts: 0, out_rows: 64, scratch_bytes: 0, exec_bytes: 0 }, &[], &[], WritePlan::SELECT, ps.into_iter().map(|p| (p, Code::hand(noop))));
+        let feeds = |k: u16| Proto::new(ProtoKind::Feeds, k).peer(k - 1);
+        let program = program.with_v4(V4Descs::new(vec![feeds(1), feeds(4)])); // alloc: Cold
         let run = |b: usize| (0..6).filter(|&p| fed_lazy(&program, p, b, 6)).collect::<Vec<_>>(); // alloc: Cold
         assert_eq!(run(2), [0, 1, 2], "the first build's wait: both feeds of its union, in order");
         assert_eq!(run(5), [3, 4, 5], "the second build's wait: its own union only");

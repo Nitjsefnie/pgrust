@@ -1,0 +1,35 @@
+Parsed test spec with 1 sessions
+
+starting permutation: first last middle rows cte
+step first: SELECT (SELECT count(*) || ':' || sum(u.id) FROM (SELECT x.g FROM us_o x JOIN us_o y ON x.id = y.id) o JOIN (SELECT id, g FROM us_b UNION SELECT id, g FROM us_p UNION ALL SELECT id, g FROM us_p) u ON u.g = o.g) AS v;
+v        
+---------
+700:48450
+(1 row)
+
+step last: SELECT (SELECT count(*) || ':' || sum(u.id) FROM (SELECT x.g FROM us_o x JOIN us_o y ON x.id = y.id) o JOIN (SELECT id, g FROM us_p UNION ALL (SELECT id, g FROM us_b UNION SELECT id, g FROM us_p)) u ON u.g = o.g) AS v;
+v        
+---------
+700:48450
+(1 row)
+
+step middle: SELECT (SELECT count(*) || ':' || sum(u.id) FROM (SELECT x.g FROM us_o x JOIN us_o y ON x.id = y.id) o JOIN (SELECT id, g FROM us_b UNION ALL SELECT DISTINCT id, g FROM us_p UNION ALL SELECT id, g FROM us_p) u ON u.g = o.g) AS v;
+v        
+---------
+700:48450
+(1 row)
+
+step rows: SELECT b.id, (SELECT sum(u.id) FROM (SELECT x.g FROM us_o x JOIN us_o y ON x.id = y.id) o JOIN (SELECT id, g FROM us_b UNION SELECT id, g FROM us_p UNION ALL SELECT id, g FROM us_p) u ON u.g = o.g) AS v FROM us_b b WHERE b.id < 4 ORDER BY 1;
+id|    v
+--+-----
+ 1|48450
+ 2|48450
+ 3|48450
+(3 rows)
+
+step cte: WITH w AS MATERIALIZED (SELECT u.id FROM (SELECT x.g FROM us_o x JOIN us_o y ON x.id = y.id) o JOIN (SELECT id, g FROM us_b UNION SELECT id, g FROM us_p UNION ALL SELECT id, g FROM us_p) u ON u.g = o.g) SELECT count(*), sum(id), (SELECT max(id) FROM w) AS m FROM w;
+count|  sum|  m
+-----+-----+---
+  700|48450|119
+(1 row)
+
