@@ -53,7 +53,8 @@ function isNotModified(req, etag) {
 }
 
 http.createServer((req, res) => {
-  let urlPath = decodeURIComponent(req.url.split('?')[0]);
+  let urlPath;
+  try { urlPath = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400); return res.end('bad request'); }
   if (urlPath === '/') urlPath = '/index.html';
   let forcedEncoding = null;
   const forced = /^\/(raw|gzip|br)\//.exec(urlPath);
@@ -62,7 +63,7 @@ http.createServer((req, res) => {
     urlPath = urlPath.slice(forced[0].length - 1);
   }
   const filePath = path.join(here, urlPath);
-  if (!filePath.startsWith(here)) { res.writeHead(403); return res.end('forbidden'); }
+  if (!filePath.startsWith(here + path.sep)) { res.writeHead(403); return res.end('forbidden'); }
   fs.stat(filePath, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(filePath).toLowerCase();
@@ -91,9 +92,8 @@ http.createServer((req, res) => {
       fs.createReadStream(variant.path).pipe(res);
       return;
     }
-    const range = req.headers.range;
-    if (range) {
-      const m = /bytes=(\d*)-(\d*)/.exec(range);
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (m) {
       let start = m[1] ? parseInt(m[1], 10) : 0;
       let end = m[2] ? parseInt(m[2], 10) : st.size - 1;
       if (start > end || end >= st.size) end = st.size - 1;
@@ -118,6 +118,6 @@ http.createServer((req, res) => {
       fs.createReadStream(filePath).pipe(res);
     }
   });
-}).listen(port, () => {
+}).listen(port, '127.0.0.1', () => {
   console.error(`pgrust wasm webapp: http://localhost:${port}/${isolate ? ' (cross-origin isolated)' : ''}`);
 });
