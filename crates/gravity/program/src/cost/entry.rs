@@ -14,9 +14,10 @@ pub const SHELVED_SERVES_MAX: usize = 16;
 /// level built on demand, and only the stack depth check bounds the nesting.
 pub const ENTRY_LEVELS_MAX: usize = 8;
 
-/// D3098: plansources a running level queues for its next borrow (exec admit/reentry.rs `drop_handle`: a plpgsql EXECUTE
-/// drops its one-shot plan on every call inside the calling statement). Chosen capacity, not measured: 8 bytes each, 32 KiB
-/// a level at most; past it the level flushes whole at its next borrow (correct, only slower).
+/// D3098: dropped plansources a running level may leave unread until its next borrow (exec admit/reentry.rs `drop_handle`: a
+/// plpgsql EXECUTE drops its one-shot plan on every call inside the calling statement). Chosen capacity, not measured: 8
+/// bytes each in one list a thread, trimmed at twice this many (64 KiB); a level further behind then flushes whole at its
+/// next borrow (correct, only slower).
 pub const ENTRY_PENDING_DROPS_MAX: usize = 4096;
 
 /// Distinct (reason, statement) pairs the row executor's census counts per backend (exec admit/entry/census.rs: each pair

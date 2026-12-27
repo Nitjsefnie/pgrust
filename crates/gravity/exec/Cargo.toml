@@ -158,6 +158,10 @@ name = "admit_plan_key"
 path = "tests/admit_plan_key.rs"
 
 [[test]]
+name = "admit_drop_list"
+path = "tests/admit_drop_list.rs"
+
+[[test]]
 name = "admit_reentry"
 path = "tests/admit_reentry.rs"
 

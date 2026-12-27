@@ -18,21 +18,49 @@ pub const AWAY_REFUSAL: &str = "entry: a cursor over a program with host calls f
 type Level = RefCell<ManuallyDrop<Option<Box<Backend>>>>;
 pub type Build = fn(usize) -> Box<Backend>;
 
-/// D3360: a level past the static ones (`MAX_DEPTH + i` for `DEEP[i]`), with that level's flush mark, pending drops and
-/// retired admissions (D3346; last, so a dropped deep level's parked Nodes go before the admissions they were built over).
+/// D3360: a level past the static ones (`MAX_DEPTH + i` for `DEEP[i]`), with that level's flush mark, its place in the drop list and
+/// its retired admissions (D3346; last, so a dropped deep level's parked Nodes go before the admissions they were built over).
 struct Deep {
     level: Level,
     flush_seen: Cell<u64>,
-    pending: RefCell<Vec<gravity_program::Handle>>,
+    drops_seen: Cell<u64>,
     retired: Retired,
+}
+
+/// D3098: the plansources dropped while a level ran (`drop_handle`), once for the whole thread: a level reads the list from
+/// where it stopped at its next borrow (`Drops::apply`). A list per level grew with levels x drops: in a recursion through
+/// EXECUTE every level drops a plan on the way out while every level below it still runs.
+struct Drops {
+    /// The number of the first drop still listed.
+    base: u64,
+    list: Vec<gravity_program::Handle>,
+}
+
+impl Drops {
+    fn end(&self) -> u64 {
+        self.base + self.list.len() as u64
+    }
+
+    /// The drops from number `seen` on, applied to `backend`. The list is not borrowed over a drop.
+    fn apply(backend: &mut Backend, seen: &Cell<u64>) {
+        while let Some(h) = DROPS.with(|d| {
+            let d = d.borrow();
+            seen.set(seen.get().max(d.base));
+            d.list.get((seen.get() - d.base) as usize).copied()
+        }) {
+            seen.set(seen.get() + 1);
+            backend.drop_plans(Some(h));
+        }
+    }
 }
 
 type Retired = RefCell<ManuallyDrop<Vec<(gravity_program::PlanKey, Box<crate::Admitted>)>>>;
 
 thread_local! {
     static LEVELS: [Level; MAX_DEPTH] = const { [const { RefCell::new(ManuallyDrop::new(None)) }; MAX_DEPTH] };
-    /// D3098: per level, the plansources dropped while it ran (`drop_handle`), dropped at its next borrow (`enter`).
-    static PENDING: [RefCell<Vec<gravity_program::Handle>>; MAX_DEPTH] = const { [const { RefCell::new(Vec::new()) }; MAX_DEPTH] }; // alloc: Exec
+    static DROPS: RefCell<Drops> = const { RefCell::new(Drops { base: 0, list: Vec::new() }) }; // alloc: Exec
+    /// Per static level, the number of the first drop it has not applied.
+    static DROPS_SEEN: [Cell<u64>; MAX_DEPTH] = const { [const { Cell::new(0) }; MAX_DEPTH] };
     /// D3360: the levels past `MAX_DEPTH`, in depth order; no destructor, as `LEVELS` has none (`release_thread_mappings`).
     static DEEP: ManuallyDrop<RefCell<Vec<Rc<Deep>>>> = const { ManuallyDrop::new(RefCell::new(Vec::new())) }; // alloc: Exec
 }
@@ -139,7 +167,7 @@ fn free_deep(from: usize) {
             let retired: Vec<_> = x.retired.borrow_mut().drain(..).collect(); // alloc: Exec
             retired.into_iter().for_each(|(key, a)| b.drop_admission(key, a));
             // filed since the last flush: a flush during its run left them stale
-            if x.flush_seen.get() == FLUSH_GEN.get() && x.pending.borrow().is_empty() {
+            if x.flush_seen.get() == FLUSH_GEN.get() && x.drops_seen.get() == drops_end() {
                 super::kept::keep_level(b);
             }
         }
@@ -149,7 +177,6 @@ fn free_deep(from: usize) {
             super::kept::shelve(b);
         }
         drop(core::mem::take(&mut **x.retired.borrow_mut()));
-        x.pending.borrow_mut().clear();
     }
     let levels = DEEP.with(|d| {
         let mut d = d.borrow_mut();
@@ -195,7 +222,7 @@ fn enter_static<R>(levels: &[Level; MAX_DEPTH], depth: usize, build: Option<Buil
     let home_deep = home.filter(|&h| h != depth).and_then(deep_at);
     let _held = hold_home(levels, home_deep.as_deref(), home, depth, hosted)?;
     let _above = Above(depth);
-    let out = FLUSH_SEEN.with(|s| PENDING.with(|p| RETIRED.with(|r| run_at(&mut guard, depth, &s[depth], &p[depth], &r[depth], f))));
+    let out = FLUSH_SEEN.with(|s| DROPS_SEEN.with(|p| RETIRED.with(|r| run_at(&mut guard, depth, &s[depth], &p[depth], &r[depth], f))));
     Ok(Some(out))
 }
 
@@ -221,14 +248,15 @@ fn enter_deep<R>(levels: &[Level; MAX_DEPTH], build: Option<Build>, home: Option
             let Some(build) = build else { return Ok(None) };
             // D3881: a freed deep level's emptied state when one is shelved
             **guard = Some(super::kept::shell().unwrap_or_else(|| build(depth)));
-            // D3881: a level built now has nothing filed for a flush to drop
+            // D3881: a level built now has nothing filed for a flush or a drop
             deep.flush_seen.set(FLUSH_GEN.get());
+            deep.drops_seen.set(drops_end());
         }
         let home_deep = home.filter(|&h| h != depth).and_then(deep_at);
         let _held = hold_home(levels, home_deep.as_deref(), home, depth, hosted)?;
         let _from = DeepFrom(DEEP_FROM.replace(i + 1));
         let _above = Above(depth);
-        let out = run_at(&mut guard, depth, &deep.flush_seen, &deep.pending, &deep.retired, f);
+        let out = run_at(&mut guard, depth, &deep.flush_seen, &deep.drops_seen, &deep.retired, f);
         if let Some(b) = guard.as_mut() {
             b.release_graph_arena();
         }
@@ -240,7 +268,7 @@ fn enter_deep<R>(levels: &[Level; MAX_DEPTH], build: Option<Build>, home: Option
 /// statement's stack path past the static levels) does not hold its build.
 #[inline(never)]
 fn new_deep() -> Rc<Deep> {
-    let d = Rc::new(Deep { level: RefCell::new(ManuallyDrop::new(None)), flush_seen: Cell::new(0), pending: RefCell::new(Vec::new()), retired: RefCell::new(ManuallyDrop::new(Vec::new())) }); // alloc: Exec
+    let d = Rc::new(Deep { level: RefCell::new(ManuallyDrop::new(None)), flush_seen: Cell::new(0), drops_seen: Cell::new(0), retired: RefCell::new(ManuallyDrop::new(Vec::new())) }); // alloc: Exec
     DEEP.with(|v| v.borrow_mut().push(d.clone())); // alloc: Exec
     d
 }
@@ -277,16 +305,14 @@ fn hold_home<'a>(levels: &'a [Level; MAX_DEPTH], deep: Option<&'a Deep>, home: O
 /// level last ran, a catalog change under its refusals, its named portals. D3620: out of line, so `run_at`'s frame (on every nested
 /// statement's stack path) does not hold its locals.
 #[inline(never)]
-fn settle(backend: &mut Backend, depth: usize, flush_seen: &Cell<u64>, pending: &RefCell<Vec<gravity_program::Handle>>, retired: &Retired) {
+fn settle(backend: &mut Backend, depth: usize, flush_seen: &Cell<u64>, drops_seen: &Cell<u64>, retired: &Retired) {
     let generation = FLUSH_GEN.get();
     if flush_seen.replace(generation) != generation {
         backend.drop_plans(None);
+        drops_seen.set(drops_end());
     }
     // D3098: the plansources dropped while this level ran, each alone (never the whole level)
-    if !pending.borrow().is_empty() {
-        let mut p = pending.borrow_mut();
-        p.drain(..).for_each(|h| backend.drop_plans(Some(h)));
-    }
+    Drops::apply(backend, drops_seen);
     // D3346: the admissions retired while this level ran, after the Nodes parked under their keys
     if !retired.borrow().is_empty() {
         let gone: Vec<_> = retired.borrow_mut().drain(..).collect(); // alloc: Exec
@@ -301,9 +327,9 @@ fn settle(backend: &mut Backend, depth: usize, flush_seen: &Cell<u64>, pending: 
 
 // D3620: inlined into `enter_static` / `enter_deep`, so a statement's stack path holds one frame for both
 #[inline(always)]
-fn run_at<R>(guard: &mut ManuallyDrop<Option<Box<Backend>>>, depth: usize, flush_seen: &Cell<u64>, pending: &RefCell<Vec<gravity_program::Handle>>, retired: &Retired, f: impl FnOnce(&mut Backend, usize) -> R) -> R {
+fn run_at<R>(guard: &mut ManuallyDrop<Option<Box<Backend>>>, depth: usize, flush_seen: &Cell<u64>, drops_seen: &Cell<u64>, retired: &Retired, f: impl FnOnce(&mut Backend, usize) -> R) -> R {
     let backend = guard.as_mut().expect("built");
-    settle(backend, depth, flush_seen, pending, retired);
+    settle(backend, depth, flush_seen, drops_seen, retired);
     DEEPEST.set(DEEPEST.get().max(depth));
     let outer = CURRENT.replace(Some(depth));
     // D3375 N7: a statement nested in a compare (a SQL / PL comparator's own) may sort on this thread; the compare loop
@@ -385,7 +411,7 @@ pub fn deepest() -> usize {
 /// Every idle level (invalidation); the count of running ones, which `flush_later` reaches at their next borrow.
 pub fn for_each_idle(mut f: impl FnMut(&mut Backend)) -> usize {
     let mut busy = 0;
-    each_level(|level, _| match level.try_borrow_mut() {
+    each_level(0, |level, _| match level.try_borrow_mut() {
         Ok(mut g) => {
             if let Some(b) = g.as_mut() {
                 f(b);
@@ -396,14 +422,23 @@ pub fn for_each_idle(mut f: impl FnMut(&mut Backend)) -> usize {
     busy
 }
 
-/// Every level with its pending drops: the static ones, then the deep ones (D3360) in depth order.
-fn each_level(mut f: impl FnMut(&Level, &RefCell<Vec<gravity_program::Handle>>)) {
-    LEVELS.with(|levels| PENDING.with(|pending| levels.iter().zip(pending.iter()).for_each(|(l, p)| f(l, p))));
-    let mut i = 0;
+/// Every level with its place in the drop list: the static ones, then the deep ones (D3360) from `DEEP[from]` in depth order.
+fn each_level(from: usize, mut f: impl FnMut(&Level, &Cell<u64>)) {
+    LEVELS.with(|levels| DROPS_SEEN.with(|seen| levels.iter().zip(seen.iter()).for_each(|(l, s)| f(l, s))));
+    let mut i = from;
     while let Some(d) = DEEP.with(|v| v.borrow().get(i).cloned()) {
-        f(&d.level, &d.pending);
+        f(&d.level, &d.drops_seen);
         i += 1;
     }
+}
+
+fn drops_end() -> u64 {
+    DROPS.with(|d| d.borrow().end())
+}
+
+/// The drops listed on this thread (a test pins that they do not grow with the depth).
+pub fn drops_listed() -> usize {
+    DROPS.with(|d| d.borrow().list.len())
 }
 
 /// D3346 (D2190's rule wherever an admission drops): admission `a` of `key`, admitted at level `home`, dropped away from that
@@ -477,23 +512,42 @@ pub fn flush_gen() -> u64 {
 /// next borrow. Only `h`'s: a plpgsql EXECUTE drops its one-shot plan on every call while the calling statement's level
 /// runs, and a whole flush there threw away every program of that level each call (rt_app-027x +2.5 ms a statement).
 pub fn drop_handle(h: gravity_program::Handle) {
-    let mut overflow = false;
-    each_level(|level, p| match level.try_borrow_mut() {
+    DROPS.with(|d| d.borrow_mut().list.push(h)); // alloc: Exec
+    // the deep levels under `DEEP_FROM` (the leader's, unread with none) all run (D3465): they read the list at their next
+    // borrow, unvisited
+    let from = if DEEP.with(|v| v.borrow().is_empty()) { 0 } else { DEEP_FROM.get() };
+    let (mut busy, mut least) = (from > 0, u64::MAX);
+    each_level(from, |level, seen| match level.try_borrow_mut() {
         Ok(mut g) => {
             if let Some(b) = g.as_mut() {
-                b.drop_plans(Some(h));
+                Drops::apply(b, seen);
             }
+            seen.set(drops_end());
         }
         Err(_) => {
-            let mut p = p.borrow_mut();
-            if p.len() < gravity_program::cost::entry::ENTRY_PENDING_DROPS_MAX {
-                p.push(h); // alloc: Exec
-            } else {
-                overflow = true;
-            }
+            busy = true;
+            least = least.min(seen.get());
         }
     });
-    if overflow {
+    if busy && drops_listed() < 2 * gravity_program::cost::entry::ENTRY_PENDING_DROPS_MAX {
+        return;
+    }
+    // what every running level has read goes; a level that stays behind by a whole list is flushed instead
+    DEEP.with(|v| v.borrow().iter().take(from).for_each(|x| least = least.min(x.drops_seen.get())));
+    let kept = DROPS.with(|d| {
+        let mut d = d.borrow_mut();
+        let read = least.clamp(d.base, d.end());
+        let n = (read - d.base) as usize;
+        d.list.drain(..n);
+        d.base = read;
+        d.list.len()
+    });
+    if kept > gravity_program::cost::entry::ENTRY_PENDING_DROPS_MAX {
+        DROPS.with(|d| {
+            let mut d = d.borrow_mut();
+            d.base = d.end();
+            d.list.clear();
+        });
         flush_later();
     }
 }
