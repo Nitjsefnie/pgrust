@@ -308,11 +308,14 @@ impl<A: Allocator + Clone> Lifetimes<A> {
 
     /// How long pipeline `p`'s product lives across the next runs of the members whose first is `first`: its life among them,
     /// or that of what the run re-arms; `None`: no such run runs `p` again (another set's member; a lazy build, an InitPlan's
-    /// or a CTE's pipeline that ran inside the run once for the statement).
+    /// or a CTE's pipeline that ran inside the run once for the statement). A set inside another runner (an InitPlan's
+    /// subquery holding it) has its members declared that runner's: what the set keeps is what the set says it keeps.
     pub fn life_across(&self, first: u16, p: u16) -> Option<RunLife> {
         let (own, m) = (self.member(first)?.runner, self.member(p)?);
         if m.runner == own {
-            return Some(m.life);
+            let life = |r: &SetRearms<A>, q: u16| r.nested.iter().find(|n| n.0 == q).map(|n| n.1);
+            let kept = !matches!(own, Runner::Set(_)) && self.rearms.iter().any(|r| life(r, first).is_some() && life(r, p) == Some(RunLife::FirstRun));
+            return Some(if kept { RunLife::FirstRun } else { m.life });
         }
         let Runner::Set(set) = own else { return None };
         let r = self.rearms(set)?;
@@ -409,6 +412,8 @@ mod tests {
         assert_eq!(l.set_run(0).map(|x| (x.pipeline, x.life)).collect::<Vec<_>>(), [(3, RunLife::EveryRun), (1, RunLife::EveryRun), (2, RunLife::FirstRun)]);
         assert!(l.set_run(0).filter(|x| x.pipeline != 3).all(|x| x.runner == Runner::Init(4)), "their declaration stays the cell's");
         assert_eq!(l.set_run(1).count(), 0);
+        assert_eq!((l.life_across(1, 2), l.life_across(1, 1)), (Some(RunLife::FirstRun), Some(RunLife::EveryRun)), "the set's kept member, whoever declares it");
+        assert_eq!(l.life_across(0, 2), Some(RunLife::EveryRun), "a run of the cell's own members makes each again");
     }
 
     #[test]

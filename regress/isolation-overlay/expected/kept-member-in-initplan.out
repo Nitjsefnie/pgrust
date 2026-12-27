@@ -1,0 +1,123 @@
+Parsed test spec with 1 sessions
+
+starting permutation: alone init empty setop cte
+step alone: SELECT k, (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k) ORDER BY 1;
+ k| c
+--+--
+ 5| 5
+22|22
+23|23
+24|24
+25|25
+(5 rows)
+
+step init: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) s) AS c;
+ c
+--
+99
+(1 row)
+
+step empty: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (0), (0), (25)) o (k)) s) AS c;
+ c
+--
+25
+(1 row)
+
+step setop: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM (SELECT id, g FROM ki_t WHERE id < k EXCEPT SELECT t.id, t.g FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id < k - 3) q) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) s) AS c;
+ c
+--
+15
+(1 row)
+
+step cte: WITH c AS MATERIALIZED (SELECT k, (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) SELECT x.k, x.c, (SELECT sum(c) FROM c) AS s FROM c x ORDER BY 1;
+ k| c| s
+--+--+--
+ 5| 5|99
+22|22|99
+23|23|99
+24|24|99
+25|25|99
+(5 rows)
+
+
+starting permutation: nohash alone init empty setop cte
+step nohash: SET enable_hashjoin = off;
+step alone: SELECT k, (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k) ORDER BY 1;
+ k| c
+--+--
+ 5| 5
+22|22
+23|23
+24|24
+25|25
+(5 rows)
+
+step init: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) s) AS c;
+ c
+--
+99
+(1 row)
+
+step empty: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (0), (0), (25)) o (k)) s) AS c;
+ c
+--
+25
+(1 row)
+
+step setop: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM (SELECT id, g FROM ki_t WHERE id < k EXCEPT SELECT t.id, t.g FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id < k - 3) q) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) s) AS c;
+ c
+--
+15
+(1 row)
+
+step cte: WITH c AS MATERIALIZED (SELECT k, (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) SELECT x.k, x.c, (SELECT sum(c) FROM c) AS s FROM c x ORDER BY 1;
+ k| c| s
+--+--+--
+ 5| 5|99
+22|22|99
+23|23|99
+24|24|99
+25|25|99
+(5 rows)
+
+
+starting permutation: nomerge alone init empty setop cte
+step nomerge: SET enable_hashjoin = on; SET enable_mergejoin = off;
+step alone: SELECT k, (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k) ORDER BY 1;
+ k| c
+--+--
+ 5| 5
+22|22
+23|23
+24|24
+25|25
+(5 rows)
+
+step init: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) s) AS c;
+ c
+--
+99
+(1 row)
+
+step empty: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (0), (0), (25)) o (k)) s) AS c;
+ c
+--
+25
+(1 row)
+
+step setop: SELECT (SELECT sum(c) FROM (SELECT (SELECT count(*) FROM (SELECT id, g FROM ki_t WHERE id < k EXCEPT SELECT t.id, t.g FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id < k - 3) q) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) s) AS c;
+ c
+--
+15
+(1 row)
+
+step cte: WITH c AS MATERIALIZED (SELECT k, (SELECT count(*) FROM ki_t t JOIN (SELECT DISTINCT id FROM ki_p WHERE id < (SELECT 30)) p ON p.id = t.id WHERE t.id <= k) AS c FROM (VALUES (25), (24), (23), (5), (22)) o (k)) SELECT x.k, x.c, (SELECT sum(c) FROM c) AS s FROM c x ORDER BY 1;
+ k| c| s
+--+--+--
+ 5| 5|99
+22|22|99
+23|23|99
+24|24|99
+25|25|99
+(5 rows)
+

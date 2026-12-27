@@ -508,3 +508,4 @@ test: rerun-set-in-lazy-build
 test: setop-distinct-volatile
 test: initplan-copies
 test: slot-number-reuse
+test: kept-member-in-initplan
