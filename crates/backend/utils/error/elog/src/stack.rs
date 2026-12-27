@@ -778,8 +778,19 @@ const SESSION_CODE: &[&str] = &[
 
 const SHARED_CODE: &str = "backend/executor/runtime/";
 
+/// What a noted panic can have left half done; of several the worst counts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PanicLeft {
+    /// Its own session alone.
+    Session,
+    /// The state of code that is not the session's.
+    Other,
+    /// Shared memory under a lock it held, or a critical section.
+    Locked,
+}
+
 thread_local! {
-    static SESSION_PANIC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static PANIC_NOTE: std::cell::Cell<Option<PanicLeft>> = const { std::cell::Cell::new(None) };
 }
 
 /// The panic hook's note, before anything unwinds: `file` raised a plain panic, `locked` says the thread holds a lock on
@@ -787,12 +798,28 @@ thread_local! {
 /// cleanup raises (and has caught) while the first one unwinds.
 pub fn note_plain_panic(file: &str, locked: bool) {
     let own = file.rsplit_once("crates/").is_some_and(|(_, f)| SESSION_CODE.iter().any(|d| f.starts_with(d)) && !f.starts_with(SHARED_CODE));
-    SESSION_PANIC.with(|c| c.set(Some(c.get() != Some(false) && own && !locked && config::crit_section_count() == 0)));
+    let left = match (locked || config::crit_section_count() > 0, own) {
+        (true, _) => PanicLeft::Locked,
+        (false, false) => PanicLeft::Other,
+        (false, true) => PanicLeft::Session,
+    };
+    PANIC_NOTE.with(|c| c.set(c.get().max(Some(left))));
 }
 
 /// A statement or a pool's claim begins: a note that a dropped panic left behind is none of its own.
 pub fn forget_plain_panic() {
-    SESSION_PANIC.with(|c| c.set(None));
+    PANIC_NOTE.with(|c| c.set(None));
+}
+
+/// A caught unwind that its catcher answers with a refusal, whatever code raised it (the engine's lowering, its code
+/// generator): the note goes with it, so a later panic of the statement is settled by its own. A panic that left a lock
+/// on shared memory held, or a critical section open, is never answered so: C's abort().
+#[cold]
+pub fn refuse_panic(payload: Box<dyn std::any::Any + Send>) -> Box<dyn std::any::Any + Send> {
+    if PANIC_NOTE.with(|c| c.take()) == Some(PanicLeft::Locked) {
+        abort_on_plain_panic(payload);
+    }
+    payload
 }
 
 /// An unwrap, an index, an assert: neither a raised error nor a thread's exit.
@@ -811,7 +838,7 @@ pub fn ensure_error_cleanup<T>(body: impl FnOnce() -> PgResult<T>, cleanup: impl
             Err(e)
         }
         Err(payload) => {
-            let own = is_plain_panic(&*payload) && SESSION_PANIC.with(|c| c.get()) == Some(true);
+            let own = is_plain_panic(&*payload) && PANIC_NOTE.with(|c| c.get()) == Some(PanicLeft::Session);
             if own || payload.is::<PgError>() || payload.is::<Box<PgError>>() {
                 cleanup();
             }
@@ -825,7 +852,7 @@ pub fn ensure_error_cleanup<T>(body: impl FnOnce() -> PgResult<T>, cleanup: impl
 /// other payload comes back as it is, and a plain panic among them is C's abort() (`abort_on_plain_panic`).
 #[cold]
 pub fn settle_panic(payload: Box<dyn std::any::Any + Send>, level: ErrorLevel) -> Box<dyn std::any::Any + Send> {
-    if is_plain_panic(&*payload) && SESSION_PANIC.with(|c| c.take()) == Some(true) {
+    if is_plain_panic(&*payload) && PANIC_NOTE.with(|c| c.take()) == Some(PanicLeft::Session) {
         return Box::new(Box::new(PgError::new(level, "internal error, see the server log")));
     }
     payload

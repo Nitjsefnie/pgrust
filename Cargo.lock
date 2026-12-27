@@ -7872,6 +7872,7 @@ name = "gravity_backend"
 version = "0.0.0"
 dependencies = [
  "cancelpoll",
+ "elog",
  "fires",
  "gravity_abi",
  "gravity_deps",
@@ -8880,6 +8881,7 @@ dependencies = [
  "adt_numeric",
  "cancelpoll",
  "datum",
+ "elog",
  "fires",
  "fmgr_core",
  "gravity_abi",
@@ -8919,6 +8921,7 @@ version = "0.0.0"
 dependencies = [
  "adt_numeric",
  "datum",
+ "elog",
  "fires",
  "fmgr_core",
  "gravity_abi",

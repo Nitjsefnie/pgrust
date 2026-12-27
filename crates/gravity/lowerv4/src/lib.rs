@@ -82,7 +82,7 @@ pub fn catch<T>(node: i32, f: impl FnOnce() -> T) -> Result<T, Refusal> {
     if payload.is::<types_error::PgError>() || payload.is::<Box<types_error::PgError>>() || types_error::is_exit_payload(&*payload) {
         resume_unwind(payload);
     }
-    Err(crate::admit::refusal::bug(node, payload))
+    Err(crate::admit::refusal::bug(node, elog::refuse_panic(payload)))
 }
 
 /// The lowerer hook (`gravity_lower`'s seam): the graph lowered, or its first refusal by name (field values logged once).

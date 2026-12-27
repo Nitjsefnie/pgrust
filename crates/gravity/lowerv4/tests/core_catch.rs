@@ -90,6 +90,17 @@ fn any_other_panic_is_a_bug() {
     let filed = Gap::Bug(D(2194), "a known-broken shape (D2194)");
     let _ = catch(6, || -> () { admit_refuse(Refuse { node: 6, family: Family::Sort, gap: filed }) }).expect_err("refused");
     assert_eq!(bugs(), before + 3);
+    // The note the server's panic hook left goes with the refusal: the statement's next panic, of the session's own code, is
+    // the session's end. A panic that left a lock on shared memory held is no refusal but C's abort().
+    let lowering = |file: &str, locked: bool| {
+        elog::note_plain_panic(file, locked);
+        catch_unwind(AssertUnwindSafe(|| catch(5, || -> () { std::panic::resume_unwind(Box::new("a refused panic")) })))
+    };
+    assert!(lowering("crates/_support/mcx/src/lib.rs", false).expect("contained").is_err());
+    elog::note_plain_panic("crates/backend/utils/adt/numeric/src/lib.rs", false);
+    assert!(elog::settle_panic(Box::new("boom"), types_error::FATAL).is::<Box<PgError>>());
+    let out = lowering("crates/backend/storage/buffer/bufmgr/src/ops.rs", true);
+    assert!(out.expect_err("unwinds").is::<PanicExitThread>());
 }
 
 /// A filed bug's gap refuses exactly as the `refuse!` of its text: the same reason and seam text, and (above) uncounted.

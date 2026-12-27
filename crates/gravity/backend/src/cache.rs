@@ -180,6 +180,7 @@ fn compile_caught(mut root: SendRoot, compile: impl FnOnce(&'static MemoryContex
             if p.is::<gravity_tpde::Interrupted>() {
                 return Err(backend_error(String::from(INTERRUPTED))); // alloc: Cold
             }
+            let p = elog::refuse_panic(p);
             let msg = p.downcast_ref::<String>().map(String::as_str).or_else(|| p.downcast_ref::<&str>().copied()).unwrap_or("(non-string payload)");
             Err(backend_error(format!("gravity backend: the code generator panicked: {msg}"))) // alloc: Cold
         }

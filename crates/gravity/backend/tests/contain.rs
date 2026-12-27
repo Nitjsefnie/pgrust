@@ -64,16 +64,22 @@ fn a_code_generator_panic_is_the_compiles_error() {
         let ctx = mcx::MemoryContext::new("contain raw");
         let raw = catch_unwind(AssertUnwindSafe(|| gravity_tpde::compile(ctx.mcx(), &p).map(|_| ())));
         drop(ctx);
+        // the server's panic hook notes where a panic was raised
+        elog::note_plain_panic("crates/tpde/core/src/analyzer.rs", false);
         let cached = catch_unwind(AssertUnwindSafe(|| gravity_backend::mapped_cached_all(&p, &[f]).map(|_| ())));
         let cached = cached.unwrap_or_else(|_| panic!("{name}: a panic came out of mapped_cached_all"));
         if raw.is_err() {
             let e = cached.expect_err("a panicking compile is an error");
             assert!(e.message().contains("the code generator panicked"), "{name}: {}", e.message());
             panicked.push(name);
+            // the contained panic's note went with it: the statement's next panic, of the session's own code, is its error
+            elog::note_plain_panic("crates/backend/utils/adt/numeric/src/lib.rs", false);
+            assert!(elog::settle_panic(Box::new("boom"), types_error::FATAL).is::<Box<types_error::PgError>>(), "{name}");
         }
     }
     eprintln!("--stats the code generator panicked on: {panicked:?}");
     assert!(!panicked.is_empty(), "neither module reaches a code-generator assert: the test would prove nothing");
+    elog::forget_plain_panic();
     // the cache still compiles and hits after a contained panic
     let mut pb = ProgramBuilder::new();
     let f = pb.declare_func("ok", &[Type::Ptr], &[Type::I64]);

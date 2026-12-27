@@ -30,6 +30,7 @@ mcx = { path = "../../_support/mcx", features = ["std"] }
 memledger = { path = "../../_support/memledger" }
 pgsync = { path = "../../_support/pgsync" }
 types_error = { path = "../../_support/types/types_error" }
+elog = { path = "../../backend/utils/error/elog" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gravity_wasm = { path = "wasm" }
