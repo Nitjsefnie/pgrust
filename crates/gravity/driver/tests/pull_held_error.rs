@@ -1,6 +1,6 @@
 //! An error the adapter holds behind the rows it completed keeps the host's own error (its SQLSTATE and text) until the
-//! fetch that raises it, though the thread's stash is emptied in between (exec `run_at`'s end). One test: it registers the
-//! process-wide hooks.
+//! fetch that raises it, though the thread's stash is emptied in between (exec `run_at`'s end). An interrupt (a cancel, a
+//! timeout, a termination) is never held: the fetch it lands in raises it. One test: it registers the process-wide hooks.
 
 use gravity_driver_rig as common;
 
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use common::*;
 use gravity_abi::Datum;
-use gravity_driver::{Entry, HeldHooks, PullAdapter, HELD_HOOKS};
+use gravity_driver::{Entry, HeldHooks, PullAdapter, HELD_HOOKS, HELD_INTERRUPT};
 
 thread_local! {
     static STASH: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -27,6 +27,7 @@ fn restash(p: &(dyn std::any::Any + Send + Sync)) {
 #[test]
 fn an_error_held_behind_rows_keeps_the_hosts_own_error_for_the_next_fetch() {
     assert!(HELD_HOOKS.set(HeldHooks { take, restash }).is_ok());
+    assert!(HELD_INTERRUPT.set(|| STASH.with_borrow(|e| e.as_deref() == Some("canceling statement"))).is_ok());
     let mut entry = Entry::new(4);
     let table = RangeTable::new(8, 4);
     table.fail_block.store(2, Ordering::Relaxed);
@@ -48,4 +49,10 @@ fn an_error_held_behind_rows_keeps_the_hosts_own_error_for_the_next_fetch() {
         assert_eq!(STASH.take().as_deref(), Some("invalid input syntax"), "the host's error is back for the raise");
         adapter.close(&mut entry, false);
     }
+    let mut derive = FakeDerive::ranges(table);
+    adapter.open(&mut entry, None, &program, &mut derive, parts(&params, &nulls, &flag), lease(gravity_driver::Grant::of(8 << 20))).unwrap();
+    STASH.set(Some("canceling statement".to_string()));
+    assert!(adapter.fetch(&mut entry, 3, &mut |_, _| Ok(())).is_err(), "a cancel is raised where it lands");
+    assert_eq!(STASH.take().as_deref(), Some("canceling statement"));
+    adapter.close(&mut entry, false);
 }

@@ -267,7 +267,8 @@ impl<'a> PullAdapter<'a> {
             crate::entry::post_turn(exec, binding, exec.next_pipeline())?;
             let step = match entry.run_pipeline(exec, binding, call) {
                 Ok(step) => step,
-                Err(e) if buf.count > 0 => {
+                // an interrupt is raised where it lands, as PG's, never behind the rows computed before it
+                Err(e) if buf.count > 0 && crate::mem::spill::holdable(&e) => {
                     self.failed = Some(HeldError::take(e));
                     continue;
                 }
