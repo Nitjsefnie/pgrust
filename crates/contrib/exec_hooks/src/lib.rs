@@ -69,7 +69,7 @@ pub fn register(hooks: ExecutorHooks) {
         seam_core::tap_boot_phase_open(),
         "exec_hooks::register after boot"
     );
-    let mut reg = REGISTRY.lock().unwrap();
+    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     let first = reg.is_empty();
     reg.push(hooks);
     // Publish a fresh snapshot; the superseded one leaks (bounded by the

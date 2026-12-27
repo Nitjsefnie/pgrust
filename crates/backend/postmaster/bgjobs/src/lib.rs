@@ -258,7 +258,7 @@ impl Dispatcher {
     /// body before their first WaitLatch, same order).
     pub fn register(&self, job: Arc<dyn BgJob>) -> JobId {
         let id = {
-            let mut jobs = self.shared.jobs.lock().unwrap();
+            let mut jobs = self.shared.jobs.lock().unwrap_or_else(|e| e.into_inner());
             jobs.push(JobEntry {
                 job,
                 // Due immediately; the dispatcher submits the Startup cycle.
@@ -276,7 +276,7 @@ impl Dispatcher {
     /// time collapses to now.
     pub fn poke(&self, id: JobId) {
         {
-            let mut jobs = self.shared.jobs.lock().unwrap();
+            let mut jobs = self.shared.jobs.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(e) = jobs.get_mut(id) {
                 e.wake_pending = true;
             }
@@ -286,7 +286,7 @@ impl Dispatcher {
 
     /// True ⇔ the job slot is retired (CycleOutcome::Exit processed).
     pub fn is_exited(&self, id: JobId) -> bool {
-        matches!(self.shared.jobs.lock().unwrap()[id].phase, Phase::Exited)
+        matches!(self.shared.jobs.lock().unwrap_or_else(|e| e.into_inner())[id].phase, Phase::Exited)
     }
 }
 
@@ -325,7 +325,7 @@ impl TaskSetWork for CycleWork {
             // unwind-ok: worker-containment
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run_cycle(reason)))
         {
-            *self.outcome.lock().unwrap() = Some(outcome);
+            *self.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
         }
     }
 
@@ -384,13 +384,13 @@ fn dispatcher_pass(shared: &Arc<Shared>) -> Option<Duration> {
     let wd = Duration::from_millis(watchdog_ms());
 
     let mut jobs_teardown: Vec<JobId> = Vec::new();
-    let mut jobs = shared.jobs.lock().unwrap();
+    let mut jobs = shared.jobs.lock().unwrap_or_else(|e| e.into_inner());
     for id in 0..jobs.len() {
         // Harvest a finished in-flight cycle (immutable borrows only; the
         // phase swap happens after the borrow ends).
         let harvested: Option<Phase> = match &jobs[id].phase {
             Phase::InFlight { waiter, outcome, .. } => waiter.try_wait().map(|rg_outcome| {
-                let cycle_outcome = outcome.lock().unwrap().take();
+                let cycle_outcome = outcome.lock().unwrap_or_else(|e| e.into_inner()).take();
                 match (rg_outcome, cycle_outcome) {
                     (RgOutcome::Completed, Some(CycleOutcome::Sleep(d))) => {
                         Phase::Idle { due: now.deadline_after(d) }

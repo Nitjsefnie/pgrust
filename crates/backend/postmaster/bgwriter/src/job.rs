@@ -119,7 +119,7 @@ impl BgWriterDaemon {
     }
 
     fn refresh_overlay(&self) {
-        *self.overlay.lock().unwrap() = Overlay::capture();
+        *self.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Overlay::capture();
     }
 }
 
@@ -146,7 +146,7 @@ impl auxjob::AuxDaemon for BgWriterDaemon {
     }
 
     fn on_started(&self) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.inner = BgWriterState::new();
         st.inner.last_snapshot_ts = timestamp_seams::get_current_timestamp::call();
         st.inner.sync.reset_writeback_context();
@@ -162,15 +162,15 @@ impl auxjob::AuxDaemon for BgWriterDaemon {
 
     fn worker_init_failed(&self, err: &PgError) {
         crate::abort_cleanup(err);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.inner.prev_hibernate = false;
         st.armed = false;
     }
 
     fn run_cycle_bound(&self, procno: ProcNumber, reason: CycleReason) -> CycleOutcome {
-        let overlay = *self.overlay.lock().unwrap();
+        let overlay = *self.overlay.lock().unwrap_or_else(|e| e.into_inner());
         let _stamp = OverlayStamp::stamp(&overlay);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let delay = Duration::from_millis(overlay.delay_ms.max(1) as u64);
         // C's WaitLatch return: the idle wait event stamped at re-arm ends.
         waitevent_seams::pgstat_report_wait_end::call();

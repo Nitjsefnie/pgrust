@@ -70,7 +70,7 @@ struct BuiltinValidatorEntry {
 static BUILTIN_VALIDATORS: Mutex<Vec<BuiltinValidatorEntry>> = Mutex::new(Vec::new());
 
 pub fn register_builtin_validator(name: &'static str, validator: &'static (dyn OAuthValidator + Sync)) {
-    let mut vals = BUILTIN_VALIDATORS.lock().unwrap();
+    let mut vals = BUILTIN_VALIDATORS.lock().unwrap_or_else(|e| e.into_inner());
     match vals.iter_mut().find(|e| e.name == name) {
         Some(existing) => existing.validator = validator,
         None => vals.push(BuiltinValidatorEntry { name, validator }),
@@ -83,7 +83,7 @@ fn load_validator_library(libname: &str) -> PgResult<&'static (dyn OAuthValidato
     debug_assert!(!libname.is_empty());
     let found = BUILTIN_VALIDATORS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|e| e.name == libname)
         .map(|e| e.validator);

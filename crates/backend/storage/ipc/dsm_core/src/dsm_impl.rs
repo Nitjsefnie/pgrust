@@ -122,7 +122,7 @@ pub fn dsm_impl_op(
 
     match op {
         DsmOp::Create => {
-            let mut regions = REGIONS.lock().unwrap();
+            let mut regions = REGIONS.lock().unwrap_or_else(|e| e.into_inner());
             if regions.iter().any(|r| r.handle == handle) {
                 return Ok(false);
             }
@@ -178,7 +178,7 @@ pub fn dsm_impl_op(
         DsmOp::Attach => {
             let found = REGIONS
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .iter()
                 .find(|r| r.handle == handle)
                 .map(|r| (r.addr, r.size));
@@ -210,7 +210,7 @@ pub fn dsm_impl_op(
             *mapped_address = std::ptr::null_mut();
             *mapped_size = 0;
             let region = {
-                let mut regions = REGIONS.lock().unwrap();
+                let mut regions = REGIONS.lock().unwrap_or_else(|e| e.into_inner());
                 regions
                     .iter()
                     .position(|r| r.handle == handle)

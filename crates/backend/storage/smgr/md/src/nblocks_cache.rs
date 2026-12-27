@@ -49,7 +49,7 @@ fn db_range(db: Oid) -> (u128, u128) {
 }
 
 pub fn lookup(locator: RelFileLocator, forknum: ForkNumber) -> Option<BlockNumber> {
-    let g = cache().read().unwrap();
+    let g = cache().read().unwrap_or_else(|e| e.into_inner());
     match g.map.get(&key(locator, forknum)) {
         Some(&v) if v != POISON => Some(v as BlockNumber),
         _ => None,
@@ -61,7 +61,7 @@ pub fn lookup_or_begin_walk(
     locator: RelFileLocator,
     forknum: ForkNumber,
 ) -> Result<BlockNumber, WalkToken> {
-    let g = cache().read().unwrap();
+    let g = cache().read().unwrap_or_else(|e| e.into_inner());
     match g.map.get(&key(locator, forknum)) {
         Some(&v) if v != POISON => Ok(v as BlockNumber),
         _ => Err(WalkToken { epoch: g.epoch }),
@@ -74,7 +74,7 @@ pub fn note_walked(
     nblocks: BlockNumber,
     token: WalkToken,
 ) {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     if g.epoch == token.epoch {
         let k = key(locator, forknum);
         if let std::collections::btree_map::Entry::Vacant(e) = g.map.entry(k) {
@@ -86,7 +86,7 @@ pub fn note_walked(
 
 // On an absent entry, bumps epoch instead of inserting: recovery calls this with a lower bound that may undershoot real size.
 pub fn extend_to(locator: RelFileLocator, forknum: ForkNumber, new_min: BlockNumber) {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     match g.map.get_mut(&key(locator, forknum)) {
         Some(e) => {
             if *e != POISON && *e < new_min as u64 {
@@ -98,7 +98,7 @@ pub fn extend_to(locator: RelFileLocator, forknum: ForkNumber, new_min: BlockNum
 }
 
 pub fn set_exact(locator: RelFileLocator, forknum: ForkNumber, nblocks: BlockNumber) {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     let k = key(locator, forknum);
     if let Some(e) = g.map.get_mut(&k) {
         if *e != POISON {
@@ -112,7 +112,7 @@ pub fn set_exact(locator: RelFileLocator, forknum: ForkNumber, nblocks: BlockNum
 
 // Always bumps the epoch: the file may have changed size even when no entry existed to remove.
 pub fn invalidate(locator: RelFileLocator, forknum: ForkNumber) {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     g.epoch += 1;
     if let Some(&v) = g.map.get(&key(locator, forknum)) {
         if v != POISON {
@@ -123,21 +123,21 @@ pub fn invalidate(locator: RelFileLocator, forknum: ForkNumber) {
 }
 
 pub fn remove(locator: RelFileLocator, forknum: ForkNumber) {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     g.epoch += 1;
     let _home = home();
     g.map.remove(&key(locator, forknum));
 }
 
 pub fn poison(locator: RelFileLocator, forknum: ForkNumber) {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     let _home = home();
     g.map.insert(key(locator, forknum), POISON);
 }
 
 pub fn purge_db(db: Oid) {
     let (lo, hi) = db_range(db);
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     g.epoch += 1;
     let _home = home();
     let doomed: Vec<u128> = g.map.range(lo..=hi).map(|(&k, _)| k).collect();
@@ -147,7 +147,7 @@ pub fn purge_db(db: Oid) {
 }
 
 pub fn clear() {
-    let mut g = cache().write().unwrap();
+    let mut g = cache().write().unwrap_or_else(|e| e.into_inner());
     g.epoch += 1;
     let _home = home();
     g.map.clear();

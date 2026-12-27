@@ -466,7 +466,7 @@ fn xlog_send_physical_emit(
         // it's invalid, we try to open and read the file again.
         if am_cascading() {
             let reload = {
-                let mut w = crate::my_walsnd().lock().expect("walsnd mutex");
+                let mut w = crate::my_walsnd().lock().unwrap_or_else(|e| e.into_inner());
                 let reload = w.needreload;
                 w.needreload = false;
                 reload

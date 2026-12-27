@@ -2410,13 +2410,13 @@ fn sample_tasks_on(
     if let Some(e) = interrupted {
         return Err(e);
     }
-    if let Some(e) = work.failed.lock().unwrap().take() {
+    if let Some(e) = work.failed.lock().unwrap_or_else(|e| e.into_inner()).take() {
         return Err(e);
     }
     if !completed {
         return Err(Box::new(PgError::error("pgrcolumnar: an ANALYZE sample resource group was aborted"))); // alloc: Cold
     }
-    let done = core::mem::take(&mut *work.done.lock().unwrap());
+    let done = core::mem::take(&mut *work.done.lock().unwrap_or_else(|e| e.into_inner()));
     let peak = work.peak_in_flight.load(Ordering::Relaxed);
     Ok((done.into_iter().map(|c| c.expect("every task ran")).collect(), peak))
 }
@@ -2461,14 +2461,14 @@ impl SampleWork {
             }));
             let e = match got {
                 Ok(Ok(col)) => {
-                    self.done.lock().unwrap()[t] = Some(col);
+                    self.done.lock().unwrap_or_else(|e| e.into_inner())[t] = Some(col);
                     continue;
                 }
                 Ok(Err(e)) => e,
                 Err(_) => Box::new(PgError::error("pgrcolumnar: an ANALYZE sample worker panicked")), // alloc: Cold
             };
             self.stop.store(true, Ordering::Relaxed);
-            self.failed.lock().unwrap().get_or_insert(e);
+            self.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(e);
             break;
         }
         drop(m);

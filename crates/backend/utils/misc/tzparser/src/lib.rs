@@ -396,7 +396,7 @@ fn load_tzoffsets_from(dir: &str, filename: &str) -> Option<&'static ZoneAbbrevT
         entries.push((abbrev, zone, e.offset, e.is_dst));
     }
     let key = format!("{dir}/{filename}");
-    let mut tables = TABLES.lock().unwrap();
+    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(cached) = tables.get(&key) {
         if cached.entries == entries {
             return Some(cached.table);

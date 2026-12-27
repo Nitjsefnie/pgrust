@@ -152,7 +152,7 @@ pub fn attach(name: &str, action: &str) -> PgResult<()> {
             INJ_NAME_MAXLEN - 1
         ))));
     }
-    let mut reg = REGISTRY.lock().unwrap();
+    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     if reg.iter().any(|e| e.name == name) {
         return Err(Box::new(PgError::error(format!(
             "injection point \"{name}\" already defined"
@@ -173,7 +173,7 @@ pub fn attach(name: &str, action: &str) -> PgResult<()> {
 /// InjectionPointDetach (returns false when the point was not attached; the
 /// SQL wrapper turns that into an error, as C's module does).
 pub fn detach(name: &str) -> bool {
-    let mut reg = REGISTRY.lock().unwrap();
+    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     let before = reg.len();
     reg.retain(|e| e.name != name);
     let removed = before - reg.len();
@@ -185,7 +185,7 @@ pub fn detach(name: &str) -> bool {
 /// counter and broadcast. Errors when no waiter of that name exists.
 pub fn wakeup(name: &str) -> PgResult<()> {
     {
-        let mut slots = WAIT_SLOTS.lock().unwrap();
+        let mut slots = WAIT_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(slot) = slots.iter_mut().find(|s| s.name == name) else {
             return Err(Box::new(PgError::error(format!(
                 "could not find injection point {name} to wake up"
@@ -279,7 +279,7 @@ fn cache_refresh(name: &str) -> Option<Action> {
             .map(|e| (e.action, e.generation))
     });
     let live = {
-        let reg = REGISTRY.lock().unwrap();
+        let reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
         reg.iter()
             .find(|e| e.name == name)
             .map(|e| (e.action, e.generation))
@@ -363,7 +363,7 @@ fn wait(name: &str) -> PgResult<()> {
     let wait_event = waitevent::custom::WaitEventInjectionPointNew(name)?;
 
     let (index, old_wait_count) = {
-        let mut slots = WAIT_SLOTS.lock().unwrap();
+        let mut slots = WAIT_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(index) = slots.iter().position(|s| s.name.is_empty()) else {
             return Err(Box::new(PgError::error(format!(
                 "could not find free slot for wait of injection point {name} "
@@ -376,7 +376,7 @@ fn wait(name: &str) -> PgResult<()> {
     let result = (|| -> PgResult<()> {
         ConditionVariablePrepareToSleep(&WAIT_POINT);
         loop {
-            let new_wait_count = WAIT_SLOTS.lock().unwrap()[index].wait_count;
+            let new_wait_count = WAIT_SLOTS.lock().unwrap_or_else(|e| e.into_inner())[index].wait_count;
             if new_wait_count != old_wait_count {
                 break;
             }
@@ -390,7 +390,7 @@ fn wait(name: &str) -> PgResult<()> {
     // a leaked slot in a long-lived threaded server would eat one of the
     // eight wait slots forever.
     ConditionVariableCancelSleep();
-    WAIT_SLOTS.lock().unwrap()[index].name.clear();
+    WAIT_SLOTS.lock().unwrap_or_else(|e| e.into_inner())[index].name.clear();
     result
 }
 

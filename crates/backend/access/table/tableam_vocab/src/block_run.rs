@@ -166,7 +166,7 @@ impl BlockRunAllocator {
     /// seam (the unit corpus runs without a bufmgr).
     #[cfg(test)]
     fn pre_reserve_for_tests(&self, nblocks: BlockNumber) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.next_unclaimed = Some(0);
         g.reserved_end = nblocks;
     }
@@ -175,7 +175,7 @@ impl BlockRunAllocator {
     /// (extension is the e2e's surface; the claim ARITHMETIC is the unit's).
     #[cfg(test)]
     fn claim_reserved_for_tests(&self) -> BlockRun {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let start = g.next_unclaimed.expect("pre_reserve_for_tests ran");
         let want = g.quantum;
         assert!(

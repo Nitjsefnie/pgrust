@@ -224,7 +224,7 @@ fn shmem_index_reserve(
 
 pub fn ShmemInitStruct(name: &str, size: usize) -> PgResult<(*mut u8, bool)> {
     debug_assert!(name.len() < SHMEM_INDEX_KEYSIZE, "shmem index key too long");
-    let mut index = SHMEM_INDEX.lock().expect("ShmemIndex poisoned");
+    let mut index = SHMEM_INDEX.lock().unwrap_or_else(|e| e.into_inner());
 
     if let Some(ent) = index.iter().find(|e| e.name == name) {
         if ent.size != size {
@@ -266,7 +266,7 @@ pub fn ShmemInitStruct(name: &str, size: usize) -> PgResult<(*mut u8, bool)> {
 /// the struct had been carved, but no memory is allocated here.
 pub fn ShmemIndexAdopt(name: &str, size: usize, location: *mut u8) -> PgResult<()> {
     debug_assert!(name.len() < SHMEM_INDEX_KEYSIZE, "shmem index key too long");
-    let mut index = SHMEM_INDEX.lock().expect("ShmemIndex poisoned");
+    let mut index = SHMEM_INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if index.iter().any(|e| e.name == name) {
         drop(index);
         ereport(ERROR)
@@ -444,7 +444,7 @@ pub fn fc_pg_get_shmem_allocations(
 
     let mut named_allocated: usize = 0;
     {
-        let index = SHMEM_INDEX.lock().expect("ShmemIndex poisoned");
+        let index = SHMEM_INDEX.lock().unwrap_or_else(|e| e.into_inner());
         for ent in index.iter() {
             let name = varlena::cstring_to_text(mcx, ent.name.as_bytes())?;
             let values = [

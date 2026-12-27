@@ -57,7 +57,7 @@ pgsync::process_global! {
 }
 
 pub fn sync_rep_config() -> Option<SyncRepConfigData> {
-    SYNC_REP_CONFIG.read().expect("SYNC_REP_CONFIG poisoned").clone()
+    SYNC_REP_CONFIG.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 // SyncStandbysDefined() (syncrep.h): GUC set and non-empty.
@@ -435,7 +435,7 @@ pub fn SyncRepInitConfig() -> PgResult<()> {
     let i = walsender::my_walsnd_index();
     debug_assert!(i >= 0);
     let slot = &walsender::WalSndCtl().walsnds[i as usize];
-    let mut w = slot.lock().expect("walsnd mutex");
+    let mut w = slot.lock().unwrap_or_else(|e| e.into_inner());
     if w.sync_standby_priority != priority {
         w.sync_standby_priority = priority;
         drop(w);
@@ -472,7 +472,7 @@ pub fn SyncRepGetCandidateStandbys() -> PgResult<Vec<SyncRepStandbyData>> {
     let mut out: Vec<SyncRepStandbyData> = ::mcx::std_vec_with_capacity("syncrep", ctl.walsnds.len())?;
 
     for (i, slot) in ctl.walsnds.iter().enumerate() {
-        let w = slot.lock().expect("walsnd mutex");
+        let w = slot.lock().unwrap_or_else(|e| e.into_inner());
         let (pid, state, write, flush, apply, priority) =
             (w.pid, w.state, w.write, w.flush, w.apply, w.sync_standby_priority);
         drop(w);
@@ -580,7 +580,7 @@ pub fn SyncRepReleaseWaiters() -> PgResult<()> {
     debug_assert!(i >= 0);
     let ctl = walsender::WalSndCtl();
     let (priority, state, flush) = {
-        let w = ctl.walsnds[i as usize].lock().expect("walsnd mutex");
+        let w = ctl.walsnds[i as usize].lock().unwrap_or_else(|e| e.into_inner());
         (w.sync_standby_priority, w.state, w.flush)
     };
 
@@ -761,7 +761,7 @@ fn assign_synchronous_standby_names(
     extra: Option<&guc_tables::GucHookExtra>,
 ) {
     let parsed = extra.and_then(|e| e.downcast_ref::<SyncRepConfigData>()).cloned();
-    *SYNC_REP_CONFIG.write().expect("SYNC_REP_CONFIG poisoned") = parsed;
+    *SYNC_REP_CONFIG.write().unwrap_or_else(|e| e.into_inner()) = parsed;
 }
 
 // synchronous_standby_names' backing storage (C: the SyncRepStandbyNames
@@ -772,11 +772,11 @@ pgsync::process_global! {
 }
 
 fn standby_names_get() -> Option<String> {
-    STANDBY_NAMES.read().expect("STANDBY_NAMES poisoned").clone()
+    STANDBY_NAMES.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn standby_names_set(v: Option<String>) {
-    *STANDBY_NAMES.write().expect("STANDBY_NAMES poisoned") = v;
+    *STANDBY_NAMES.write().unwrap_or_else(|e| e.into_inner()) = v;
 }
 
 pub fn init_seams() {

@@ -92,7 +92,7 @@ thread_local! {
 }
 
 pub fn register_builtin_library(entry: BuiltinLibraryEntry) {
-    let mut libs = BUILTIN_LIBRARIES.lock().unwrap();
+    let mut libs = BUILTIN_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
     match libs.iter_mut().find(|e| e.name == entry.name) {
         Some(existing) => *existing = entry,
         None => libs.push(entry),
@@ -104,7 +104,7 @@ pub fn is_builtin_library(name: &str) -> bool {
 }
 
 fn registered(key: &str) -> Option<BuiltinLibraryEntry> {
-    BUILTIN_LIBRARIES.lock().unwrap().iter().find(|e| e.name == key).copied()
+    BUILTIN_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.name == key).copied()
 }
 
 fn pkglib_path() -> String {

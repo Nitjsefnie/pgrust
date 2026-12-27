@@ -717,7 +717,7 @@ pub fn SendBaseBackup<'mcx>(mcx: Mcx<'mcx>, cmd: &BaseBackupCmd) -> PgResult<()>
     let mut manifest_guard = None;
     if opt.incremental {
         let locked = walsender::uploaded_manifest_cell()
-            .map(|cell| cell.lock().expect("uploaded manifest mutex"));
+            .map(|cell| cell.lock().unwrap_or_else(|e| e.into_inner()));
         match locked {
             Some(guard) if guard.is_some() => manifest_guard = Some(guard),
             _ => {

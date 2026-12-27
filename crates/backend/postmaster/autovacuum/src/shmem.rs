@@ -229,11 +229,11 @@ pub fn set_work_item(_l: &mut AvLists, i: usize, wi: WorkItem) {
 }
 
 pub fn av_lock() -> MutexGuard<'static, AvLists> {
-    AV_LOCK.lock().unwrap()
+    AV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn av_schedule_lock() -> MutexGuard<'static, ()> {
-    AV_SCHEDULE_LOCK.lock().unwrap()
+    AV_SCHEDULE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn launcher_pid() -> i32 {

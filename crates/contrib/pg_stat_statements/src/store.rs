@@ -67,7 +67,7 @@ pub(crate) fn pgss_store(
     // the normalized text with no lock held (the scanner can raise), then
     // allocate under the exclusive lock.
     let absent = {
-        let guard = PGSS.lock().unwrap();
+        let guard = PGSS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(shared) = guard.as_ref() else { return Ok(()) };
         !shared.hash.contains_key(&key)
     };
@@ -78,7 +78,7 @@ pub(crate) fn pgss_store(
         _ => None,
     };
 
-    let mut guard = PGSS.lock().unwrap();
+    let mut guard = PGSS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(shared) = guard.as_mut() else { return Ok(()) };
 
     if !shared.hash.contains_key(&key) {
@@ -219,7 +219,7 @@ pub(crate) fn entry_reset(
     queryid: i64,
     minmax_only: bool,
 ) -> types_error::PgResult<i64> {
-    let mut guard = PGSS.lock().unwrap();
+    let mut guard = PGSS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(shared) = guard.as_mut() else {
         return Err(crate::not_loaded_error());
     };
@@ -611,7 +611,7 @@ pub(crate) fn pgss_shmem_shutdown(code: i32, _arg: usize) {
     if !gucs::pgss_save() {
         return;
     }
-    let guard = PGSS.lock().unwrap();
+    let guard = PGSS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(shared) = guard.as_ref() else { return };
     let Some(path) = dump_path() else { return };
     let tmp = path.with_extension("stat.tmp");

@@ -107,7 +107,7 @@ fn pg_stat_statements_internal(
     let userid = miscinit::GetUserId();
     let is_allowed_role = adt_acl::has_privs_of_role(userid, ROLE_PG_READ_ALL_STATS)?;
 
-    if PGSS.lock().unwrap().is_none() {
+    if PGSS.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return Err(not_loaded_error());
     }
 
@@ -126,7 +126,7 @@ fn pg_stat_statements_internal(
         )));
     }
 
-    let guard = PGSS.lock().unwrap();
+    let guard = PGSS.lock().unwrap_or_else(|e| e.into_inner());
     let shared = guard.as_ref().expect("checked above");
 
     for (key, entry) in shared.hash.iter() {
@@ -279,7 +279,7 @@ pub(crate) fn fc_pgss_info(
 ) -> PgResult<Datum> {
     let flinfo = resolved_flinfo(flinfo, "pg_stat_statements_info");
     let stats = {
-        let guard = PGSS.lock().unwrap();
+        let guard = PGSS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(shared) = guard.as_ref() else { return Err(not_loaded_error()) };
         shared.stats
     };

@@ -92,7 +92,7 @@ impl ProviderRegistry {
 static LABEL_PROVIDERS: Mutex<ProviderRegistry> = Mutex::new(ProviderRegistry::new());
 
 pub fn register_label_provider(provider_name: &'static str, hook: check_object_relabel_type) {
-    LABEL_PROVIDERS.lock().unwrap().register(provider_name, hook);
+    LABEL_PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()).register(provider_name, hook);
 }
 
 // C loads dummy_seclabel via shared_preload_libraries; the env gate is our
@@ -149,7 +149,7 @@ pub fn ExecSecLabelStmt<'mcx>(
     mcx: Mcx<'mcx>,
     stmt: &SecLabelStmt<'mcx>,
 ) -> PgResult<ObjectAddress> {
-    let provider = LABEL_PROVIDERS.lock().unwrap().resolve(stmt.provider)?;
+    let provider = LABEL_PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()).resolve(stmt.provider)?;
 
     if !SecLabelSupportsObjectType(stmt.objtype) {
         return Err(Box::new(

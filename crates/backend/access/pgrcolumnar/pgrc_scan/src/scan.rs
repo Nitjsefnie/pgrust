@@ -513,7 +513,7 @@ impl TableScan {
                         if let Err(e) = self.process_claim(
                             &mut guard, spans, &mut cache, &mut census, shared, canon,
                         ) {
-                            errors.lock().unwrap().push(e);
+                            errors.lock().unwrap_or_else(|e| e.into_inner()).push(e);
                             break;
                         }
                         // guard drops HERE: end_claim runs the attached
@@ -523,22 +523,22 @@ impl TableScan {
                     for (_, st) in cache.states.drain() {
                         shared.drop_state(st);
                     }
-                    censuses.lock().unwrap().push(census);
+                    censuses.lock().unwrap_or_else(|e| e.into_inner()).push(census);
                 }));
             }
         });
 
-        if let Some(e) = errors.into_inner().unwrap().into_iter().next() {
+        if let Some(e) = errors.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().next() {
             return Err(e);
         }
         let mut census = ScanCensus::default();
-        for c in censuses.into_inner().unwrap() {
+        for c in censuses.into_inner().unwrap_or_else(|e| e.into_inner()) {
             census.fold(&c);
         }
         Ok(ScanResult {
             census,
             pins: shared.witness(),
-            canon: canon.into_inner().unwrap(),
+            canon: canon.into_inner().unwrap_or_else(|e| e.into_inner()),
             claimed_units: cursor.claimed_units(),
         })
     }
@@ -631,7 +631,7 @@ impl TableScan {
             } else {
                 bytes
             };
-            canon.lock().unwrap().insert(unit, bytes);
+            canon.lock().unwrap_or_else(|e| e.into_inner()).insert(unit, bytes);
         }
         Ok(())
     }

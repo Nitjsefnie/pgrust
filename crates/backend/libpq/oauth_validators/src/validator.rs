@@ -101,7 +101,7 @@ fn resolve_jwks_uri(hba_issuer: &str, cfg: &Config) -> Result<String, String> {
         return Ok(cfg.jwks_uri.clone());
     }
     {
-        let cache = DISCOVERY_CACHE.lock().unwrap();
+        let cache = DISCOVERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(e) = cache.iter().find(|e| e.issuer == hba_issuer) {
             if Duration::from_nanos(e.fetched_at.elapsed_ns()) < cfg.jwks_cache_ttl {
                 return Ok(e.jwks_uri.clone());
@@ -115,7 +115,7 @@ fn resolve_jwks_uri(hba_issuer: &str, cfg: &Config) -> Result<String, String> {
         .and_then(Json::as_str)
         .ok_or_else(|| format!("discovery document at {url} has no \"jwks_uri\""))?
         .to_string();
-    let mut cache = DISCOVERY_CACHE.lock().unwrap();
+    let mut cache = DISCOVERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|e| e.issuer != hba_issuer);
     cache.push(CachedDiscovery { issuer: hba_issuer.to_string(), fetched_at: MonoStamp::now(), jwks_uri: jwks_uri.clone() });
     Ok(jwks_uri)
@@ -138,7 +138,7 @@ fn refresh_jwks(uri: &str, opts: &HttpOptions) -> Result<(), String> {
     if keys.is_empty() {
         return Err(format!("JWKS at {uri} contains no usable signing keys"));
     }
-    let mut cache = JWKS_CACHE.lock().unwrap();
+    let mut cache = JWKS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|e| e.uri != uri);
     cache.push(CachedJwks { uri: uri.to_string(), fetched_at: MonoStamp::now(), keys });
     Ok(())
@@ -146,7 +146,7 @@ fn refresh_jwks(uri: &str, opts: &HttpOptions) -> Result<(), String> {
 
 // (candidate keys, age of the cache entry they came from)
 fn candidate_keys(uri: &str, jws: &jwt::Jws<'_>) -> Option<(Vec<PKey<Public>>, Duration)> {
-    let cache = JWKS_CACHE.lock().unwrap();
+    let cache = JWKS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let entry = cache.iter().find(|e| e.uri == uri)?;
     let keys = jwt::candidate_keys(jws, &entry.keys).into_iter().map(|k| k.key.clone()).collect();
     Some((keys, Duration::from_nanos(entry.fetched_at.elapsed_ns())))

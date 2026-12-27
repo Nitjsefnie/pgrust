@@ -190,7 +190,7 @@ fn timer_thread(shared: &'static TimerShared) -> ! {
             .timer_waker
             .store(waiter::current_handle().as_u64(), Ordering::SeqCst);
 
-        let mut slots = shared.slots.lock().unwrap();
+        let mut slots = shared.slots.lock().unwrap_or_else(|e| e.into_inner());
         let mut nearest: Option<Deadline> = None;
         let mut fired = false;
         for slot in slots.values_mut() {
@@ -279,7 +279,7 @@ pub fn fire_due() -> bool {
         return false;
     }
     DUE_NS.with(|c| c.set(0));
-    let mut slots = timer().slots.lock().unwrap();
+    let mut slots = timer().slots.lock().unwrap_or_else(|e| e.into_inner());
     match slots.get_mut(&globals::MyProcPid()) {
         Some(slot) if slot.abort_flag.is_some() && slot.deadline.is_some_and(|dl| dl.expired()) => {
             post(slot)
@@ -310,7 +310,7 @@ fn arm_timer(delay: Duration, abort: bool, abort_after: Option<Duration>) {
     let abort_at = abort_after.map(Deadline::after);
     DUE_NS.with(|c| c.set(if abort { deadline.as_ns().max(1) } else { abort_at.map_or(0, |dl| dl.as_ns().max(1)) }));
     set_armed(Some(deadline));
-    let mut slots = shared.slots.lock().unwrap();
+    let mut slots = shared.slots.lock().unwrap_or_else(|e| e.into_inner());
     slots.insert(
         globals::MyProcPid(),
         TimerSlot {
@@ -352,7 +352,7 @@ fn disable_alarm() {
 // whenever the nearest timeout changes or none is left (docs/gravity/driver.md §6).
 fn retag_timer(abort: bool, abort_after: Option<Duration>) {
     let shared = timer();
-    if let Some(slot) = shared.slots.lock().unwrap().get_mut(&globals::MyProcPid()) {
+    if let Some(slot) = shared.slots.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&globals::MyProcPid()) {
         slot.abort_flag = abort.then(globals::abort_pending_flag);
         slot.abort_at = abort_after.map(|d| (Deadline::after(d), globals::abort_pending_flag()));
         let due = if abort { slot.deadline } else { slot.abort_at.map(|(dl, _)| dl) };
@@ -368,7 +368,7 @@ fn disarm_timer() {
     DUE_NS.with(|c| c.set(0));
     set_armed(None);
     let shared = timer();
-    if let Some(slot) = shared.slots.lock().unwrap().get_mut(&globals::MyProcPid()) {
+    if let Some(slot) = shared.slots.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&globals::MyProcPid()) {
         slot.deadline = None;
         slot.abort_flag = None;
         slot.abort_at = None;
@@ -632,7 +632,7 @@ pub fn ProcessTimeoutInterrupt() {
 
 fn take_own_expired_wake() {
     set_armed(None);
-    let mut slots = timer().slots.lock().unwrap();
+    let mut slots = timer().slots.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(slot) = slots.get_mut(&globals::MyProcPid()) {
         if slot.deadline.is_some_and(|d| d.expired()) {
             slot.deadline = None;
@@ -704,7 +704,7 @@ pub fn InitializeTimeouts() {
     });
     posted.store(false, Ordering::SeqCst);
     let shared = timer();
-    shared.slots.lock().unwrap().insert(
+    shared.slots.lock().unwrap_or_else(|e| e.into_inner()).insert(
         globals::MyProcPid(),
         TimerSlot {
             deadline: None,
@@ -723,7 +723,7 @@ pub fn InitializeTimeouts() {
 pub fn forget_backend_timer_slot() {
     set_armed(None);
     DUE_NS.with(|c| c.set(0));
-    timer().slots.lock().unwrap().remove(&globals::MyProcPid());
+    timer().slots.lock().unwrap_or_else(|e| e.into_inner()).remove(&globals::MyProcPid());
 }
 
 pub fn RegisterTimeout(id: TimeoutId, handler: TimeoutHandlerProc) -> TimeoutId {

@@ -355,7 +355,7 @@ fn clear_stop(after: bool) {
     STOP_XID.store(0, Relaxed);
     STOP_LSN.store(InvalidXLogRecPtr, Relaxed);
     STOP_TIME.store(0, Relaxed);
-    STOP_NAME.lock().unwrap().clear();
+    STOP_NAME.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 pub(crate) fn recoveryStopsBefore(reader: &xlogreader::XLogReaderState<'_>) -> PgResult<bool> {
@@ -449,7 +449,7 @@ pub(crate) fn recoveryStopsAfter(reader: &xlogreader::XLogReaderState<'_>) -> Pg
             clear_stop(true);
             let xtime = getRecordTimestamp(reader)?.unwrap_or(0);
             STOP_TIME.store(xtime, Relaxed);
-            *STOP_NAME.lock().unwrap() = rp_name.clone();
+            *STOP_NAME.lock().unwrap_or_else(|e| e.into_inner()) = rp_name.clone();
             let _ = elog(
                 LOG,
                 format!(
@@ -536,7 +536,7 @@ pub(crate) fn getRecoveryStopReason() -> String {
             format!("{pos} LSN {}\n", lsn_fmt(STOP_LSN.load(Relaxed)))
         }
         RecoveryTargetType::Name => {
-            format!("at restore point \"{}\"", &*STOP_NAME.lock().unwrap())
+            format!("at restore point \"{}\"", &*STOP_NAME.lock().unwrap_or_else(|e| e.into_inner()))
         }
         RecoveryTargetType::Immediate => "reached consistency".to_string(),
         RecoveryTargetType::Unset => "no recovery target specified".to_string(),

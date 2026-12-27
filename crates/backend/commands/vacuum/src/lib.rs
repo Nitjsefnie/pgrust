@@ -1796,7 +1796,7 @@ fn vac_truncate_clog(
     use init_small::globals::MyDatabaseId;
 
     let next_xid = varsup::ReadNextTransactionId()?;
-    let _guard = WRAP_LIMITS_VACUUM_LOCK.lock().unwrap();
+    let _guard = WRAP_LIMITS_VACUUM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let mut oldestxid_datoid = MyDatabaseId();
     let mut minmulti_datoid = MyDatabaseId();

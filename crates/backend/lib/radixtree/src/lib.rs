@@ -725,15 +725,15 @@ impl<V: RtValue + Send + Sync> SharedRadixTree<V> {
     }
 
     pub fn lock_exclusive(&self) -> RwLockWriteGuard<'_, Tree<V, SharedStore>> {
-        self.lock.write().unwrap()
+        self.lock.write().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn lock_share(&self) -> RwLockReadGuard<'_, Tree<V, SharedStore>> {
-        self.lock.read().unwrap()
+        self.lock.read().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn memory_usage(&self) -> u64 {
-        self.lock.read().unwrap().memory_usage()
+        self.lock.read().unwrap_or_else(|e| e.into_inner()).memory_usage()
     }
 }
 

@@ -122,7 +122,7 @@ impl WalWriterDaemon {
     }
 
     fn refresh_overlay(&self) {
-        *self.overlay.lock().unwrap() = Overlay::capture();
+        *self.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Overlay::capture();
     }
 }
 
@@ -157,7 +157,7 @@ impl auxjob::AuxDaemon for WalWriterDaemon {
     /// number for async-commit wakes.
     fn on_started(&self) {
         {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             *st = WalWriterState::new();
         }
         transam_xlog::SetWalWriterSleeping(false);
@@ -171,16 +171,16 @@ impl auxjob::AuxDaemon for WalWriterDaemon {
 
     fn worker_init_failed(&self, err: &PgError) {
         crate::abort_cleanup(err);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.left_till_hibernate = LOOPS_UNTIL_HIBERNATE;
         st.hibernating = false;
         transam_xlog::SetWalWriterSleeping(false);
     }
 
     fn run_cycle_bound(&self, _procno: ProcNumber, _reason: CycleReason) -> CycleOutcome {
-        let overlay = *self.overlay.lock().unwrap();
+        let overlay = *self.overlay.lock().unwrap_or_else(|e| e.into_inner());
         let _stamp = OverlayStamp::stamp(&overlay);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match walwriter_cycle(&mut st) {
             Ok(timeout_ms) => CycleOutcome::Sleep(Duration::from_millis(timeout_ms.max(1) as u64)),
             Err(err) => {

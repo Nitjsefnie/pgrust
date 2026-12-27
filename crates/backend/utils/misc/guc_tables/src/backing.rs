@@ -155,7 +155,7 @@ macro_rules! string_var {
     ($cell:ident, $get:ident, $set:ident, $boot:expr) => {
         static $cell: RwLock<Option<String>> = RwLock::new(None);
         pub fn $get() -> Option<String> {
-            let guard = $cell.read().unwrap();
+            let guard = $cell.read().unwrap_or_else(|e| e.into_inner());
             match &*guard {
                 Some(s) => Some(s.clone()),
                 None => {
@@ -165,7 +165,7 @@ macro_rules! string_var {
             }
         }
         pub fn $set(v: Option<String>) {
-            *$cell.write().unwrap() = v;
+            *$cell.write().unwrap_or_else(|e| e.into_inner()) = v;
         }
     };
 }

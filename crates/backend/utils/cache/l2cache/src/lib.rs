@@ -1027,7 +1027,7 @@ pub fn lookup(
 ) -> Option<L2Value> {
     memledger::value::lookup(memledger::Consumer::CatalogL2, value_key(&key, gen), 0);
     let shard = shard_of(&key);
-    let map = shard.map.lock().unwrap();
+    let map = shard.map.lock().unwrap_or_else(|e| e.into_inner());
     let hit = map.get(&key).and_then(|b| {
         b.entries
             .iter()
@@ -1069,7 +1069,7 @@ pub fn insert(
     let shard = shard_of(&key);
     let home = memledger::Home::here();
     let _l2 = structure();
-    let mut map = shard.map.lock().unwrap();
+    let mut map = shard.map.lock().unwrap_or_else(|e| e.into_inner());
     let bucket = map.entry(key).or_insert_with(|| Bucket { entries: Vec::new() });
 
     if let Some((_, existing, _, _)) = bucket
@@ -1151,7 +1151,7 @@ pub fn invalidate_key(domain: Domain, key: L2Key) {
 fn evict_superseded(key: L2Key, gen: u64) {
     let shard = shard_of(&key);
     let _l2 = structure();
-    let mut map = shard.map.lock().unwrap();
+    let mut map = shard.map.lock().unwrap_or_else(|e| e.into_inner());
     let Some(bucket) = map.get_mut(&key) else { return };
     for (_, e, sz, home) in bucket.entries.extract_if(.., |(g, _, _, _)| *g < gen) {
         ENTRIES.fetch_sub(1, Ordering::Relaxed);
@@ -1192,7 +1192,7 @@ pub fn forget_database(db: Oid) {
 fn forget_database_entries(db: Oid) {
     let _l2 = structure();
     for s in shards().iter() {
-        let mut map = s.map.lock().unwrap();
+        let mut map = s.map.lock().unwrap_or_else(|e| e.into_inner());
         for (_, b) in map.extract_if(|k, _| k.db == db) {
             for (_, e, sz, home) in b.entries {
                 ENTRIES.fetch_sub(1, Ordering::Relaxed);
@@ -1252,7 +1252,7 @@ fn trim_shard(
 pub fn clear_all() {
     let _l2 = structure();
     for s in shards().iter() {
-        let mut map = s.map.lock().unwrap();
+        let mut map = s.map.lock().unwrap_or_else(|e| e.into_inner());
         for (_, b) in map.drain() {
             for (_, e, sz, home) in b.entries {
                 ENTRIES.fetch_sub(1, Ordering::Relaxed);
@@ -1298,11 +1298,11 @@ pub struct GateGuard {
 
 impl Drop for GateGuard {
     fn drop(&mut self) {
-        let cell = gates_of(&self.key.0).lock().unwrap().remove(&self.key);
+        let cell = gates_of(&self.key.0).lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
         // Waiters clone the cell under the gates lock, so once it is unlinked
         // a count of one means nobody waits: skip the futex wake syscall.
         if let Some(cell) = cell.filter(|c| Arc::strong_count(c) > 1) {
-            *cell.state.lock().unwrap() = true;
+            *cell.state.lock().unwrap_or_else(|e| e.into_inner()) = true;
             cell.cv.notify_all();
         }
     }
@@ -1315,7 +1315,7 @@ impl Drop for GateGuard {
 pub fn acquire_gate(key: L2Key, gen: u64) -> GateOutcome {
     let me = std::thread::current().id();
     let cell = {
-        let mut g = gates_of(&key).lock().unwrap();
+        let mut g = gates_of(&key).lock().unwrap_or_else(|e| e.into_inner());
         match g.get(&(key, gen)) {
             Some(cell) => {
                 if cell.owner == me {
@@ -1335,14 +1335,14 @@ pub fn acquire_gate(key: L2Key, gen: u64) -> GateOutcome {
         }
     };
     HERD_WAITS.fetch_add(1, Ordering::Relaxed);
-    let mut done = cell.state.lock().unwrap();
+    let mut done = cell.state.lock().unwrap_or_else(|e| e.into_inner());
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while !*done {
         let now = std::time::Instant::now();
         if now >= deadline {
             break;
         }
-        let (guard, _timeout) = cell.cv.wait_timeout(done, deadline - now).unwrap();
+        let (guard, _timeout) = cell.cv.wait_timeout(done, deadline - now).unwrap_or_else(|e| e.into_inner());
         done = guard;
     }
     // Distinguish 'owner finished' from 'genuine timeout': the latter must not

@@ -354,7 +354,7 @@ fn InitWalSenderSlot() {
     };
 
     for (i, slot) in ctl.walsnds.iter().enumerate() {
-        let mut walsnd = slot.lock().expect("walsnd mutex");
+        let mut walsnd = slot.lock().unwrap_or_else(|e| e.into_inner());
         if walsnd.pid != 0 {
             continue;
         }
@@ -365,7 +365,7 @@ fn InitWalSenderSlot() {
         // Session-ownership (Q2): a fresh session tenure must never observe
         // a prior tenant's uploaded manifest. WalSndKill already clears it
         // at session end; this is the acquire-side belt to that suspender.
-        *uploaded_manifests()[i].lock().expect("uploaded manifest mutex") = None;
+        *uploaded_manifests()[i].lock().unwrap_or_else(|e| e.into_inner()) = None;
         MY_WAL_SND.set(i as i32);
         break;
     }
@@ -388,8 +388,8 @@ fn WalSndKill(_code: i32, _arg: usize) {
     // no successor tenant can race into a stale entry.
     *uploaded_manifests()[i as usize]
         .lock()
-        .expect("uploaded manifest mutex") = None;
-    WalSndCtl().walsnds[i as usize].lock().expect("walsnd mutex").pid = 0;
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    WalSndCtl().walsnds[i as usize].lock().unwrap_or_else(|e| e.into_inner()).pid = 0;
 }
 
 // HandleWalSndInitStopping (walsender.c:3560): if replication has not yet
@@ -413,7 +413,7 @@ pub fn HandleWalSndInitStopping() {
 // (KeepFileRestoredFromArchive); XLogSendPhysical consumes the flag.
 pub fn WalSndRqstFileReload() {
     for slot in WalSndCtl().walsnds.iter() {
-        let mut w = slot.lock().expect("walsnd mutex");
+        let mut w = slot.lock().unwrap_or_else(|e| e.into_inner());
         if w.pid == 0 {
             continue;
         }
@@ -425,7 +425,7 @@ pub fn WalSndRqstFileReload() {
 // to move to the stopping state before the shutdown checkpoint.
 pub fn WalSndInitStopping() {
     for slot in WalSndCtl().walsnds.iter() {
-        let pid = slot.lock().expect("walsnd mutex").pid;
+        let pid = slot.lock().unwrap_or_else(|e| e.into_inner()).pid;
         if pid == 0 {
             continue;
         }
@@ -443,7 +443,7 @@ pub fn WalSndWaitStopping() {
     loop {
         let mut all_stopped = true;
         for slot in WalSndCtl().walsnds.iter() {
-            let w = slot.lock().expect("walsnd mutex");
+            let w = slot.lock().unwrap_or_else(|e| e.into_inner());
             if w.pid == 0 {
                 continue;
             }
@@ -489,7 +489,7 @@ fn pg_stat_wal_senders_snapshot() -> Vec<walsender_seams::WalSndStatRow> {
     };
     let mut rows = Vec::new();
     for (i, slot) in ctl.walsnds.iter().enumerate() {
-        let w = slot.lock().expect("walsnd mutex");
+        let w = slot.lock().unwrap_or_else(|e| e.into_inner());
         if w.pid == 0 {
             continue;
         }
@@ -519,30 +519,30 @@ fn pg_stat_wal_senders_snapshot() -> Vec<walsender_seams::WalSndStatRow> {
 // WalSndSetState (walsender.c:3858).
 pub fn WalSndSetState(state: WalSndState) {
     debug_assert!(am_walsender());
-    let mut walsnd = my_walsnd().lock().expect("walsnd mutex");
+    let mut walsnd = my_walsnd().lock().unwrap_or_else(|e| e.into_inner());
     walsnd.state = state;
 }
 
 pub(crate) fn my_walsnd_state() -> WalSndState {
-    my_walsnd().lock().expect("walsnd mutex").state
+    my_walsnd().lock().unwrap_or_else(|e| e.into_inner()).state
 }
 
 // MyWalSnd shared-status writers (walsender.c: SpinLockAcquire(&MyWalSnd->mutex)
 // … SpinLockRelease). Per-slot Mutex is the C spinlock (thread-native decision).
 pub(crate) fn my_set_sentptr(lsn: XLogRecPtr) {
-    my_walsnd().lock().expect("walsnd mutex").sentPtr = lsn;
+    my_walsnd().lock().unwrap_or_else(|e| e.into_inner()).sentPtr = lsn;
 }
 
 pub(crate) fn my_flush() -> XLogRecPtr {
-    my_walsnd().lock().expect("walsnd mutex").flush
+    my_walsnd().lock().unwrap_or_else(|e| e.into_inner()).flush
 }
 
 pub(crate) fn my_write() -> XLogRecPtr {
-    my_walsnd().lock().expect("walsnd mutex").write
+    my_walsnd().lock().unwrap_or_else(|e| e.into_inner()).write
 }
 
 pub(crate) fn my_kind() -> ReplicationKind {
-    my_walsnd().lock().expect("walsnd mutex").kind
+    my_walsnd().lock().unwrap_or_else(|e| e.into_inner()).kind
 }
 
 // ProcessStandbyReplyMessage's shared-status write.
@@ -557,7 +557,7 @@ pub(crate) fn my_set_reply(
     clear_lag_times: bool,
     reply_time: TimestampTz,
 ) {
-    let mut w = my_walsnd().lock().expect("walsnd mutex");
+    let mut w = my_walsnd().lock().unwrap_or_else(|e| e.into_inner());
     w.write = write;
     w.flush = flush;
     w.apply = apply;
@@ -574,7 +574,7 @@ pub(crate) fn my_set_reply(
 }
 
 pub(crate) fn my_set_reply_time(reply_time: TimestampTz) {
-    my_walsnd().lock().expect("walsnd mutex").replyTime = reply_time;
+    my_walsnd().lock().unwrap_or_else(|e| e.into_inner()).replyTime = reply_time;
 }
 
 // WalSndErrorCleanup (walsender.c:344). WAL senders don't use transactions
@@ -1319,7 +1319,7 @@ pub fn uploaded_manifest_cell(
 /// `ib == NULL` gate for BASE_BACKUP (INCREMENTAL)).
 pub fn uploaded_manifest_exists() -> bool {
     uploaded_manifest_cell()
-        .is_some_and(|m| m.lock().expect("uploaded manifest mutex").is_some())
+        .is_some_and(|m| m.lock().unwrap_or_else(|e| e.into_inner()).is_some())
 }
 
 // Handle UPLOAD_MANIFEST command (walsender.c:667).
@@ -1349,7 +1349,7 @@ fn UploadManifest(mcx: mcx::Mcx<'_>) -> PgResult<()> {
     // drops on overwrite). Error paths above leave any prior manifest
     // intact, exactly like C.
     let cell = uploaded_manifest_cell().expect("walsender has a WalSnd slot");
-    *cell.lock().expect("uploaded manifest mutex") = Some(ib);
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some(ib);
 
     Ok(())
 }

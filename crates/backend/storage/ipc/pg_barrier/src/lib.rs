@@ -106,7 +106,7 @@ mod route {
             if w.get() == 0 {
                 let slot = Arc::new(Slot::new_for_model());
                 let token = slot.issue_token();
-                let mut v = SLOTS.lock().unwrap();
+                let mut v = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
                 v.push(slot);
                 w.set(((v.len() as u64) << 32) | token as u64);
             }
@@ -117,7 +117,7 @@ mod route {
     pub(crate) fn park_wait(_wait_event_info: u32) -> PgResult<()> {
         let word = current_word();
         let slot = {
-            let v = SLOTS.lock().unwrap();
+            let v = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
             Arc::clone(&v[((word >> 32) - 1) as usize])
         };
         // Notified is the only outcome (untimed, no cadence); the caller's
@@ -131,7 +131,7 @@ mod route {
             return;
         }
         let slot = {
-            let v = SLOTS.lock().unwrap();
+            let v = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
             v.get(((word >> 32) - 1) as usize).map(Arc::clone)
         };
         if let Some(s) = slot {

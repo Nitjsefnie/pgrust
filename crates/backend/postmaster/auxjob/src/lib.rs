@@ -437,7 +437,7 @@ impl<D: AuxDaemon> BgJob for AuxJob<D> {
     /// The daemon main's prelude, on the dispatcher thread under the job's
     /// seat.
     fn startup(&self) -> Result<(), Box<PgError>> {
-        let mut seat = self.seat.lock().unwrap();
+        let mut seat = self.seat.lock().unwrap_or_else(|e| e.into_inner());
         let _bound = seat.bind();
         // Per-lifecycle reset of the state a C child gets fresh from fork
         // (all under the seat, so only THIS job's state is touched — the
@@ -526,7 +526,7 @@ impl<D: AuxDaemon> BgJob for AuxJob<D> {
     /// Signal/reload/shutdown processing on the dispatcher, under the
     /// job's seat.
     fn control(&self) -> Control {
-        let mut seat = self.seat.lock().unwrap();
+        let mut seat = self.seat.lock().unwrap_or_else(|e| e.into_inner());
         let _bound = seat.bind();
         let _ = procsignal::DrainThreadSignals();
         if CRASH_PENDING.swap(false, Ordering::SeqCst) {
@@ -560,7 +560,7 @@ impl<D: AuxDaemon> BgJob for AuxJob<D> {
     /// announce. The reaper's join is a CHILD_THREADS lookup miss —
     /// nothing to join.
     fn teardown(&self) {
-        let mut seat = self.seat.lock().unwrap();
+        let mut seat = self.seat.lock().unwrap_or_else(|e| e.into_inner());
         let _bound = seat.bind();
         if let Err(e) = ipc::shmem_exit(0) {
             elog::emit_error_report_for(&e);

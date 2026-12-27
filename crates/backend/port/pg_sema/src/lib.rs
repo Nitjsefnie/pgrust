@@ -41,7 +41,7 @@ struct PgSemaphore {
 static SEMAS: RwLock<Vec<&'static PgSemaphore>> = RwLock::new(Vec::new());
 
 fn sema(procno: ProcNumber) -> &'static PgSemaphore {
-    SEMAS.read().unwrap().get(procno as usize).copied().unwrap_or_else(|| {
+    SEMAS.read().unwrap_or_else(|e| e.into_inner()).get(procno as usize).copied().unwrap_or_else(|| {
         panic!("pg_sema: semaphore for proc {procno} was never created")
     })
 }
@@ -62,7 +62,7 @@ pub fn PGSemaphoreShmemSize(max_semas: i32) -> types_error::PgResult<usize> {
 }
 
 pub fn PGSemaphoreCreate(procno: ProcNumber) {
-    let mut semas = SEMAS.write().unwrap();
+    let mut semas = SEMAS.write().unwrap_or_else(|e| e.into_inner());
     assert_eq!(
         semas.len(),
         procno as usize,

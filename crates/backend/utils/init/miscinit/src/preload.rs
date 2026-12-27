@@ -32,7 +32,7 @@ thread_local! {
 }
 
 fn string_get(cell: &'static RwLock<Option<String>>) -> Option<String> {
-    match &*cell.read().unwrap() {
+    match &*cell.read().unwrap_or_else(|e| e.into_inner()) {
         Some(s) => Some(s.clone()),
         None => Some(String::new()),
     }
@@ -159,7 +159,7 @@ static SHMEM_REQUEST_HOOKS: RwLock<Vec<ShmemRequestHook>> = RwLock::new(Vec::new
 
 /// `shmem_request_hook = hook` in a library's `_PG_init`.
 pub fn register_shmem_request_hook(hook: ShmemRequestHook) {
-    SHMEM_REQUEST_HOOKS.write().unwrap().push(hook);
+    SHMEM_REQUEST_HOOKS.write().unwrap_or_else(|e| e.into_inner()).push(hook);
 }
 
 /// `process_shmem_requests_in_progress` (miscadmin.h:532): raised only while
@@ -191,7 +191,7 @@ pub fn process_shmem_requests() -> PgResult<()> {
     let _window = ShmemRequestWindow::open();
     SHMEM_REQUEST_HOOKS
         .read()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .iter()
         .try_for_each(|hook| hook())
 }
@@ -199,7 +199,7 @@ pub fn process_shmem_requests() -> PgResult<()> {
 pub(crate) fn install_preload_guc_vars() {
     vars::shared_preload_libraries_string.install(GucVarAccessors {
         get: || string_get(&SHARED_PRELOAD_LIBRARIES),
-        set: |v| *SHARED_PRELOAD_LIBRARIES.write().unwrap() = v,
+        set: |v| *SHARED_PRELOAD_LIBRARIES.write().unwrap_or_else(|e| e.into_inner()) = v,
     });
     vars::session_preload_libraries_string.install(GucVarAccessors {
         get: session_preload_libraries_string_get,
@@ -211,7 +211,7 @@ pub(crate) fn install_preload_guc_vars() {
     });
     vars::preload_contrib_string.install(GucVarAccessors {
         get: || string_get(&PRELOAD_CONTRIB),
-        set: |v| *PRELOAD_CONTRIB.write().unwrap() = v,
+        set: |v| *PRELOAD_CONTRIB.write().unwrap_or_else(|e| e.into_inner()) = v,
     });
     vars::Dynamic_library_path.install(GucVarAccessors {
         get: dfmgr::dynamic_library_path_get,

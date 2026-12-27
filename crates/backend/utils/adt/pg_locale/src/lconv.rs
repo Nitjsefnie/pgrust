@@ -79,14 +79,14 @@ fn localeconv_non_c() -> ::types_error::PgResult<&'static PgLconv> {
 
     let names = crate::setup::monetary_and_numeric_names();
     let key = (names.0, names.1, mbutils::GetDatabaseEncoding());
-    let hit = cache.lock().expect("lconv cache").get(&key).copied();
+    let hit = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied();
     if let Some(hit) = hit {
         crate::chklocale::pg_get_encoding_from_locale(Some(&key.1), true)?;
         crate::chklocale::pg_get_encoding_from_locale(Some(&key.0), true)?;
         return Ok(hit);
     }
     let built: &'static PgLconv = Box::leak(Box::new(read_lconv(&key.0, &key.1)?));
-    cache.lock().expect("lconv cache").insert(key, built);
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, built);
     Ok(built)
 }
 
@@ -160,7 +160,7 @@ fn read_lconv(monetary: &str, numeric: &str) -> ::types_error::PgResult<PgLconv>
     let _localeconv_guard = LOCALECONV_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
-        .expect("localeconv lock");
+        .unwrap_or_else(|e| e.into_inner());
 
     // SAFETY: both buffers are NUL-terminated and outlive the newlocale calls.
     // The locale object is used only on this thread and freed before return.

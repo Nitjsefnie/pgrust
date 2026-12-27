@@ -29,7 +29,7 @@ static SYSLOG_STATE: Mutex<SyslogState> = Mutex::new(SyslogState {
 });
 
 pub(crate) fn assign_syslog_ident(newval: &str) {
-    let mut state = SYSLOG_STATE.lock().expect("syslog state poisoned");
+    let mut state = SYSLOG_STATE.lock().unwrap_or_else(|e| e.into_inner());
     let changed = state
         .ident
         .as_ref()
@@ -48,11 +48,11 @@ pub(crate) fn assign_syslog_ident(newval: &str) {
 }
 
 pub(crate) fn syslog_facility() -> i32 {
-    SYSLOG_STATE.lock().expect("syslog state poisoned").facility
+    SYSLOG_STATE.lock().unwrap_or_else(|e| e.into_inner()).facility
 }
 
 pub(crate) fn assign_syslog_facility(newval: i32) {
-    let mut state = SYSLOG_STATE.lock().expect("syslog state poisoned");
+    let mut state = SYSLOG_STATE.lock().unwrap_or_else(|e| e.into_inner());
     if state.facility != newval {
         if state.openlog_done {
             // SAFETY: closelog has no preconditions.
@@ -107,7 +107,7 @@ fn raw_syslog(_level: i32, _message: &[u8]) {}
 #[inline(never)]
 pub fn write_syslog(level: i32, line: &[u8]) {
     let (seq, do_split) = {
-        let mut state = SYSLOG_STATE.lock().expect("syslog state poisoned");
+        let mut state = SYSLOG_STATE.lock().unwrap_or_else(|e| e.into_inner());
 
         if !state.openlog_done {
             open_syslog(&state.ident, state.facility);

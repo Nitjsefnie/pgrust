@@ -138,7 +138,7 @@ pub fn collector_kill(signo: i32) {
         SIGHUP => CONFIG_RELOAD_PENDING.store(true, Relaxed),
         _ => return,
     }
-    if let Some(l) = *SYSLOGGER_LATCH.lock().unwrap() {
+    if let Some(l) = *SYSLOGGER_LATCH.lock().unwrap_or_else(|e| e.into_inner()) {
         latch::SetLatch(l);
     }
 }
@@ -156,13 +156,13 @@ fn Log_RotationSize() -> i32 {
 }
 
 fn Log_directory() -> String {
-    LOG_DIRECTORY.lock().unwrap().clone().unwrap_or_else(|| "log".to_string())
+    LOG_DIRECTORY.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| "log".to_string())
 }
 
 fn Log_filename() -> String {
     LOG_FILENAME
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .clone()
         .unwrap_or_else(|| "postgresql-%Y-%m-%d_%H%M%S.log".to_string())
 }
@@ -251,7 +251,7 @@ pub fn SysLoggerMain(startup_data: &StartupData) -> ! {
     // reach this thread at all.
 
     let my_latch = g::MyLatch().expect("SysLoggerMain: MyLatch not initialized");
-    *SYSLOGGER_LATCH.lock().unwrap() = Some(my_latch);
+    *SYSLOGGER_LATCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(my_latch);
     SYSLOGGER_EXITED.store(false, Relaxed);
 
     let mut st = SysLoggerState::new();
@@ -1048,11 +1048,11 @@ pub fn init_seams() {
     });
     vars::Log_directory.install(GucVarAccessors {
         get: || Some(Log_directory()),
-        set: |v| *LOG_DIRECTORY.lock().unwrap() = v,
+        set: |v| *LOG_DIRECTORY.lock().unwrap_or_else(|e| e.into_inner()) = v,
     });
     vars::Log_filename.install(GucVarAccessors {
         get: || Some(Log_filename()),
-        set: |v| *LOG_FILENAME.lock().unwrap() = v,
+        set: |v| *LOG_FILENAME.lock().unwrap_or_else(|e| e.into_inner()) = v,
     });
     syslogger_seams::check_logrotate_signal::set(CheckLogrotateSignal);
     syslogger_seams::remove_logrotate_signal_files::set(RemoveLogrotateSignalFiles);

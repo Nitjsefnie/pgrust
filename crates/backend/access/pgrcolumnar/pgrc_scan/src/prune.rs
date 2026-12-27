@@ -131,7 +131,7 @@ impl PrunePlane {
     /// mid-execution (the runtime face — the predicate takes effect at the
     /// admit chokepoint for every granule not yet staged).
     pub fn install(&self, pred: PrunePred) {
-        let mut preds = self.preds.lock().unwrap();
+        let mut preds = self.preds.lock().unwrap_or_else(|e| e.into_inner());
         preds.push(pred);
         self.installed.store(preds.len(), Ordering::Release);
     }
@@ -140,7 +140,7 @@ impl PrunePlane {
     /// against every (part, granule) meta plane and produce the claim
     /// space. Callers run this exactly once, before issuing claims.
     pub fn derive(&self) -> ReadResult<PruneVerdicts> {
-        let preds: Vec<PrunePred> = self.preds.lock().unwrap().clone();
+        let preds: Vec<PrunePred> = self.preds.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut out = PruneVerdicts {
             preds_consumed: preds.len(),
             ..PruneVerdicts::default()
@@ -205,7 +205,7 @@ impl PrunePlane {
             return Ok(true);
         }
         let late: Vec<PrunePred> = {
-            let preds = self.preds.lock().unwrap();
+            let preds = self.preds.lock().unwrap_or_else(|e| e.into_inner());
             preds[derived.min(preds.len())..].to_vec()
         };
         let granules = self.parts[pidx].footer().granule_count;
@@ -231,11 +231,11 @@ impl PrunePlane {
 
     fn late_meta_for(&self, pidx: usize, pred: &PrunePred) -> ReadResult<Arc<ColumnMeta>> {
         let key = (pidx, pred.attno);
-        if let Some(m) = self.late_meta.lock().unwrap().get(&key) {
+        if let Some(m) = self.late_meta.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return Ok(m.clone());
         }
         let loaded = Arc::new(ColumnMeta::load(&self.parts[pidx], pred.profile, pred.attno)?);
-        self.late_meta.lock().unwrap().entry(key).or_insert_with(|| loaded.clone());
+        self.late_meta.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert_with(|| loaded.clone());
         Ok(loaded)
     }
 }

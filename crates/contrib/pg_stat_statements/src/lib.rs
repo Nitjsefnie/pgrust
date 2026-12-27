@@ -263,7 +263,7 @@ fn pgss_shmem_startup() -> PgResult<()> {
     if gucs::pgss_save() {
         store::load_dump_file(&mut shared);
     }
-    *PGSS.lock().unwrap() = Some(shared);
+    *PGSS.lock().unwrap_or_else(|e| e.into_inner()) = Some(shared);
 
     ipc::on_shmem_exit(store::pgss_shmem_shutdown, 0);
     Ok(())
