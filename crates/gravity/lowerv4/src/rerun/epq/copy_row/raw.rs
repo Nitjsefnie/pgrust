@@ -12,6 +12,8 @@ gravity_abi::host! {
     /// record (heap_copy_tuple_as_datum keeps an inline compressed value) is handed out in place, as PostgreSQL's
     /// GetAttributeByNum does: its reader detoasts it. A compressed or external record image (never one: the whole-row
     /// record is formed plain and external fields are flattened into it) is an error by name, never truncated.
+    /// The record's type is read from the type cache, which allocates: an unwind there is parked and answers 0 too.
+    #[guard(0)]
     pub(super) unsafe fn copy_field(img: u64, word: u64, out: u64, buf: u64) -> i64 {
         // the host ABI takes every pointer as a 64-bit word (gravity_abi::host; wasm32: the word, not an i32)
         let out = out as *mut u64;
@@ -49,5 +51,22 @@ gravity_abi::host! {
                 0
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A raise while the record's type is read (here no catalog is installed) is a failed read with the unwind parked.
+    #[test]
+    fn a_raise_in_the_type_lookup_is_a_failed_read() {
+        const BYTES: u32 = 32;
+        // the datum header: its length, no typmod, a composite type no cache holds
+        let mut img = [0u32; BYTES as usize / 4];
+        (img[0], img[1], img[2]) = ((BYTES << 2).to_le(), u32::MAX, 900_001);
+        let (mut out, mut buf) = ([0u64; 1], [0u64; super::COPY_BUF / 8]);
+        // SAFETY: a plain record image, and the caller's two slots
+        let r = unsafe { super::copy_field(img.as_ptr() as u64, 1 | 23 << 16, out.as_mut_ptr() as u64, buf.as_mut_ptr() as u64) };
+        assert_eq!(r, 0, "an error, never a value");
+        assert!(std::panic::catch_unwind(gravity_abi::status::unwind::resume).is_err(), "parked for the program's caller");
     }
 }
