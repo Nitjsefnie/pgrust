@@ -29,7 +29,7 @@ pub fn check<'p>(pstmt: &'p PlannedStmt<'p>, mcx: Mcx<'_>) -> PgResult<()> {
             if r.is_ok() {
                 r = match (pass, n.as_modify_table()) {
                     (0, Some(m)) if m.operation == CmdType::CMD_MERGE => c.write(m),
-                    (1, _) => c.node(n),
+                    (1, None) => c.node(n), // a write's own target list is its RETURNING, which `write` checks
                     (2, Some(m)) if m.operation != CmdType::CMD_MERGE => c.write(m),
                     _ => Ok(()),
                 };
