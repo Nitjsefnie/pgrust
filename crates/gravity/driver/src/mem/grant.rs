@@ -539,16 +539,21 @@ impl FairTries {
         FairTries { next: policy::fair_wait(cut, fair_last()) }
     }
 
-    /// Whether `need` was taken past the pool now. Never for an ask that does not wait (`wait` 0: its caller has another
-    /// road), and at the end of a `wait` shorter than the share's.
-    fn take(&mut self, pool: &GrantPool, wait: core::time::Duration, need: &dyn Fn() -> u64) -> bool {
+    /// Whether a try is due now. Never for an ask that does not wait (`wait` 0: its caller has another road), and at the end
+    /// of a `wait` shorter than the share's.
+    fn due(&mut self, wait: core::time::Duration) -> bool {
         let Some(asked) = ASKED.with(Cell::get).filter(|_| !wait.is_zero()) else { return false };
         let on = waited(asked);
         if on < self.next.min(wait) {
             return false;
         }
         self.next = on + policy::FAIR_RETRY;
-        pool.take_fair(need())
+        true
+    }
+
+    /// Whether `need` was taken past the pool now.
+    fn take(&mut self, pool: &GrantPool, wait: core::time::Duration, need: &dyn Fn() -> u64) -> bool {
+        self.due(wait) && pool.take_fair(need())
     }
 }
 
@@ -2652,6 +2657,12 @@ impl GrantPool {
         true
     }
 
+    /// Whether a statement may go on without an in-flight slot now, as one does whose whole wait for it ended: its login role
+    /// holds nothing of the pool, so other roles' statements hold the slots, and a stalled one gives none back.
+    fn fair_past_gate(&self) -> bool {
+        self.fair_view(&FAIR_HELD.lock().unwrap_or_else(|e| e.into_inner())).is_some_and(|(_, v)| v.others != 0 && v.mine == 0)
+    }
+
     /// The calling backend's ledger account and what `policy::fair` reads for its role; `None`: no role told.
     fn fair_view(&self, held: &[(u32, u64)]) -> Option<(u32, policy::FairView)> {
         let me = memledger::current().0;
@@ -3371,11 +3382,12 @@ impl GrantPool {
         }
         let t0 = MonoStamp::now();
         let mut w = MemWait::default();
+        let mut past_gate = FairTries::new(false);
         let slot = loop {
             if let Some(took) = self.take_slot() {
                 break took;
             }
-            if waited(t0) >= wait || stop() {
+            if waited(t0) >= wait || stop() || (past_gate.due(wait) && self.fair_past_gate()) {
                 self.waits.fetch_add(1, Ordering::Relaxed);
                 break false;
             }

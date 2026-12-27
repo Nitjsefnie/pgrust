@@ -273,6 +273,26 @@ fn what_runs_past_the_pool_does_not_hold_up_a_statement_that_needs_the_pool_alon
 }
 
 #[test]
+fn a_gate_full_of_another_roles_statements_lets_one_of_a_role_that_holds_nothing_pass() {
+    let _g = armed(0);
+    POOL.gate(1);
+    let h = holder(HOLDER, 11, SORT, false);
+    let timed = |wait| {
+        let t0 = Instant::now();
+        let a = ask(SORT, wait).expect("room in the pool");
+        (a.how, t0.elapsed())
+    };
+    let (how, took) = session(VICTIM, 23, move || timed(LONG)).join().unwrap();
+    assert_eq!(how, Admitted::Whole);
+    assert!(took >= Duration::from_millis(400) && took < PROMPT, "{took:?}");
+    let own = session(HOLDER, 14, move || timed(SHORT)).join().unwrap().1;
+    assert!(own >= SHORT, "the holding role's own waits its whole wait for a slot: {own:?}");
+    end(h);
+    POOL.gate(0);
+    disarm();
+}
+
+#[test]
 fn interrupts_that_raise_nothing_do_not_start_its_wait_again() {
     let _g = armed(0);
     let h = holder(HOLDER, 11, CAP, false);
