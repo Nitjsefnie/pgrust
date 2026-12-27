@@ -1,12 +1,13 @@
 //! Running a query and showing what comes of it (common.c, copy.c).
 
-use std::io::Write;
+use std::io::{BufWriter, Write};
 
 use pgclient::{CopyData, ExecStatus, PgConn, QueryResult};
 
-use crate::input::Input;
+use crate::input::{os_error, Input};
 use crate::lexer::Scanner;
-use crate::{log, print, put, PsqlState, EXIT_BADCONN};
+use crate::print::{self, PrintOptions};
+use crate::{log, put, PsqlState, EXIT_BADCONN};
 
 fn field_align(type_oid: u32) -> char {
     // printquery.c column alignment: numerics are right-aligned.
@@ -28,10 +29,15 @@ pub fn result_to_table(conn: &PgConn, r: QueryResult) -> print::Table {
     }
 }
 
-pub fn print_table(st: &PsqlState, t: &print::Table) {
-    let mut out = std::io::stdout();
-    let _ = print::print_table(t, &st.popt, &mut out);
-    let _ = out.flush();
+/// PrintQueryTuples: false = the output could not be written, which is
+/// reported here.
+pub fn print_table(popt: &PrintOptions, t: &print::Table) -> bool {
+    let mut out = BufWriter::new(std::io::stdout());
+    let written = print::print_table(t, popt, &mut out).and_then(|()| out.flush());
+    if let Err(e) = &written {
+        log::error(format!("could not print result table: {}", os_error(e)));
+    }
+    written.is_ok()
 }
 
 /// PrintTiming (common.c).
@@ -147,12 +153,10 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
                     continue;
                 }
                 if r.status == ExecStatus::TuplesOk {
-                    let mut out = std::io::stdout();
-                    let _ = print::print_table(&result_to_table(conn, r), &st.popt, &mut out);
-                    let _ = out.flush();
+                    ok = print_table(&st.popt, &result_to_table(conn, r));
                 }
                 if let Some(tag) = tag {
-                    println!("{tag}");
+                    put(tag + "\n");
                     let _ = std::io::stdout().flush();
                 }
             }
@@ -263,11 +267,11 @@ fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool
 
 /// handleCopyOut: false = the server, the connection or the output failed.
 fn handle_copy_out(conn: &mut PgConn) -> bool {
-    let mut out = std::io::stdout();
+    let mut out = BufWriter::new(std::io::stdout());
     let mut ok = true;
     let mut written = |r: std::io::Result<()>| {
         if let (true, Err(e)) = (ok, r) {
-            log::error(format!("could not write COPY data: {}", crate::input::os_error(&e)));
+            log::error(format!("could not write COPY data: {}", os_error(&e)));
             ok = false; // complain only once, keep reading
         }
     };
@@ -276,6 +280,7 @@ fn handle_copy_out(conn: &mut PgConn) -> bool {
             Ok(CopyData::Msg(d)) => written(out.write_all(&d)),
             Ok(CopyData::End) => break None,
             Ok(CopyData::Block) => {
+                written(out.flush());
                 if conn.wait_readable().is_err() || !conn.consume_input() {
                     break Some([b"COPY data transfer failed: ", conn.error_message().as_bytes()].concat());
                 }
