@@ -317,6 +317,24 @@ fn build_physical_tlist<'mcx>(
     Ok(tlist)
 }
 
+/// Whether a column the plan above reads has another type in `physical` than when the statement was parsed: a function
+/// folded since then altered the table. The nodes above compute by the parsed type and test nothing (C crashes here), so
+/// the scan has to name the parsed type: its execution then raises the mismatch.
+fn physical_tlist_retyped(run: &PlannerRun<'_>, rel_id: types_pathnodes::RelId, physical: &NodeList<'_>) -> bool {
+    if run.root.rel(rel_id).rtekind != types_pathnodes::RTE_RELATION {
+        return false;
+    }
+    let column = |i: usize| physical.nth(i).as_target_entry().and_then(|t| t.expr.as_var());
+    run.root.rel_reltarget(rel_id).exprs.iter().filter_map(|&e| run.root.expr_node(e).as_var()).any(|v| {
+        // a table's list stands in column order, an index's does not
+        let at = (v.varattno as usize).wrapping_sub(1);
+        match (at < physical.len()).then(|| column(at)).flatten().filter(|c| c.varattno == v.varattno) {
+            Some(c) => c.vartype != v.vartype,
+            None => (0..physical.len()).filter_map(column).any(|c| c.varattno == v.varattno && c.vartype != v.vartype),
+        }
+    })
+}
+
 // create_scan_plan (createplan.c).
 // replace_nestloop_params + _mutator (createplan.c), Var arm (PHVs loud).
 fn replace_nestloop_params<'mcx>(
@@ -450,7 +468,7 @@ fn create_scan_plan<'mcx>(
         } else {
             build_physical_tlist(run, rel_id)?
         };
-        if physical.is_nil() {
+        if physical.is_nil() || physical_tlist_retyped(run, rel_id, &physical) {
             // Failed because of dropped cols, so use regular method
             let target_id = run.root.path(best_path).base().pathtarget_id.unwrap();
             build_path_tlist(run, target_id, best_path)?
