@@ -1970,14 +1970,8 @@ impl PgConn {
 
     /// PQfname and PQftype of the last rowset's columns.
     pub fn result_columns(&self) -> Vec<(Vec<u8>, Oid)> {
-        let mut rest = self.row_desc.get(2..).unwrap_or(&[]);
-        let mut out = Vec::new();
-        while let Some(n) = rest.iter().position(|&b| b == 0) {
-            let Some(fixed) = rest.get(n + 1..n + 19) else { break };
-            out.push((rest[..n].to_vec(), be_i32(&fixed[6..10]) as Oid));
-            rest = &rest[n + 19..];
-        }
-        out
+        let columns = row_desc_columns(&self.row_desc).unwrap_or_default();
+        columns.into_iter().map(|(name, oid)| (name.to_vec(), oid)).collect()
     }
 
     /// PQhostaddr: the address the connection was made to.
@@ -3251,6 +3245,9 @@ impl PgConn {
                     if let Err(e) = parse_data_row_borrowed(&body, &mut cols) {
                         return Ok(self.proto_error(e));
                     }
+                    if cols.len() != nfields {
+                        return Ok(self.proto_error(unexpected_field_count(cols.len(), nfields)));
+                    }
                     if !started {
                         sink.result_start(&*self, nfields)?;
                         started = true;
@@ -3692,13 +3689,26 @@ fn execute_body(portal: &str, maxrows: u32) -> Vec<u8> {
     b
 }
 
-// RowDescription ('T') field count. A body shorter than its 2-byte count
-// header is malformed.
-fn row_desc_nfields(body: &[u8]) -> Result<usize, String> {
-    if body.len() < 2 {
-        return Err("insufficient data in \"T\" message".to_string());
+// getRowDescriptions (fe-protocol3.c): the name and type of each column. The
+// count is the server's word: the body must describe that many and no more.
+fn row_desc_columns(body: &[u8]) -> Result<Vec<(&[u8], Oid)>, String> {
+    const SHORT: &str = "insufficient data in \"T\" message";
+    let (count, mut rest) = body.split_first_chunk().ok_or(SHORT)?;
+    let mut columns = Vec::new();
+    for _ in 0..u16::from_be_bytes(*count) {
+        let n = rest.iter().position(|&b| b == 0).ok_or(SHORT)?;
+        let fixed = rest.get(n + 1..n + 19).ok_or(SHORT)?;
+        columns.push((&rest[..n], be_i32(&fixed[6..10]) as Oid));
+        rest = &rest[n + 19..];
     }
-    Ok(u16::from_be_bytes([body[0], body[1]]) as usize)
+    if !rest.is_empty() {
+        return Err("extraneous data in \"T\" message".into());
+    }
+    Ok(columns)
+}
+
+fn row_desc_nfields(body: &[u8]) -> Result<usize, String> {
+    Ok(row_desc_columns(body)?.len())
 }
 
 // DataRow ('D') body: every count and length in it is server-controlled.
@@ -4379,7 +4389,14 @@ mod tests {
     fn row_desc_short_body_rejected() {
         assert!(row_desc_nfields(&[]).is_err());
         assert!(row_desc_nfields(&[1]).is_err());
-        assert_eq!(row_desc_nfields(&[0, 3, 9, 9]).unwrap(), 3);
+        let three = row_desc(&["a", "b", "c"]);
+        assert_eq!(row_desc_nfields(&three), Ok(3));
+        assert_eq!(row_desc_nfields(&[0, 0]), Ok(0));
+        // A body that describes fewer or more columns than it announces.
+        for end in 2..three.len() {
+            assert!(row_desc_nfields(&three[..end]).is_err(), "{end}");
+        }
+        assert_eq!(row_desc_nfields(&[&three[..], &[0]].concat()), Err("extraneous data in \"T\" message".into()));
     }
 
     #[test]
@@ -4388,7 +4405,7 @@ mod tests {
         conn.pending_results = true;
         // RowDescription announcing 1 field, then a DataRow whose column
         // runs past its frame.
-        let mut wire = msg(b'T', &1u16.to_be_bytes());
+        let mut wire = msg(b'T', &row_desc(&["a"]));
         let mut dbody = 1u16.to_be_bytes().to_vec();
         dbody.extend_from_slice(&100i32.to_be_bytes());
         dbody.extend_from_slice(b"short");
@@ -4461,23 +4478,29 @@ mod tests {
                 postgres_seams::check_for_interrupts::set(|| Ok(()));
             }
         });
-        let (mut conn, _srv) = test_conn();
-        // Preload the whole hostile conversation; exec_streaming's send of
-        // the Query message goes to the live socketpair.
-        let mut wire = msg(b'T', &1u16.to_be_bytes());
-        let mut dbody = 1u16.to_be_bytes().to_vec();
-        dbody.extend_from_slice(&1i32.to_be_bytes());
-        dbody.extend_from_slice(b"x");
-        dbody.push(0xEE); // trailing byte
-        wire.extend_from_slice(&msg(b'D', &dbody));
-        conn.inbuf = wire;
-        let mut sink = CountSink { starts: 0, rows: 0 };
-        let r = conn.exec_streaming("SELECT hostile", &mut sink).unwrap();
-        assert_eq!(r.status, ExecStatus::Error);
-        assert!(r.err.contains("extraneous data"), "{}", r.err);
-        assert_eq!(sink.starts, 0);
-        assert_eq!(sink.rows, 0);
-        assert!(conn.connection_bad());
+        let trailing_byte = [&data_row(&["x"])[..], &[0xEE]].concat();
+        for (row, why) in [
+            (trailing_byte, "extraneous data"),
+            (data_row(&["x", "y"]), "unexpected field count"),
+            (data_row(&[]), "unexpected field count"),
+        ] {
+            let (mut conn, _srv) = test_conn();
+            // Preload the whole hostile conversation; exec_streaming's send of
+            // the Query message goes to the live socketpair.
+            conn.inbuf = [
+                msg(b'T', &row_desc(&["a"])),
+                msg(b'D', &row),
+                msg(b'C', b"SELECT 1\0"),
+                msg(b'Z', b"I"),
+            ]
+            .concat();
+            let mut sink = CountSink { starts: 0, rows: 0 };
+            let r = conn.exec_streaming("SELECT hostile", &mut sink).unwrap();
+            assert_eq!(r.status, ExecStatus::Error);
+            assert!(r.err.contains(why), "{}", r.err);
+            assert_eq!((sink.starts, sink.rows), (0, 0));
+            assert!(conn.connection_bad());
+        }
     }
 
     #[test]
@@ -4779,7 +4802,7 @@ mod tests {
         // Server death mid-result (pqReadData EOF), seen by consume_input.
         let (mut conn, srv) = test_conn();
         conn.pending_results = true;
-        conn.inbuf = msg(b'T', &1u16.to_be_bytes());
+        conn.inbuf = msg(b'T', &row_desc(&["a"]));
         drop(srv);
         let mut dead = false;
         for _ in 0..400 {
@@ -4795,7 +4818,7 @@ mod tests {
         // Malformed DataRow (proto_error).
         let (mut conn, _srv) = test_conn();
         conn.pending_results = true;
-        let mut wire = msg(b'T', &1u16.to_be_bytes());
+        let mut wire = msg(b'T', &row_desc(&["a"]));
         let mut dbody = 1u16.to_be_bytes().to_vec();
         dbody.extend_from_slice(&100i32.to_be_bytes());
         dbody.extend_from_slice(b"short");
@@ -4809,7 +4832,7 @@ mod tests {
         for n in names {
             b.extend_from_slice(n.as_bytes());
             b.push(0);
-            b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0]);
+            b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0]);
         }
         b
     }
