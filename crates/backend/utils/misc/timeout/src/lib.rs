@@ -107,6 +107,9 @@ struct TimerSlot {
     // CHECK_FOR_INTERRUPTS reaches the drain, as C's SIGALRM preempts it.
     interrupt_flag: &'static AtomicBool,
     abort_flag: Option<&'static std::sync::atomic::AtomicU8>,
+    // The owner's interrupt byte, for a wake of the other class (the client connection check): its service bit has a
+    // busy kernel's poll run CHECK_FOR_INTERRUPTS, as `interrupt_flag` does PostgreSQL's loops.
+    byte: &'static std::sync::atomic::AtomicU8,
     // the nearest abort-class timeout's deadline while a nearer timeout of another class holds `deadline`
     // (idle_stats_update_timeout, armed at idle, ahead of statement_timeout). A served kernel checks only the abort
     // byte, so the nearer wake's InterruptPending is never drained there and its handler never re-arms the timer for
@@ -253,9 +256,8 @@ fn post(slot: &mut TimerSlot) -> bool {
     }
     slot.posted.store(true, Ordering::SeqCst);
     slot.interrupt_flag.store(true, Ordering::SeqCst);
-    if let Some(abort) = slot.abort_flag.take() {
-        abort.fetch_or(globals::ABORT_BIT, Ordering::SeqCst);
-    }
+    let bit = if slot.abort_flag.take().is_some() { globals::ABORT_BIT } else { globals::SERVICE_BIT };
+    slot.byte.fetch_or(bit, Ordering::SeqCst);
     if let Some(latch) = slot.latch {
         latch::SetLatch(latch);
     }
@@ -319,6 +321,7 @@ fn arm_timer(delay: Duration, abort: bool, abort_after: Option<Duration>) {
             posted,
             interrupt_flag: globals::interrupt_pending_flag(),
             abort_flag: abort.then(globals::abort_pending_flag),
+            byte: globals::abort_pending_flag(),
             abort_at: abort_at.map(|dl| (dl, globals::abort_pending_flag())),
             alarm: alarm(),
         },
@@ -512,7 +515,7 @@ fn schedule_alarm(data: &TimeoutData, now: TimestampTz) {
     };
 
     // C's setitimer avoidance where its early SIGALRM stays harmless: a pending wake of the non-abort class (DUE_NS 0:
-    // it raises InterruptPending alone) at or before the needed time suffices while the nearest timeout is of that
+    // it raises InterruptPending and the service bit) at or before the needed time suffices while the nearest timeout is of that
     // class and no abort-class timeout waits behind it; its early drain fires nothing and re-arms at the real deadline.
     // Idle passivation re-enables at every ready-for-query: without this each statement re-armed and woke the timer thread.
     if signal_pending()
@@ -712,6 +715,7 @@ pub fn InitializeTimeouts() {
             posted,
             interrupt_flag: globals::interrupt_pending_flag(),
             abort_flag: None,
+            byte: globals::abort_pending_flag(),
             abort_at: None,
             alarm: alarm(),
         },

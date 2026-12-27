@@ -211,6 +211,7 @@ fn timer_post_raises_interrupt_pending() {
 fn clear_interrupt_bytes() {
     globals::SetInterruptPending(false);
     globals::SetAbortPending(false);
+    globals::ClearServicePending();
     POSTED.with(|p| p.borrow().as_ref().unwrap().store(false, O::SeqCst));
 }
 
@@ -219,6 +220,7 @@ fn assert_no_wake() {
     assert!(!POSTED.with(|p| p.borrow().as_ref().unwrap().load(O::SeqCst)), "stale wake posted");
     assert!(!globals::InterruptPending(), "stale wake raised InterruptPending");
     assert!(!globals::AbortPending(), "stale wake raised AbortPending");
+    assert!(!globals::ServicePending(), "stale wake raised the service bit");
 }
 
 #[test]
@@ -272,6 +274,7 @@ fn abort_byte_only_for_abort_class() {
     assert_eq!(FIRED.with(|f| f.borrow().clone()), vec!["b"]);
     assert!(globals::InterruptPending());
     assert!(!globals::AbortPending(), "a deadlock timeout is not abort class");
+    assert!(globals::ServicePending(), "a busy kernel's poll has to run its handler");
     clear_interrupt_bytes();
 
     enable_timeout_after(STATEMENT_TIMEOUT, 5);
@@ -279,7 +282,7 @@ fn abort_byte_only_for_abort_class() {
     drain_when_posted();
     assert_eq!(FIRED.with(|f| f.borrow().clone()), vec!["b", "a"]);
     assert!(globals::InterruptPending());
-    assert!(globals::AbortPending());
+    assert!(globals::AbortPending() && !globals::ServicePending());
     clear_interrupt_bytes();
 }
 
