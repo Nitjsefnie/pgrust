@@ -6,6 +6,7 @@ mod pgrc_fold;
 mod jsonb_typanalyze;
 mod scalar_sort;
 mod range_typanalyze;
+mod rows;
 mod ts_typanalyze;
 pub use sampling;
 
@@ -17,6 +18,7 @@ use backend_progress::{
 use datum::Datum;
 use mcx::{Mcx, MemoryContext, PgVec};
 use types_core::{AttrNumber, BlockNumber, ForkNumber, InvalidOid, InvalidTransactionId, Oid};
+use types_core::catalog::{BPCHAROID, TEXTOID, VARCHAROID};
 use types_core::fmgr::{F_BOOLEQ, F_INT2EQ, F_OIDEQ};
 use types_error::{PgError, PgResult};
 use types_nodes::parsenodes::{VacuumRelation, VacuumStmt};
@@ -862,6 +864,7 @@ fn do_analyze_rel<'mcx>(
             &mut totalrows,
             &mut totaldeadrows,
             &bstrategy,
+            true,
         )?
     };
 
@@ -1904,7 +1907,8 @@ fn sample_draw<R>(local: &mut Option<pg_prng::PgPrng>, f: impl FnOnce(&mut pg_pr
 
 /// Appends up to `targrows` sampled rows; the inherited caller reuses one
 /// vec across children, so replacement/sort indexes are relative to the
-/// vec length at entry (C's rows + numrows subarray).
+/// vec length at entry (C's rows + numrows subarray). Not `packed`: an
+/// image is a palloc of its own, for the inherited caller to free.
 #[allow(clippy::too_many_arguments)]
 fn acquire_sample_rows<'mcx>(
     mcx: Mcx<'mcx>,
@@ -1915,12 +1919,14 @@ fn acquire_sample_rows<'mcx>(
     totalrows: &mut f64,
     totaldeadrows: &mut f64,
     bstrategy: &BufferAccessStrategy,
+    packed: bool,
 ) -> PgResult<i32> {
     debug_assert!(targrows > 0);
     if tableam::TableAm::of(onerel) == Some(tableam::TableAm::Pgrcolumnar) {
         return pgrc_acquire_sample_rows(mcx, onerel, rows, targrows, totalrows, totaldeadrows, None);
     }
     let base = rows.len();
+    let mut images = packed.then(|| rows::RowImages::new(mcx));
     let mut numrows: i32 = 0;
     let mut samplerows = 0.0f64;
     let mut liverows = 0.0f64;
@@ -1971,7 +1977,7 @@ fn acquire_sample_rows<'mcx>(
             &mut slot,
         )? {
             if numrows < targrows {
-                rows.push(copy_slot_tuple(mcx, &slot)?);
+                rows.push(rows::copy_slot_tuple(mcx, images.as_mut(), &slot)?);
                 numrows += 1;
             } else {
                 if rowstoskip < 0.0 {
@@ -1982,9 +1988,12 @@ fn acquire_sample_rows<'mcx>(
                         as usize;
                     debug_assert!(k < targrows as usize);
                     // heap_freetuple of the replaced copy (analyze.c:1352).
-                    let replaced = core::mem::replace(&mut rows[base + k], copy_slot_tuple(mcx, &slot)?);
-                    // SAFETY: a forgotten copy_slot_tuple image, unaliased once replaced.
-                    unsafe { heaptuple::heap_freetuple(mcx, replaced) };
+                    let replaced = core::mem::replace(&mut rows[base + k], rows::copy_slot_tuple(mcx, images.as_mut(), &slot)?);
+                    // SAFETY: a copy_slot_tuple image, unaliased once replaced.
+                    match &mut images {
+                        Some(images) => unsafe { images.free(replaced)? },
+                        None => unsafe { heaptuple::heap_freetuple(mcx, replaced) },
+                    }
                 }
                 rowstoskip -= 1.0;
             }
@@ -2561,6 +2570,7 @@ fn acquire_inherited_sample_rows<'mcx>(
                         &mut trows,
                         &mut tdrows,
                         bstrategy,
+                        false,
                     )?
                 };
 
@@ -2653,20 +2663,6 @@ fn sort_rows_by_position<'mcx>(mcx: Mcx<'mcx>, rows: &mut [HeapTupleData<'mcx>])
         }
     }
     Ok(())
-}
-
-fn copy_slot_tuple<'mcx>(mcx: Mcx<'mcx>, slot: &SlotData<'mcx>) -> PgResult<HeapTupleData<'mcx>> {
-    let SlotData::BufferHeap(s) = slot else {
-        panic!("acquire_sample_rows: non-buffer slot from analyze scan")
-    };
-    let src = s.base.tuple.as_ref().expect("stored sample tuple");
-    let owned = heaptuple::heap_copytuple(mcx, src)?;
-    let (ptr, len, tid, oid) =
-        (owned.image().as_ptr(), owned.as_tuple().t_len, owned.as_tuple().t_self, owned.as_tuple().t_tableOid);
-    core::mem::forget(owned);
-    // SAFETY: the image was just copied into `mcx` and, forgotten, lives until
-    // that context's teardown; nothing else writes it.
-    Ok(unsafe { HeapTupleData::from_raw_parts(ptr, len, tid, oid) })
 }
 
 // VARSIZE_ANY: stored size of any varlena form (toast pointers included).
@@ -3049,6 +3045,8 @@ fn compute_scalar_stats<'mcx>(
     let mut total_width = 0.0f64;
     let num_mcv0 = stats.attstattarget;
     let num_bins = stats.attstattarget;
+    // these comparators read short headers: `kept` expands
+    let short_ok = is_varlena && matches!(stats.attrtypid, TEXTOID | VARCHAROID | BPCHAROID);
 
     let mut values: PgVec<'_, (Datum, i32)> = mcx::vec_with_capacity_in(col_mcx, samplerows as usize)?;
     for rowno in 0..samplerows as usize {
@@ -3067,7 +3065,7 @@ fn compute_scalar_stats<'mcx>(
                 toowide_cnt += 1;
                 continue;
             }
-            if raw[0] & 0x03 != 0 {
+            if raw[0] & 0x03 != 0 && !(short_ok && rows::is_short(raw)) {
                 value = detoast_sample_value(col_mcx, raw)?;
             }
         } else if is_varwidth {
@@ -3077,6 +3075,12 @@ fn compute_scalar_stats<'mcx>(
         values.push((value, tupno));
     }
     let values_cnt = values.len() as i32;
+    let kept = |d: Datum, stats: &VacAttrStats<'mcx>| -> PgResult<Datum> {
+        if short_ok && rows::is_short(varlena_image(d)) {
+            return detoast_sample_value(anl_mcx, varlena_image(d));
+        }
+        datum_copy_in(anl_mcx, d, stats.typbyval, stats.typlen)
+    };
 
     if values_cnt > 0 {
         let entry = typcache::lookup_type_cache(stats.attrtypid, typcache::TYPECACHE_CMP_PROC_FINFO)?;
@@ -3237,12 +3241,7 @@ fn compute_scalar_stats<'mcx>(
             let mut mcv_values: PgVec<'mcx, Datum> = mcx::vec_with_capacity_in(anl_mcx, num_mcv as usize)?;
             let mut mcv_freqs: PgVec<'mcx, f32> = mcx::vec_with_capacity_in(anl_mcx, num_mcv as usize)?;
             for item in track.iter().take(num_mcv as usize) {
-                mcv_values.push(datum_copy_in(
-                    anl_mcx,
-                    values[item.first as usize].0,
-                    stats.typbyval,
-                    stats.typlen,
-                )?);
+                mcv_values.push(kept(values[item.first as usize].0, stats)?);
                 mcv_freqs.push(item.count as f32 / samplerows as f32);
             }
             stats.stakind[slot_idx] = STATISTIC_KIND_MCV;
@@ -3300,12 +3299,7 @@ fn compute_scalar_stats<'mcx>(
             let mut pos = 0i32;
             let mut posfrac = 0i32;
             for _ in 0..num_hist {
-                hist_values.push(datum_copy_in(
-                    anl_mcx,
-                    values[pos as usize].0,
-                    stats.typbyval,
-                    stats.typlen,
-                )?);
+                hist_values.push(kept(values[pos as usize].0, stats)?);
                 pos += delta;
                 posfrac += deltafrac;
                 if posfrac >= num_hist - 1 {

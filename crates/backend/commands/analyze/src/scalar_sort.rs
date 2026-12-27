@@ -42,7 +42,7 @@ pub(crate) fn sort_by_cmp(
 /// The same result for a comparator whose order is total and reached more cheaply than a comparison at a time: a type of
 /// one word sorts by a word of the same order (`sort_words`), a numeric by its abbreviated key first, and a text column sorts by its bytes first, which brings equal values
 /// together, so the locale compares each distinct value only. `false`: not such a comparator, nothing done. `values[i]` is
-/// at sample position `i`, a text or a numeric uncompressed under its four-byte header.
+/// at sample position `i`, a text or a numeric inline and uncompressed.
 pub(crate) fn sort_total(
     mcx: Mcx<'_>,
     cmp: SortComparator,
@@ -51,20 +51,20 @@ pub(crate) fn sort_total(
     interrupts: fn() -> PgResult<()>,
 ) -> PgResult<bool> {
     let n = values.len();
-    let mut sorted: PgVec<'_, Item> = mcx::vec_with_capacity_in(mcx, n)?;
+    let mut spare: PgVec<'_, (u64, i32)> = mcx::vec_with_capacity_in(mcx, n)?;
     // the second value of each neighbouring pair that is equal to the first links the first to it
-    let mut push = |v: Item, equal: bool| {
+    let mut push = |sorted: &mut PgVec<'_, (u64, i32)>, v: Item, equal: bool| {
         if let (true, Some(last)) = (equal, sorted.last()) {
             link[last.1 as usize] = v.1;
         }
-        sorted.push(v);
+        sorted.push((v.0.as_u64(), v.1));
     };
     if let Some(word) = order_word(cmp) {
         let mut words: PgVec<'_, (u64, i32)> = mcx::vec_with_capacity_in(mcx, n)?;
         words.extend(values.iter().map(|v| (word(v.0), v.1)));
-        sort_words(mcx, &mut words)?;
+        sort_words(&mut words, &mut spare);
         for (i, w) in words.iter().enumerate() {
-            push(values[w.1 as usize], i > 0 && words[i - 1].0 == w.0);
+            push(&mut spare, values[w.1 as usize], i > 0 && words[i - 1].0 == w.0);
         }
     } else if matches!(cmp, SortComparator::Numeric) {
         let image = |pos: i32| text_bytes(values[pos as usize].0);
@@ -73,27 +73,24 @@ pub(crate) fn sort_total(
         let mut words: PgVec<'_, (u64, i32)> = mcx::vec_with_capacity_in(mcx, n)?;
         // an abbreviated key's signed order is the values' reversed
         words.extend(values.iter().map(|v| (!::adt_numeric::sortsupport::abbrev_word(text_bytes(v.0)) ^ 1 << 63, v.1)));
-        sort_words(mcx, &mut words)?;
+        sort_words(&mut words, &mut spare);
         sort_ties(&mut words, full);
         for (i, w) in words.iter().enumerate() {
-            push(values[w.1 as usize], i > 0 && words[i - 1].0 == w.0 && full(words[i - 1].1, w.1).is_eq());
+            push(&mut spare, values[w.1 as usize], i > 0 && words[i - 1].0 == w.0 && full(words[i - 1].1, w.1).is_eq());
         }
     } else if matches!(cmp, SortComparator::TextC) || matches!(cmp, SortComparator::TextLocale(l) if l.deterministic) {
         let bytes = |pos: i32| text_bytes(values[pos as usize].0);
         let mut order: PgVec<'_, (u64, i32)> = mcx::vec_with_capacity_in(mcx, n)?;
         order.extend(values.iter().map(|v| (prefix(text_bytes(v.0)), v.1)));
-        sort_words(mcx, &mut order)?;
+        sort_words(&mut order, &mut spare);
         sort_ties(&mut order, |a, b| bytes(a).cmp(bytes(b)));
         interrupts()?;
         // each distinct value with its places in `order`
-        let mut runs: PgVec<'_, (Datum, u32, u32)> = PgVec::new_in(mcx);
+        let mut runs: PgVec<'_, (Datum, u32, u32)> = mcx::vec_with_capacity_in(mcx, n)?;
         for (i, o) in order.iter().enumerate() {
             match runs.last_mut() {
                 Some(r) if order[r.1 as usize].0 == o.0 && text_bytes(r.0) == bytes(o.1) => r.2 += 1,
-                _ => {
-                    mcx::pgvec_reserve(&mut runs, 1)?;
-                    runs.push((values[o.1 as usize].0, i as u32, 1));
-                }
+                _ => runs.push((values[o.1 as usize].0, i as u32, 1)),
             }
         }
         if let SortComparator::TextLocale(l) = cmp {
@@ -103,13 +100,13 @@ pub(crate) fn sort_total(
         }
         for r in runs.iter() {
             for (i, o) in order[r.1 as usize..(r.1 + r.2) as usize].iter().enumerate() {
-                push(values[o.1 as usize], i > 0);
+                push(&mut spare, values[o.1 as usize], i > 0);
             }
         }
     } else {
         return Ok(false);
     }
-    values.copy_from_slice(&sorted);
+    values.iter_mut().zip(&spare).for_each(|(to, v)| *to = (Datum::from_u64(v.0), v.1));
     Ok(true)
 }
 
@@ -118,16 +115,16 @@ const RADIX_ROWS: usize = 1 << 11;
 
 /// Words beside their sample positions, which ascend, sorted by word, equal words by position: a radix from the lowest
 /// digit on over the bits the words differ in, which keeps equal words as they came. A column of few values, or of small
-/// ones, takes a pass or two.
-fn sort_words(mcx: Mcx<'_>, words: &mut [(u64, i32)]) -> PgResult<()> {
+/// ones, takes a pass or two. `spare`: room for as many, empty.
+fn sort_words(words: &mut [(u64, i32)], spare: &mut PgVec<'_, (u64, i32)>) {
     const DIGIT: u32 = 11;
     const PASSES: usize = u64::BITS.div_ceil(DIGIT) as usize;
     if words.is_sorted_by_key(|w| w.0) {
-        return Ok(());
+        return;
     }
     if words.len() < RADIX_ROWS {
         words.sort_unstable();
-        return Ok(());
+        return;
     }
     let (lo, hi) = words.iter().fold((u64::MAX, 0), |(lo, hi), w| (lo.min(w.0), hi.max(w.0)));
     let passes = (u64::BITS - (hi - lo).leading_zeros()).div_ceil(DIGIT) as usize;
@@ -136,7 +133,6 @@ fn sort_words(mcx: Mcx<'_>, words: &mut [(u64, i32)]) -> PgResult<()> {
     for w in words.iter() {
         at[..passes].iter_mut().enumerate().for_each(|(p, n)| n[digit(w.0, p)] += 1);
     }
-    let mut spare: PgVec<'_, (u64, i32)> = mcx::vec_with_capacity_in(mcx, words.len())?;
     spare.extend_from_slice(words);
     let (mut from, mut to) = (&mut *words, &mut spare[..]);
     for (p, at) in at[..passes].iter_mut().enumerate() {
@@ -152,7 +148,7 @@ fn sort_words(mcx: Mcx<'_>, words: &mut [(u64, i32)]) -> PgResult<()> {
     if passes % 2 == 1 {
         to.copy_from_slice(from);
     }
-    Ok(())
+    spare.clear();
 }
 
 /// `sort_words`' order with equal words by `cmp` of their positions' values, then by position.
@@ -270,9 +266,19 @@ fn sort_by_weights(
         },
         interrupts,
     )?;
-    let mut sorted: PgVec<'_, (Datum, u32, u32)> = mcx::vec_with_capacity_in(mcx, runs.len())?;
-    sorted.extend(order.iter().map(|o| runs[o.3 as usize]));
-    for (i, w) in sorted.windows(2).enumerate() {
+    // `runs` in that order, by cycles
+    for start in 0..order.len() {
+        let mut to = start;
+        loop {
+            let from = core::mem::replace(&mut order[to].3, to as u32) as usize;
+            if from == start {
+                break;
+            }
+            runs.swap(to, from);
+            to = from;
+        }
+    }
+    for (i, w) in runs.windows(2).enumerate() {
         if apply_cmp(cmp, w[0].0, w[1].0) >= 0 {
             return Ok(false);
         }
@@ -280,7 +286,6 @@ fn sort_by_weights(
             interrupts()?;
         }
     }
-    runs.copy_from_slice(&sorted);
     Ok(true)
 }
 
@@ -307,9 +312,10 @@ fn order_word(cmp: SortComparator) -> Option<fn(Datum) -> u64> {
     })
 }
 
-/// The payload of a varlena value under a four-byte header.
+/// The payload of an inline varlena value.
 fn text_bytes<'a>(d: Datum) -> &'a [u8] {
-    &crate::varlena_image(d)[4..]
+    let image = crate::varlena_image(d);
+    &image[if crate::rows::is_short(image) { 1 } else { 4 }..]
 }
 
 /// The first eight bytes as a word in their order; a shorter value padded with zeros, which no text holds.
@@ -339,7 +345,7 @@ mod tests {
         };
         let mut texts: Vec<Vec<u8>> = Vec::new();
         for few in [false, true] {
-            for _ in 0..4_000 {
+            for i in 0..4_000 {
                 let r = next();
                 let s = match r % 3 {
                     _ if few => format!("model-{}", r % 40),
@@ -347,7 +353,8 @@ mod tests {
                     // paths: letters of both cases and accents, punctuation the locale looks at last
                     _ => (0..(r >> 8) % 24).map(|i| ["a", "B", "b", "/", "-", "_", ".", " ", "\u{e9}", "e", "1", "Z"][(r >> (i % 11 * 5)) as usize % 12]).collect(),
                 };
-                let mut image = (((s.len() + 4) as u32) << 2).to_le_bytes().to_vec();
+                // every other one under a short header
+                let mut image = if i % 2 == 0 { (((s.len() + 4) as u32) << 2).to_le_bytes().to_vec() } else { vec![(s.len() as u8 + 1) << 1 | 1] };
                 image.extend_from_slice(s.as_bytes());
                 texts.push(image);
             }
@@ -408,8 +415,9 @@ mod tests {
         }
         // the weights' guess holds for these texts, else the case above took the comparisons
         let mut distinct = texts[..4_000].to_vec();
-        distinct.sort_unstable();
-        distinct.dedup();
+        let body = |t: &Vec<u8>| text_bytes(Datum::from_usize(t.as_ptr() as usize)).to_vec();
+        distinct.sort_unstable_by_key(body);
+        distinct.dedup_by_key(|t| body(t));
         let mut runs: Vec<_> = distinct.iter().map(|t| (Datum::from_usize(t.as_ptr() as usize), 0, 1)).collect();
         assert!(sort_by_weights(mcx, locale, &mut runs, || Ok(())).unwrap());
         let mut one = [(Datum::from_i32(1), 0)];
