@@ -816,13 +816,14 @@ fn shards() -> &'static [Shard; SHARDS] {
 /// it also reclaims those independently of same-key re-insertion.
 ///
 /// Sized to roughly mirror the catcache ceiling scaled to a shared, all-session
-/// store: ~262k entries. Relcache cores run ~1.2 KB, so a many-relation
-/// database fills it at ~320 MB; the byte cap (off by default) bounds that
-/// instead. `0` disables a cap. `PGRUST_L2_CACHE_MAX_ENTRIES` /
+/// store: ~262k entries, and 128 MiB, since a key is as long as its asker makes
+/// it (a parameter's name of a megabyte is a negative entry of a megabyte).
+/// Relcache cores run ~1.2 KB: past some 100k relations the rest are read from
+/// the catalogs. `0` disables a cap. `PGRUST_L2_CACHE_MAX_ENTRIES` /
 /// `PGRUST_L2_CACHE_MAX_BYTES` override them (env wins if set; cached at first
 /// read).
 const L2_MAX_ENTRIES_DEFAULT: usize = 262_144;
-const L2_MAX_BYTES_DEFAULT: usize = 0;
+const L2_MAX_BYTES_DEFAULT: usize = 128 << 20;
 
 #[inline]
 fn l2_max_entries() -> usize {
@@ -1465,11 +1466,11 @@ mod tests {
     }
 
     /// C2: a published entry's bytes move from the publishing thread's memory account onto the L2's, and back to the
-    /// unlinking thread's at its unlink (an invalidation here). A gigabyte's estimate, so the other tests' 8-byte entries
-    /// and this thread's own allocations stay inside the tolerance.
+    /// unlinking thread's at its unlink (an invalidation here). An estimate that fits a shard's share of the byte cap and
+    /// leaves the other tests' 8-byte entries and this thread's own allocations inside the tolerance.
     #[test]
     fn a_published_entry_is_on_the_catalog_l2_account_until_unlinked() {
-        const N: i64 = 1 << 30;
+        const N: i64 = 3 << 19;
         let me = memledger::Acct::backend(4084);
         let _in = memledger::charge::enter_as(memledger::Owner::Session(me));
         let mine = || {
@@ -1477,7 +1478,7 @@ mod tests {
             memledger::account_row(me).account_bytes
         };
         let l2 = || memledger::account_row(LEDGER).account_bytes;
-        let near = |x: i64, want: i64| (x - want).abs() < (1 << 20);
+        let near = |x: i64, want: i64| (x - want).abs() < (1 << 18);
         let (m0, l0) = (mine(), l2());
         let dom = Domain::Rel(1_000_200);
         let k = rel_key(1_000_200, 5);
