@@ -258,7 +258,7 @@ pub(crate) fn exec_query_params(
     with_entry(key, |e| -> PgResult<QueryResult> {
         park_pending_entry(e)?;
         let conn = e.conn.as_mut().expect("live connection");
-        conn.drain();
+        conn.drain_interruptible()?;
         if !conn.send_query_params(sql, &[], params) {
             return Err(remote_error(&QueryResult::conn_error(conn.error_message()), Some(sql)));
         }

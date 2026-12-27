@@ -427,6 +427,11 @@ fn wait_socket_until(
     if bare_client() {
         return poll_socket(fd, events, deadline_ns);
     }
+    // C's FATAL has left the process by now; here it is an error on its way up, whose cleanups must not wait for a peer
+    // that may never answer: nothing sets the latch a second time.
+    if let Some(e) = init_small::globals::FatalRaised() {
+        return Err(e);
+    }
     let timeout = if deadline_ns.is_some() { WL_TIMEOUT } else { 0 };
     loop {
         let rc = latch::WaitLatchOrSocket(
@@ -3024,7 +3029,7 @@ impl PgConn {
         params: &[Option<&str>],
     ) -> PgResult<QueryResult> {
         if self.pending_results {
-            self.drain();
+            self.drain_interruptible()?;
         }
         if !self.send_query_params(query, param_types, params) {
             return Ok(QueryResult::error(self.err.clone()));
@@ -3040,7 +3045,7 @@ impl PgConn {
         param_types: &[Oid],
     ) -> PgResult<QueryResult> {
         if self.pending_results {
-            self.drain();
+            self.drain_interruptible()?;
         }
         if !self.send_prepare(stmt_name, query, param_types) {
             return Ok(QueryResult::error(self.err.clone()));
@@ -3055,7 +3060,7 @@ impl PgConn {
         params: &[Option<&str>],
     ) -> PgResult<QueryResult> {
         if self.pending_results {
-            self.drain();
+            self.drain_interruptible()?;
         }
         if !self.send_query_prepared(stmt_name, params) {
             return Ok(QueryResult::error(self.err.clone()));
@@ -3508,7 +3513,8 @@ impl PgConn {
     }
 
     // Error-path cleanup: swallow everything through ReadyForQuery so the
-    // connection is reusable (C's PG_CATCH PQgetResult-until-NULL loop).
+    // connection is reusable (C's PG_CATCH PQgetResult-until-NULL loop). For
+    // a client process: a backend's interrupt would be lost here.
     pub fn drain(&mut self) {
         let _ = self.drain_interruptible();
     }

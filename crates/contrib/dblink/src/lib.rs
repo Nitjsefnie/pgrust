@@ -455,7 +455,11 @@ fn fc_dblink_record(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgRes
     };
 
     let out = if res.status != ExecStatus::CommandOk && res.status != ExecStatus::TuplesOk {
-        with_target(&mut target, |c| c.drain(), || ())?;
+        let drained = with_target(&mut target, |c| c.drain_interruptible(), || Ok(()))?;
+        if drained.is_err() {
+            terminate_transient(&mut target);
+        }
+        drained?;
         let errmsg = target_error_message(&mut target)?;
         res_error(&errmsg, conname.as_deref(), &res, fail, "while executing query")?;
         Ok(sink.finish_empty(unsafe { &mut *fcinfo_ptr }))
