@@ -1,4 +1,5 @@
 use super::*;
+use crate::init::write_handles;
 
 use std::sync::atomic::{AtomicI32, AtomicU32};
 use std::sync::Once;
