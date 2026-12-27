@@ -34,10 +34,10 @@
 # same-named slots in two seam crates share one installed/uninstalled verdict
 # (all 5 existing collisions are installed in production).
 #
-# Allowlist: crates/_support/seams_init/tests/lint-seam-installs.allow (override: LINT_SEAM_ALLOWLIST).
+# Allowlist: crates/_support/seams_init/tests/lint-seam-installs.allow (override: PGRUST_LINT_SEAM_ALLOWLIST).
 # Tab-separated: <slot | crate:name> <class> <reason...>. Stale entries (no
 # longer violations) WARN but do not fail. Run with
-# LINT_SEAM_ALLOWLIST=/dev/null to see every open instance.
+# PGRUST_LINT_SEAM_ALLOWLIST=/dev/null to see every open instance.
 #
 # Standalone:   crates/_support/seams_init/tests/lint-seam-installs.sh          (exit 0 = clean)
 # Unit-shaped:  cargo test -p seams_init --test lint_seam_installs
@@ -46,7 +46,7 @@ set -u
 # REPO is the public workspace root (this file is public/crates/_support/seams_init/tests/*.sh);
 # git rev-parse --show-toplevel would return the monorepo root, one level up.
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
-ALLOWLIST="${LINT_SEAM_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-seam-installs.allow}"
+ALLOWLIST="${PGRUST_LINT_SEAM_ALLOWLIST:-${LINT_SEAM_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-seam-installs.allow}}"
 SEAMS_INIT="$REPO/crates/_support/seams_init/src/lib.rs"
 [ -f "$SEAMS_INIT" ] || { echo "lint-seam-installs: $SEAMS_INIT not found"; exit 2; }
 

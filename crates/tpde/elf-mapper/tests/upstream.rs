@@ -1000,13 +1000,13 @@ fn unwind_child() {
     let mut case = build(context.mcx(), Architecture::Aarch64, Fixture::Native);
     let mut mapper = ElfMapper::new(context.mcx()).unwrap();
     let retained = context.used();
-    std::env::set_var("TPDE_MAPPER_PROBE_ARMED", "1");
+    std::env::set_var("PGRUST_TPDE_MAPPER_PROBE_ARMED", "1");
     if mode == "llvm-missing-remove" {
         // SAFETY: valid empty EH metadata reaches the controlled missing-unregister admission check.
         assert!(!unsafe { mapper.map(&mut case.asm, |_| 0) }.unwrap());
         assert!(mapper.get_mapped_range().is_none());
         assert_eq!(context.used(), retained);
-        std::env::remove_var("TPDE_MAPPER_PROBE_ARMED");
+        std::env::remove_var("PGRUST_TPDE_MAPPER_PROBE_ARMED");
         println!("TPDE_ELF_MAPPER_UNWIND_MISSING_REMOVE PASS refusal=1 registrations=0 budget_released=1");
         return;
     }
@@ -1016,7 +1016,7 @@ fn unwind_child() {
     // SAFETY: the same empty-EH image remains valid after reset.
     assert!(unsafe { mapper.map(&mut case.asm, |_| 0) }.unwrap());
     drop(mapper);
-    std::env::remove_var("TPDE_MAPPER_PROBE_ARMED");
+    std::env::remove_var("PGRUST_TPDE_MAPPER_PROBE_ARMED");
     println!("TPDE_ELF_MAPPER_UNWIND_CHILD PASS mappings=2 reset=1 drop=1");
 }
 
@@ -1094,7 +1094,8 @@ fn run_rust_unwind(work: &Path, mode: &str, missing_remove: bool, library: &Path
         ])
         .env("LD_PRELOAD", &library)
         .env("TPDE_MAPPER_UNWIND_CHILD", mode)
-        .env("TPDE_MAPPER_PROBE_LOG", &rust_log)
+        .env("PGRUST_TPDE_MAPPER_PROBE_LOG", &rust_log)
+        .env_remove("PGRUST_TPDE_MAPPER_PROBE_ARMED")
         .env_remove("TPDE_MAPPER_PROBE_ARMED");
     let result = common::checked(&mut command, work, &format!("unwind-{mode}-rust"));
     if missing_remove {
@@ -1119,8 +1120,9 @@ fn run_cpp_unwind(work: &Path, mode: &str, library: &Path, reference: &Reference
     command
         .stdin(Stdio::from(fs::File::open(input).unwrap()))
         .env("LD_PRELOAD", &library)
-        .env("TPDE_MAPPER_PROBE", mode)
-        .env("TPDE_MAPPER_PROBE_LOG", &cpp_log)
+        .env("PGRUST_TPDE_MAPPER_PROBE", mode)
+        .env("PGRUST_TPDE_MAPPER_PROBE_LOG", &cpp_log)
+        .env_remove("PGRUST_TPDE_MAPPER_PROBE_ARMED")
         .env_remove("TPDE_MAPPER_PROBE_ARMED");
     let result = common::checked(&mut command, work, &format!("unwind-{mode}-cpp"));
     let mut reader = Reader(&result.stdout);

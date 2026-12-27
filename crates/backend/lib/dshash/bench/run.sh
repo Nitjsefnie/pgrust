@@ -1,11 +1,11 @@
 #!/bin/sh
 # Paired dshash microbench (rig fat-LTO Rust vs cref.c clang -O3), method
-# identical to bench/run.sh: best-of-REPS ns + INSTR=1 two-point perf slope.
-# TUNE=neoverse-v2 CREF_CC=clang-16 for Graviton verdicts.
+# identical to bench/run.sh: best-of-PGRUST_REPS ns + PGRUST_INSTR=1 two-point perf slope.
+# TUNE=neoverse-v2 PGRUST_CREF_CC=clang-16 for Graviton verdicts.
 set -eu
 cd "$(dirname "$0")"
 
-REPS=${REPS:-5}
+REPS=${PGRUST_REPS:-${REPS:-5}}
 BENCHES=${*:-"dshash_find_shared_hit dshash_find_excl_hit dshash_find_miss dshash_fii_hit dshash_insert_delete"}
 
 iters_for() {
@@ -18,7 +18,7 @@ iters_for() {
 
 TDIR="target${TUNE:+-$TUNE}"
 (cd rig && RUSTFLAGS="${TUNE:+-C target-cpu=$TUNE}" CARGO_TARGET_DIR="$TDIR" cargo build --release -q)
-${CREF_CC:-clang} -O3 -std=gnu11 -Wall ${TUNE:+-mcpu=$TUNE} -o cref_dshash cref.c
+${PGRUST_CREF_CC:-${CREF_CC:-clang}} -O3 -std=gnu11 -Wall ${TUNE:+-mcpu=$TUNE} -o cref_dshash cref.c
 RIG="rig/$TDIR/release/dshash-rig"
 CREF=./cref_dshash
 
@@ -40,7 +40,7 @@ slope_instr() {
 }
 
 printf '%-24s %10s %10s %8s' bench rust_ns c_ns ratio
-[ "${INSTR:-0}" = "1" ] && printf ' %12s %12s %8s' rust_instr c_instr i_ratio
+[ "${PGRUST_INSTR:-${INSTR:-0}}" = "1" ] && printf ' %12s %12s %8s' rust_instr c_instr i_ratio
 printf '\n'
 
 for b in $BENCHES; do
@@ -54,7 +54,7 @@ for b in $BENCHES; do
     c=$("$CREF" "$b" "$it" "$REPS" | cut -f2)
     ratio=$(echo "$r $c" | awk '{printf "%.2f", $1/$2}')
     printf '%-24s %10s %10s %8s' "$b" "$r" "$c" "$ratio"
-    if [ "${INSTR:-0}" = "1" ]; then
+    if [ "${PGRUST_INSTR:-${INSTR:-0}}" = "1" ]; then
         rio=$(slope_instr "$RIG" "$b" "$it")
         cio=$(slope_instr "$CREF" "$b" "$it")
         iratio=$(echo "$rio $cio" | awk '{printf "%.2f", ($2 > 0) ? $1/$2 : 0}')

@@ -29,7 +29,7 @@
 #      "shut down" in pg_controldata, no panic lines in wasm stderr.
 #
 # Prereqs: node >= 24 class with JSPI (WebAssembly.Suspending), python3,
-# C PostgreSQL 18 initdb (PGINSTALL or /opt/homebrew/bin), native binary
+# C PostgreSQL 18 initdb (PGRUST_PGINSTALL or /opt/homebrew/bin), native binary
 # (PGRUST_NATIVE_BIN or target/debug/postgres), wasm module (PGRUST_WASM_BIN
 # or target/wasm32-wasip1/{wasm-release,debug}/postgres.wasm).
 set -u
@@ -43,10 +43,10 @@ node -e 'process.exit(typeof WebAssembly.Suspending === "function" && typeof Web
     || { echo "this node has no JSPI (WebAssembly.Suspending/promising)"; exit 2; }
 
 PGBIN=""
-for cand in "${PGINSTALL:-}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
+for cand in "${PGRUST_PGINSTALL:-${PGINSTALL:-}}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
     [ -n "$cand" ] && [ -x "$cand/initdb" ] && PGBIN="$cand" && break
 done
-[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGINSTALL)"; exit 2; }
+[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGRUST_PGINSTALL)"; exit 2; }
 
 NATIVE_BIN="${PGRUST_NATIVE_BIN:-$REPO/target/debug/postgres}"
 [ -x "$NATIVE_BIN" ] || { echo "no native binary at $NATIVE_BIN"; exit 2; }
@@ -65,7 +65,7 @@ done
 [ -n "${TZSRC:-}" ] || { echo "no timezone share dir under $PGBIN/../share"; exit 2; }
 
 . "$REPO/wasm/lib/scratch.sh"
-WORK="${WASM_WIRE_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-wire-e2e)}"
+WORK="${PGRUST_WASM_WIRE_E2E_DIR:-${WASM_WIRE_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-wire-e2e)}}"
 scratch_adopt "$WORK"
 rm -rf "$WORK"; mkdir -p "$WORK"
 
@@ -116,7 +116,7 @@ SELECT 'end of adversarial battery' AS fin
 SQL
 
 echo "=== assets: wasm/build.sh (initdb + pack) ==="
-PGRUST_ASSETS="$WORK/assets" PGRUST_WASM="$WASM_BIN" PGRUST_COMPRESS=0 PGINSTALL="$PGBIN" \
+PGRUST_ASSETS="$WORK/assets" PGRUST_WASM="$WASM_BIN" PGRUST_COMPRESS=0 PGRUST_PGINSTALL="$PGBIN" \
     "$WEB/build.sh" > "$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; echo "VERDICT: wasm-web-wire-e2e FAIL (build.sh)"; exit 1; }
 
 echo "=== initdb (native arm datadir) ==="

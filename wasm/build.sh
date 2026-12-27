@@ -17,7 +17,7 @@
 #   PGRUST_DATADIR an initdb'd datadir to bundle at /pgdata; when unset, one is
 #                  minted here with pgrust's own initdb (target/release/initdb,
 #                  or PGRUST_INITDB) and, failing that, the C PostgreSQL 18
-#                  initdb (set PGINSTALL
+#                  initdb (set PGRUST_PGINSTALL
 #                  to its bin dir; /opt/homebrew/bin is probed)
 #   PGRUST_SHARE   a share dir carrying timezone/timezonesets, bundled at
 #                  /share; when unset it is derived from the initdb install.
@@ -53,10 +53,10 @@ if [[ -z "$DATADIR" ]]; then
   done
   if [[ -z "$INITDB" ]]; then
     PGBIN=""
-    for cand in "${PGINSTALL:-}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
+    for cand in "${PGRUST_PGINSTALL:-${PGINSTALL:-}}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
       [[ -n "$cand" && -x "$cand/initdb" ]] && PGBIN="$cand" && break
     done
-    [[ -n "$PGBIN" ]] || { echo "no initdb found: build pgrust's (cargo build --release -p initdb) or set PGINSTALL / PGRUST_DATADIR"; exit 1; }
+    [[ -n "$PGBIN" ]] || { echo "no initdb found: build pgrust's (cargo build --release -p initdb) or set PGRUST_PGINSTALL / PGRUST_DATADIR"; exit 1; }
     INITDB="$PGBIN/initdb"
     if [[ -z "$SHARE" ]]; then
       for tz in "$PGBIN/../share/postgresql/timezone" "$PGBIN/../share/postgresql@18/timezone"; do

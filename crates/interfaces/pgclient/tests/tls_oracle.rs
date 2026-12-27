@@ -3,7 +3,7 @@
 // negotiation, and a cleartext-only server, each driven through pgclient AND
 // through the C oracle's psql (libpq) against the same live C 18.x server;
 // the answer (pg_stat_ssl.ssl) or the connection error text must be
-// byte-identical. Oracle: $PGRUST_C_ORACLE / $PGINSTALL / $PG_BINDIR, else
+// byte-identical. Oracle: $PGRUST_C_ORACLE / $PGRUST_PGINSTALL / $PG_BINDIR, else
 // the usual install dirs; absent = SKIP unless PGRUST_REQUIRE_ORACLE=1.
 #![cfg(not(target_family = "wasm"))]
 
@@ -22,7 +22,7 @@ use openssl::x509::{X509Name, X509NameBuilder, X509};
 const QUERY: &str = "select ssl::text from pg_stat_ssl where pid = pg_backend_pid()";
 
 fn oracle_bin() -> Option<PathBuf> {
-    let mut cands: Vec<PathBuf> = ["PGRUST_C_ORACLE", "PGINSTALL", "PG_BINDIR"]
+    let mut cands: Vec<PathBuf> = ["PGRUST_C_ORACLE", "PGRUST_PGINSTALL", "PGINSTALL", "PG_BINDIR"]
         .iter()
         .filter_map(|k| std::env::var_os(k))
         .map(PathBuf::from)

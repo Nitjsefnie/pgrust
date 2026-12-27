@@ -76,7 +76,7 @@ class Tree:
     def __init__(self, repo, rev=None):
         self.repo, self.rev, self.cache = repo, rev, {}
         self.cat = None   # REV's reads: one `git cat-file --batch` process (batch_text)
-        self.batch = os.environ.get("ALLOCLINT_BATCH_READ", "1") != "0"   # 0: one `git show` per file (the old path)
+        self.batch = os.environ.get("PGRUST_ALLOCLINT_BATCH_READ", os.environ.get("ALLOCLINT_BATCH_READ", "1")) != "0"   # 0: one `git show` per file (the old path)
 
     def files(self):
         rc, out = git(self.repo, "ls-tree", "-r", "--name-only", self.rev) if self.rev else git(self.repo, "ls-files")
@@ -584,7 +584,7 @@ def selftest():
         subprocess.run(["git", "init", "-q", r], check=True)
         subprocess.run(["git", "-C", r, "add", "-A"], check=True)
         subprocess.run(["git", "-C", r, "-c", "user.email=x@y", "-c", "user.name=x", "commit", "-qm", "s"], check=True)
-        # batch reads (ALLOCLINT_BATCH_READ, default on) give `git show`'s text; a tree or a missing path: show's answer
+        # batch reads (PGRUST_ALLOCLINT_BATCH_READ, default on) give `git show`'s text; a tree or a missing path: show's answer
         tb = Tree(r, "HEAD")
         for p in ("Cargo.toml", "crates/lib1/src/lib.rs", "crlf.txt", "no/such.rs", "crates", "crates/lib1/src/fixt.rs"):
             rc, want = git(r, "show", f"HEAD:{p}")
@@ -594,12 +594,12 @@ def selftest():
             assert tb.batch_text(p) == (None if p == "crates" else want), p
         assert tb.cat is not None and tb.text("crlf.txt") == "a\nb\nc\n\u00e9\n"
         tb.close()
-        os.environ["ALLOCLINT_BATCH_READ"] = "0"
+        os.environ["PGRUST_ALLOCLINT_BATCH_READ"] = "0"
         try:
             to = Tree(r, "HEAD")
             assert to.text("crlf.txt") == "a\nb\nc\n\u00e9\n" and to.text("no/such.rs") == "" and to.cat is None
         finally:
-            del os.environ["ALLOCLINT_BATCH_READ"]
+            del os.environ["PGRUST_ALLOCLINT_BATCH_READ"]
         for rev in (None, "HEAD"):
             t = Tree(r, rev)
             closure, roots = server_closure(t)

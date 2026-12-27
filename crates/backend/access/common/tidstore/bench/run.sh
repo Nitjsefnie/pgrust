@@ -1,14 +1,14 @@
 #!/bin/sh
 # Paired tidstore microbench (rig fat-LTO Rust vs vendored-C clang -O3),
-# method identical to bench/run.sh: best-of-REPS ns + INSTR=1 two-point perf
-# slope. TUNE=neoverse-v2 CREF_CC=clang-16 for Graviton verdicts.
+# method identical to bench/run.sh: best-of-PGRUST_REPS ns + PGRUST_INSTR=1 two-point perf
+# slope. TUNE=neoverse-v2 PGRUST_CREF_CC=clang-16 for Graviton verdicts.
 # C side compiles the UNMODIFIED vendored tidstore.c (+ verbatim
-# mcxt/aset/slab/bump) against real PG 18 server headers: PG_INCLUDE, the
+# mcxt/aset/slab/bump) against real PG 18 server headers: PGRUST_PG_INCLUDE, the
 # sibling checkout, or pg_config (PGDG on CI cluster pods).
 set -eu
 cd "$(dirname "$0")"
 
-REPS=${REPS:-5}
+REPS=${PGRUST_REPS:-${REPS:-5}}
 BENCHES=${*:-"tidstore_set_dense tidstore_set_inline tidstore_member_hit tidstore_member_miss tidstore_iterate"}
 
 iters_for() {
@@ -21,7 +21,7 @@ iters_for() {
     esac
 }
 
-PG_INC="${PG_INCLUDE:-}"
+PG_INC="${PGRUST_PG_INCLUDE:-${PG_INCLUDE:-}}"
 [ -z "$PG_INC" ] && [ -f ../../../../../../../pgrust/postgres-18.3/src/include/postgres.h ] && PG_INC=../../../../../../../pgrust/postgres-18.3/src/include
 if [ -z "$PG_INC" ] && [ "$(uname -s)" = "Linux" ]; then
     for pc in pg_config /usr/lib/postgresql/*/bin/pg_config; do
@@ -35,12 +35,12 @@ if [ -z "$PG_INC" ] && [ "$(uname -s)" = "Linux" ]; then
         done
     fi
 fi
-[ -n "$PG_INC" ] || { echo "no PG include tree found (set PG_INCLUDE)" >&2; exit 1; }
+[ -n "$PG_INC" ] || { echo "no PG include tree found (set PGRUST_PG_INCLUDE)" >&2; exit 1; }
 echo "cref: PG includes from $PG_INC"
 
 TDIR="target${TUNE:+-$TUNE}"
 (cd rig && RUSTFLAGS="${TUNE:+-C target-cpu=$TUNE}" CARGO_TARGET_DIR="$TDIR" cargo build --release -q)
-${CREF_CC:-clang} -O3 -std=gnu11 -Wall -Wno-unused-function ${TUNE:+-mcpu=$TUNE} -I"$PG_INC" \
+${PGRUST_CREF_CC:-${CREF_CC:-clang}} -O3 -std=gnu11 -Wall -Wno-unused-function ${TUNE:+-mcpu=$TUNE} -I"$PG_INC" \
     -o cref_tidstore cref/main.c cref/shims.c \
     cref/vendor/tidstore.c cref/vendor/mcxt.c cref/vendor/aset.c \
     cref/vendor/slab.c cref/vendor/bump.c cref/vendor/generation.c \
@@ -66,7 +66,7 @@ slope_instr() {
 }
 
 printf '%-24s %10s %10s %8s' bench rust_ns c_ns ratio
-[ "${INSTR:-0}" = "1" ] && printf ' %12s %12s %8s' rust_instr c_instr i_ratio
+[ "${PGRUST_INSTR:-${INSTR:-0}}" = "1" ] && printf ' %12s %12s %8s' rust_instr c_instr i_ratio
 printf '\n'
 
 for b in $BENCHES; do
@@ -75,7 +75,7 @@ for b in $BENCHES; do
     c=$("$CREF" "$b" "$it" "$REPS" | cut -f2)
     ratio=$(echo "$r $c" | awk '{printf "%.2f", $1/$2}')
     printf '%-24s %10s %10s %8s' "$b" "$r" "$c" "$ratio"
-    if [ "${INSTR:-0}" = "1" ]; then
+    if [ "${PGRUST_INSTR:-${INSTR:-0}}" = "1" ]; then
         rio=$(slope_instr "$RIG" "$b" "$it")
         cio=$(slope_instr "$CREF" "$b" "$it")
         iratio=$(echo "$rio $cio" | awk '{printf "%.2f", ($2 > 0) ? $1/$2 : 0}')

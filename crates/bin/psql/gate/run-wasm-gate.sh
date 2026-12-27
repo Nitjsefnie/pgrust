@@ -22,10 +22,10 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 OUT="${1:-/tmp/psql-wasm-gate}"
 PORT=5442
 PGBIN=""
-for cand in "${PGINSTALL:-}" /opt/homebrew/opt/postgresql@18/bin /opt/homebrew/bin /tmp/pgrust_pginstall/bin; do
+for cand in "${PGRUST_PGINSTALL:-${PGINSTALL:-}}" /opt/homebrew/opt/postgresql@18/bin /opt/homebrew/bin /tmp/pgrust_pginstall/bin; do
     [ -n "$cand" ] && [ -x "$cand/initdb" ] && PGBIN="$cand" && break
 done
-[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGINSTALL)"; exit 2; }
+[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGRUST_PGINSTALL)"; exit 2; }
 mkdir -p "$OUT"
 
 normalize() {

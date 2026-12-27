@@ -69,7 +69,7 @@ RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry
         LLVM_PROFILE_FILE=/pgo/build/%p-%m.profraw RUSTFLAGS="-Cprofile-generate=/pgo/raw" CARGO_TARGET_DIR=target/pgo \
             cargo build --locked --profile "${CARGO_PROFILE}" -p main_main -p initdb -p pg_isready; \
         rm -rf /pgo/build; \
-        PGO_FIXTURE_EVENTS=1000000 PGO_FIXTURE_TENANTS=4000 benchmarks/pgo/gen-corpus.sh /pgo/corpus; \
+        PGRUST_PGO_FIXTURE_EVENTS=1000000 PGRUST_PGO_FIXTURE_TENANTS=4000 benchmarks/pgo/gen-corpus.sh /pgo/corpus; \
         cp -r "target/pgo/${CARGO_PROFILE}/share" /pgo/share; \
         mkdir /pgo/bin; mv /pgo/share /pgo/bin/; \
         for b in postgres initdb pg_isready; do cp "target/pgo/${CARGO_PROFILE}/$b" /pgo/bin/; done; \

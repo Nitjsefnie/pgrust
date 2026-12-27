@@ -131,8 +131,8 @@
 # Output ordering is deterministic (LC_ALL=C sorted; violations, then
 # warnings, then notes, then fixed-order per-category summary).
 #
-# Allowlist: crates/_support/seams_init/tests/lint-determinism.allow (override: LINT_DETERMINISM_ALLOWLIST).
-# Scan root: the repo (override: LINT_DETERMINISM_TREE=<dir containing crates/>).
+# Allowlist: crates/_support/seams_init/tests/lint-determinism.allow (override: PGRUST_LINT_DETERMINISM_ALLOWLIST).
+# Scan root: the repo (override: PGRUST_LINT_DETERMINISM_TREE=<dir containing crates/>).
 # Regeneration (audit/reseed under explicit charter ONLY — never routine; it
 # resurrects deleted rows and drops annotations):
 #     crates/_support/seams_init/tests/lint-determinism.sh --regen > crates/_support/seams_init/tests/lint-determinism.allow
@@ -147,8 +147,8 @@ set -u
 # REPO is the public workspace root (this file is public/crates/_support/seams_init/tests/*.sh);
 # git rev-parse --show-toplevel would return the monorepo root, one level up.
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
-TREE="${LINT_DETERMINISM_TREE:-$REPO}"
-ALLOWLIST="${LINT_DETERMINISM_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-determinism.allow}"
+TREE="${PGRUST_LINT_DETERMINISM_TREE:-${LINT_DETERMINISM_TREE:-$REPO}}"
+ALLOWLIST="${PGRUST_LINT_DETERMINISM_ALLOWLIST:-${LINT_DETERMINISM_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-determinism.allow}}"
 MODE="check"
 [ "${1:-}" = "--regen" ] && MODE="regen"
 

@@ -31,11 +31,11 @@
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"  # the public workspace root (git toplevel is the monorepo)
-PGINSTALL="${PGINSTALL:-}"
+PGINSTALL="${PGRUST_PGINSTALL:-${PGINSTALL:-}}"
 for cand in "$PGINSTALL" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
     [ -n "$cand" ] && [ -x "$cand/initdb" ] && PGBIN="$cand" && break
 done
-[ -n "${PGBIN:-}" ] || { echo "no PostgreSQL 18 initdb found (set PGINSTALL)"; exit 2; }
+[ -n "${PGBIN:-}" ] || { echo "no PostgreSQL 18 initdb found (set PGRUST_PGINSTALL)"; exit 2; }
 command -v wasmtime >/dev/null || { echo "wasmtime not installed"; exit 2; }
 
 NATIVE_BIN="${PGRUST_NATIVE_BIN:-$REPO/target/debug/postgres}"
@@ -44,7 +44,7 @@ WASM_BIN="${PGRUST_WASM_BIN:-$REPO/target/wasm32-wasip1/debug/postgres.wasm}"
 [ -f "$WASM_BIN" ] || { echo "no wasm binary at $WASM_BIN (wasm/wasm-build.sh)"; exit 2; }
 
 . "$REPO/wasm/lib/scratch.sh"
-WORK="${WASM_BOOT_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-boot-e2e)}"
+WORK="${PGRUST_WASM_BOOT_E2E_DIR:-${WASM_BOOT_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-boot-e2e)}}"
 scratch_adopt "$WORK"
 rm -rf "$WORK"; mkdir -p "$WORK"
 

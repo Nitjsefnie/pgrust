@@ -94,9 +94,9 @@
 # definition; `.collect()` with an inferred target type is not visible
 # lexically and is not counted; spaced path tokens are not matched.
 #
-# Allowlist: crates/_support/seams_init/tests/lint-alloc.allow (override: LINT_ALLOC_ALLOWLIST).
+# Allowlist: crates/_support/seams_init/tests/lint-alloc.allow (override: PGRUST_LINT_ALLOC_ALLOWLIST).
 # Twin: scripts/lint-alloc.{sh,allow} — patch BOTH (the seams_init copy is the enforced one).
-# Scan root: the repo (override: LINT_ALLOC_TREE=<dir containing crates/>).
+# Scan root: the repo (override: PGRUST_LINT_ALLOC_TREE=<dir containing crates/>).
 # Regeneration (audit/reseed under explicit charter ONLY — never routine):
 #     scripts/lint-alloc.sh --regen > scripts/lint-alloc.allow
 # Site listing (conversion worklist, not a gate):
@@ -110,8 +110,8 @@ set -u
 # REPO is the public workspace root (this file is public/crates/_support/seams_init/tests/*.sh);
 # git rev-parse --show-toplevel would return the monorepo root, one level up.
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
-TREE="${LINT_ALLOC_TREE:-$REPO}"
-ALLOWLIST="${LINT_ALLOC_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-alloc.allow}"
+TREE="${PGRUST_LINT_ALLOC_TREE:-${LINT_ALLOC_TREE:-$REPO}}"
+ALLOWLIST="${PGRUST_LINT_ALLOC_ALLOWLIST:-${LINT_ALLOC_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-alloc.allow}}"
 MODE="check"
 PREFIX=""
 case "${1:-}" in

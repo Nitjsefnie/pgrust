@@ -81,17 +81,17 @@ stage() {
 
 verify() {
   [[ -d "$BUNDLE" ]] || { echo "deploy: no bundle at $BUNDLE — run stage first" >&2; exit 2; }
-  local S="${SHOT_DIR:-${TMPDIR:-/tmp}}"
+  local S="${PGRUST_SHOT_DIR:-${SHOT_DIR:-${TMPDIR:-/tmp}}}"
   echo "=== bundle gate: default client (real psql) ==="
-  node "$HERE/test/psql-site-shot.mjs" --root "$BUNDLE" --port "${PORT_BASE:-8791}" \
+  node "$HERE/test/psql-site-shot.mjs" --root "$BUNDLE" --port "${PGRUST_PORT_BASE:-${PORT_BASE:-8791}}" \
        --timeout 240 --out "$S/deploy-psql.png" --client psql
   echo
   echo "=== bundle gate: ?client=js opt-out ==="
-  node "$HERE/test/psql-site-shot.mjs" --root "$BUNDLE" --port "$(( ${PORT_BASE:-8791} + 2 ))" \
+  node "$HERE/test/psql-site-shot.mjs" --root "$BUNDLE" --port "$(( ${PGRUST_PORT_BASE:-${PORT_BASE:-8791}} + 2 ))" \
        --timeout 240 --out "$S/deploy-jsrepl.png" --client js
   echo
   echo "=== bundle gate: Safari fallback (no JSPI) ==="
-  node "$HERE/test/psql-site-shot.mjs" --root "$BUNDLE" --port "$(( ${PORT_BASE:-8791} + 4 ))" \
+  node "$HERE/test/psql-site-shot.mjs" --root "$BUNDLE" --port "$(( ${PGRUST_PORT_BASE:-${PORT_BASE:-8791}} + 4 ))" \
        --timeout 240 --out "$S/deploy-nojspi.png" --nojspi
   echo
   echo "deploy: BUNDLE VERIFIED (screenshots under $S/deploy-*.png)"

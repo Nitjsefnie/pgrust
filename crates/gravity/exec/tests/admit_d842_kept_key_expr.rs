@@ -4,7 +4,7 @@
 //! charged" in a debug server. Found by commands_matview's refresh_freeze_e2e (its `SELECT relfilenode FROM pg_class WHERE
 //! relname = '..'`). Here: the same statement shape, served (fallback off), against this workspace's debug server.
 //!
-//! Needs a PostgreSQL 18 install for initdb / psql (PGINSTALL, as refresh_freeze_e2e); without one it prints SKIPPED on stderr.
+//! Needs a PostgreSQL 18 install for initdb / psql (PGRUST_PGINSTALL, as refresh_freeze_e2e); without one it prints SKIPPED on stderr.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ fn sock_dir() -> PathBuf {
 
 fn find_pgbin() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("PGINSTALL") {
+    if let Ok(p) = std::env::var("PGRUST_PGINSTALL").or_else(|_| std::env::var("PGINSTALL")) {
         if !p.is_empty() {
             cands.push(PathBuf::from(p));
         }
@@ -155,7 +155,7 @@ impl Drop for Server {
 #[test]
 fn a_served_key_expression_leaves_nothing_charged_in_the_kept_context() {
     let Some(pgbin) = find_pgbin() else {
-        let _ = std::io::stderr().write_all(b"SKIPPED d842_kept_key_expr: no PostgreSQL 18 install (set PGINSTALL): NOTHING PROVEN (stderr uncaptured)\n");
+        let _ = std::io::stderr().write_all(b"SKIPPED d842_kept_key_expr: no PostgreSQL 18 install (set PGRUST_PGINSTALL): NOTHING PROVEN (stderr uncaptured)\n");
         return;
     };
     let bin = server_binary();

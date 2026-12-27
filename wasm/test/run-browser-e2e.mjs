@@ -37,10 +37,10 @@ const isolate = process.argv.includes('--isolate');
 const client = argAfter('--client', 'psql');
 const extraQuery = argAfter('--query', '');
 
-const CHROME = process.env.CHROME ||
+const CHROME = process.env.PGRUST_CHROME || process.env.CHROME ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!fs.existsSync(CHROME)) {
-  console.error(`run-browser-e2e: no Chrome at ${CHROME} (set CHROME=...)`);
+  console.error(`run-browser-e2e: no Chrome at ${CHROME} (set PGRUST_CHROME=...)`);
   process.exit(2);
 }
 

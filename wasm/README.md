@@ -235,7 +235,7 @@ wasm/build.sh
 ```
 
 `build.sh` mints the datadir itself with the C PostgreSQL 18 `initdb` (probes
-`/opt/homebrew/bin`; override with `PGINSTALL`, or supply `PGRUST_DATADIR` /
+`/opt/homebrew/bin`; override with `PGRUST_PGINSTALL`, or supply `PGRUST_DATADIR` /
 `PGRUST_SHARE` directly). The share tree is copied with `cp -RL` — homebrew's
 timezone entries are absolute symlinks and the VFS has none.
 
@@ -264,7 +264,7 @@ writes a screenshot):
 
 ```bash
 wasm/wasm-psql-web-e2e.sh                        # both legs
-SHOT_OUT=/tmp/psql.png wasm/wasm-psql-web-e2e.sh # pick the screenshot path
+PGRUST_SHOT_OUT=/tmp/psql.png wasm/wasm-psql-web-e2e.sh # pick the screenshot path
 ```
 
 Do not serve or deploy this page with `Cross-Origin-Embedder-Policy: require-corp`.

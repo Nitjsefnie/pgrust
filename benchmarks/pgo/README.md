@@ -237,8 +237,8 @@ are chosen for the engine's codecs and kernels:
 - **sorted** `occurred_on` / `occurred_at` / `event_id` (time increases with the
   row number), and everything else unsorted.
 
-Scale is one knob: `PGO_FIXTURE_EVENTS` (default 8000000; `app_users` and
-`events_heap` are a fifth of it), `PGO_FIXTURE_TENANTS` (default 20000).
+Scale is one knob: `PGRUST_PGO_FIXTURE_EVENTS` (default 8000000; `app_users` and
+`events_heap` are a fifth of it), `PGRUST_PGO_FIXTURE_TENANTS` (default 20000).
 `gen-corpus.sh` writes them, and the two scratch-file paths, as `\set` lines at
 the top of the emitted `analytics-fixture.sql`. The scratch files are written
 and read by the server (`COPY … TO/FROM` a file: superuser, server on the same
@@ -251,7 +251,7 @@ Measured on the instrumented server (Graviton4 c8g.16xlarge, default scale,
 2026-10-19): fixture load 142 s (generation dominates), serial vector 52 s,
 runtime vector 27 s, transactional family 36 s, 0 errors in all; the whole
 `build-pgo.sh` run, both LTO builds included, took about 35 min there. Halve
-`PGO_FIXTURE_EVENTS` to roughly halve the data-dependent part.
+`PGRUST_PGO_FIXTURE_EVENTS` to roughly halve the data-dependent part.
 
 ## Shape classes covered
 
@@ -317,7 +317,7 @@ carries one).
 ## The image's training run
 
 This repository's image is trained by [`docker/pgrust/pgo-train.sh`](../../docker/pgrust/pgo-train.sh) (build argument `PGO=1`,
-always set for a release) at `PGO_FIXTURE_EVENTS=1000000`. It runs the analytical statements twice: on the fixture as it is, and
+always set for a release) at `PGRUST_PGO_FIXTURE_EVENTS=1000000`. It runs the analytical statements twice: on the fixture as it is, and
 on the same fixture made of ordinary row tables with primary keys and two more indexes, so that both storages are trained.
 
 ## Running it

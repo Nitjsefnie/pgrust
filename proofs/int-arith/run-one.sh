@@ -7,7 +7,7 @@ set -u
 cd "$(dirname "$0")"
 H="$1"; shift
 FLAGS=("$@")
-LOG="${RUNLOG_DIR:-/tmp}/kani-$H$(echo "${FLAGS[*]:-}" | tr -cd 'a-z').log"
+LOG="${PGRUST_RUNLOG_DIR:-${RUNLOG_DIR:-/tmp}}/kani-$H$(echo "${FLAGS[*]:-}" | tr -cd 'a-z').log"
 set -m
 START=$(date +%s)
 timeout 30 cargo kani -Z c-ffi -Z stubbing --c-lib c/pg_int_arith.c --harness "proofs::$H" --exact ${FLAGS[@]+"${FLAGS[@]}"} >"$LOG" 2>&1 &

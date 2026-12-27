@@ -20,7 +20,8 @@ REFERENCE = Path(__file__).resolve().parent
 TPDE = REFERENCE.parents[2]
 WORKSPACE = REFERENCE.parents[4]
 # the qualification runner's tree (its profiles); the repository does not carry it
-RUNNER = Path(os.environ["TPDE_RUNNER_DIR"]).resolve() if "TPDE_RUNNER_DIR" in os.environ else None
+RUNNER = os.environ.get("PGRUST_TPDE_RUNNER_DIR", os.environ.get("TPDE_RUNNER_DIR"))
+RUNNER = Path(RUNNER).resolve() if RUNNER is not None else None
 PINS = {
     "tpde": "116b2b83eb8491fd63c017285c91b007b8a26a67",
     "disarm": "2d13d3f410a52daff1c5d8ef07d623332f372560",
@@ -105,7 +106,7 @@ def reference_sources():
         REFERENCE.parent / "upstream.rs",
         TPDE / "test-support/oracle.rs",
     ])
-    require(RUNNER is not None, "TPDE_RUNNER_DIR must name the qualification runner's tree")
+    require(RUNNER is not None, "PGRUST_TPDE_RUNNER_DIR must name the qualification runner's tree")
     local_files.extend([RUNNER / "profiles/tpde-component.json", RUNNER / "profiles/tpde-component.image.json"])
     for path in local_files:
         sources[os.path.relpath(path, WORKSPACE)] = fingerprint(path)

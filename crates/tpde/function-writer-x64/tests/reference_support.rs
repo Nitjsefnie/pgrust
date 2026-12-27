@@ -18,7 +18,7 @@ receipt=work/'prepared.json'
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 source_names=['Cargo.toml','tests/upstream.rs','tests/oracle.cpp','tests/reference_prepare.rs','tests/reference_support.rs','../test-support/oracle.rs']
-runner=pathlib.Path(os.environ['TPDE_RUNNER_DIR']).resolve()
+runner=pathlib.Path(os.environ.get('PGRUST_TPDE_RUNNER_DIR') or os.environ['TPDE_RUNNER_DIR']).resolve()
 source_names+=[os.path.relpath(runner/'units/tpde_function_writer_x64.json',root),os.path.relpath(runner/'profiles/tpde-component.json',root)]
 for area,revision,count in [('tpde','116b2b83eb8491fd63c017285c91b007b8a26a67',26),('fadec','3994d89500985491b1a7ccc17827a22058b3de49',6)]:
     manifest=f'tests/reference/{area}/manifest.json'

@@ -18,18 +18,18 @@
 #      REPL and print the subtle fallback note
 #
 # Requires: assets built (wasm/build.sh, incl. assets/psql.wasm),
-# Chrome (override with CHROME=...), Node >= 24 (JSPI).
+# Chrome (override with PGRUST_CHROME=...), Node >= 24 (JSPI).
 #
-# Env: SHOT_OUT / JSREPL_OUT / NOJSPI_OUT (screenshot paths), PORT_BASE (default 8093).
+# Env: PGRUST_SHOT_OUT / PGRUST_JSREPL_OUT / PGRUST_NOJSPI_OUT (screenshot paths), PGRUST_PORT_BASE (default 8093).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 WEB="$HERE"
-PORT_BASE="${PORT_BASE:-8093}"
-SHOT_OUT="${SHOT_OUT:-${TMPDIR:-/tmp}/psql-site.png}"
-JSREPL_OUT="${JSREPL_OUT:-${TMPDIR:-/tmp}/jsrepl.png}"
-NOJSPI_OUT="${NOJSPI_OUT:-${TMPDIR:-/tmp}/nojspi-fallback.png}"
+PORT_BASE="${PGRUST_PORT_BASE:-${PORT_BASE:-8093}}"
+SHOT_OUT="${PGRUST_SHOT_OUT:-${SHOT_OUT:-${TMPDIR:-/tmp}/psql-site.png}}"
+JSREPL_OUT="${PGRUST_JSREPL_OUT:-${JSREPL_OUT:-${TMPDIR:-/tmp}/jsrepl.png}}"
+NOJSPI_OUT="${PGRUST_NOJSPI_OUT:-${NOJSPI_OUT:-${TMPDIR:-/tmp}/nojspi-fallback.png}}"
 
 for f in postgres.wasm vfs.img vfs.json psql.wasm; do
   [[ -f "$WEB/assets/$f" ]] || { echo "wasm-psql-web-e2e: missing assets/$f — run wasm/build.sh" >&2; exit 2; }

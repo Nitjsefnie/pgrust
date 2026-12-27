@@ -52,8 +52,14 @@ constexpr const char *Family = "gcc";
 std::atomic_flag event_lock = ATOMIC_FLAG_INIT;
 uintptr_t active_frames[4096] = {};
 
+// the variable NAME, or its name without the PGRUST_ prefix
+const char *setting(const char *name) {
+  const char *value = std::getenv(name);
+  return value ? value : std::getenv(name + sizeof("PGRUST_") - 1);
+}
+
 bool armed() {
-  const char *value = std::getenv("TPDE_MAPPER_PROBE_ARMED");
+  const char *value = setting("PGRUST_TPDE_MAPPER_PROBE_ARMED");
   return value && std::strcmp(value, "1") == 0;
 }
 
@@ -75,7 +81,7 @@ bool write_all(int fd, const char *data, size_t length) {
       Family, reason, address, record);
   if (length > 0 && size_t(length) < sizeof(line)) {
     (void)write_all(STDERR_FILENO, line, size_t(length));
-    if (const char *path = std::getenv("TPDE_MAPPER_PROBE_LOG")) {
+    if (const char *path = setting("PGRUST_TPDE_MAPPER_PROBE_LOG")) {
       const int fd = ::open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
       if (fd >= 0) {
         (void)write_all(fd, line, size_t(length));
@@ -87,7 +93,7 @@ bool write_all(int fd, const char *data, size_t length) {
 }
 
 void event(const char *operation, uintptr_t address, uint32_t record) {
-  const char *path = std::getenv("TPDE_MAPPER_PROBE_LOG");
+  const char *path = setting("PGRUST_TPDE_MAPPER_PROBE_LOG");
   if (!path || !*path) fail("missing-log-path", address, record);
   char line[128];
   const int length = std::snprintf(line, sizeof(line),

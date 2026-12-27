@@ -6,7 +6,7 @@
 set -m
 H=$1; T=$2; shift 2
 DIR="$(cd "$(dirname "$0")" && pwd)"
-LOGDIR=${GEO_CMP_LOGDIR:-/tmp/geo-cmp-logs}
+LOGDIR=${PGRUST_GEO_CMP_LOGDIR:-${GEO_CMP_LOGDIR:-/tmp/geo-cmp-logs}}
 mkdir -p "$LOGDIR"
 LOG="$LOGDIR/$H.log"
 

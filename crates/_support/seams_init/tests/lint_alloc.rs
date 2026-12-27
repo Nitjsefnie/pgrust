@@ -18,10 +18,10 @@ fn run_lint(tree: Option<&std::path::Path>, allowlist: Option<&std::path::Path>)
     let mut cmd = Command::new("bash");
     cmd.arg(&script).current_dir(&repo);
     if let Some(t) = tree {
-        cmd.env("LINT_ALLOC_TREE", t);
+        cmd.env("PGRUST_LINT_ALLOC_TREE", t);
     }
     if let Some(a) = allowlist {
-        cmd.env("LINT_ALLOC_ALLOWLIST", a);
+        cmd.env("PGRUST_LINT_ALLOC_ALLOWLIST", a);
     }
     let out = cmd.output().expect("run lint-alloc.sh");
     let report = format!(

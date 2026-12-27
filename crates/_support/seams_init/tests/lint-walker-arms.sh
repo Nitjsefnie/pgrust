@@ -6,7 +6,7 @@
 #
 # Diffs every paired C/Rust dispatch function's handled-label sets and fails
 # on a gap not adjudicated in crates/_support/seams_init/tests/lint-walker-arms.allow
-# (override: LINT_WALKER_ARMS_ALLOWLIST). Rows whose gap has closed print a
+# (override: PGRUST_LINT_WALKER_ARMS_ALLOWLIST). Rows whose gap has closed print a
 # stale NOTE. The P-NODEWALKER unit rail (nodes_core expr_tags_test.rs) covers
 # the nodes_core accessors by construction; this generalises the check to every
 # ported walker/mutator/switch mechanically.
@@ -20,7 +20,7 @@ set -u
 # tree (PGRUST_INTERNAL_TOOLS overrides), which the public release tree lacks.
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
 TOOL="${PGRUST_INTERNAL_TOOLS:-$REPO/../internal/tools}/walker-arms/walker_arms.py"
-ALLOWLIST="${LINT_WALKER_ARMS_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-walker-arms.allow}"
+ALLOWLIST="${PGRUST_LINT_WALKER_ARMS_ALLOWLIST:-${LINT_WALKER_ARMS_ALLOWLIST:-$REPO/crates/_support/seams_init/tests/lint-walker-arms.allow}}"
 [ -f "$TOOL" ] || { echo "lint-walker-arms: $TOOL not present (public tree) — skipping"; exit 0; }
 "$REPO/scripts/pg-reference.sh" >/dev/null || true
 [ -d "$REPO/crates/postgres-18.6-reference/src/backend" ] || {

@@ -36,10 +36,10 @@ node -e 'process.exit(typeof WebAssembly.Suspending === "function" && typeof Web
     || { echo "this node has no JSPI (WebAssembly.Suspending/promising)"; exit 2; }
 
 PGBIN=""
-for cand in "${PGINSTALL:-}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
+for cand in "${PGRUST_PGINSTALL:-${PGINSTALL:-}}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
     [ -n "$cand" ] && [ -x "$cand/initdb" ] && PGBIN="$cand" && break
 done
-[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGINSTALL)"; exit 2; }
+[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGRUST_PGINSTALL)"; exit 2; }
 
 WASM_BIN="${PGRUST_WASM_BIN:-}"
 if [ -z "$WASM_BIN" ]; then
@@ -51,7 +51,7 @@ fi
 [ -n "$WASM_BIN" ] && [ -f "$WASM_BIN" ] || { echo "no wasm binary (wasm/wasm-build.sh)"; exit 2; }
 
 . "$REPO/wasm/lib/scratch.sh"
-WORK="${WASM_OPFS_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-opfs-e2e)}"
+WORK="${PGRUST_WASM_OPFS_E2E_DIR:-${WASM_OPFS_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-opfs-e2e)}}"
 scratch_adopt "$WORK"
 rm -rf "$WORK"; mkdir -p "$WORK"
 
@@ -59,7 +59,7 @@ fail=0
 miss() { echo "FAIL: $*"; fail=1; }
 
 echo "=== assets: wasm/build.sh (initdb + pack) ==="
-PGRUST_ASSETS="$WORK/assets" PGRUST_WASM="$WASM_BIN" PGRUST_COMPRESS=0 PGINSTALL="$PGBIN" \
+PGRUST_ASSETS="$WORK/assets" PGRUST_WASM="$WASM_BIN" PGRUST_COMPRESS=0 PGRUST_PGINSTALL="$PGBIN" \
     "$WEB/build.sh" > "$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; echo "VERDICT: wasm-web-opfs-e2e FAIL (build.sh)"; exit 1; }
 
 echo "=== snapshot legs (real snapshot.js + wiresession.js + run()) ==="

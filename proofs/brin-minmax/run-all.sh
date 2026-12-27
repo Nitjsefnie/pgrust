@@ -14,7 +14,7 @@
 # are release-gate tier, not per-commit tier; see src/lib.rs header)
 
 T="${1:-600}"
-KANI="${KANI:-$HOME/.cargo/bin/cargo-kani}"
+KANI="${PGRUST_KANI:-${KANI:-$HOME/.cargo/bin/cargo-kani}}"
 
 GREEN="
 proofs::eq_opcinfo

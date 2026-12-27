@@ -40,23 +40,23 @@ OUT="${1:?usage: gen-corpus.sh <out-dir>}"
 mkdir -p "$OUT"
 OUT="$(CDPATH= cd -- "$OUT" && pwd)"   # the server-side COPY paths below must be absolute
 
-ROWS="${PGO_CLEAN_ROWS:-100000}"          # ledger_acct row count
-POINT_N="${PGO_CLEAN_POINT_N:-8000}"
-RANGE_N="${PGO_CLEAN_RANGE_N:-1000}"
-SCAN_N="${PGO_CLEAN_SCAN_N:-100}"
-CONST_N="${PGO_CLEAN_CONST_N:-8000}"
-TXN_N="${PGO_CLEAN_TXN_N:-1500}"          # read transactions (10 lookups each)
-WTXN_N="${PGO_CLEAN_WTXN_N:-1500}"        # write transactions
-UPD_N="${PGO_CLEAN_UPD_N:-2000}"
-INS_N="${PGO_CLEAN_INS_N:-2000}"
-BATCH_N="${PGO_CLEAN_BATCH_N:-200}"
-COPY_N="${PGO_CLEAN_COPY_N:-4}"
-EXT_N="${PGO_CLEAN_EXT_N:-2000}"
-ANALYTICS_REPS="${PGO_CLEAN_ANALYTICS_REPS:-1}"
-FIX_EVENTS="${PGO_FIXTURE_EVENTS:-8000000}"   # events rows; app_users and events_heap get a fifth each
-FIX_TENANTS="${PGO_FIXTURE_TENANTS:-20000}"
-case "$FIX_EVENTS$FIX_TENANTS" in *[!0-9]*|'') echo "gen-corpus: FATAL PGO_FIXTURE_EVENTS / PGO_FIXTURE_TENANTS must be integers" >&2; exit 1 ;; esac
-[ "$FIX_EVENTS" -ge 1000000 ] || { echo "gen-corpus: FATAL PGO_FIXTURE_EVENTS=$FIX_EVENTS is below 1000000 (the corpus literals assume more)" >&2; exit 1; }
+ROWS="${PGRUST_PGO_CLEAN_ROWS:-${PGO_CLEAN_ROWS:-100000}}"          # ledger_acct row count
+POINT_N="${PGRUST_PGO_CLEAN_POINT_N:-${PGO_CLEAN_POINT_N:-8000}}"
+RANGE_N="${PGRUST_PGO_CLEAN_RANGE_N:-${PGO_CLEAN_RANGE_N:-1000}}"
+SCAN_N="${PGRUST_PGO_CLEAN_SCAN_N:-${PGO_CLEAN_SCAN_N:-100}}"
+CONST_N="${PGRUST_PGO_CLEAN_CONST_N:-${PGO_CLEAN_CONST_N:-8000}}"
+TXN_N="${PGRUST_PGO_CLEAN_TXN_N:-${PGO_CLEAN_TXN_N:-1500}}"          # read transactions (10 lookups each)
+WTXN_N="${PGRUST_PGO_CLEAN_WTXN_N:-${PGO_CLEAN_WTXN_N:-1500}}"        # write transactions
+UPD_N="${PGRUST_PGO_CLEAN_UPD_N:-${PGO_CLEAN_UPD_N:-2000}}"
+INS_N="${PGRUST_PGO_CLEAN_INS_N:-${PGO_CLEAN_INS_N:-2000}}"
+BATCH_N="${PGRUST_PGO_CLEAN_BATCH_N:-${PGO_CLEAN_BATCH_N:-200}}"
+COPY_N="${PGRUST_PGO_CLEAN_COPY_N:-${PGO_CLEAN_COPY_N:-4}}"
+EXT_N="${PGRUST_PGO_CLEAN_EXT_N:-${PGO_CLEAN_EXT_N:-2000}}"
+ANALYTICS_REPS="${PGRUST_PGO_CLEAN_ANALYTICS_REPS:-${PGO_CLEAN_ANALYTICS_REPS:-1}}"
+FIX_EVENTS="${PGRUST_PGO_FIXTURE_EVENTS:-${PGO_FIXTURE_EVENTS:-8000000}}"   # events rows; app_users and events_heap get a fifth each
+FIX_TENANTS="${PGRUST_PGO_FIXTURE_TENANTS:-${PGO_FIXTURE_TENANTS:-20000}}"
+case "$FIX_EVENTS$FIX_TENANTS" in *[!0-9]*|'') echo "gen-corpus: FATAL PGRUST_PGO_FIXTURE_EVENTS / PGRUST_PGO_FIXTURE_TENANTS must be integers" >&2; exit 1 ;; esac
+[ "$FIX_EVENTS" -ge 1000000 ] || { echo "gen-corpus: FATAL PGRUST_PGO_FIXTURE_EVENTS=$FIX_EVENTS is below 1000000 (the corpus literals assume more)" >&2; exit 1; }
 
 cp "$HERE/corpus/oltp-schema.sql" "$OUT/oltp-schema.sql"
 

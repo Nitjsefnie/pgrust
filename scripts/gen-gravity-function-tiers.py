@@ -11,8 +11,8 @@ writes crates/gravity/fn/function_tiers.tsv, crates/gravity/fn/src/tier.rs,
 crates/gravity/fn/src/shims/{byval,byref_val,byref_ref,view_val,val_view,
 catalog}.rs and prints the coverage report (counts per tier / family /
 status, the typed bodies private to their crate, the wrappers the
-translator could not read) on stderr; GRAVITY_TIERS_PENDING=1 lists every
-pending row with its reason, GRAVITY_TIERS_CONTEXT=1 every context row.
+translator could not read) on stderr; PGRUST_GRAVITY_TIERS_PENDING=1 lists every
+pending row with its reason, PGRUST_GRAVITY_TIERS_CONTEXT=1 every context row.
 
 How a shim is derived. The builtin's registry row (`b(oid, "name", nargs,
 fc_x)` in the crate's `*_BUILTINS` table) names its fmgr wrapper; the
@@ -3156,7 +3156,7 @@ def translate(oid, prosrc, sqlargs, rettype):
         return None, 'wrapper ' + wname + ' not in ' + os.path.basename(path), None
     sig, body = f['fns'][wname][:2]
     tr = Translator(f, sqlargs, rettype, GEN_ACLS.get(prosrc))
-    if os.environ.get('GRAVITY_TIERS_DEBUG') == str(oid):
+    if os.environ.get('PGRUST_GRAVITY_TIERS_DEBUG', os.environ.get('GRAVITY_TIERS_DEBUG')) == str(oid):
         sys.stderr.write('wrapper ' + wname + ': ' + join(body) + '\n')
     try:
         try:
@@ -3184,13 +3184,13 @@ def translate(oid, prosrc, sqlargs, rettype):
     except Ctx as ex:
         return None, None, str(ex)
     except Fail as ex:
-        if os.environ.get('GRAVITY_TIERS_DEBUG') == str(oid):
+        if os.environ.get('PGRUST_GRAVITY_TIERS_DEBUG', os.environ.get('GRAVITY_TIERS_DEBUG')) == str(oid):
             import traceback
             traceback.print_exc()
             sys.exit(1)
         return None, str(ex), None
     except (IndexError, ValueError, KeyError) as ex:
-        if os.environ.get('GRAVITY_TIERS_DEBUG') == str(oid):
+        if os.environ.get('PGRUST_GRAVITY_TIERS_DEBUG', os.environ.get('GRAVITY_TIERS_DEBUG')) == str(oid):
             import traceback
             traceback.print_exc()
             sys.exit(1)
@@ -3198,7 +3198,7 @@ def translate(oid, prosrc, sqlargs, rettype):
     except RecursionError:
         return None, 'parse: recursion', None
     out['crate'] = f['crate']
-    if os.environ.get('GRAVITY_TIERS_DEBUG') == str(oid):
+    if os.environ.get('PGRUST_GRAVITY_TIERS_DEBUG', os.environ.get('GRAVITY_TIERS_DEBUG')) == str(oid):
         sys.stderr.write('shim: ' + ' '.join(out['prelude']) + ' ' + out['text'] + '\n')
         sys.exit(1)
     return out, None, None
@@ -3476,10 +3476,10 @@ if PRIVATE:
     e.write(f'  private typed bodies ({len(PRIVATE)}; make pub):\n')
     for p, where in sorted(PRIVATE.items()):
         e.write(f'    {p}  {where}\n')
-if os.environ.get('GRAVITY_TIERS_PENDING'):
+if os.environ.get('PGRUST_GRAVITY_TIERS_PENDING', os.environ.get('GRAVITY_TIERS_PENDING')):
     for o, n, c, w in PENDING_LIST:
         e.write(f'    pending {o} {n} {c}: {w}\n')
-if os.environ.get('GRAVITY_TIERS_CONTEXT'):
+if os.environ.get('PGRUST_GRAVITY_TIERS_CONTEXT', os.environ.get('GRAVITY_TIERS_CONTEXT')):
     for o, n, c, w in CONTEXT_LIST:
         e.write(f'    context {o} {n} {c}: {w}\n')
 if CHECK:

@@ -12,7 +12,7 @@
 #   * trap teardown       EXIT/INT/TERM: kill any server still running on a
 #                         registered dir (pkill -f on the dir path — every
 #                         server has -D/-k args under it), then rm -rf.
-#                         KEEP_DATADIR=1 skips the rm (debugging opt-out;
+#                         PGRUST_KEEP_DATADIR=1 skips the rm (debugging opt-out;
 #                         servers are still killed).
 #   * a start-time janitor  scratch_janitor sweeps SCRATCH_ROOT entries
 #                         older than a day that no live process references —
@@ -33,7 +33,7 @@
 #                           traps. PATHs may be caller-provided dirs outside
 #                           SCRATCH_ROOT (the convention is uniform: a
 #                           script's work dir is disposable unless
-#                           KEEP_DATADIR=1); unexpanded globs are allowed
+#                           PGRUST_KEEP_DATADIR=1); unexpanded globs are allowed
 #                           and expand at cleanup time.
 #   scratch_on_exit CMD     eval CMD during teardown, before the rms (extra
 #                           server stops, lock releases, ...). LIFO order.
@@ -52,10 +52,10 @@
 #                           the cached content's definition changes.
 #
 # Env:
-#   KEEP_DATADIR=1             keep all registered dirs (kills still happen)
+#   PGRUST_KEEP_DATADIR=1      keep all registered dirs (kills still happen)
 #   PGRUST_SCRATCH_ROOT        override SCRATCH_ROOT
 #   PGRUST_SCRATCH_CACHE_ROOT  override SCRATCH_CACHE_ROOT
-#   SCRATCH_JANITOR_MINDAYS    janitor age threshold in days (default 1)
+#   PGRUST_SCRATCH_JANITOR_MINDAYS  janitor age threshold in days (default 1)
 
 # Source guard: re-sourcing (e.g. via e2e-scratch-db.sh AND directly) must
 # not clobber an earlier registration state.
@@ -120,8 +120,8 @@ scratch_cleanup() {
             [ -e "$d" ] || continue
             __scratch_sane_path "$d" || continue
             __scratch_kill_users "$d"
-            if [ -n "${KEEP_DATADIR:-}" ]; then
-                echo "scratch: KEEP_DATADIR=1 — keeping $d" >&2
+            if [ -n "${PGRUST_KEEP_DATADIR:-${KEEP_DATADIR:-}}" ]; then
+                echo "scratch: PGRUST_KEEP_DATADIR=1 — keeping $d" >&2
             else
                 rm -rf -- "$d" 2>/dev/null || true
             fi
@@ -146,7 +146,7 @@ __scratch_install_trap() {
     trap '__scratch_sig TERM' TERM
 }
 
-# Sweep SCRATCH_ROOT entries older than SCRATCH_JANITOR_MINDAYS (default 1
+# Sweep SCRATCH_ROOT entries older than PGRUST_SCRATCH_JANITOR_MINDAYS (default 1
 # day) that no live process references — self-healing for runs that died
 # without running their traps. Runs at most once per script.
 scratch_janitor() {
@@ -162,7 +162,7 @@ scratch_janitor() {
         fi
         rm -rf -- "$d" 2>/dev/null || true
     done < <(find "$SCRATCH_ROOT" -mindepth 1 -maxdepth 1 \
-                  -mtime "+${SCRATCH_JANITOR_MINDAYS:-1}" -print 2>/dev/null)
+                  -mtime "+${PGRUST_SCRATCH_JANITOR_MINDAYS:-${SCRATCH_JANITOR_MINDAYS:-1}}" -print 2>/dev/null)
     return 0
 }
 

@@ -358,8 +358,8 @@ int main() {
           }
           return nullptr;
         };
-        const bool probe = std::getenv("TPDE_MAPPER_PROBE") != nullptr;
-        if (probe && ::setenv("TPDE_MAPPER_PROBE_ARMED", "1", 1) != 0)
+        const bool probe = std::getenv("PGRUST_TPDE_MAPPER_PROBE") || std::getenv("TPDE_MAPPER_PROBE");
+        if (probe && ::setenv("PGRUST_TPDE_MAPPER_PROBE_ARMED", "1", 1) != 0)
           throw std::runtime_error("cannot arm mapper unwind probe");
         const bool success = mapper.map(*a, resolver);
         const auto [mapped, size] = mapper.get_mapped_range();
@@ -396,7 +396,7 @@ int main() {
         mapper.reset();
         put(mapper.get_mapped_range().first != nullptr);
         put(mapper.get_mapped_range().second);
-        if (probe && ::unsetenv("TPDE_MAPPER_PROBE_ARMED") != 0)
+        if (probe && ::unsetenv("PGRUST_TPDE_MAPPER_PROBE_ARMED") != 0)
           throw std::runtime_error("cannot disarm mapper unwind probe");
         return 0;
       }

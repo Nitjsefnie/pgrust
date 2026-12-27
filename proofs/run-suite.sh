@@ -62,11 +62,11 @@
 set -u
 
 PROOFS_DIR=$(cd "$(dirname "$0")" && pwd)
-# SUITE_TSV / RESULTS_TSV overridable from the environment for rig testing
+# PGRUST_SUITE_TSV / PGRUST_RESULTS_TSV overridable from the environment for rig testing
 # (run a hand-built manifest without touching the real one).
-SUITE_TSV="${SUITE_TSV:-$PROOFS_DIR/SUITE.tsv}"
-RESULTS_TSV="${RESULTS_TSV:-$PROOFS_DIR/suite-results.tsv}"
-PROMO_TSV="${PROMO_TSV:-$PROOFS_DIR/suite-promotion-candidates.tsv}"
+SUITE_TSV="${PGRUST_SUITE_TSV:-${SUITE_TSV:-$PROOFS_DIR/SUITE.tsv}}"
+RESULTS_TSV="${PGRUST_RESULTS_TSV:-${RESULTS_TSV:-$PROOFS_DIR/suite-results.tsv}}"
+PROMO_TSV="${PGRUST_PROMO_TSV:-${PROMO_TSV:-$PROOFS_DIR/suite-promotion-candidates.tsv}}"
 
 RSS_LIMIT_KB=$((6 * 1024 * 1024))   # 6 GiB, in KiB as reported by ps -o rss=
 RSS_POLL_S=15

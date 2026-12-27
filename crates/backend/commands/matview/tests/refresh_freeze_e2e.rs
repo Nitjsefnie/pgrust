@@ -31,7 +31,7 @@ const BLCKSZ: usize = 8192;
 
 fn find_pgbin() -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("PGINSTALL") {
+    if let Ok(p) = std::env::var("PGRUST_PGINSTALL").or_else(|_| std::env::var("PGINSTALL")) {
         if !p.is_empty() {
             cands.push(PathBuf::from(p));
         }
@@ -301,7 +301,7 @@ fn matview_fill_writes_frozen_tuples() {
     let Some(pgbin) = find_pgbin() else {
         // Same environmental precondition as scripts/*-e2e.sh; without a C
         // PostgreSQL 18 install there is no initdb/psql to drive the server.
-        eprintln!("SKIP: no PostgreSQL 18 install found (set PGINSTALL)");
+        eprintln!("SKIP: no PostgreSQL 18 install found (set PGRUST_PGINSTALL)");
         return;
     };
     let bin = server_binary();

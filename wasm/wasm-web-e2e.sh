@@ -20,7 +20,7 @@
 #      the log_line_prefix default '%m [%p] ', and an anchored parser that
 #      misses it renders errors invisible and failed writes as success.
 #
-# Prereqs: node, C PostgreSQL 18 initdb (PGINSTALL or /opt/homebrew/bin),
+# Prereqs: node, C PostgreSQL 18 initdb (PGRUST_PGINSTALL or /opt/homebrew/bin),
 # native binary at target/debug/postgres (or PGRUST_NATIVE_BIN), wasm module
 # at target/wasm32-wasip1/{wasm-release,debug}/postgres.wasm (or PGRUST_WASM_BIN;
 # build with PGRUST_WASM_PROFILE=wasm-release wasm/wasm-build.sh).
@@ -31,10 +31,10 @@ WEB="$REPO/wasm"
 
 command -v node >/dev/null || { echo "node not installed"; exit 2; }
 PGBIN=""
-for cand in "${PGINSTALL:-}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
+for cand in "${PGRUST_PGINSTALL:-${PGINSTALL:-}}" /tmp/pgrust_pginstall/bin /opt/homebrew/bin; do
     [ -n "$cand" ] && [ -x "$cand/initdb" ] && PGBIN="$cand" && break
 done
-[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGINSTALL)"; exit 2; }
+[ -n "$PGBIN" ] || { echo "no PostgreSQL 18 initdb found (set PGRUST_PGINSTALL)"; exit 2; }
 
 NATIVE_BIN="${PGRUST_NATIVE_BIN:-$REPO/target/debug/postgres}"
 [ -x "$NATIVE_BIN" ] || { echo "no native binary at $NATIVE_BIN"; exit 2; }
@@ -53,7 +53,7 @@ done
 [ -n "${TZSRC:-}" ] || { echo "no timezone share dir under $PGBIN/../share"; exit 2; }
 
 . "$REPO/wasm/lib/scratch.sh"
-WORK="${WASM_WEB_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-web-e2e)}"
+WORK="${PGRUST_WASM_WEB_E2E_DIR:-${WASM_WEB_E2E_DIR:-$(scratch_datadir pgrust-fast-wasm-web-e2e)}}"
 scratch_adopt "$WORK"
 rm -rf "$WORK"; mkdir -p "$WORK"
 
@@ -100,7 +100,7 @@ SELECT even FROM wb_tenk WHERE unique1 = 0;
 SQL
 
 echo "=== assets: wasm/build.sh (initdb + pack) ==="
-PGRUST_ASSETS="$WORK/assets" PGRUST_WASM="$WASM_BIN" PGRUST_COMPRESS=0 PGINSTALL="$PGBIN" \
+PGRUST_ASSETS="$WORK/assets" PGRUST_WASM="$WASM_BIN" PGRUST_COMPRESS=0 PGRUST_PGINSTALL="$PGBIN" \
     "$WEB/build.sh" > "$WORK/build.log" 2>&1 || { tail -20 "$WORK/build.log"; echo "VERDICT: wasm-web-e2e FAIL (build.sh)"; exit 1; }
 
 echo "=== native --single (identical fresh datadir, same GUCs) ==="

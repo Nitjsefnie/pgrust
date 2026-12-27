@@ -19,7 +19,7 @@ homes.tsv gains a row that no commit of the range names in an `Alloclint-Home: <
 reviewed exemption, never a quiet one). Exit 0 PASS, 1 FAIL, 2 cannot judge (a compile error, no findings, no ledger).
 A SAME-SITE RENAME (main 2026-10-14T22:10:42Z): a renames.tsv row added in the range lets the new item rise by its count at
 that site (base: the line is a changed line whose removed twin is it with the old item's name; the old item falls by at least
-the count; the file's total does not rise). `check` with ALLOCLINT_BASE (the S1 leg's merge-base) prints each row the range
+the count; the file's total does not rise). `check` with PGRUST_ALLOCLINT_BASE (the S1 leg's merge-base) prints each row the range
 adds and FAILs one whose new item has no finding on its line.
 A USER-APPROVED ADD (the user's option A on planprod's P6-c2 rows, via main 2026-10-15T14:56:41Z): a commit trailer of the range
 `Alloclint-Approved: <file> <kind> <item> <count> USER-DECISIONS-<file>.md@<ts>` lets that row be added or raised by at most
@@ -396,9 +396,9 @@ def cmd_check(a):
             fails.append(f"alloclint FAIL STALE {f} {k} {it}: budget {led[key]}, now {cur.get(key, 0)}: lower the row "
                          f"(by hand, or crates/gravity/lint/alloclint/ratchet.py write --crate {findings_mod.crate_dir(f, crates) or '?'}; "
                          f"crates/gravity/lint/alloclint/LOWER-A-ROW.md)")
-    # the S1 leg (alloclintcheck.sh exports ALLOCLINT_BASE = the range's merge-base): each renames.tsv row the range adds, for a
+    # the S1 leg (alloclintcheck.sh exports PGRUST_ALLOCLINT_BASE = the range's merge-base): each renames.tsv row the range adds, for a
     # checked crate, is printed and its new item's finding must sit on its line in the tree (the inventory's site key)
-    rb = os.environ.get("ALLOCLINT_BASE", "")
+    rb = os.environ.get("PGRUST_ALLOCLINT_BASE", os.environ.get("ALLOCLINT_BASE", ""))
     if rb:
         for r in sorted(renames_at(a.root, None, True) - renames_at(a.root, rb)):
             f, ln = r[0], r[1]
@@ -1239,11 +1239,11 @@ def cmd_selftest(_):
         assert rc_w == 0 and cmd_check(A) == 1 and "std::vec::Vec::push\t1" in open(lf).read(), ("a NEW row stays NEW", rc_w, open(lf).read())
         open(js, "w").write(base_js)
         assert cmd_write(A) == 0 and cmd_check(A) == 0, "back to the one push"
-        # the S1 leg (ALLOCLINT_BASE set): a renames.tsv row the range adds must name a finding of its new item on its line
+        # the S1 leg (PGRUST_ALLOCLINT_BASE set): a renames.tsv row the range adds must name a finding of its new item on its line
         os.makedirs(os.path.dirname(os.path.join(t, RENAMES)), exist_ok=True)
         hdr = "file\tline\told_kind\told_item\tnew_kind\tnew_item\tcount\tlane\treason\n"
         open(os.path.join(t, RENAMES), "w").write(hdr + f"{f}\t3\tgrowth\tstd::vec::Vec::insert\tgrowth\tstd::vec::Vec::push\t1\tx\ty\n")
-        os.environ["ALLOCLINT_BASE"] = "no-such-base"
+        os.environ["PGRUST_ALLOCLINT_BASE"] = "no-such-base"
         try:
             assert cmd_check(A) == 0, "a rename row on its new item's finding line passes (printed)"
             open(os.path.join(t, RENAMES), "w").write(hdr + f"{f}\t5\tgrowth\tstd::vec::Vec::insert\tgrowth\tstd::vec::Vec::push\t1\tx\ty\n")
@@ -1263,7 +1263,7 @@ def cmd_selftest(_):
                     cmd_check(argparse.Namespace(findings=js, ir_misses=irm, root=t, crate=[CRATE]))
                 assert (f"alloclint FAIL RENAME {f}:7 ir-only alloc::rc::Rc::from" in buf.getvalue()) != named, (at, buf.getvalue())
         finally:
-            del os.environ["ALLOCLINT_BASE"]
+            del os.environ["PGRUST_ALLOCLINT_BASE"]
             os.remove(os.path.join(t, RENAMES))
         # a charged line (wave 2 R1 + R5) is tracked: its finding is no site, so a new one passes and a row never names it
         os.makedirs(os.path.join(t, CRATE, "src"), exist_ok=True)

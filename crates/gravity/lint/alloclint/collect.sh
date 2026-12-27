@@ -120,7 +120,8 @@ if [ -n "$crate" ] && [[ " $ALLOCLINT_IR_CRATES " == *" $crate "* ]]; then
   for x in "$@"; do case "$x" in --emit=*link*) x="$x,llvm-ir" ;; esac; args+=("$x"); done
   exec "${args[@]}"
 fi
-if [ -n "${ALLOCLINT_INNER_WRAPPER:-}" ]; then exec "$ALLOCLINT_INNER_WRAPPER" "$@"; fi
+inner="${PGRUST_ALLOCLINT_INNER_WRAPPER-${ALLOCLINT_INNER_WRAPPER:-}}"   # set and empty: no inner wrapper
+if [ -n "$inner" ]; then exec "$inner" "$@"; fi
 exec "$@"
 WEOF
   chmod +x "$WRAP"
@@ -128,7 +129,7 @@ WEOF
     find "$DEPS" -maxdepth 1 -name "${PKGS[$i]}-*.ll" -delete 2>/dev/null || true
     touch "$ROOT/${DIRS[$i]}/src/lib.rs"     # rebuild the scope's crates (and only them) under the wrapper
   done
-  ALLOCLINT_IR_CRATES="${PKGS[*]}" ALLOCLINT_INNER_WRAPPER="${RUSTC_WRAPPER:-}" RUSTC_WRAPPER="$WRAP" \
+  ALLOCLINT_IR_CRATES="${PKGS[*]}" PGRUST_ALLOCLINT_INNER_WRAPPER="${RUSTC_WRAPPER:-}" RUSTC_WRAPPER="$WRAP" \
     cargo build $(printf -- '-p %s ' "${PKGS[@]}") --lib > "$OUT/ir.log" 2>&1 \
     || { echo "collect: ir build failed" >&2; tail -20 "$OUT/ir.log" >&2; exit 2; }
   for p in "${PKGS[@]}"; do

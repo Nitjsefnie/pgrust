@@ -31,7 +31,7 @@ HARNESSES=(
 # --no-unwinding-checks" CBMCX="--slice-formula" and per-cell bounds:
 #   eq_cmp_bool_0_0 3 / eq_cmp_bool_1_2 3 / eq_cmp_bool_raw_vs_arr 2 /
 #   eq_cmp_bool_raw_vs_empty 2 / eq_cmp_obj_obj_0_0 3 /
-#   eq_cmp_obj_obj_1_2 2 (OFFB=5) / eq_cmp_obj_arr_1_1 2 /
+#   eq_cmp_obj_obj_1_2 2 (PGRUST_OFFB=5) / eq_cmp_obj_arr_1_1 2 /
 #   eq_cmp_nested_1i1_1i2 3 nested
 # control_cmp_swapped 3 (DEFAULT solver, MUST FAIL).
 # Equal-shape full-walk cells wall(memory>6GiB) — see src/lib.rs ROUND 2.

@@ -383,7 +383,7 @@ def compare(work, name, expected, roster, cases, candidate="rust"):
 
 
 def rust_command(root, work):
-    profile = json.loads((Path(os.environ["TPDE_RUNNER_DIR"]) / "profiles/tpde-component.json").read_text())
+    profile = json.loads((Path(os.environ.get("PGRUST_TPDE_RUNNER_DIR") or os.environ["TPDE_RUNNER_DIR"]) / "profiles/tpde-component.json").read_text())
     encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
     flags = encoded.split("\x1f") if encoded else shlex.split(os.environ.get("RUSTFLAGS", ""))
     sanitizer = any("sanitizer=address" in flag for flag in flags)
@@ -480,7 +480,7 @@ def run(args):
     sources(root, work, roster, selected, helpers, cases, args.build_directory)
     rustc, rustflags, sanitizer = rust_command(root, work)
     library_flags = find_library(work, args.target_directory.resolve(), args.build_directory.resolve(), rustc, rustflags)
-    profile = json.loads((Path(os.environ["TPDE_RUNNER_DIR"]) / "profiles/tpde-component.json").read_text())
+    profile = json.loads((Path(os.environ.get("PGRUST_TPDE_RUNNER_DIR") or os.environ["TPDE_RUNNER_DIR"]) / "profiles/tpde-component.json").read_text())
     cxx = os.environ.get("CXX", profile["cxx"])
     checked([cxx, "--version"], work, "cxx-version")
     assert profile["cxx_version"] in (work / "cxx-version.stdout").read_text()

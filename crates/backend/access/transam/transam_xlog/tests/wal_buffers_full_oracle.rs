@@ -2,7 +2,7 @@
 // workload under the same wal_buffers pressure, with the walwriter parked so
 // the only page write-outs are the forced ones AdvanceXLInsertBuffer counts,
 // must count the same on pgrust and on the C 18 oracle. Oracle:
-// $PGRUST_C_ORACLE / $PGINSTALL / $PG_BINDIR, else the usual install dirs;
+// $PGRUST_C_ORACLE / $PGRUST_PGINSTALL / $PG_BINDIR, else the usual install dirs;
 // pgrust: $PGRUST_BIN's dir, else the postgres + initdb beside this test
 // binary's profile dir. Either absent = SKIP unless PGRUST_REQUIRE_ORACLE=1.
 #![cfg(all(not(target_family = "wasm"), not(pgrust_sim)))]
@@ -16,7 +16,7 @@ const ROWS: u32 = 20_000;
 const STAT: &str = "select wal_records, wal_bytes, wal_buffers_full from pg_catalog.pg_stat_wal";
 
 fn oracle_bin() -> Option<PathBuf> {
-    let mut cands: Vec<PathBuf> = ["PGRUST_C_ORACLE", "PGINSTALL", "PG_BINDIR"]
+    let mut cands: Vec<PathBuf> = ["PGRUST_C_ORACLE", "PGRUST_PGINSTALL", "PGINSTALL", "PG_BINDIR"]
         .iter()
         .filter_map(|k| std::env::var_os(k))
         .map(PathBuf::from)

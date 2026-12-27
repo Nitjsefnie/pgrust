@@ -7,7 +7,7 @@ import subprocess
 
 root = Path(__file__).resolve().parents[4]
 subprocess.run([
-    'python3', str(Path(os.environ['TPDE_RUNNER_DIR']) / 'run.py'), '--profile', 'tpde-component',
+    'python3', str(Path(os.environ.get('PGRUST_TPDE_RUNNER_DIR') or os.environ['TPDE_RUNNER_DIR']) / 'run.py'), '--profile', 'tpde-component',
     '--crate', 'tpde_string_table', '--output',
-    os.environ.get('COMPONENT_RESULTS', '/work/results'),
+    os.environ.get('PGRUST_COMPONENT_RESULTS', os.environ.get('COMPONENT_RESULTS', '/work/results')),
 ], check=True)

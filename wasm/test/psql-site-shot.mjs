@@ -65,10 +65,10 @@ function shotPath(tag) {
   return tag ? `${base}-${tag}${ext}` : outFile;
 }
 
-const CHROME = process.env.CHROME ||
+const CHROME = process.env.PGRUST_CHROME || process.env.CHROME ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!fs.existsSync(CHROME)) {
-  console.error(`psql-site-shot: no Chrome at ${CHROME} (set CHROME=...)`);
+  console.error(`psql-site-shot: no Chrome at ${CHROME} (set PGRUST_CHROME=...)`);
   process.exit(2);
 }
 
@@ -146,7 +146,7 @@ async function connect() {
             m.error ? reject(new Error(m.error.message)) : resolve(m.result);
           } else if (m.method === 'Runtime.consoleAPICalled') {
             const txt = (m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
-            if (process.env.VERBOSE) console.error('[console] ' + txt);
+            if (process.env.PGRUST_VERBOSE || process.env.VERBOSE) console.error('[console] ' + txt);
           }
         };
         return;
