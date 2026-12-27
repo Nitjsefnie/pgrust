@@ -537,6 +537,13 @@ pub fn TakeInterruptRaised() -> Option<Box<types_error::PgError>> {
     put_last_interrupt(None)
 }
 
+/// The FATAL ProcessInterrupts raised on this thread, not forgotten yet: the session is to end with it, whatever error
+/// took its place on the way up (C's ereport(FATAL) never returns).
+#[cold]
+pub fn FatalRaised() -> Option<Box<types_error::PgError>> {
+    LAST_INTERRUPT.with(|l| l.borrow().as_ref().filter(|e| e.level() >= types_error::FATAL).map(|e| Box::new((***e).clone())))
+}
+
 #[inline]
 pub fn SetRedeliverInterrupts(depth: u32) -> u32 {
     REDELIVER.replace(depth)

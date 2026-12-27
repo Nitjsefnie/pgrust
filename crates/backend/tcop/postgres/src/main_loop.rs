@@ -292,6 +292,12 @@ pub(crate) fn error_recovery(
     //        the client collected up to 16 reports for one original error.
     //        `first_attempt` is false on every retry, so the report is emitted
     //        at most once per original error.
+    // An ERROR that left a send (in C only a FATAL does): the client may hold part of a message, so the session ends with
+    // nothing more sent, as ProcessClientWriteInterrupt ends it; the report goes to the log alone.
+    let cut = pqcomm::pq_is_comm_busy() && elog::config::where_to_send_output() == CommandDest::Remote;
+    if cut {
+        elog::config::set_where_to_send_output(CommandDest::None);
+    }
     if first_attempt {
         // D378: a terminate raised while the report goes to a client that does not read (secure_write's
         // ProcessClientWriteInterrupt) ends the backend, as C's ereport(FATAL) from inside the send does.
@@ -300,6 +306,14 @@ pub(crate) fn error_recovery(
                 return Err(e);
             }
         }
+    }
+    if cut {
+        return Err(ereport(FATAL)
+            .errcode(ERRCODE_PROTOCOL_VIOLATION)
+            .errmsg("terminating connection because protocol synchronization was lost")
+            .into_error()
+            .with_funcname("PostgresMain")
+            .into());
     }
     // C: `debug_query_string = NULL;` (postgres.c:4433), after the report.
     elog::clear_retired_debug_query_string();
@@ -1069,10 +1083,12 @@ pub(crate) fn run_one_iteration(mcx: Mcx<'_>, state: &mut LoopState) -> PgResult
     }));
     mcx::governor::arm(false);
     mcx::governor::statement_end();
-    match outcome {
+    let r = match outcome {
         Ok(r) => r,
         Err(payload) => Err(Box::new(pg_error_from_panic(payload))),
-    }
+    };
+    // a termination raised in the statement, which another error (a refused block's) took the place of on the way up
+    r.map_err(|e| init_small::globals::FatalRaised().unwrap_or(e))
 }
 
 pub(crate) fn pg_error_from_panic(payload: Box<dyn std::any::Any + Send>) -> PgError {

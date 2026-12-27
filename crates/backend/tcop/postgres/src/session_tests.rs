@@ -23,6 +23,10 @@ thread_local! {
     // param_text_is_kept_when_the_input_function_enables_logging: int4in
     // flips log_parameter_max_length_on_error, int4out errors.
     static PARAM_LOG_PROBE: Cell<bool> = const { Cell::new(false) };
+    // int4out_failing raises a termination first, as if its error took the termination's place
+    static TERMINATED: Cell<bool> = const { Cell::new(false) };
+    // the write numbered so (from 1) sends half of its bytes and raises an ERROR; 0: none
+    static WRITE_RAISES: Cell<u32> = const { Cell::new(0) };
     static CURRENT_RESOWNER: Cell<types_resowner::ResourceOwner> =
         const { Cell::new(types_resowner::ResourceOwner::NULL) };
     static SNAPSHOT_REFS: RefCell<Vec<(types_resowner::ResourceOwner, usize)>> =
@@ -694,6 +698,12 @@ pub(crate) fn install_fixtures() {
             })
         });
         be_secure_seams::secure_write::set(|buf| {
+            let left = WRITE_RAISES.get();
+            WRITE_RAISES.set(left.saturating_sub(1));
+            if left == 1 {
+                WIRE.with(|w| w.borrow_mut().extend_from_slice(&buf[..buf.len() / 2]));
+                return Err(Box::new(types_error::PgError::error("the write fixture refuses")));
+            }
             WIRE.with(|w| w.borrow_mut().extend_from_slice(buf));
             Ok(Ok(buf.len()))
         });
@@ -1077,6 +1087,9 @@ fn int4out_failing(
     _flinfo: Option<&mut FmgrInfo>,
     _fcinfo: &mut types_fmgr::FunctionCallInfoBaseData,
 ) -> types_error::PgResult<datum::Datum> {
+    if TERMINATED.get() {
+        init_small::globals::NoteInterruptRaised(&types_error::PgError::new(types_error::FATAL, "terminating the fixture"));
+    }
     elog::ereport(types_error::ERROR)
         .errcode(types_error::ERRCODE_INTERNAL_ERROR)
         .errmsg("int4out fixture refuses")
@@ -1115,6 +1128,35 @@ fn param_text_is_kept_when_the_input_function_enables_logging() {
         Some("unnamed portal with parameters: $1 = '007'"),
         "C keeps the client's spelling once the input call has run"
     );
+}
+
+/// What `run_session` dies of, and what the client had read by then.
+fn dying_session(input: Vec<u8>) -> (String, Vec<u8>) {
+    let died = std::panic::catch_unwind(|| run_session(input)).expect_err("the session goes on");
+    (died.downcast_ref::<String>().expect("a message").clone(), WIRE.with(|w| w.borrow().clone()))
+}
+
+/// A termination raised in a statement ends the session when another error (a block refused on the way up) took its place.
+#[test]
+fn a_termination_survives_the_error_that_replaced_it() {
+    install_fixtures();
+    PARAM_LOG_PROBE.set(true);
+    TERMINATED.set(true);
+    let input = [simple_query_msg("SET pgrust.point_path = off"), parse_msg("t1", "SELECT $1", &[INT4OID]), bind_msg("", "t1", &[b"7"]), execute_msg("", 0), sync_msg()].concat();
+    let (died, _) = dying_session(input);
+    PARAM_LOG_PROBE.set(false);
+    assert!(died.contains("terminating the fixture"), "{died}");
+}
+
+/// An ERROR that leaves a send in the middle of a message ends the session with nothing sent after the cut.
+#[test]
+fn an_error_inside_a_send_ends_the_session_at_the_cut() {
+    install_fixtures();
+    WRITE_RAISES.set(2); // the first ReadyForQuery is whole, the reply to the SET is cut
+    let (died, wire) = dying_session([simple_query_msg("SET pgrust.point_path = off"), simple_query_msg("SET pgrust.point_path = on")].concat());
+    assert!(died.contains("protocol synchronization was lost"), "{died}");
+    assert_eq!(&wire[..6], [b'Z', 0, 0, 0, 5, b'I']);
+    assert!(wire.len() > 6 && !wire[6..].windows(6).any(|w| w == [b'Z', 0, 0, 0, 5, b'I']), "sent after the cut: {wire:?}");
 }
 
 fn install_generate_series_fixture() {

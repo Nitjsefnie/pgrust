@@ -4449,6 +4449,8 @@ impl<'a> Estate<'a> {
         match attempt {
             Ok(rc) => Ok(rc),
             Err(e) => {
+                // a termination another error took the place of on the way here is not catchable either
+                let e = init_small::globals::FatalRaised().unwrap_or(e);
                 // Only ERROR is catchable; FATAL/PANIC never longjmp in C
                 // (the backend exits) — release the subxact and propagate.
                 if e.level > ERROR {
