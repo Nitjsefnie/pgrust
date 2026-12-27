@@ -29,32 +29,60 @@ use pgrc_write::ingest::{ColBuffer, RawDatum};
 use pgsync::OnceLock;
 use types_error::{PgError, PgResult};
 
-pgsync::process_global! {
-    static BOOK: pgsync::Mutex<BTreeMap<u64, Arc<[ColSchema]>>> = pgsync::Mutex::new(BTreeMap::new());
+/// The column lists of older schemas by fingerprint. Each ALTER of a table makes one, so the book is swept as it grows: an
+/// entry stays while a generation that describes it is in memory (`Generation::schemas`), and at least from one sweep to
+/// the next (an ALTER's old descriptor before its publish, a rebuilt stamp before its reader asks).
+struct Book {
+    /// The columns, and whether they were booked since the last sweep.
+    schemas: BTreeMap<u64, (Arc<[ColSchema]>, bool)>,
+    bytes: usize,
+    sweep_at: usize,
 }
 
-/// Book the older schemas `m` describes (none without the flag: no work).
-pub(crate) fn harvest(m: &Manifest) -> pgrc_format::FormatResult<()> {
+/// The least the book holds before a sweep.
+const SWEEP_BYTES: usize = 4 << 20;
+
+impl Book {
+    fn put(&mut self, fp: u64, cols: impl FnOnce() -> Arc<[ColSchema]>) -> Arc<[ColSchema]> {
+        let e = self.schemas.entry(fp).or_insert_with(|| {
+            let cols = cols(); // alloc: Cold
+            self.bytes += size_of_val(&*cols);
+            (cols, true)
+        });
+        e.1 = true;
+        let cols = Arc::clone(&e.0);
+        if self.bytes > self.sweep_at {
+            self.schemas.retain(|_, (cols, fresh)| std::mem::take(fresh) || Arc::strong_count(cols) > 1);
+            self.bytes = self.schemas.values().map(|(cols, _)| size_of_val(&**cols)).sum();
+            self.sweep_at = SWEEP_BYTES.max(2 * self.bytes);
+        }
+        cols
+    }
+}
+
+pgsync::process_global! {
+    static BOOK: pgsync::Mutex<Book> = pgsync::Mutex::new(Book { schemas: BTreeMap::new(), bytes: 0, sweep_at: SWEEP_BYTES });
+}
+
+/// Book the older schemas `m` describes (none without the flag: no work), for its generation to hold.
+pub(crate) fn harvest(m: &Manifest) -> pgrc_format::FormatResult<Vec<Arc<[ColSchema]>>> {
     if m.header.flags & MANIFESTF_SCHEMAS == 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let entries = schema_entries(&m.ext)?;
     let mut book = pgsync::lock(&BOOK);
-    for e in entries {
-        book.entry(e.fingerprint).or_insert_with(|| Arc::from(e.cols)); // alloc: Cold
-    }
-    Ok(())
+    Ok(entries.into_iter().map(|e| book.put(e.fingerprint, || Arc::from(e.cols))).collect()) // alloc: Cold
 }
 
 /// Book `cols` (a schema this process knows to be the table's: the ALTER's old descriptor).
 pub fn note(cols: &[ColSchema]) {
     let fp = pgrc_format::ident::schema_fingerprint(cols);
-    pgsync::lock(&BOOK).entry(fp).or_insert_with(|| Arc::from(cols)); // alloc: Cold
+    pgsync::lock(&BOOK).put(fp, || Arc::from(cols));
 }
 
 /// The column list of the schema `fingerprint`, when some generation described it.
 pub fn schema_of(fingerprint: u64) -> Option<Arc<[ColSchema]>> {
-    pgsync::lock(&BOOK).get(&fingerprint).cloned()
+    pgsync::lock(&BOOK).schemas.get(&fingerprint).map(|e| Arc::clone(&e.0))
 }
 
 /// Whether a generation of `rel` a snapshot can still read lists parts under an older schema, or is of another schema
@@ -517,6 +545,23 @@ mod tests {
 
     fn text(attno: u32) -> ColSchema {
         ColSchema::opaque(attno, StorageClass::VarlenaVerbatim, -1, false, b'i', CollationClass::C)
+    }
+
+    #[test]
+    fn the_book_keeps_what_a_generation_holds_and_sweeps_the_rest() {
+        let mut book = Book { schemas: BTreeMap::new(), bytes: 0, sweep_at: SWEEP_BYTES };
+        let wide = || -> Arc<[ColSchema]> { (1..=1600).map(int8).collect() };
+        let held = book.put(0, wide);
+        let rounds = 8 * SWEEP_BYTES / size_of_val(&*held);
+        for fp in 1..=rounds as u64 {
+            book.put(fp, wide);
+            assert!(book.schemas.contains_key(&fp), "booked just now");
+            assert!(book.bytes <= 3 * SWEEP_BYTES);
+        }
+        assert!(book.schemas.contains_key(&0) && !book.schemas.contains_key(&1));
+        drop(held);
+        (1..=rounds as u64).for_each(|fp| drop(book.put(fp << 32, wide)));
+        assert!(!book.schemas.contains_key(&0), "its generation is gone");
     }
 
     #[test]

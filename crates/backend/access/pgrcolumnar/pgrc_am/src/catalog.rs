@@ -490,6 +490,8 @@ pub struct Generation {
     source: Option<Arc<Generation>>,
     /// FASTADD: the manifest lists parts under an older schema (`EXT_SCHEMAS`): readers fill the columns they lack.
     lagged: bool,
+    /// The older schemas its manifest describes, held in the book while it lives (`fastadd::Book`).
+    schemas: Vec<Arc<[pgrc_format::class::ColSchema]>>,
     /// COMPOSED: a [`filtered`] view's hidden parts and own-tag flag: with `source`, its whole content, so a lookup
     /// finds it kept before building it ([`kept_filtered`]).
     filtered_by: Option<(Box<[u32]>, bool)>,
@@ -947,7 +949,7 @@ impl Generation {
         let under = under(&m).map_err(format)?.into_boxed_slice();
         let runs = run_homes(&m, &under)?;
         let dir = Directory::new(&ids, m.parts.len(), &runs)?;
-        crate::fastadd::harvest(&m).map_err(format)?;
+        let schemas = crate::fastadd::harvest(&m).map_err(format)?;
         let lagged = h.flags & pgrc_format::manifest::MANIFESTF_SCHEMAS != 0;
         let manifest = Arc::new(m); // alloc: Cold charged self.charge (held_bytes)
         let g = Generation {
@@ -977,6 +979,7 @@ impl Generation {
             stacked: 0,
             source: None,
             lagged,
+            schemas,
             filtered_by: None,
             charge: pgsync::Mutex::new(charge_on((OWNER, memledger::Release::Evict))),
         };
@@ -996,7 +999,7 @@ impl Generation {
     /// cache's own, and so are the open-part records (one `Arc` shared by every generation that lists the part).
     fn held_bytes(&self) -> u64 {
         let own = ARC + size_of::<Generation>() + ARC + size_of::<Manifest>() + self.manifest.parts.capacity() * size_of::<PartRecord>() + self.manifest.ext.capacity();
-        let parts = self.parts.capacity() * size_of::<OpenedPart>();
+        let parts = self.parts.capacity() * size_of::<OpenedPart>() + self.schemas.capacity() * size_of::<Arc<[pgrc_format::class::ColSchema]>>();
         let index = self.segments.capacity() * size_of::<SegmentRecord>() + self.dir.ranges.len() * size_of::<(u64, u64, u32)>() + self.ids.ids.capacity() * size_of::<(u64, u64)>() + self.ids.at.capacity() * 4;
         let runs = self.runs.len() * size_of::<RunHome>() + self.runs.iter().map(|r| r.slots.len() * size_of::<Option<usize>>()).sum::<usize>() + self.under.len() * size_of::<UnderEntry>();
         let view = self.filtered_by.as_ref().map_or(0, |(h, _)| h.len() * 4);
