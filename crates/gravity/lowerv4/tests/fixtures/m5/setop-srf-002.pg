@@ -1,0 +1,10 @@
+# PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): COPY (<sql>) TO STDOUT
+sql: select x, generate_series(1,2) from (select generate_series(1,4) except all select 3) s(x)
+cols: x	generate_series
+[pg]
+1	1
+1	2
+2	1
+2	2
+4	1
+4	2

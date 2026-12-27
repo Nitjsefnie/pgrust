@@ -76,7 +76,7 @@ struct Stream<'g, 'p> {
     /// D2846: the group is one of decompose's `PipelineGraph::in_order` (its feed hands it PostgreSQL's row order): its
     /// folds that raise by their partial sums run in plan order (`facts::order::in_order_scope`).
     in_order: bool,
-    /// D3539: the re-entry word (`StepMech::reentry`), over a join or set-returning function below the group (`again`).
+    /// D3539: the re-entry word (`StepMech::reentry`), over an expanding op below the group (`again`).
     again: Option<i32>,
     /// PLANMEM: the lowering's planning context (`px.mcx()`): the scratch `lower`, `open_rec` and `hand_on` allocate.
     mcx: Mcx<'g>,
@@ -171,14 +171,14 @@ pub(crate) fn make<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, j: usize) -> PgBox<'g,
     mcx::pg_box_dyn!(px.mcx(), Stream { rec, keys, node, ncols, open: at(W_OPEN), images: at(W_IMAGES), record: at(W_RECORD), copies, count, union: flag, last, distinct, user_eq, in_order, again, mcx: px.mcx() } => dyn StepMech + 'g)
 }
 
-/// D3539: a streamed group's re-entry word (`StepMech::reentry`) when an expanding op (a join, a set-returning function)
-/// sits below it in pipeline `k`. A stop inside the hand-on leaves with the cursor at the row that closed the group, and
+/// D3539: a streamed group's re-entry word (`StepMech::reentry`) when an expanding op (a join, a set-returning function,
+/// a set operation's copies) sits below it in pipeline `k`. A stop inside the hand-on leaves with the cursor at the row that closed the group, and
 /// that row is not folded yet: the expanding step must hand the same row on again on the resumed call rather than
 /// continue past it, as after a later expanding step that stopped inside (D688), or the row is lost to its group (a
 /// cursor's FETCH, a PL/pgSQL FOR loop over a grouped merge join). Only in a pipeline made under its own identity: a nest
 /// inner's group re-enters by its owner's walk (rerun/inner.rs `Held`, D1018) on the same step word.
 fn again(px: &mut Px<'_, '_>, k: usize, j: usize) -> Option<i32> {
-    let below = px.gx.pipelines()[k].ops[..j].iter().any(|o| matches!(o, Op::Join(_) | Op::Srf(_)));
+    let below = px.gx.pipelines()[k].ops[..j].iter().any(|o| matches!(o, Op::Join(_) | Op::Srf(_) | Op::SetOp(_)));
     (below && px.ident(k) == k).then(|| crate::frame::stop::resume_word(px, crate::frame::stop::ResumeWord::StepOffset { k, j: crate::frame::px::key_j(j) }))
 }
 

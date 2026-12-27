@@ -1,0 +1,8 @@
+# PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): COPY (<sql>) TO STDOUT
+sql: select x, count(*) from (select generate_series(1,6)/2 intersect all select generate_series(1,7)/2) s(x) group by x
+cols: x	count
+[pg]
+0	1
+1	2
+2	2
+3	1

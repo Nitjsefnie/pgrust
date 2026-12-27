@@ -282,7 +282,8 @@ impl StepMech for Copies {
         let mut wtypes = mcx::pg_vec![in env.mcx; Type::I64];
         wtypes.extend_from_slice_in(&ctypes[..]);
         let (l_walk, l_one, l_end) = (b.create_block(&wtypes[..]), b.create_block(&[]), b.create_block(&ctypes[..]));
-        let start = env.load_word(b, self.offset);
+        let off = env.load_word(b, self.offset);
+        let start = crate::ops::srf::function_scan::resume_at(b, env, off); // a copy a later expanding step stopped inside: again
         let args: PgVec<'_, Value> = [start].into_iter().chain(row.carry.params()).collect_in(env.mcx);
         b.br(l_walk, &args[..]);
         b.switch_to(l_walk);
