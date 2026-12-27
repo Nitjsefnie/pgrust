@@ -243,6 +243,12 @@ pub(crate) fn outer<'g>(gx: &Gx<'g, '_>, b: usize, q: usize, j: usize) -> Outer<
             kept.push_in((x, ran(x)));
         }
     }
+    // a reader that runs (one past the mask's width) needs what it reads: a scan that asks a hashed subquery found its table
+    // never built (to the fixpoint: what is unmasked reads too)
+    while let Some(&x) = f.iter().find(|&&x| x < 40 && o.skip >> x & 1 != 0 && f.iter().any(|&c| c != q && (c >= 40 || o.skip >> c & 1 == 0) && reads(c, x))) {
+        o.skip &= !(1 << x);
+        kept.push_in((x, ran(x)));
+    }
     // gen ct-0097: a CTE some reader still pulls over an empty build runs its pulled set whole at that pull, the mask or
     // not (DRIVER `pull_nested`): none of it is skipped, and each counts (to the fixpoint: an unmasked member may be
     // another CTE's reader)
@@ -660,6 +666,33 @@ mod tests {
             let s = if quiet { Side::Safe } else { Side::Raises };
             assert_eq!((o.all, o.skip), (s, if build_first { 1 << x } else { 0 }), "quiet {quiet}, build first {build_first}");
             assert_eq!(o.rest, if build_first { Side::Safe } else { s });
+        }
+    }
+
+    /// The mask holds the first 40 pipelines: a feeder (p1) whose reader lies past them runs with it, or that reader would ask
+    /// a table never built.
+    #[test]
+    fn a_feeder_of_an_outer_pipeline_that_runs_is_not_skipped() {
+        let rig = mcx::MemoryContext::new("GravityPlanRig");
+        for (at, want) in [(39, 1 << 1 | 1 << 39), (40, 0)] {
+            let arena = Arena::new(1 << 18);
+            let a = arena.handle();
+            let nil: &NodeList<'_> = Box::leak(Box::new(NodeList::nil()));
+            let scan = || Source::Range { site: SiteDesc::none_in(a), am: Am::Pgrcolumnar, scanrelid: 1, relid: 16384 };
+            let into = |kind, slot| Pipeline::serial(-1, End::Breaker(Breaker::sized(kind, 4096).in_slot(slot)), Reason::NoDrivingSite);
+            let sink = || Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite);
+            let mut g = PipelineGraph::new(a);
+            g.pipelines.push(PipelineNode::new(a, 1, scan(), into(BreakerKind::HashBuild, 0)));
+            g.pipelines.push(PipelineNode::new(a, 2, scan(), into(BreakerKind::HashAgg, 1)));
+            for _ in 2..at {
+                g.pipelines.push(PipelineNode::new(a, 3, scan(), sink()));
+            }
+            g.pipelines.push(PipelineNode::new(a, 4, scan(), into(BreakerKind::HashAgg, 2).consuming_one(1)));
+            let mut p = PipelineNode::new(a, 5, Source::Breaker { slot: 2 }, sink());
+            p.push(Op::Join(JoinDesc::Probe { slot: 0, jointype: JoinType::JOIN_INNER, clauses: nil, keys: nil, qual: nil, unique: false, marks: false, decls: ArenaVec::new_in(a), inner_node: 1, outer_first: false, catalog: false }));
+            g.pipelines.push(p);
+            let gx = Gx { graph: &g, facts: &NoFacts, catalog: &gravity_expr::PgCatalog, over: None, mcx: rig.mcx() };
+            assert_eq!(outer(&gx, 0, at + 1, 0).skip, want, "the reader is pipeline {at}");
         }
     }
 

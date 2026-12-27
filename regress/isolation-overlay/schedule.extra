@@ -513,3 +513,4 @@ test: correlated-union-sort
 test: correlated-full-join
 test: correlated-nest-build
 test: correlated-cte-union
+test: hash-build-skips-feeder

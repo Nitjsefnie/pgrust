@@ -1,0 +1,15 @@
+Parsed test spec with 1 sessions
+
+starting permutation: empty rows
+step empty: WITH w AS MATERIALIZED (SELECT id FROM sf_p WHERE id NOT IN (SELECT max(id) FROM sf_p WHERE id >= (SELECT count(g) FROM sf_p WHERE id >= (SELECT 1))) AND id IN (SELECT id FROM sf_l WHERE id >= 25)) SELECT id FROM w WHERE id <= (SELECT g FROM sf_c WHERE id = (SELECT 1));
+id
+--
+(0 rows)
+
+step rows: WITH w AS MATERIALIZED (SELECT id FROM sf_p WHERE id NOT IN (SELECT max(id) FROM sf_p WHERE id >= (SELECT count(g) FROM sf_p WHERE id >= (SELECT 1))) AND id IN (SELECT id FROM sf_l WHERE id >= 17)) SELECT id FROM w WHERE id <= (SELECT g FROM sf_c WHERE id = (SELECT 1)) ORDER BY id;
+id
+--
+17
+19
+(2 rows)
+
