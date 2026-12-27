@@ -921,10 +921,13 @@ impl<'g, 'p> Gx<'g, 'p> {
         let ps = self.pipelines();
         let arm = |p: usize| ps[p].ops.iter().rev().find_map(|op| if let Op::Append(AppendDesc::Arm { i, n, .. }) = op { Some((*i, *n)) } else { None });
         let (Some((i, n)), Some(s)) = (arm(x), ps[x].desc.produces()) else { return PgVec::new_in(self.mcx) };
-        let of = |p: usize| arm(p).filter(|a| a.1 == n && ps[p].desc.produces() == Some(s) && !ps[p].desc.consumes.contains(&s)).map(|a| a.0);
+        // an arm that is itself a union puts several pipelines at one index, the first arm and the last included. A pipeline
+        // that reads the slot begins a production of its own there: the run goes back to it and never on past it
+        let of = |p: usize| arm(p).filter(|a| a.1 == n && ps[p].desc.produces() == Some(s)).map(|a| a.0);
+        let begins = |p: usize| ps[p].desc.consumes.contains(&s);
         let mut out = PgVec::new_in(self.mcx);
         let (mut p, mut at) = (x, i);
-        while at > 0 && p > 0 {
+        while p > 0 && !begins(p) {
             match of(p - 1) {
                 Some(j) if j <= at => (p, at) = (p - 1, j),
                 _ => break,
@@ -932,7 +935,7 @@ impl<'g, 'p> Gx<'g, 'p> {
             out.push_in(p);
         }
         (p, at) = (x, i);
-        while at + 1 < n && p + 1 < ps.len() {
+        while p + 1 < ps.len() && !begins(p + 1) {
             match of(p + 1) {
                 Some(j) if j >= at => (p, at) = (p + 1, j),
                 _ => break,
@@ -1044,6 +1047,37 @@ mod tests {
         assert_eq!(crate::catch(7, || source_kind_of(&range(Am::Pgrcolumnar), 7)), Ok(KindId::SrcPgrc));
         let seam = Refusal { reason: Reason::UnsupportedAm { relid: 16500 }, node: 7, native_rel: 0 }.to_seam();
         assert_eq!((seam.what, seam.detail, seam.oid), ("UnsupportedAm", "relation", 16500));
+    }
+
+    /// Two arms into slot 0, each a union of its own (p1 and p2, p3 and p4), beside p0 and p5, whose productions of the slot
+    /// are others: p1 reads p0's rows and p5 reads the union's. Every arm finds the same run.
+    #[test]
+    fn a_union_of_unions_is_one_run_from_every_arm() {
+        use gravity_decompose::catalog::NoFacts;
+        use gravity_abi::breaker::{Breaker, BreakerKind};
+        use gravity_program::{Arena, End, Pipeline};
+        let rig = mcx::MemoryContext::new("GravityPlanRig");
+        let arena = Arena::new(1 << 18);
+        let a = arena.handle();
+        let nil: &types_nodes::list::NodeList<'_> = Box::leak(Box::new(types_nodes::list::NodeList::nil())); // alloc: Cold
+        let mut g = gravity_decompose::PipelineGraph::new(a);
+        for (i, reads) in [(1, false), (0, true), (0, false), (1, false), (1, false), (0, true)] {
+            let end = End::Breaker(Breaker::sized(BreakerKind::HashAgg, 64).in_slot(0));
+            let mut line = Pipeline::serial(-1, end, gravity_program::Reason::NoDrivingSite);
+            if reads {
+                line = line.consuming(&[0]);
+            }
+            let mut p = gravity_decompose::PipelineNode::new(a, 1, Source::Const, line);
+            (p.push(Op::Project(nil)), p.push(Op::Append(AppendDesc::Arm { i, n: 2, ordered: false, prune: None })));
+            g.pipelines.push(p); // alloc: Cold
+        }
+        let gx = Gx { graph: &g, facts: &NoFacts, catalog: &gravity_expr::PgCatalog, over: None, mcx: rig.mcx() };
+        for x in 1..5 {
+            let mut run: Vec<usize> = gx.run_arms(x).into_iter().chain([x]).collect(); // alloc: Cold
+            run.sort_unstable();
+            assert_eq!(run, [1, 2, 3, 4], "from p{x}");
+        }
+        assert_eq!((gx.run_arms(0).len(), gx.run_arms(5).len()), (0, 0));
     }
 
     /// A Material's spool op is merge.join's only in a pipeline whose end is a merge join's inner (MERGE-1, main 17:59Z);

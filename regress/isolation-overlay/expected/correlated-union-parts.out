@@ -1,0 +1,44 @@
+Parsed test spec with 1 sessions
+
+starting permutation: last first both rows shared
+step last: SELECT (SELECT sum(id) FROM up_t o WHERE g NOT IN (SELECT g FROM (SELECT 1, 'z', a.g FROM up_t a JOIN up_t b ON a.id = b.id WHERE a.id < 3 UNION SELECT id, x, g FROM up_p WHERE o.id > up_p.id) u(id, x, g))) AS n;
+ n
+--
+81
+(1 row)
+
+step first: SELECT (SELECT sum(id) FROM up_t o WHERE g NOT IN (SELECT g FROM (SELECT id, x, g FROM up_p WHERE o.id > up_p.id UNION SELECT 1, 'z', a.g FROM up_t a JOIN up_t b ON a.id = b.id WHERE a.id < 3) u)) AS n;
+ n
+--
+81
+(1 row)
+
+step both: SELECT (SELECT sum(id) FROM up_t o WHERE g IN (SELECT g FROM (SELECT id, x, g FROM up_p WHERE o.id > up_p.id UNION SELECT id + 1, x, g + 1 FROM up_p WHERE o.id < up_p.id) u)) AS n;
+  n
+---
+147
+(1 row)
+
+step rows: SELECT o.id, (SELECT count(g) FROM (SELECT g FROM up_p WHERE o.id > up_p.id UNION SELECT a.g FROM up_t a JOIN up_t b ON a.id = b.id WHERE a.id < 3) u) AS n FROM up_t o WHERE o.id < 13 ORDER BY 1;
+id|n
+--+-
+ 1|2
+ 2|2
+ 3|2
+ 4|3
+ 5|4
+ 6|5
+ 7|6
+ 8|6
+ 9|6
+10|6
+11|6
+12|6
+(12 rows)
+
+step shared: SELECT (SELECT sum(id) FROM up_t o WHERE g NOT IN (SELECT g FROM (SELECT 1, 'z', a.g FROM up_p a JOIN up_t b ON a.id = b.id WHERE a.id < 3 UNION SELECT id, x, g FROM up_p WHERE o.x >= o.x) u(id, x, g))) AS n;
+ n
+--
+69
+(1 row)
+

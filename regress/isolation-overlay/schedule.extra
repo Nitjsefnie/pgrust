@@ -517,3 +517,4 @@ test: hash-build-skips-feeder
 test: cte-union-shares
 test: rr-own-writes
 test: merge-multi-assign
+test: correlated-union-parts
