@@ -307,23 +307,23 @@ impl BitmapSource {
 
     /// The bitmap of `keys` built once on the leader and frozen for the pool (`prepare_shared_iterate`:
     /// its entries copied out of the scan's context, which the unbind resets at once), as PostgreSQL's parallel bitmap heap
-    /// scan leader builds it; `None` when a key word makes the scan empty (a NULL comparison key). The source is bound
+    /// scan leader builds it; no entry when a key word makes the scan empty (a NULL comparison key). The source is bound
     /// and unbound here: it serves no window.
     /// A2 entry 2: `leaves` pool threads may walk a btree's leaves (`bitmap_image::getbitmap_wide`; < 2: the leader).
-    pub fn freeze(&mut self, snapshot: Rc<SnapshotData<'static>>, keys: &[Word], nulls: &[u8], leaves: u16) -> PgResult<Option<std::sync::Arc<tidbitmap::TbmSharedIterState>>> {
+    pub fn freeze(&mut self, snapshot: Rc<SnapshotData<'static>>, keys: &[Word], nulls: &[u8], leaves: u16) -> PgResult<std::sync::Arc<tidbitmap::TbmSharedIterState>> {
         self.bind_pg(snapshot)?;
-        let built = (|| -> PgResult<Option<std::sync::Arc<tidbitmap::TbmSharedIterState>>> {
+        let built = (|| -> PgResult<std::sync::Arc<tidbitmap::TbmSharedIterState>> {
             let open = match self.tree.as_mut() {
                 Some(t) => t.seek(keys, nulls)?,
                 None => crate::ops::scan::bitmap_window::bind_words(&self.recipe, &mut self.keys, &mut self.rows, keys, nulls, &mut self.seek_images, &mut true)?,
             };
             if !open {
-                return Ok(None);
+                return tidbitmap::TIDBitmap::new(self.scratch.exec_mcx(), crate::inputs::work_mem_kb() as usize * 1024).prepare_shared_iterate();
             }
             (self.via_image, self.leaves) = (true, leaves);
             let tbm = self.fresh_bitmap();
             (self.via_image, self.leaves) = (false, 0);
-            Ok(Some(tbm?.prepare_shared_iterate()?))
+            tbm?.prepare_shared_iterate()
         })();
         let unbound = self.unbind_pg();
         let frozen = built?;

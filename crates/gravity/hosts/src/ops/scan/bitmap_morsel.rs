@@ -70,12 +70,9 @@ impl BitmapMorselRecipe {
             MorselBitmap::Tree(t) => BitmapSource::new(t.leaves[0].clone(), None).with_tree(Tree::new(t.clone())),
         };
         let frozen = src.freeze(snapshot, keys, nulls, if self.wide_walk { leaves } else { 0 })?;
-        let (units, pages) = frozen.as_ref().map_or((0, 0), |f| {
-            let (exact, chunks) = f.entry_counts();
-            (exact + chunks, f.expanded_pages())
-        });
-        *self.frozen.lock().unwrap_or_else(|p| p.into_inner()) = frozen;
-        Ok((units, pages))
+        let ((exact, chunks), pages) = (frozen.entry_counts(), frozen.expanded_pages());
+        *self.frozen.lock().unwrap_or_else(|p| p.into_inner()) = Some(frozen);
+        Ok((exact + chunks, pages))
     }
 
     /// The execution's end: the frozen entries go (memory flat across executions, D2971's rule).

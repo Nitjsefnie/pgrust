@@ -188,6 +188,9 @@ fn a_null_key_empties_its_own_leaf_only() {
     assert_eq!(vals(&mut or, &[5, 410], &[0, 1]), vec![5], "Or: the NULL second leaf is empty, the first unions");
     assert_eq!(vals(&mut or, &[5, 410], &[1, 0]), vec![410], "Or: the NULL first leaf is empty, the second unions");
     assert_eq!(vals(&mut or, &[5, 410], &[1, 1]), none, "Or: every leaf NULL, no row");
+    // the morsel form's leader: a bitmap was built, without an entry (its claims find it built)
+    let mut frozen = BitmapSource::new(eq(), None);
+    assert_eq!(frozen.freeze(snap.clone(), &[5], &[1], 0).unwrap().entry_counts(), (0, 0), "a NULL key freezes an empty bitmap");
     // rescan: non-NULL, then NULL (the dead leaf keeps 5 / 410 in its keys and must not probe them), then non-NULL
     assert_eq!(vals(&mut or, &[5, 410], &[0, 0]), vec![5, 410]);
     assert_eq!(vals(&mut or, &[6, 410], &[1, 0]), vec![410], "a dead leaf never reuses the previous seek's key 5");
