@@ -447,6 +447,7 @@ pub(crate) fn handshake(
     let mut channel_bound = false;
     let ssl_in_use = conn.ssl_in_use();
     let (ssl_cert_requested, ssl_cert_sent) = conn.ssl_cert_state();
+    let mut version_negotiated = false;
     loop {
         let auth_ok = conn.authenticated;
         let message =
@@ -544,7 +545,21 @@ pub(crate) fn handshake(
                     }
                 }
             }
-            b'S' | b'K' | b'N' | b'A' if auth_ok => conn.note_async(t, &mbody),
+            b'v' if !auth_ok => {
+                if version_negotiated {
+                    return Ok(Err("received duplicate protocol negotiation message".into()));
+                }
+                if let Err(e) = conn.negotiate_version(&mbody) {
+                    return Ok(Err(e));
+                }
+                version_negotiated = true;
+            }
+            b'K' if auth_ok => {
+                if let Err(e) = conn.take_backend_key(&mbody) {
+                    return Ok(Err(e));
+                }
+            }
+            b'S' | b'N' | b'A' if auth_ok => conn.note_async(t, &mbody),
             b'E' => {
                 let e = server_error(conn, &mbody);
                 return Ok(Err(pgpassfile_warning(conn, auth, e)));

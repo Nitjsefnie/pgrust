@@ -96,7 +96,7 @@ fn server_granting(mut tls: usize, serve: fn(Peer)) -> (u16, Arc<Mutex<Vec<Strin
                     break false;
                 }
                 if packet[..4] != SSL_REQUEST.to_be_bytes() {
-                    peer.note("startup");
+                    peer.note(if packet[..4] == [0, 3, 0, 0] { "startup" } else { "startup of another version" });
                     break true;
                 }
                 if tls == 0 {
@@ -234,4 +234,12 @@ fn the_key_log_is_for_its_owner_alone() {
     std::fs::remove_file(&path).unwrap();
     assert!(made.len() > 0);
     assert_eq!(made.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_demanded_protocol_version_is_asked_for() {
+    let (port, seen) = server(login);
+    connect(port, "min_protocol_version=3.2");
+    connect(port, "");
+    assert_eq!(*seen.lock().unwrap(), ["tls startup of another version", "tls startup"]);
 }

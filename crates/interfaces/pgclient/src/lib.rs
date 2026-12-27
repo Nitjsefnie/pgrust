@@ -150,6 +150,9 @@ pub struct PgConn {
     display_port: i32,
     be_pid: i32,
     be_key: Vec<u8>,
+    // conn->min_pversion ..= conn->pversion: the lowest protocol version that
+    // will do, and the one asked for or, later, agreed on.
+    versions: std::ops::RangeInclusive<u32>,
     server_version: i32,
     used_password: bool,
     // The server sent AuthenticationOk.
@@ -971,8 +974,8 @@ fn parse_protocol_version(value: &str, context: &str) -> Result<u32, String> {
 }
 
 // pqConnectOptions2 (fe-connect.c:2107): both bounds must parse and the
-// range must not be inverted. The startup packet still asks for 3.0.
-fn check_protocol_versions(opts: &[(String, String)]) -> Result<(), String> {
+// range must not be inverted.
+fn protocol_versions(opts: &[(String, String)]) -> Result<std::ops::RangeInclusive<u32>, String> {
     let min = match opt(opts, "min_protocol_version").filter(|v| !v.is_empty()) {
         Some(v) => parse_protocol_version(v, "min_protocol_version")?,
         None => PG_PROTOCOL_3_0,
@@ -985,7 +988,7 @@ fn check_protocol_versions(opts: &[(String, String)]) -> Result<(), String> {
     if min > max {
         return Err("\"min_protocol_version\" is greater than \"max_protocol_version\"".into());
     }
-    Ok(())
+    Ok(min..=max)
 }
 
 // PQconnectPoll's TCP socket setup (fe-connect.c:3394-3428): SO_KEEPALIVE
@@ -1596,9 +1599,10 @@ fn connect_unreserved(
     if let Some(p) = prng.as_mut() {
         shuffle(&mut hosts, p);
     }
-    if let Err(e) = check_protocol_versions(&opts) {
-        return Ok(Err(e));
-    }
+    let versions = match protocol_versions(&opts) {
+        Ok(v) => v,
+        Err(e) => return Ok(Err(e)),
+    };
     // md5/SCRAM hash the user the server was told about — the startup
     // packet's, not a re-derivation from the options.
     let user = startup_params
@@ -1673,8 +1677,9 @@ fn connect_unreserved(
                 };
                 conn.display_host = display_host.clone();
                 conn.display_port = port as i32;
+                conn.versions = versions.clone();
 
-                if let Err(e) = conn.send_all(&startup_packet(startup_params)) {
+                if let Err(e) = conn.send_all(&startup_packet(*versions.end(), startup_params)) {
                     append_conn_error(&mut errs, &format!("{host_identity}{e}"));
                     if conn.timed_out {
                         walk.next_addr();
@@ -1783,13 +1788,18 @@ pub fn connect_pipe(rfd: RawFd, wfd: RawFd, opts: Vec<(String, String)>) -> PgRe
         Ok(cb) => policy.with_channel_binding(cb),
         Err(e) => return Ok(Err(e)),
     };
+    let versions = match protocol_versions(&opts) {
+        Ok(v) => v,
+        Err(e) => return Ok(Err(e)),
+    };
     let (user, password) = (resolve_user(&opts), resolve_password(&opts));
     let params = db_startup_params(&opts, None);
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let we = WaitEvents { connect: 0, receive: 0 };
     let mut conn = PgConn::new(None, rfd, opts.into(), we);
     conn.pipe_out = Some(wfd);
-    if let Err(e) = conn.send_all(&startup_packet(&params)) {
+    conn.versions = versions.clone();
+    if let Err(e) = conn.send_all(&startup_packet(*versions.end(), &params)) {
         return Ok(Err(e));
     }
     let auth_opts = auth::AuthOptions {
@@ -1801,8 +1811,8 @@ pub fn connect_pipe(rfd: RawFd, wfd: RawFd, opts: Vec<(String, String)>) -> PgRe
     Ok(auth::handshake(&mut conn, &user, &auth_opts)?.map(|()| conn))
 }
 
-fn startup_packet(params: &[(&str, &str)]) -> Vec<u8> {
-    let mut body = PG_PROTOCOL_3_0.to_be_bytes().to_vec();
+fn startup_packet(version: u32, params: &[(&str, &str)]) -> Vec<u8> {
+    let mut body = version.to_be_bytes().to_vec();
     for (k, v) in params {
         body.extend_from_slice(k.as_bytes());
         body.push(0);
@@ -1889,6 +1899,7 @@ impl PgConn {
             display_port: 0,
             be_pid: 0,
             be_key: Vec::new(),
+            versions: PG_PROTOCOL_3_0..=PG_PROTOCOL_3_0,
             server_version: 0,
             used_password: false,
             authenticated: false,
@@ -2630,17 +2641,73 @@ impl PgConn {
                     None => eprint!("{}", String::from_utf8_lossy(&raw)),
                 }
             }
-            b'K' => {
-                // BackendKeyData shorter than its 4-byte pid is malformed;
-                // keep the zero pid/key (cancel then simply can't target).
-                let Some(pid_bytes) = body.get(0..4) else {
-                    return;
-                };
-                self.be_pid = be_i32(pid_bytes);
-                self.be_key = body[4..].to_vec();
-            }
             _ => {}
         }
+    }
+
+    // getBackendKeyData (fe-protocol3.c).
+    pub(crate) fn take_backend_key(&mut self, body: &[u8]) -> Result<(), String> {
+        const INVALID: &str = "received invalid BackendKeyData message";
+        let (pid, key) =
+            body.split_first_chunk().ok_or("insufficient data in \"K\" message")?;
+        let n = key.len();
+        if n != 4 && *self.versions.end() == PG_PROTOCOL_3_0 {
+            return Err(format!(
+                "{INVALID}: cancel key with length {n} not allowed in protocol version 3.0 (must be 4 bytes)"
+            ));
+        }
+        if n < 4 {
+            return Err(format!("{INVALID}: cancel key with length {n} is too short (minimum 4 bytes)"));
+        }
+        if n > 256 {
+            return Err(format!("{INVALID}: cancel key with length {n} is too long (maximum 256 bytes)"));
+        }
+        self.be_pid = i32::from_be_bytes(*pid);
+        self.be_key = key.to_vec();
+        Ok(())
+    }
+
+    // pqGetNegotiateProtocolVersion3 (fe-protocol3.c): the server's answer to a
+    // startup packet that asks for more than it speaks.
+    pub(crate) fn negotiate_version(&mut self, body: &[u8]) -> Result<(), String> {
+        let invalid = |why: &str| Err(format!("received invalid protocol negotiation message: {why}"));
+        let dotted = |v: u32| format!("{}.{}", v >> 16, v & 0xffff);
+        let Some((theirs, rest)) = body.split_first_chunk() else { return invalid("message too short") };
+        let Some((unsupported, names)) = rest.split_first_chunk() else { return invalid("message too short") };
+        let (theirs, unsupported) = (u32::from_be_bytes(*theirs), i32::from_be_bytes(*unsupported));
+        let (min, asked) = self.versions.clone().into_inner();
+        if theirs > asked {
+            return invalid("server requested downgrade to a higher-numbered version");
+        }
+        if theirs < PG_PROTOCOL_3_0 {
+            return invalid("server requested downgrade to pre-3.0 protocol version");
+        }
+        if theirs == PG_PROTOCOL_3_0 + 1 {
+            return invalid("server requested downgrade to non-existent 3.1 protocol version");
+        }
+        if unsupported < 0 {
+            return invalid("server reported negative number of unsupported parameters");
+        }
+        if theirs == asked && unsupported == 0 {
+            return invalid("server negotiated but asks for no changes");
+        }
+        if theirs < min {
+            return Err(format!(
+                "server only supports protocol version {}, but \"min_protocol_version\" was set to {}",
+                dotted(theirs),
+                dotted(min)
+            ));
+        }
+        if unsupported > 0 {
+            let name = cstr_at(names, 0).0;
+            return invalid(&if name.starts_with("_pq_.") {
+                format!("server reported an unsupported parameter that was not requested (\"{name}\")")
+            } else {
+                format!("server reported unsupported parameter name without a \"_pq_.\" prefix (\"{name}\")")
+            });
+        }
+        self.versions = min..=theirs;
+        Ok(())
     }
 
     // libpqsrv_exec (libpq-be-fe-helpers.h:252): PQsendQuery + collect until
@@ -3510,11 +3577,9 @@ impl CancelTarget {
                     break;
                 }
             };
-            let mut key = self.be_key.clone();
-            key.resize(4, 0);
             let mut body = CANCEL_REQUEST_CODE.to_be_bytes().to_vec();
             body.extend_from_slice(&self.be_pid.to_be_bytes());
-            body.extend_from_slice(&key);
+            body.extend_from_slice(&self.be_key);
             let packet = [&(body.len() as u32 + 4).to_be_bytes()[..], &body].concat();
             if let Err(e) = conn.send_all(&packet) {
                 return Ok(Err(format!("could not send cancel request: {e}")));
@@ -4004,16 +4069,17 @@ mod tests {
                 Err(format!("invalid integer value \"{bad}\" for connection option \"keepalives_idle\""))
             );
         }
-        let pv = |s: &str| check_protocol_versions(&parse_conninfo(s).unwrap());
+        let pv = |s: &str| protocol_versions(&parse_conninfo(s).unwrap());
         assert_eq!(pv("min_protocol_version=abc"), Err("invalid min_protocol_version value: \"abc\"".into()));
         assert_eq!(pv("max_protocol_version=3.1"), Err("invalid max_protocol_version value: \"3.1\"".into()));
         assert_eq!(
             pv("min_protocol_version=3.2 max_protocol_version=3.0"),
             Err("\"min_protocol_version\" is greater than \"max_protocol_version\"".into())
         );
-        assert_eq!(pv("min_protocol_version=3.2"), Ok(()));
-        assert_eq!(pv("min_protocol_version=latest max_protocol_version=latest"), Ok(()));
-        assert_eq!(pv("max_protocol_version=3.0"), Ok(()));
+        assert_eq!(pv("min_protocol_version=3.2"), Ok(PG_PROTOCOL_3_2..=PG_PROTOCOL_3_2));
+        assert_eq!(pv("min_protocol_version=latest max_protocol_version=latest"), Ok(PG_PROTOCOL_3_2..=PG_PROTOCOL_3_2));
+        assert_eq!(pv("max_protocol_version=latest"), Ok(PG_PROTOCOL_3_0..=PG_PROTOCOL_3_2));
+        assert_eq!(pv("max_protocol_version=3.0"), Ok(PG_PROTOCOL_3_0..=PG_PROTOCOL_3_0));
     }
 
     // A host-less conninfo dials the distribution's socket directory, the
@@ -4642,8 +4708,6 @@ mod tests {
         let (mut conn, _srv) = test_conn();
         conn.note_async(b'A', b"\x01"); // NotificationResponse, 1 byte
         assert!(conn.next_notify().is_none());
-        conn.note_async(b'K', b"\x01\x02"); // BackendKeyData, 2 bytes
-        assert_eq!(conn.backend_pid(), 0);
         // ParameterStatus with no NUL terminators anywhere.
         conn.note_async(b'S', b"no_nul_here");
         // NotificationResponse whose channel runs to the end un-terminated.

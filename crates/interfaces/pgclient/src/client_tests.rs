@@ -261,10 +261,9 @@ fn a_connect_timeout_that_is_no_number_is_an_error() {
     }
 }
 
-/// The error of a login at a server that answers the startup packet with
-/// `answer`, and keeps the connection open.
-fn login_error(answer: &[u8]) -> String {
-    let (mut conn, mut server) = test_conn();
+/// A login at a server that answers the startup packet with `answer`, and
+/// keeps the connection open.
+fn login(conn: &mut PgConn, mut server: &std::net::TcpStream, answer: &[u8]) -> Result<(), String> {
     server.write_all(answer).unwrap();
     let opts = auth::AuthOptions {
         password: Some("secret"),
@@ -273,7 +272,12 @@ fn login_error(answer: &[u8]) -> String {
         passfile: None,
     };
     conn.deadline = Some(pg_clock::mono_ns() + 10_000_000_000);
-    auth::handshake(&mut conn, "u", &opts).unwrap().unwrap_err()
+    auth::handshake(conn, "u", &opts).unwrap()
+}
+
+fn login_error(answer: &[u8]) -> String {
+    let (mut conn, server) = test_conn();
+    login(&mut conn, &server, answer).unwrap_err()
 }
 
 #[test]
@@ -313,4 +317,52 @@ fn a_flood_is_taken_in_by_portions() {
     }
     drop(conn);
     assert!(flood.join().unwrap() < 64);
+}
+
+#[test]
+fn the_protocol_version_is_the_one_asked_for_and_agreed_on() {
+    assert_eq!(startup_packet(PG_PROTOCOL_3_2, &[]), [0, 0, 0, 9, 0, 3, 0, 2, 0]);
+    let answer = |version: u32, unsupported: i32, names: &[u8]| {
+        msg(b'v', &[&version.to_be_bytes()[..], &unsupported.to_be_bytes(), names].concat())
+    };
+    let end = |key: usize| {
+        let ok = msg(b'R', &0i32.to_be_bytes());
+        [ok, msg(b'K', &[&[0, 0, 0, 7][..], &vec![9; key]].concat()), ready()].concat()
+    };
+    let (v30, v32) = (PG_PROTOCOL_3_0, PG_PROTOCOL_3_2);
+    let try_login = |min: u32, max: u32, answer: Vec<u8>| {
+        let (mut conn, server) = test_conn();
+        conn.versions = min..=max;
+        login(&mut conn, &server, &answer).map(|()| (*conn.versions.end(), conn.be_key.len()))
+    };
+    // A server that speaks 3.2, one that speaks 3.0 alone, and one that will not do.
+    assert_eq!(try_login(v30, v32, end(32)), Ok((v32, 32)));
+    assert_eq!(try_login(v30, v32, [answer(v30, 0, b""), end(4)].concat()), Ok((v30, 4)));
+    assert_eq!(
+        try_login(v32, v32, [answer(v30, 0, b""), end(4)].concat()).unwrap_err(),
+        "server only supports protocol version 3.0, but \"min_protocol_version\" was set to 3.2"
+    );
+    // The key's length is the version's.
+    for (version, key, why) in [
+        (v30, 32, "not allowed in protocol version 3.0"),
+        (v32, 3, "too short"),
+        (v32, 257, "too long"),
+    ] {
+        let e = try_login(version, version, end(key)).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+    for (answer, why) in [
+        (msg(b'v', &v30.to_be_bytes()), "message too short"),
+        (answer(v32 + 1, 0, b""), "higher-numbered version"),
+        (answer(2 << 16, 0, b""), "pre-3.0"),
+        (answer(v30 + 1, 0, b""), "non-existent 3.1"),
+        (answer(v32, -1, b""), "negative number"),
+        (answer(v32, 0, b""), "asks for no changes"),
+        (answer(v32, 1, b"_pq_.x\0"), "that was not requested (\"_pq_.x\")"),
+        (answer(v32, 1, b"x\0"), "without a \"_pq_.\" prefix (\"x\")"),
+        ([answer(v30, 0, b""), answer(v30, 0, b"")].concat(), "duplicate"),
+    ] {
+        let e = try_login(v30, v32, answer).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
 }
