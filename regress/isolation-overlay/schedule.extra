@@ -527,3 +527,4 @@ test: union-in-union-arm
 test: union-in-scalar-subquery
 test: cte-lazy-sort-subplan
 test: gate-rerun-set
+test: kept-group-subplan

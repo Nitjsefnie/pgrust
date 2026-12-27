@@ -1119,6 +1119,8 @@ pub(crate) fn tag_sets_closer(b: &Builder<'_, '_>, q: usize) -> bool {
 /// rescan re-reads the rewound run and nothing else (`lifetime::rereads_run`), so under an inner that acts its pipeline, which holds both nodes, is a kept member and
 /// a kept root as the Sort alone would be: the fill's VOLATILE calls run once, at the first re-open, and never under an
 /// empty outer. A quiet inner keeps the (a1) set: its re-run shows nothing.
+/// What a member reads through a set declared inside this inner (a correlated SubPlan's plan in the fill) is no node this
+/// rescan keeps: that set's owner runs it again at each of its own calls, inside the member's one run, so it stays out.
 pub fn declare_breaker_rerun(b: &mut Builder<'_, '_>, p0: usize, (node_id, plan_id): (i32, i32), slot: u8, also: Option<u8>, acts: bool) {
     let n = b.graph.pipelines.len();
     let inner = owner_inner(b, node_id, plan_id);
@@ -1129,6 +1131,7 @@ pub fn declare_breaker_rerun(b: &mut Builder<'_, '_>, p0: usize, (node_id, plan_
     }
     let ps = &b.graph.pipelines;
     let init = |q: usize| b.graph.init_plans.iter().any(|i| i.pipeline as usize == q);
+    let inside = |q: usize| b.graph.reruns.iter().enumerate().any(|(i, r)| Some(i) != own && r.pipelines.contains(&(q as u16)) && r.pipelines.iter().all(|&m| m as usize >= p0));
     let mut set: ArenaVec<u16> = ArenaVec::new_in(b.arena); // alloc: Cold
     let mut keep: ArenaVec<u16> = ArenaVec::new_in(b.arena); // alloc: Cold
     let mut edge: ArenaVec<u16> = ArenaVec::new_in(b.arena); // alloc: Cold
@@ -1152,7 +1155,7 @@ pub fn declare_breaker_rerun(b: &mut Builder<'_, '_>, p0: usize, (node_id, plan_
                 // for an inner that acts alone: a quiet one keeps the (a1) road, where the re-run shows nothing
                 let kq = under || !lifetime::reexecuted(b, q) || acts && lifetime::rereads_run(b, q);
                 let hash = matches!(d.ends_in, gravity_program::End::Breaker(br) if br.kind == gravity_abi::breaker::BreakerKind::HashBuild);
-                if init(q) || hash && !under && at != n {
+                if init(q) || hash && !under && at != n || kq && at != n && inside(q) {
                     continue;
                 }
                 if set.contains(&(q as u16)) {
