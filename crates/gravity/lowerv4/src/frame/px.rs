@@ -233,6 +233,9 @@ pub struct Px<'g, 'p> {
     /// build side): emit sets the build's `Pipeline::lazy_for` to the probe's program index; the probe's pipeline runs on
     /// the leader (`Mechs::shaped`, D1005).
     pub(crate) lazy: Vec<(usize, usize)>,
+    /// The later readers of a lazy build: a union's arms after the one `lazy` names. Each stops at its own first row when no
+    /// earlier arm made one, so all a first reader needs holds for it (`waits`).
+    pub(crate) later_waits: Vec<usize>,
     /// D3609 (rerun/params_key.rs `input_cells`): graph pipelines whose walk evaluates a computed key at its seek and
     /// probes a hash build; each probe's make refuses unless it takes D1902's `Order` (probe.rs).
     pub(crate) seek_keyed: Vec<usize>,
@@ -359,7 +362,7 @@ impl<'g, 'p> Px<'g, 'p> {
             pass_after: Vec::new(),
             new_slots: 0,
             unions: Vec::new(),
-            lazy: Vec::new(), seek_keyed: Vec::new(), locks: Vec::new(), lock_plan: Default::default(), recheck_hold: Vec::new(), recheck_hold_epq: Vec::new(), held_sort: Vec::new(), serial: Vec::new(), held_texts: Vec::new(), wide: PgVec::new_in(gx.mcx), runs: PgVec::new_in(gx.mcx),
+            lazy: Vec::new(), later_waits: Vec::new(), seek_keyed: Vec::new(), locks: Vec::new(), lock_plan: Default::default(), recheck_hold: Vec::new(), recheck_hold_epq: Vec::new(), held_sort: Vec::new(), serial: Vec::new(), held_texts: Vec::new(), wide: PgVec::new_in(gx.mcx), runs: PgVec::new_in(gx.mcx),
             recheck: Vec::new(),
             held_at: Vec::new(),
             site_pins: Vec::new(),
@@ -953,6 +956,19 @@ impl<'g, 'p> Px<'g, 'p> {
     /// The base `proto_words` gives next (D4197: the `keys.user` word a program's functions read before it is declared).
     pub fn next_proto_word(&self) -> u16 {
         u16::try_from(self.plan.nwords()).unwrap_or(u16::MAX)
+    }
+
+    /// Whether pipeline `k` stops at its first row while a lazy build is pending: the reader the build is lazy for, or a
+    /// later arm that reads it (`later_waits`).
+    pub(crate) fn waits(&self, k: usize) -> bool {
+        self.later_waits.contains(&k) || self.lazy.iter().any(|&(_, q)| q == k)
+    }
+
+    /// Pipeline `k` waits for a lazy build another reader's group holds (`waits`); nothing for the group's own reader.
+    pub(crate) fn wait_later(&mut self, k: usize) {
+        if !self.waits(k) {
+            self.later_waits.push(k); // alloc: Program
+        }
     }
 
     /// `n` contiguous parameter words no expression owns, zeroed at bind (`WordSrc::Kernel`): only a protocol writes them

@@ -400,7 +400,7 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
     let stops = |op: &Op<'_>| iface::limit_bounds(op).is_some() || matches!(op, Op::Window(d) if !d.run_condition.is_nil()) || matches!(op, Op::Join(JoinDesc::Merge { .. }));
     // D1909 / D2820: a probe that ends at its first row over an empty table takes the same ends (rerun/inner_probe.rs
     // `needs_end`); the steps are made, so `Px::lazy` names a build of this inner that waits for its first row
-    let lazy = px.lazy.iter().any(|&(_, q)| q == ik);
+    let lazy = px.waits(ik);
     let limit = (ip.ops.iter().any(stops) || crate::rerun::inner_probe::needs_end(gx, ik, ip, lazy)).then(|| px.frame_word(WordKey::Open { face: Face::Nest, k: ik, j: u64::MAX, i: 3 }) as i32 * 8);
     let at = (0..ip.ops.len()).filter(|&i| !matches!(ip.ops[i], Op::Gate(_))).collect_in(mcx);
     let rearm = crate::lifetime::nestloop::rearm_before_gates(gx, rerun.as_ref().map(|r| r.set), !gates.is_empty() || zero);

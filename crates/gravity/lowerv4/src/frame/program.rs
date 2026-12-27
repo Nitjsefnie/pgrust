@@ -364,7 +364,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     px.place_late_sites();
     // D2147: a lazy build's probe pipeline stops inside a claim and resumes in a new call (D824): its end's state in frame words
     for m in mechs.iter_mut() {
-        if m.end.state_bytes() > 0 && px.lazy.iter().any(|&(_, q)| q == m.k) {
+        if m.end.state_bytes() > 0 && px.waits(m.k) {
             let k = m.k;
             m.state_word = (0..m.end.state_bytes().div_ceil(8) as u16).map(|i| stop::resume_word(px, stop::ResumeWord::EndState { k, i })).min();
         }

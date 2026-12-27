@@ -37,7 +37,7 @@ impl<'g> Mechs<'g> {
     /// rows, claims) from `src`'s and the rest (end, slots, lives) from its own graph pipeline's.
     pub(crate) fn shaped(px: &mut Px<'g, '_>, src: usize, k: usize, mut source: PgBox<'g, dyn SourceMech + 'g>, steps: PgVec<'g, PgBox<'g, dyn StepMech + 'g>>, end: PgBox<'g, dyn EndMech + 'g>) -> Mechs<'g> {
         let shape = px.after_of(k);
-        if px.lazy.iter().any(|l| l.1 == k) {
+        if px.waits(k) {
             source.in_order();
         }
         let (site, from) = px.making(src, k, |px| {
@@ -72,7 +72,7 @@ impl<'g> Mechs<'g> {
         px.set_nominal_site(k, usize::try_from(desc.driving_site).ok().filter(|_| site.is_none()));
         // D824 / D1005: a lazy build's probe pipeline runs on the leader, as a pool-unsafe host site's does: the build runs
         // once, when the first row of the whole outer reaches the probe; M8: so does a step that drives an embedded inner
-        let lazy = px.lazy.iter().any(|&(_, q)| q == k) && gravity_program::step_serial(&gravity_program::StepShape::HashProbe { lazy: true, clears_marks: false, ordered: false }).is_some();
+        let lazy = px.waits(k) && gravity_program::step_serial(&gravity_program::StepShape::HashProbe { lazy: true, clears_marks: false, ordered: false }).is_some();
         if desc.is_eligible() && (lazy || px.serial.contains(&k) || steps.iter().any(|s| s.serial())) {
             desc.parallel = gravity_program::Parallel::Ineligible { site: desc.driving_site, reason: gravity_program::Reason::Host };
         }

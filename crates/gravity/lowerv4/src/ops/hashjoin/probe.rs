@@ -427,6 +427,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
     let prefix_safe = prefix_safe_of(gx, k, j, life.0 as usize, lazy);
     if lazy {
         group.into_iter().flatten().for_each(|x| px.lazy.push((x, k))); // alloc: Program
+        px.wait_later(k); // a later arm's group is empty: the first arm declared it
     }
     let held = qual.iter().map(|&q| px.placed(q).held.len()).sum::<usize>() as u8;
     let (fill, prefix_safe) = crate::ops::hashjoin::probe_fill::Fill::of(*catalog, *jointype, prefix_safe, held, crate::ops::hashjoin::keys::keys_quiet(gx, &p.ops[j]));

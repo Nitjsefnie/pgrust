@@ -13,6 +13,7 @@ pub(crate) fn later(px: &mut Px<'_, '_>, k: usize, kf: usize, slot: u8, loud: bo
         return None;
     }
     let consumed = px.consumed(k, slot)?;
+    px.wait_later(k);
     if loud {
         px.whole_read(k);
     }
