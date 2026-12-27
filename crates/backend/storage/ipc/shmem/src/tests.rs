@@ -414,3 +414,35 @@ fn a_big_structure_backs_only_the_pages_it_touches() {
     // huge pages, where the host gives them unasked, back 512 at once
     assert!(backed() <= 1024, "{} pages", backed());
 }
+
+// Small structures (a shared hash table's segments) are zeroed, aligned and apart from each other, and no page of theirs
+// is backed before it is touched.
+#[cfg(target_os = "linux")]
+#[test]
+fn small_structures_back_no_page_before_they_are_touched() {
+    let all: Vec<usize> = (0..256)
+        .map(|_| {
+            let mut allocated = 0;
+            let (p, _) = ShmemAllocRaw(2000, &mut allocated);
+            assert!(!p.is_null() && p.addr() % PG_CACHE_LINE_SIZE == 0 && allocated == 2048);
+            p.expose_provenance()
+        })
+        .collect();
+    let backed = |at: usize| {
+        let mut v = [0u8];
+        // SAFETY: a status byte for the one page the structure begins in.
+        assert_eq!(unsafe { libc::mincore((at & !4095) as *mut _, 4096, v.as_mut_ptr()) }, 0);
+        v[0] & 1 != 0
+    };
+    // the tests beside this one touch what they take, some of it in the same pages
+    let n = all.iter().filter(|&&p| backed(p)).count();
+    assert!(n < 128, "{n} of 256 lie on written pages");
+    for (i, &p) in all.iter().enumerate() {
+        // SAFETY: the structure's own bytes.
+        unsafe {
+            let own = std::slice::from_raw_parts_mut(std::ptr::with_exposed_provenance_mut::<u8>(p), 2000);
+            assert!(own.iter().all(|&b| b == 0), "structure {i} is not zero or overlaps another");
+            own.fill(1);
+        }
+    }
+}

@@ -630,6 +630,9 @@ pub unsafe fn hash_reset_after_crash(hashp: *mut HTAB) {
         let segp = *(*hashp).dir.offset((bucket >> (*hashp).sshift) as isize);
         let slot = segp.offset(MOD(bucket, (*hashp).ssize) as isize);
         let mut el = *slot;
+        if el.is_null() {
+            continue;
+        }
         while !el.is_null() {
             let next = (*el).link;
             let idx = FREELIST_IDX(hctl, (*el).hashvalue);
@@ -1203,7 +1206,10 @@ unsafe fn seg_alloc(hashp: *mut HTAB) -> HASHSEGMENT {
     if segp.is_null() {
         return ptr::null_mut();
     }
-    ptr::write_bytes(segp, 0, bytes);
+    // shared memory comes zeroed, on pages backed as they are touched: a table sized for the most backends holds few
+    if !(*hashp).isshared || (*hashp).alloc.is_none() {
+        ptr::write_bytes(segp, 0, bytes);
+    }
     segp as HASHSEGMENT
 }
 
