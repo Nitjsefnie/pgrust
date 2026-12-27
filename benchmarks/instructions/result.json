@@ -330,164 +330,164 @@
     }
    }
   },
-  "pgrust v0.4-beta-fork.45 (this repository)": {
-   "image": "built from commit b1dd7c8a60 as a release (v0.4-beta-fork.45)",
-   "version": "PostgreSQL 18.7 (pgrust 0.4-beta, build b1dd7c8a60) on x86_64-unknown-linux-gnu, 64-bit",
+  "pgrust v0.4-beta-fork.46 (this repository)": {
+   "image": "built from commit 5fb599d35c as a release (v0.4-beta-fork.46)",
+   "version": "PostgreSQL 18.7 (pgrust 0.4-beta, build 5fb599d35c) on x86_64-unknown-linux-gnu, 64-bit",
    "items": {
     "idle": {
-     "peak_mib": 31
+     "peak_mib": 30
     },
     "bulk: COPY lineitem": {
-     "instructions": 124.2803,
+     "instructions": 124.7649,
      "peak_mib": 133
     },
     "bulk: build 6 indexes": {
-     "instructions": 59.0168,
-     "peak_mib": 229
+     "instructions": 59.36,
+     "peak_mib": 216
     },
     "bulk: VACUUM ANALYZE": {
-     "instructions": 11.5971,
-     "peak_mib": 208
+     "instructions": 11.5478,
+     "peak_mib": 188
     },
     "first: all 22 queries together": {
-     "instructions": 70.277,
-     "peak_mib": 430
+     "instructions": 68.7718,
+     "peak_mib": 312
     },
     "q01": {
-     "instructions": 5.38,
-     "peak_mib": 213,
+     "instructions": 5.3787,
+     "peak_mib": 180,
      "answer": "44c351a3d6f7bd597445a9a026e00b54"
     },
     "q02": {
-     "instructions": 1.0583,
-     "peak_mib": 232,
+     "instructions": 1.2199,
+     "peak_mib": 210,
      "answer": "5892f95e06e1bc80ff2f449e9ada01be"
     },
     "q03": {
-     "instructions": 1.6877,
-     "peak_mib": 231,
+     "instructions": 1.6785,
+     "peak_mib": 212,
      "answer": "22ab0025595779d0e4a679a94330cc3a"
     },
     "q04": {
-     "instructions": 1.5982,
-     "peak_mib": 211,
+     "instructions": 1.6675,
+     "peak_mib": 190,
      "answer": "379e0d87e83318d7d97f14642e492e1b"
     },
     "q05": {
-     "instructions": 4.3299,
-     "peak_mib": 226,
+     "instructions": 4.7361,
+     "peak_mib": 189,
      "answer": "51b738bc6229decf2ff4aefd9f3038fe"
     },
     "q06": {
      "instructions": 1.4892,
-     "peak_mib": 207,
+     "peak_mib": 181,
      "answer": "9881c62e1d660bfc4e69aaa9da0e4f8c"
     },
     "q07": {
-     "instructions": 4.9583,
-     "peak_mib": 226,
+     "instructions": 5.2158,
+     "peak_mib": 197,
      "answer": "8404fad6492eebf0f23e209afadd8784"
     },
     "q08": {
-     "instructions": 1.6958,
-     "peak_mib": 224,
+     "instructions": 1.5884,
+     "peak_mib": 190,
      "answer": "279b8f6851fa6d6cfb3637b15f5d0a80"
     },
     "q09": {
-     "instructions": 17.3245,
-     "peak_mib": 429,
+     "instructions": 15.3079,
+     "peak_mib": 203,
      "answer": "74c42b8419c332783e5b3724d94c4d6d"
     },
     "q10": {
-     "instructions": 2.1266,
-     "peak_mib": 318,
+     "instructions": 2.3108,
+     "peak_mib": 266,
      "answer": "2245042f3922b427e583d018b4136df4"
     },
     "q11": {
-     "instructions": 0.3485,
-     "peak_mib": 241,
+     "instructions": 0.4053,
+     "peak_mib": 204,
      "answer": "feabf6f673a8ffbf667c525da3f84a2f"
     },
     "q12": {
-     "instructions": 6.1623,
-     "peak_mib": 230,
+     "instructions": 6.19,
+     "peak_mib": 185,
      "answer": "eaee685ce1c5e0d3416a7a4b3347ae33"
     },
     "q13": {
-     "instructions": 2.9356,
-     "peak_mib": 303,
+     "instructions": 3.0652,
+     "peak_mib": 228,
      "answer": "95934a586b577a21f237339bcadfd102"
     },
     "q14": {
-     "instructions": 1.3493,
-     "peak_mib": 252,
+     "instructions": 1.3657,
+     "peak_mib": 225,
      "answer": "1edaa74d6aabb56faf10eaff06fda99c"
     },
     "q15": {
-     "instructions": 1.3797,
-     "peak_mib": 255,
+     "instructions": 1.3992,
+     "peak_mib": 212,
      "answer": "262431684a8ef6e7f1ad101f9462ad46"
     },
     "q16": {
-     "instructions": 2.3432,
-     "peak_mib": 297,
+     "instructions": 0.9367,
+     "peak_mib": 233,
      "answer": "e1edfb2daec15f8f77d601bfad3d0735"
     },
     "q17": {
-     "instructions": 1.6362,
-     "peak_mib": 241,
+     "instructions": 1.6379,
+     "peak_mib": 195,
      "answer": "e0a4d5c4cc422afe275eb40c9054ff75"
     },
     "q18": {
-     "instructions": 3.2591,
-     "peak_mib": 348,
+     "instructions": 3.2685,
+     "peak_mib": 320,
      "answer": "2020dafc3ce274811768fb5568be7b85"
     },
     "q19": {
-     "instructions": 0.256,
-     "peak_mib": 213,
+     "instructions": 0.2718,
+     "peak_mib": 188,
      "answer": "9fcfa7dbdc510b6ebe44a4d50fbfb261"
     },
     "q20": {
-     "instructions": 0.811,
-     "peak_mib": 216,
+     "instructions": 0.8137,
+     "peak_mib": 193,
      "answer": "80d7ebb2cb43afb393e5493ccfbbb45f"
     },
     "q21": {
-     "instructions": 4.7304,
-     "peak_mib": 226,
+     "instructions": 4.9288,
+     "peak_mib": 195,
      "answer": "8bb5823bd15571622df2be435d5893b2"
     },
     "q22": {
-     "instructions": 0.4471,
-     "peak_mib": 217,
+     "instructions": 0.464,
+     "peak_mib": 190,
      "answer": "6dbdeecd5d105f4591d146d978060146"
     },
     "bulk: INSERT .. SELECT all orders": {
-     "instructions": 14.2018,
-     "peak_mib": 229
+     "instructions": 14.073,
+     "peak_mib": 197
     },
     "bulk: UPDATE all orders": {
-     "instructions": 73.7644,
-     "peak_mib": 221
+     "instructions": 75.273,
+     "peak_mib": 191
     },
     "bulk: DELETE half the orders": {
-     "instructions": 4.2925,
-     "peak_mib": 214
+     "instructions": 4.3113,
+     "peak_mib": 186
     },
     "oltp: point reads": {
-     "instructions": 1.7195,
-     "peak_mib": 230,
+     "instructions": 1.7634,
+     "peak_mib": 202,
      "transactions": 20000
     },
     "oltp: read-write": {
-     "instructions": 4.2028,
-     "peak_mib": 237,
+     "instructions": 4.2651,
+     "peak_mib": 206,
      "transactions": 5000
     },
     "oltp: point reads, 50 connections": {
-     "instructions": 4.5983,
-     "peak_mib": 302,
+     "instructions": 4.625,
+     "peak_mib": 274,
      "transactions": 50000
     }
    }
