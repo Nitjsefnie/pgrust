@@ -810,7 +810,8 @@ impl Program {
         let rerun = |q: usize| protos.iter().any(|x| x.kind == ProtoKind::Rerun && x.pipeline as usize == q && !holds_p(x));
         // a lazy build precedes its probe (lowerv4 frame/program.rs), so the walk ends
         let next = |x: &usize| usize::try_from(self.pipelines[*x].lazy_for).ok().filter(|r| r > x && *r < self.pipelines.len());
-        let waits = |q: usize| core::iter::successors(Some(q), next).any(rerun);
+        // `p` may wait for a member itself (a window's fill inside a lazy hashed set): asked for only inside that wait, it takes its feeders with it
+        let waits = |q: usize| core::iter::successors(Some(q), next).any(|r| rerun(r) && !core::iter::successors(Some(p), next).any(|x| x == r));
         let mut m = self.members(p).members;
         m.retain(|&q| !waits(q as usize));
         m

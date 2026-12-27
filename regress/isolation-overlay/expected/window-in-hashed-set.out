@@ -1,0 +1,51 @@
+Parsed test spec with 1 sessions
+
+starting permutation: in notin sorted grouped joined lateral
+step in: SELECT o.id, (SELECT count(*) FROM wh_t WHERE o.id > 1 AND id IN (SELECT count(*) OVER () - id FROM wh_t)) AS n FROM wh_o o ORDER BY 1;
+id| n
+--+--
+ 1| 0
+ 2|19
+30|19
+(3 rows)
+
+step notin: SELECT o.id, (SELECT count(*) FROM wh_t WHERE o.id > 1 AND id NOT IN (SELECT sum(g) OVER (PARTITION BY g) FROM wh_t)) AS n FROM wh_o o ORDER BY 1;
+id| n
+--+--
+ 1| 0
+ 2|17
+30|17
+(3 rows)
+
+step sorted: SELECT o.id, (SELECT count(*) FROM wh_t WHERE o.id < 9 AND id IN (SELECT row_number() OVER (ORDER BY id) + 3 FROM wh_t)) AS n FROM wh_o o ORDER BY 1;
+id| n
+--+--
+ 1|17
+ 2|17
+30| 0
+(3 rows)
+
+step grouped: SELECT o.id, (SELECT count(*) FROM wh_t WHERE o.id > 1 AND id IN (SELECT count(*) OVER () + g FROM wh_t GROUP BY g)) AS n FROM wh_o o ORDER BY 1;
+id|n
+--+-
+ 1|0
+ 2|4
+30|4
+(3 rows)
+
+step joined: SELECT o.id, (SELECT count(*) FROM wh_t WHERE o.id > 1 AND id IN (SELECT count(*) OVER () - a.id FROM wh_t a JOIN wh_t b USING (id))) AS n FROM wh_o o ORDER BY 1;
+id| n
+--+--
+ 1| 0
+ 2|19
+30|19
+(3 rows)
+
+step lateral: SELECT o.id, q.n FROM wh_o o, LATERAL (SELECT count(*) AS n FROM wh_t WHERE o.id > 1 AND id IN (SELECT count(*) OVER () - id FROM wh_t) OFFSET 0) q ORDER BY 1;
+id| n
+--+--
+ 1| 0
+ 2|19
+30|19
+(3 rows)
+

@@ -521,3 +521,4 @@ test: correlated-union-parts
 test: union-arm-subplan-sort
 test: union-arm-subplan-hash
 test: subplan-kept-marks
+test: window-in-hashed-set

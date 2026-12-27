@@ -314,6 +314,11 @@ mod tests {
 
     /// `program`; `lazy`: the build is the probe's lazy build (D824: `lazy_for` 1).
     fn program_with(rerun: &[u16], lazy: bool) -> gravity_program::Program {
+        program_lazy(rerun, [if lazy { 1 } else { -1 }, -1, -1, -1])
+    }
+
+    /// `program`; `lazy`: each pipeline's `lazy_for`.
+    fn program_lazy(rerun: &[u16], lazy: [i16; 4]) -> gravity_program::Program {
         use gravity_abi::breaker::{Breaker, BreakerKind};
         use gravity_program::protos::V4Descs;
         use gravity_program::{Arena, Code, End, Layout, Pipeline, SiteDesc, WritePlan};
@@ -322,9 +327,10 @@ mod tests {
         let layout = Layout { nsites: 1, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
         let agg = |s| End::Breaker(Breaker::sized(BreakerKind::PlainAgg, 64).in_slot(s));
         let read = Pipeline::serial(-1, End::Sink, gravity_program::Reason::NoDrivingSite).consuming(&[2]);
-        let build = Pipeline { lazy_for: if lazy { 1 } else { -1 }, ..Pipeline::eligible(0, agg(0), 10) };
-        let pipes = [build, Pipeline::eligible(0, agg(1), 10).consuming(&[0]), Pipeline::eligible(0, agg(2), 10).consuming(&[1]), read];
-        let p = gravity_program::Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.map(|p| (p, Code::hand(super::super::raw::test_noop))));
+        let pipes = [Pipeline::eligible(0, agg(0), 10), Pipeline::eligible(0, agg(1), 10).consuming(&[0]), Pipeline::eligible(0, agg(2), 10).consuming(&[1]), read];
+        let mut lazy = lazy.into_iter();
+        let lazy_pipes = pipes.map(|p| Pipeline { lazy_for: lazy.next().unwrap(), ..p });
+        let p = gravity_program::Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, lazy_pipes.map(|p| (p, Code::hand(super::super::raw::test_noop))));
         p.with_v4(V4Descs::new(rerun.iter().map(|&m| Proto::new(ProtoKind::Rerun, m).peer(2).words(0, 1)).collect()))
     }
 
@@ -344,6 +350,14 @@ mod tests {
         assert_eq!(program_with(&[1], true).run_members(2), vec![2], "the probe is its owner's, so its lazy build is the probe's wait's"); // alloc: Cold
         assert_eq!(program_with(&[], true).run_members(2), vec![0, 1, 2], "the pull's own probe: its lazy test steps past the build"); // alloc: Cold
         assert_eq!(program_with(&[2], true).run_members(2), vec![0, 1, 2], "a set holding the CTE's pipeline re-arms it: the pull keeps its set"); // alloc: Cold
+    }
+
+    /// A pulled pipeline that waits for the rerun member itself (a window's fill inside a hashed set built at its probe's
+    /// first row) is asked for inside that wait: it keeps itself and its feeders.
+    #[test]
+    fn a_pull_that_waits_for_a_rerun_member_keeps_its_set() {
+        assert_eq!(program_lazy(&[3], [3, 3, 3, -1]).run_members(2), vec![0, 1, 2]); // alloc: Cold
+        assert_eq!(program_lazy(&[1, 3], [1, 3, 3, -1]).run_members(2), vec![2], "another owner's member, and its lazy build, still leave"); // alloc: Cold
     }
 
     /// setop_rec-0043: a re-arm clears the end, the error and a held one, and resets the pull through the frame; inside the
