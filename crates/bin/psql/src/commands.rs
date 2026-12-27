@@ -127,10 +127,13 @@ fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
             }
         }
         b"t" => {
-            if !switch(option(st, scan, Normal, true), "tuples_only", &mut st.popt.tuples_only) {
+            let arg = option(st, scan, Normal, true);
+            let thrown = arg.is_none();
+            if !switch(arg, "tuples_only", &mut st.popt.tuples_only) {
                 return Outcome::Error;
             }
-            if !st.quiet {
+            // do_pset says nothing when it was given a value (command.c:5260).
+            if thrown && !st.quiet {
                 println!("Tuples only is {}.", on_off(st.popt.tuples_only));
             }
         }

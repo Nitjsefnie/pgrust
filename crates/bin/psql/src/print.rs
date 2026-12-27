@@ -171,11 +171,6 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
 
     // Column widths: max over header and all cell lines.
     let mut widths: Vec<usize> = headers.iter().map(|h| dsplen(h, enc)).collect();
-    if opt.tuples_only {
-        for w in widths.iter_mut() {
-            *w = 0;
-        }
-    }
     // Resolve cell text (NULL replacement) once, then neutralize control chars
     // the same way upstream pg_wcsformat does.
     let resolved: Vec<Vec<Vec<u8>>> = t
@@ -203,7 +198,7 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     } else {
         0
     };
-    if let Some(title) = &t.title {
+    if let (false, Some(title)) = (opt.tuples_only, &t.title) {
         // Centered over the total table width.
         let lpad = total_width.saturating_sub(dsplen(title, enc)) / 2;
         writeln_all(out, &[&vec![b' '; lpad], title])?;
@@ -284,16 +279,13 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     }
 
     match &t.footers {
+        _ if opt.tuples_only => {}
         Some(fs) => {
             for f in fs {
                 writeln_all(out, &[f])?;
             }
         }
-        None => {
-            if !opt.tuples_only {
-                writeln!(out, "{}", default_footer(nrows))?;
-            }
-        }
+        None => writeln!(out, "{}", default_footer(nrows))?,
     }
     writeln!(out)?;
     Ok(())
@@ -306,11 +298,13 @@ fn print_aligned_vertical(
 ) -> std::io::Result<()> {
     let enc = opt.encoding;
     let ncols = t.headers.len();
-    if let Some(title) = &t.title {
+    if let (false, Some(title)) = (opt.tuples_only, &t.title) {
         writeln_all(out, &[title])?;
     }
     if t.cells.is_empty() {
-        writeln!(out, "(0 rows)")?;
+        if !opt.tuples_only {
+            writeln!(out, "(0 rows)")?;
+        }
         writeln!(out)?;
         return Ok(());
     }
@@ -370,7 +364,7 @@ fn print_aligned_vertical(
             }
         }
     }
-    if let Some(fs) = &t.footers {
+    if let (false, Some(fs)) = (opt.tuples_only, &t.footers) {
         for f in fs {
             writeln_all(out, &[f])?;
         }
@@ -380,7 +374,7 @@ fn print_aligned_vertical(
 }
 
 fn print_unaligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std::io::Result<()> {
-    if let Some(title) = &t.title {
+    if let (false, Some(title)) = (opt.tuples_only, &t.title) {
         writeln_all(out, &[title])?;
     }
     let mut record = |fields: &[&[u8]]| {
@@ -394,16 +388,13 @@ fn print_unaligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> s
         record(&row.iter().map(|c| c.as_ref().unwrap_or(&opt.null_string).as_slice()).collect::<Vec<_>>())?;
     }
     match &t.footers {
+        _ if opt.tuples_only => {}
         Some(fs) => {
             for f in fs {
                 record(&[f])?;
             }
         }
-        None => {
-            if !opt.tuples_only {
-                record(&[default_footer(t.cells.len()).as_bytes()])?;
-            }
-        }
+        None => record(&[default_footer(t.cells.len()).as_bytes()])?,
     }
     Ok(())
 }
@@ -413,7 +404,7 @@ fn print_unaligned_vertical(
     opt: &PrintOptions,
     out: &mut dyn Write,
 ) -> std::io::Result<()> {
-    if let Some(title) = &t.title {
+    if let (false, Some(title)) = (opt.tuples_only, &t.title) {
         writeln_all(out, &[title])?;
     }
     for (i, row) in t.cells.iter().enumerate() {
@@ -425,7 +416,7 @@ fn print_unaligned_vertical(
             out.write_all(&[name, &opt.fieldsep, v, &opt.recordsep].map(Vec::as_slice).concat())?;
         }
     }
-    if let Some(fs) = &t.footers {
+    if let (false, Some(fs)) = (opt.tuples_only, &t.footers) {
         for f in fs {
             out.write_all(&[f, &opt.recordsep].map(Vec::as_slice).concat())?;
         }
@@ -477,6 +468,22 @@ mod tests {
         let s = render(&t, &opt);
         assert!(s.starts_with("-[ RECORD 1 ]\nn | 1\nm | l1       +\n  | l2\n-[ RECORD 2 ]\n"), "{s}");
         assert!(s.contains("-[ RECORD 10 ]\nn | 10\nm | l1       +\n  | l2\n"), "{s}");
+    }
+
+    // print.c: without title and footers, the columns as wide as with them.
+    #[test]
+    fn tuples_only_leaves_the_columns_their_widths() {
+        let opt = PrintOptions { tuples_only: true, ..PrintOptions::default() };
+        let table = |title: &str| Table {
+            title: Some(title.into()),
+            headers: vec!["name".into(), "n".into()],
+            aligns: vec!['r', 'l'],
+            cells: vec![vec![Some("a".into()), Some("b".into())]],
+            footers: Some(vec!["foot".into()]),
+        };
+        assert_eq!(render(&table("t"), &opt), "    a | b\n\n");
+        assert_eq!(render(&table("t"), &PrintOptions { format: FORMAT_UNALIGNED, ..opt.clone() }), "a|b\n");
+        assert_eq!(render(&table("t"), &PrintOptions { expanded: true, ..opt }), "name | a\nn    | b\n\n");
     }
 
     // A value the client encoding makes no characters of is printed as it is.

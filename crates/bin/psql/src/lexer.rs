@@ -977,6 +977,9 @@ mod tests {
         assert_eq!(counts(&["select E'x' from stdin;"]), [0]);
         assert_eq!(counts(&["select 1; copy t from stdin; select 2;"]), [0, 1, 0]);
         assert_eq!(counts(&["copy t from stdin\\; copy t from stdin;"]), [2]);
+        // C counts the COPY again for the empty command, and then takes what
+        // follows its data in the script for data that was not wanted.
+        assert_eq!(counts(&["copy t from stdin;;"]), [1, 0]);
         assert_eq!(counts(&["copy t from stdin", "copy t from stdin;"]), [1]);
         assert_eq!(counts(&["copy a b c d e f g from stdin;"]), [0]);
         assert_eq!(with_vars(":cmd;", &[("cmd", b"copy t from stdin")]).copies, [1]);
