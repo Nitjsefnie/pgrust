@@ -1025,7 +1025,7 @@ impl ReorderBuffer {
 
             snapmgr::SetupHistoricSnapshot(snapshot_now, None);
             let cb = self.callbacks.message;
-            let r = cb(self, txn, lsn, false, prefix, message);
+            let r = elog::catch_raised(|| cb(self, txn, lsn, false, prefix, message));
             snapmgr::TeardownHistoricSnapshot(r.is_err());
             r
         }

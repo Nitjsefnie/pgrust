@@ -490,19 +490,21 @@ impl ReorderBuffer {
         // AbortCurrentTransaction resets both via ResetLogicalStreamingState.
         let _check_xid_guard = CheckXidLiveGuard;
 
-        let result = self.process_txn_guts(
-            txn,
-            commit_lsn,
-            &mut snapshot_now,
-            &mut command_id,
-            using_subtxn,
-            &mut iterstate,
-            &mut specinsert,
-            &mut curtxn,
-            streaming,
-            &mut stream_started,
-            &mut prev_lsn,
-        );
+        let result = elog::catch_raised(|| {
+            self.process_txn_guts(
+                txn,
+                commit_lsn,
+                &mut snapshot_now,
+                &mut command_id,
+                using_subtxn,
+                &mut iterstate,
+                &mut specinsert,
+                &mut curtxn,
+                streaming,
+                &mut stream_started,
+                &mut prev_lsn,
+            )
+        });
 
         match result {
             Ok(()) => Ok(()),

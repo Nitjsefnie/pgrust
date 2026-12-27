@@ -1237,7 +1237,7 @@ pub fn ProcessProcSignalBarrier() -> PgResult<()> {
 
     if flags != 0 {
         let mut success = true;
-        let result = (|| -> PgResult<()> {
+        let result = elog::catch_raised(|| -> PgResult<()> {
             while flags != 0 {
                 let barrier_type = flags.trailing_zeros();
                 let processed = if barrier_type
@@ -1254,7 +1254,7 @@ pub fn ProcessProcSignalBarrier() -> PgResult<()> {
                 }
             }
             Ok(())
-        })();
+        });
 
         if let Err(e) = result {
             // PG_CATCH: `flags` still holds the failing bit; re-arm a retry.

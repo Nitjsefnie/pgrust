@@ -233,17 +233,19 @@ fn pg_logical_slot_get_changes_guts(
         returned_rows: 0,
     };
 
-    let result = decode_loop(
-        flinfo,
-        &mut p,
-        options,
-        upto_lsn,
-        upto_nchanges,
-        end_of_wal,
-        confirm,
-        binary,
-        old_resowner,
-    );
+    let result = elog::catch_raised(|| {
+        decode_loop(
+            flinfo,
+            &mut p,
+            options,
+            upto_lsn,
+            upto_nchanges,
+            end_of_wal,
+            confirm,
+            binary,
+            old_resowner,
+        )
+    });
 
     match result {
         Ok(()) => {

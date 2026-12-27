@@ -299,7 +299,7 @@ fn queued_attempt(relid: Oid, ms: i32) -> PgResult<bool> {
     let owner = resowner::CurrentResourceOwner();
     let held = (init_small::globals::InterruptHoldoffCount(), init_small::globals::QueryCancelHoldoffCount(), init_small::globals::CritSectionCount());
     xact::BeginInternalSubTransaction(Some("pgrc drain"))?;
-    let got = with_lock_timeout(ms, &mut || lmgr::LockRelationOid(relid, ShareLock));
+    let got = elog::catch_raised(|| with_lock_timeout(ms, &mut || lmgr::LockRelationOid(relid, ShareLock)));
     let out = match got {
         Ok(()) => xact::ReleaseCurrentSubTransaction().map(|()| true),
         Err(e) => {

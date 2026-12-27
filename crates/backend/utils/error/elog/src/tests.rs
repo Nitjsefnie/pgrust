@@ -1492,3 +1492,16 @@ fn contained_work_swallows_only_the_sessions_own() {
     contain_work("worker panicked", || Ok(5), |r| got = r.ok());
     assert_eq!(got, Some(5));
 }
+
+/// Only a raised error becomes a returned one: a plain panic and a thread's exit go on.
+#[test]
+fn catch_raised_returns_raised_errors_alone() {
+    let run = |payload: fn() -> Box<dyn std::any::Any + Send>| {
+        std::panic::catch_unwind(|| catch_raised(|| -> PgResult<()> { std::panic::resume_unwind(payload()) }))
+    };
+    assert_eq!(run(|| Box::new(PgError::error("bare"))).expect("caught").unwrap_err().message(), "bare");
+    assert_eq!(run(|| Box::new(Box::new(PgError::error("boxed")))).expect("caught").unwrap_err().message(), "boxed");
+    assert!(run(|| Box::new("boom")).expect_err("goes on").is::<&'static str>());
+    assert!(run(|| Box::new(7u32)).expect_err("goes on").is::<u32>());
+    assert_eq!(catch_raised(|| Ok(5)).unwrap(), 5);
+}

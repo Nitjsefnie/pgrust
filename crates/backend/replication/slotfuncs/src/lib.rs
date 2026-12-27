@@ -209,7 +209,7 @@ pub(crate) fn LogicalSlotAdvanceAndCheckSnapState(
 
     let old_resowner = resowner::CurrentResourceOwner();
 
-    let attempt: PgResult<Box<logical::LogicalDecodingContext>> = (|| {
+    let attempt: PgResult<Box<logical::LogicalDecodingContext>> = elog::catch_raised(|| {
         let mut ctx = logical::CreateDecodingContext(0, Vec::new(), true, None, None, None)?;
 
         slot::WaitForStandbyConfirmation(moveto)?;
@@ -251,7 +251,7 @@ pub(crate) fn LogicalSlotAdvanceAndCheckSnapState(
         }
 
         Ok(ctx)
-    })();
+    });
 
     match attempt {
         Ok(ctx) => {
@@ -282,7 +282,7 @@ pub fn LogicalReplicationSlotHasPendingWal(end_of_wal: XLogRecPtr) -> PgResult<b
         .expect("LogicalReplicationSlotHasPendingWal: no acquired slot");
     let mut has_pending_wal = false;
 
-    let attempt: PgResult<()> = (|| {
+    let attempt: PgResult<()> = elog::catch_raised(|| {
         // Create our decoding context in fast_forward mode, passing start_lsn
         // as InvalidXLogRecPtr, so that we start processing from the slot's
         // confirmed_flush.
@@ -329,7 +329,7 @@ pub fn LogicalReplicationSlotHasPendingWal(end_of_wal: XLogRecPtr) -> PgResult<b
         ctx.free()?;
         inval::local::InvalidateSystemCaches()?;
         Ok(())
-    })();
+    });
 
     match attempt {
         Ok(()) => Ok(has_pending_wal),

@@ -863,6 +863,19 @@ pub fn is_plain_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     payload.is::<&'static str>() || payload.is::<String>()
 }
 
+/// C's PG_TRY for a caller that has a clean-up of its own: an error raised by unwinding (a refused memory request in code
+/// that returns no `PgResult`) comes back as a returned one. Every other payload goes on.
+pub fn catch_raised<T>(body: impl FnOnce() -> PgResult<T>) -> PgResult<T> {
+    // unwind-ok: a raised error becomes a returned one
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(r) => r,
+        Err(payload) => match ::types_error::pg_error_from_panic(payload) {
+            Ok(e) => Err(Box::new(e)),
+            Err(payload) => std::panic::resume_unwind(payload),
+        },
+    }
+}
+
 /// C's PG_ENSURE_ERROR_CLEANUP: `cleanup` runs when `body` fails, by a returned error, a raised one, or a panic of the
 /// session's own code; a panic that takes the server down is left to the crash restart.
 pub fn ensure_error_cleanup<T>(body: impl FnOnce() -> PgResult<T>, cleanup: impl FnOnce()) -> PgResult<T> {

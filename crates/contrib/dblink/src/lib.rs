@@ -439,7 +439,7 @@ fn fc_dblink_record(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgRes
     let mut sink = unsafe { materialize::TupleSink::new(mcx, flinfo, fcinfo_ptr) };
     let res = with_target(
         &mut target,
-        |c| c.stream_results(&mut sink),
+        |c| elog::catch_raised(|| c.stream_results(&mut sink)),
         || Ok(pgclient::QueryResult::conn_error(CONN_BUSY.to_string())),
     )?;
     let res = match res {

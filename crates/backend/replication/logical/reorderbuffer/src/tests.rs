@@ -427,6 +427,28 @@ fn non_transactional_message_delivered_with_historic_snapshot() {
     });
 }
 
+fn refused_message_cb(
+    _rb: &mut ReorderBuffer,
+    _txn: Option<TxnId>,
+    _lsn: XLogRecPtr,
+    _transactional: bool,
+    _prefix: &[u8],
+    _message: &[u8],
+) -> types_error::PgResult<()> {
+    std::panic::panic_any(Box::new(types_error::PgError::error("out of memory")))
+}
+
+/// An error raised by unwinding out of the output plugin takes the historic snapshot down as a returned one does: left
+/// in place, the session's next statements would read the catalogs of the decoded transaction's time.
+#[test]
+fn a_raised_error_takes_the_historic_snapshot_down() {
+    let mut rb = rb();
+    rb.callbacks.message = refused_message_cb;
+    let e = rb.queue_message(InvalidTransactionId, Some(snap(700)), 0x100, false, b"p", b"m").unwrap_err();
+    assert_eq!(e.message(), "out of memory");
+    assert!(!snapmgr::HistoricSnapshotActive());
+}
+
 #[test]
 fn transactional_message_is_queued() {
     let mut rb = rb();
