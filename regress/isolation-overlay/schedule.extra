@@ -482,3 +482,4 @@ test: merge-source-null
 test: agg-many-grouping-sets
 test: setop-resume
 test: late-arm-build
+test: hashjoin-cte-arms

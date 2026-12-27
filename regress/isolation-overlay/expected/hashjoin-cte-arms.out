@@ -1,0 +1,47 @@
+Parsed test spec with 1 sessions
+
+starting permutation: distinct last three fed
+step distinct: WITH c AS (SELECT 1 a UNION SELECT 2) SELECT * FROM (SELECT c.a FROM c JOIN ca_r r ON r.a = c.a UNION ALL SELECT a FROM c) x ORDER BY 1;
+a
+-
+1
+1
+2
+2
+(4 rows)
+
+step last: WITH c AS (SELECT 1 a UNION SELECT 2) SELECT * FROM (SELECT a FROM c UNION ALL SELECT c.a FROM c JOIN ca_r r ON r.a = c.a) x ORDER BY 1;
+a
+-
+1
+1
+2
+2
+(4 rows)
+
+step three: WITH c AS (SELECT a FROM ca_t WHERE a < 2 UNION SELECT b FROM ca_t UNION SELECT 7) SELECT * FROM (SELECT c.a FROM c JOIN ca_r r ON r.a = c.a UNION ALL SELECT a FROM c) x ORDER BY 1;
+a
+-
+0
+1
+1
+2
+2
+7
+7
+(7 rows)
+
+step fed: WITH c AS (SELECT a FROM (SELECT a, count(*) FROM ca_t GROUP BY a) g UNION SELECT b FROM ca_t) SELECT * FROM (SELECT c.a FROM c JOIN ca_r r ON r.a = c.a UNION ALL SELECT a FROM c) x ORDER BY 1;
+a
+-
+0
+1
+1
+2
+2
+3
+3
+4
+4
+(9 rows)
+

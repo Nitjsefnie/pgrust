@@ -276,11 +276,19 @@ pub(crate) fn in_pulled_set(gx: &Gx<'_, '_>, k: usize) -> bool {
     (0..gx.pipelines().len()).filter(|&c| gx.cte_write(c)).any(|c| pulled_set(gx, c).contains(&k))
 }
 
-/// A CTE's pulled set: its producer `c` and every pipeline feeding it (ops/ctescan/lower.rs: they run at its readers' pulls).
+/// A CTE's pulled set: its producer `c`, the other arms of the streamed union `c` ends (`Gx::run_arms`: the CTE's link names
+/// the last arm alone) and every pipeline feeding one of them (ops/ctescan/lower.rs: they run at its readers' pulls).
 fn pulled_set<'g>(gx: &Gx<'g, '_>, c: usize) -> PgVec<'g, usize> {
-    let cp = &gx.pipelines()[c];
-    let mut its = feed(gx, c, cp.desc.consumes.iter().copied().chain(if let Source::Breaker { slot } = cp.source { Some(slot) } else { None }));
-    its.push_in(c);
+    let mut its = PgVec::new_in(gx.mcx);
+    for p in gx.run_arms(c).into_iter().chain([c]) {
+        let cp = &gx.pipelines()[p];
+        let fed = feed(gx, p, cp.desc.consumes.iter().copied().chain(if let Source::Breaker { slot } = cp.source { Some(slot) } else { None }));
+        for x in fed.into_iter().chain([p]) {
+            if !its.contains(&x) {
+                its.push_in(x);
+            }
+        }
+    }
     its
 }
 
@@ -460,10 +468,7 @@ fn lazy_group_with<'g>(px: &crate::frame::px::Px<'g, '_>, b: usize, q: usize, re
     // past (driver `Entry::pull_nested`'s lazy members; exec ops/ctescan/proto.rs `members` for a term's probe) and the
     // probe's wait runs
     let pulled = (0..gx.pipelines().len()).filter(|&c| gx.cte_write(c)).flat_map(|c| {
-        let cp = &gx.pipelines()[c];
-        let csrc = if let Source::Breaker { slot } = cp.source { Some(slot) } else { None };
-        let mut v = feed(gx, c, cp.desc.consumes.iter().copied().chain(csrc));
-        v.push_in(c);
+        let v = pulled_set(gx, c);
         if v.contains(&q) { PgVec::new_in(gx.mcx) } else { v }
     }).collect_in(gx.mcx);
     all.retain(|x| !pulled.contains(x));
