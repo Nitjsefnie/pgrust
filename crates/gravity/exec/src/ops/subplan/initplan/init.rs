@@ -64,8 +64,9 @@ pub(super) struct InitRt {
     /// The members in program order: `p` and its exclusive producers, less what a rerun set inside runs (`run_members`).
     pub(super) members: Box<[u16]>,
     /// The InitPlan's other copies (a subplan copied under several arms of an Append), each its pipeline and members: all
-    /// share the handle word, so this cell, the last laid, is every copy's. `copy`: the one a run runs, `None` its own; the
-    /// rerun set that re-arms the cell names the copy it holds (`take_copy`), whose stores that set's run empties.
+    /// share the handle word, so this cell, the last laid, is every copy's. `copy`: the one a run runs, `None` its own: the
+    /// first in program order (`first_copy`), until a rerun set that re-arms the cell names the copy it holds
+    /// (`take_copy`), whose stores that set's run empties.
     others: Vec<(u16, Box<[u16]>)>,
     copy: Cell<Option<usize>>,
     /// The runner's frame while it runs this execution's program (`Live::frame`).
@@ -312,6 +313,13 @@ fn others_of(p: &Proto, program: &gravity_program::Program, members: impl Fn(&Pr
     }
 }
 
+/// The copy a cell no rerun set re-armed runs, as `InitRt::copy`: the first in program order. The runner has stepped past its
+/// pipelines at any reader's start, which it has not past a later copy's: the slots of a rerun set inside that one are not
+/// open yet.
+fn first_copy(own: u16, others: &[(u16, Box<[u16]>)]) -> Option<usize> {
+    (0..others.len()).filter(|&i| others[i].0 < own).min_by_key(|&i| others[i].0)
+}
+
 /// An empty list on `owner` (`None`: uncharged), for the state's lists kept for the execution.
 fn charged<T>(owner: Option<(memledger::Owner, memledger::Kind)>) -> ChargedVec<T> {
     match owner {
@@ -334,7 +342,7 @@ fn lay(p: &Proto, program: &gravity_program::Program, all: Option<(Box<[u16]>, V
         None => (members_of(p, program)?, others_of(p, program, |q| members_of(q, program))?),
     };
     let reader = (p.peer != gravity_program::protos::NONE && p.arg & abi::INIT_EAGER != 0).then_some(p.peer as usize);
-    let rt = Box::new(InitRt { first, members, others, copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(owner)), reader, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(charged(owner)), ran: RefCell::new(charged(owner)), exists: p.arg & abi::INIT_EXISTS != 0 }); // alloc: Exec
+    let rt = Box::new(InitRt { first, members, copy: Cell::new(first_copy(p.pipeline, &others)), others, frame: Cell::new(None), copies: RefCell::new(Copies::new(owner)), reader, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(charged(owner)), ran: RefCell::new(charged(owner)), exists: p.arg & abi::INIT_EXISTS != 0 }); // alloc: Exec
     let nwords = abi::init_pair(n) / 8 + 1;
     let mut cell = vec![0u64; nwords].into_boxed_slice(); // alloc: Exec
     super::raw::lay_cell(&mut cell, n, &rt);
@@ -683,6 +691,13 @@ mod tests {
             assert!(unsafe { abi::m8_init_run(core::ptr::null_mut(), h(&l), 7) } > 0);
         }
         assert_eq!((r.runs, r.reruns), (vec![vec![8u16, 9]], vec![vec![8u16, 9], vec![2, 3], vec![8, 9]])); // alloc: Cold
+    }
+
+    /// No set re-armed the cell yet: the copy whose pipelines come first runs, the others' may not be stepped past.
+    #[test]
+    fn a_cells_first_run_runs_the_first_copy() {
+        let others = [(9u16, [8u16, 9].into()), (5, [4u16, 5].into())];
+        assert_eq!((first_copy(12, &others), first_copy(7, &others[..1]), first_copy(7, &[])), (Some(1), None, None));
     }
 
     /// D4442: a cell a rerun set re-arms frees its previous run's by-reference copies at its run again, as PostgreSQL's

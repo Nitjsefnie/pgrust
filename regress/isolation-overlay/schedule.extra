@@ -506,3 +506,4 @@ test: topk-group-array
 test: window-subplan-copies
 test: rerun-set-in-lazy-build
 test: setop-distinct-volatile
+test: initplan-copies

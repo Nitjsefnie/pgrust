@@ -1,0 +1,15 @@
+Parsed test spec with 1 sessions
+
+starting permutation: setop plain
+step setop: SELECT k FROM (VALUES (2), (30)) o (k) WHERE EXISTS (SELECT id, g FROM ic_t WHERE id < k INTERSECT SELECT id, g FROM ic_h WHERE g NOT IN (SELECT (SELECT min(p.id) FROM ic_p p JOIN ic_t t ON p.id = t.id)));
+ k
+--
+30
+(1 row)
+
+step plain: SELECT count(*), sum(id) FROM ic_h WHERE g NOT IN (SELECT (SELECT min(p.id) FROM ic_p p JOIN ic_t t ON p.id = t.id));
+count|sum
+-----+---
+   22|345
+(1 row)
+
