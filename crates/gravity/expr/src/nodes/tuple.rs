@@ -593,7 +593,7 @@ fn no_descriptor() -> Box<PgError> {
 
 #[cold]
 #[inline(never)]
-fn row_type_mismatch(detail: String) -> Box<PgError> {
+pub fn row_type_mismatch(detail: String) -> Box<PgError> {
     Box::new(PgError::error("table row type and query-specified row type do not match").with_sqlstate(types_error::ERRCODE_DATATYPE_MISMATCH).with_detail(detail)) // alloc: Cold
 }
 

@@ -235,6 +235,9 @@ fn refusal(mcx: Mcx<'_>, s: &select::Shape<'_>, heap: &Relation<'_>, index: &Rel
     if let Some(why) = rel::update_refusal(mcx, heap, targets)? {
         return Ok(Some(why));
     }
+    if !crate::admit::row_types::targets_fit(&s.scan.scan.plan.targetlist, targets, &heap.rd_att) {
+        return Ok(Some("a column's type changed"));
+    }
     let mut ops: probe::KeyOps = [(0, 0); types_core::fmgr::INDEX_MAX_KEYS as usize];
     select::relation_refusal(heap, index, s, &[], &mut ops)
 }

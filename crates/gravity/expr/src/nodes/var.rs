@@ -155,6 +155,16 @@ fn check_slot(n: &Var, types: &[Oid], tdtypeid: Oid) -> PgResult<()> {
     Ok(())
 }
 
+/// `check_slot` against a relation's descriptor: a plan's column before its program is made (exec admit/row_types.rs).
+pub fn check_desc(attno: i16, typ: Oid, desc: &types_tuple::TupleDescData<'_>) -> PgResult<()> {
+    match desc.attrs.get(attno as usize - 1).filter(|_| attno as i32 <= desc.natts) {
+        None => Err(out_of_range(attno, desc.natts as usize)),
+        Some(a) if a.attisdropped => Err(dropped(attno, desc.tdtypeid)),
+        Some(a) if a.atttypid != typ => Err(wrong_type(attno, desc.tdtypeid, a.atttypid, typ)),
+        Some(_) => Ok(()),
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn out_of_range(attno: i16, natts: usize) -> Box<PgError> {
@@ -170,7 +180,7 @@ fn dropped(attno: i16, tdtypeid: Oid) -> Box<PgError> {
 
 #[cold]
 #[inline(never)]
-fn wrong_type(attno: i16, tdtypeid: Oid, tabletype: Oid, vartype: Oid) -> Box<PgError> {
+pub fn wrong_type(attno: i16, tdtypeid: Oid, tabletype: Oid, vartype: Oid) -> Box<PgError> {
     let f = |o: Oid| format_type::format_type_be(o).unwrap_or_else(|_| o.to_string()); // alloc: Cold
     Box::new( // alloc: Cold
         PgError::error(format!("attribute {attno} of type {} has wrong type", f(tdtypeid))) // alloc: Cold

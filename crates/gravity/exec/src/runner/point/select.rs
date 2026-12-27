@@ -84,6 +84,10 @@ pub(super) fn relation_refusal(heap: &Relation<'_>, index: &Relation<'_>, s: &Sh
     if !rel::index_of(heap, index) {
         return Ok(Some("index of another table"));
     }
+    let scan = s.scan;
+    if ![&scan.scan.plan.targetlist, &scan.indexqualorig].into_iter().all(|l| crate::admit::row_types::fit(1, l, &heap.rd_att)) {
+        return Ok(Some("a column's type changed"));
+    }
     probe::index_refusal(index, &s.scan.indexqual, params, ops)
 }
 
