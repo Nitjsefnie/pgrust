@@ -228,6 +228,8 @@ pub struct QueryDesc {
     ident_held: Option<Rc<gravity_driver::mem::root::Root>>,
     /// EXPLAIN ANALYZE of a served plan with run-time pruning: PostgreSQL's initial pruning results (`instrument.rs`'s prune getters).
     pub prune: Option<Box<crate::ops::append::prune::Initial>>,
+    /// EXPLAIN ANALYZE's prune pin, from the start that serves to the finish; a run that fails drops it with the desc.
+    pinned: Option<crate::ops::append::prune::Pinned>,
     /// An EXPLAIN's held relations (`State::Explained`), dropped at its ExecutorEnd.
     explained: Option<Box<explain::Explained>>,
     /// D424: the start of the statement whose FETCH line this desc last logged (one line per FETCH / MOVE).
@@ -400,6 +402,7 @@ fn create_query_desc(
         ident: None,
         ident_held: None,
         prune: None,
+        pinned: None,
         explained: None,
         fetched: i64::MIN,
         parked: false,
@@ -1082,7 +1085,7 @@ fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             true => Some(Box::new(crate::ops::append::prune::initial_results(pstmt, qd.params)?)), // alloc: Cold
             false => None,
         };
-        let mut pinned = Pinned(qd.prune.as_deref().map(|p| crate::ops::append::prune::pin(pstmt, p)).map(|_| pstmt));
+        let pinned = qd.prune.as_deref().map(|p| crate::ops::append::prune::pin(pstmt, p));
         let params = qd.params;
         let cplan = qd.cplan;
         // W9 PERF D1559 S2: a nested statement's shelved serve for this plan's key (shelf.rs), revived instead of an
@@ -1292,7 +1295,7 @@ fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         qd.shelf_ok = in_statement() && !crate::runner::once_store(&serve.a) && serve.shelvable() && qd.prune.is_none();
         qd.serve = Some(serve);
         qd.state = State::Serving;
-        pinned.0 = None;
+        qd.pinned = pinned;
         Ok(())
     })
 }
@@ -1366,23 +1369,12 @@ fn prologue_in(pstmt: &PlannedStmt<'_>, a: &crate::Admitted, mcx: Mcx<'_>) -> Pg
     crate::runner::check_gates(a, mcx)
 }
 
-/// The prune pin of a start that did not end serving (a refusal, an error): removed on the way out.
-struct Pinned(Option<&'static PlannedStmt<'static>>);
-
-impl Drop for Pinned {
-    fn drop(&mut self) {
-        if let Some(p) = self.0 {
-            crate::ops::append::prune::unpin(p);
-        }
-    }
-}
-
 /// ExecutorFinish of a served EXPLAIN ANALYZE with run-time pruning: every info with initial steps was pruned by the run
 /// against the pin (`prune::initial_valid` checked the set; a different one already failed the run), else the printed
 /// `Subplans Removed` would not be what ran.
 fn finish_pin(qd: &mut QueryDesc) -> PgResult<()> {
     let Some(p) = qd.prune.as_deref() else { return Ok(()) };
-    let checked = crate::ops::append::prune::unpin(qd.plannedstmt()).unwrap_or_default();
+    let checked = qd.pinned.take().map(crate::ops::append::prune::Pinned::checked).unwrap_or_default();
     match p.valid.iter().enumerate().find(|&(i, v)| v.is_some() && checked.get(i).copied().unwrap_or(0) == 0) {
         Some((i, _)) => Err(crate::glue::internal(&format!("gravity: EXPLAIN ANALYZE's initial pruning of partPruneInfos[{i}] is not the run's (the run did not prune it)"))), // alloc: Cold
         None => Ok(()),
@@ -1621,9 +1613,7 @@ fn executor_end(h: QueryDescHandle) -> PgResult<()> {
             gravity_hosts::instr::report_parallel_workers(gravity_decompose::explain::gather_workers(qd.plannedstmt()), s.workers as i64);
         }
         qd.explained = None;
-        if qd.prune.take().is_some() {
-            crate::ops::append::prune::unpin(qd.plannedstmt());
-        }
+        (qd.prune, qd.pinned) = (None, None);
         if let Some(t) = qd.trig_level.take() {
             trigger::instr::drop_level(t);
         }

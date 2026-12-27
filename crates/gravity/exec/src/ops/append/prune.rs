@@ -140,46 +140,62 @@ fn decided(pstmt: &'static PlannedStmt<'static>, index: usize, params: ParamList
 /// EXPLAIN ANALYZE's proof that the pruning it prints is the run's (entry.md §4): the entry pins its
 /// `Initial` for the plan before the admission, every `initial_valid` over that plan (the admission's composed arms, the
 /// v4 program's `src.prune`) checks its set against the pin (a difference is an internal error in the run) and counts
-/// the check, and the entry takes the counts back at ExecutorFinish (`unpin`). Unpinned (anything but EXPLAIN ANALYZE
+/// the check, and the entry takes the counts back at ExecutorFinish (`Pinned::checked`). Unpinned (anything but EXPLAIN ANALYZE
 /// of a served plan with run-time pruning), a call costs one relaxed load.
 static PINNED: AtomicUsize = AtomicUsize::new(0);
 static PINS: pgsync::Mutex<Vec<Pin>> = pgsync::Mutex::new(Vec::new()); // alloc: Cold
+static NEXT_PIN: AtomicUsize = AtomicUsize::new(1);
 
 struct Pin {
+    id: usize,
     pstmt: usize,
     valid: Vec<ArmSet>,
     checked: Vec<u32>,
 }
 
-/// Pins `initial` for `pstmt` (replacing an earlier pin of the same plan).
-pub fn pin(pstmt: &'static PlannedStmt<'static>, initial: &Initial) {
+/// A pin's hold, kept by the execution's desc: dropped with it (an error's return and an unwind drop it too), which takes
+/// the pin out, so none meets the plan's next execution or another plan at its address.
+pub struct Pinned(usize);
+
+impl Pinned {
+    /// The pin taken out: how many times the run checked each info against it.
+    pub fn checked(self) -> Vec<u32> {
+        unpin(self.0).unwrap_or_default()
+    }
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        unpin(self.0);
+    }
+}
+
+/// Pins `initial` for `pstmt` (replacing an earlier pin of the same plan) while the hold lives.
+pub fn pin(pstmt: &'static PlannedStmt<'static>, initial: &Initial) -> Pinned {
     let valid = initial.valid.iter().map(|v| v.as_ref().map_or(ALL, |v| set_of(v.iter().copied()))).collect::<Vec<_>>(); // alloc: Cold
-    pin_key(key_of(pstmt), valid);
+    pin_key(key_of(pstmt), valid)
 }
 
 fn key_of(pstmt: &'static PlannedStmt<'static>) -> usize {
     pstmt as *const PlannedStmt<'static> as usize
 }
 
-fn pin_key(key: usize, valid: Vec<ArmSet>) {
+fn pin_key(key: usize, valid: Vec<ArmSet>) -> Pinned {
     let mut pins = PINS.lock().unwrap_or_else(|e| e.into_inner());
     pins.retain(|p| p.pstmt != key);
     if pins.len() >= MAX_PINS {
         pins.remove(0);
     }
     let n = valid.len();
-    pins.push(Pin { pstmt: key, valid, checked: vec![0; n] }); // alloc: Cold
+    let id = NEXT_PIN.fetch_add(1, Ordering::Relaxed);
+    pins.push(Pin { id, pstmt: key, valid, checked: vec![0; n] }); // alloc: Cold
     PINNED.store(pins.len(), Ordering::Relaxed);
+    Pinned(id)
 }
 
-/// The pin of `pstmt` removed: how many times the run checked each info against it (`None`: not pinned).
-pub fn unpin(pstmt: &'static PlannedStmt<'static>) -> Option<Vec<u32>> {
-    unpin_key(key_of(pstmt))
-}
-
-fn unpin_key(key: usize) -> Option<Vec<u32>> {
+fn unpin(id: usize) -> Option<Vec<u32>> {
     let mut pins = PINS.lock().unwrap_or_else(|e| e.into_inner());
-    let at = pins.iter().position(|p| p.pstmt == key)?;
+    let at = pins.iter().position(|p| p.id == id)?;
     let pin = pins.remove(at);
     PINNED.store(pins.len(), Ordering::Relaxed);
     Some(pin.checked)
@@ -630,12 +646,12 @@ mod tests {
     use super::*;
 
     /// EXPLAIN ANALYZE's proof (main 09-24): a run's set equal to the pin is counted per info, a different one is an
-    /// error, an unpinned plan is never checked, and `unpin` hands the counts back once.
+    /// error, an unpinned plan is never checked, `checked` hands the counts back, and a hold dropped by a failed run leaves no pin.
     #[test]
     fn a_pinned_plan_counts_equal_sets_and_refuses_a_different_one() {
         let key = 0x5eed_0001usize;
         let kept = set_of([3, 4]);
-        pin_key(key, vec![kept.clone(), ALL]); // alloc: Cold
+        let pinned = pin_key(key, vec![kept.clone(), ALL]); // alloc: Cold
         assert!(PINNED.load(Ordering::Relaxed) >= 1);
         check_key(key, 0, &kept).expect("the pinned set");
         check_key(key, 0, &kept).expect("a second arm run of the same info");
@@ -644,8 +660,14 @@ mod tests {
         assert!(check_key(key, 1, &kept).is_err());
         assert!(check_key(key, 2, &ALL).is_err(), "an info the pin does not have");
         check_key(key + 8, 0, &set_of([])).expect("another plan is not pinned");
-        assert_eq!(unpin_key(key), Some(vec![2, 1])); // alloc: Cold
-        assert_eq!(unpin_key(key), None);
+        assert_eq!(pinned.checked(), [2, 1]);
         check_key(key, 0, &set_of([])).expect("unpinned");
+        let failed = pin_key(key, vec![kept.clone()]); // alloc: Cold
+        let restarted = pin_key(key, vec![kept.clone()]); // alloc: Cold
+        drop(failed);
+        check_key(key, 0, &kept).expect("the pin of the start that replaced it");
+        assert_eq!(restarted.checked(), [1]);
+        drop(pin_key(key, vec![kept])); // alloc: Cold
+        check_key(key, 0, &set_of([])).expect("the plan's next execution");
     }
 }
