@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="Postgres 18.7" src="https://img.shields.io/badge/Postgres-18.7-336791">
-  <img alt="Version: v0.4-beta-fork.46" src="https://img.shields.io/badge/version-v0.4--beta--fork.46-blue">
+  <img alt="Version: v0.4-beta-fork.47" src="https://img.shields.io/badge/version-v0.4--beta--fork.47-blue">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
 </p>
 
@@ -16,7 +16,7 @@ one budget rules all memory.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/summary-dark.svg">
-  <img alt="The 22 queries together: 258 billion instructions on PostgreSQL 18.7, 101 on upstream's v0.4-beta, 65 here" src="benchmarks/instructions/summary-light.svg" width="100%">
+  <img alt="The 22 queries together: 258 billion instructions on PostgreSQL 18.7, 101 on upstream's v0.4-beta, 66 here" src="benchmarks/instructions/summary-light.svg" width="100%">
 </picture>
 
 ## Switch, and switch back
@@ -90,41 +90,41 @@ rows, and short transactions, all on ordinary row tables.
 <details>
 <summary>Every figure</summary>
 
-| | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.46 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.46 (this repository), peak MiB |
+| | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.47 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.47 (this repository), peak MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| Idle, freshly started |  |  |  | 22 | 110 | 30 |
-| COPY lineitem | 131.88 | 121.16 | 124.76 | 113 | 208 | 133 |
-| build 6 indexes | 70.66 | 63.77 | 59.36 | 210 | 327 | 216 |
-| VACUUM ANALYZE | 24.14 | 26.07 | 11.55 | 138 | 263 | 188 |
-| all 22 queries together | 258.97 | 104.72 | 68.77 | 573 | 591 | 312 |
-| Query 1 | 47.57 | 7.65 | 5.38 | 163 | 263 | 180 |
-| Query 2 | 1.54 | 1.33 | 1.22 | 185 | 309 | 210 |
-| Query 3 | 6.36 | 3.07 | 1.68 | 194 | 316 | 212 |
-| Query 4 | 3.37 | 2.49 | 1.67 | 155 | 285 | 190 |
-| Query 5 | 6.18 | 6.60 | 4.74 | 156 | 284 | 189 |
-| Query 6 | 6.26 | 2.57 | 1.49 | 177 | 277 | 181 |
-| Query 7 | 7.68 | 7.77 | 5.22 | 155 | 288 | 197 |
-| Query 8 | 2.62 | 2.26 | 1.59 | 155 | 285 | 190 |
-| Query 9 | 22.69 | 23.72 | 15.31 | 187 | 596 | 203 |
-| Query 10 | 9.29 | 4.27 | 2.31 | 251 | 572 | 266 |
-| Query 11 | 0.39 | 0.35 | 0.41 | 160 | 354 | 204 |
-| Query 12 | 10.89 | 8.31 | 6.19 | 184 | 545 | 185 |
-| Query 13 | 5.90 | 3.54 | 3.07 | 169 | 360 | 228 |
-| Query 14 | 6.17 | 2.41 | 1.37 | 200 | 359 | 225 |
-| Query 15 | 6.35 | 2.45 | 1.40 | 193 | 361 | 212 |
-| Query 16 | 5.38 | 5.58 | 0.94 | 168 | 449 | 233 |
-| Query 17 | 6.30 | 3.17 | 1.64 | 178 | 431 | 195 |
-| Query 18 | 89.00 | 4.33 | 3.27 | 573 | 440 | 320 |
-| Query 19 | 0.49 | 0.34 | 0.27 | 154 | 315 | 188 |
-| Query 20 | 1.50 | 1.46 | 0.81 | 151 | 312 | 193 |
-| Query 21 | 10.33 | 6.46 | 4.93 | 181 | 309 | 195 |
-| Query 22 | 1.25 | 0.49 | 0.46 | 155 | 297 | 190 |
-| INSERT .. SELECT all orders | 35.89 | 31.73 | 14.07 | 151 | 296 | 197 |
-| UPDATE all orders | 99.36 | 80.90 | 75.27 | 150 | 289 | 191 |
-| DELETE half the orders | 5.68 | 5.17 | 4.31 | 150 | 289 | 186 |
-| point reads | 2.75 | 1.93 | 1.76 | 151 | 301 | 202 |
-| read-write | 4.53 | 4.50 | 4.27 | 151 | 298 | 206 |
-| point reads, 50 connections | 8.26 | 4.75 | 4.62 | 222 | 426 | 274 |
+| Idle, freshly started |  |  |  | 22 | 110 | 26 |
+| COPY lineitem | 131.88 | 121.16 | 123.43 | 113 | 208 | 130 |
+| build 6 indexes | 70.66 | 63.77 | 59.25 | 210 | 327 | 212 |
+| VACUUM ANALYZE | 24.14 | 26.07 | 11.79 | 138 | 263 | 175 |
+| all 22 queries together | 258.97 | 104.72 | 69.28 | 573 | 591 | 293 |
+| Query 1 | 47.57 | 7.65 | 5.39 | 163 | 263 | 178 |
+| Query 2 | 1.54 | 1.33 | 1.22 | 185 | 309 | 198 |
+| Query 3 | 6.36 | 3.07 | 1.69 | 194 | 316 | 187 |
+| Query 4 | 3.37 | 2.49 | 1.68 | 155 | 285 | 173 |
+| Query 5 | 6.18 | 6.60 | 4.76 | 156 | 284 | 172 |
+| Query 6 | 6.26 | 2.57 | 1.50 | 177 | 277 | 170 |
+| Query 7 | 7.68 | 7.77 | 5.25 | 155 | 288 | 172 |
+| Query 8 | 2.62 | 2.26 | 1.82 | 155 | 285 | 173 |
+| Query 9 | 22.69 | 23.72 | 15.46 | 187 | 596 | 189 |
+| Query 10 | 9.29 | 4.27 | 2.32 | 251 | 572 | 268 |
+| Query 11 | 0.39 | 0.35 | 0.41 | 160 | 354 | 178 |
+| Query 12 | 10.89 | 8.31 | 6.22 | 184 | 545 | 173 |
+| Query 13 | 5.90 | 3.54 | 3.09 | 169 | 360 | 220 |
+| Query 14 | 6.17 | 2.41 | 1.38 | 200 | 359 | 199 |
+| Query 15 | 6.35 | 2.45 | 1.41 | 193 | 361 | 183 |
+| Query 16 | 5.38 | 5.58 | 0.94 | 168 | 449 | 216 |
+| Query 17 | 6.30 | 3.17 | 1.64 | 178 | 431 | 174 |
+| Query 18 | 89.00 | 4.33 | 3.29 | 573 | 440 | 309 |
+| Query 19 | 0.49 | 0.34 | 0.28 | 154 | 315 | 175 |
+| Query 20 | 1.50 | 1.46 | 0.81 | 151 | 312 | 176 |
+| Query 21 | 10.33 | 6.46 | 4.96 | 181 | 309 | 179 |
+| Query 22 | 1.25 | 0.49 | 0.46 | 155 | 297 | 175 |
+| INSERT .. SELECT all orders | 35.89 | 31.73 | 14.27 | 151 | 296 | 187 |
+| UPDATE all orders | 99.36 | 80.90 | 74.02 | 150 | 289 | 179 |
+| DELETE half the orders | 5.68 | 5.17 | 4.32 | 150 | 289 | 174 |
+| point reads | 2.75 | 1.93 | 1.76 | 151 | 301 | 180 |
+| read-write | 4.53 | 4.50 | 4.27 | 151 | 298 | 184 |
+| point reads, 50 connections | 8.26 | 4.75 | 4.69 | 222 | 426 | 232 |
 
 </details>
 
