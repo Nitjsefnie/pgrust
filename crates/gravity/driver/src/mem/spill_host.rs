@@ -784,6 +784,10 @@ pub mod v4 {
     }
 
     unsafe fn take_road(ctx: *mut Ctx, bytes: usize, zeroed: bool) -> *mut u8 {
+        // a grant is no room under the server's own limit: the file is, for a region that would not fit
+        if !mcx::governor::large_fits(bytes) {
+            return map_road(ctx, bytes);
+        }
         // ladder step 1.1 (`gate_now`): with a temp-file road past the pool the draw is the gate's `Spills` asker (no wait
         // unless bytes are on their way, no refusal kept), then the mapped file
         let p = if mempolicy::admit::gate_now() && crate::mem::spill::file_road() {

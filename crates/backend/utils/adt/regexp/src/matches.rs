@@ -322,6 +322,9 @@ enum OwnedText {
 }
 
 fn owned_vec<T: Copy>(name: &str, src: &[T]) -> PgResult<Vec<T>> {
+    if !::mcx::governor::large_fits(core::mem::size_of_val(src)) {
+        return Err(::mcx::oom_named(name, core::mem::size_of_val(src)).into());
+    }
     let mut v = Vec::new();
     v.try_reserve_exact(src.len()).map_err(|_| ::mcx::oom_named(name, src.len()))?;
     v.extend_from_slice(src);
