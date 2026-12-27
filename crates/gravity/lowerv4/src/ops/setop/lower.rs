@@ -100,7 +100,8 @@ fn bug(node: i32, payload: &'static str) -> ! {
 fn side<'g, 'p>(gx: &Gx<'g, 'p>, k: usize, slot: u8, sorted: bool, node: i32) -> (&'g GroupDecl<'p>, usize) {
     let Some(life) = gx.life_of(k, slot) else { bug(node, "a set operation without its side") };
     match gx.graph_group(life) {
-        Some(g) if g.aggs.is_empty() && g.producer == life => (g, life.0 as usize),
+        // a DISTINCT's own group (the sorted form's spool over it) counts no row: it is no side
+        Some(g) if g.aggs.is_empty() && g.producer == life && (g.keys.is_empty() || !g.layout.implicit_sentinel()) => (g, life.0 as usize),
         _ if sorted => shape(node, SORTED_SPOOL),
         _ => bug(node, "a hashed set operation's side that is not its hashed group"),
     }

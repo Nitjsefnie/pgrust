@@ -38,6 +38,16 @@ pub fn stop_unseen<'p>(b: &Builder<'p, '_>, n: Node<'p>) -> bool {
     !e.acts && !e.may_raise
 }
 
+/// A DISTINCT side, `n` a Unique over a Sort: the Sort reads its whole input before the Unique's first row, whatever that
+/// input acts or raises, so PostgreSQL's stop before the Unique's end leaves only comparisons undone: built-in ones, by an
+/// operator that reaches no user type's (a record's, an array's or a range's may).
+pub fn unique_sort(n: Node<'_>) -> bool {
+    use crate::catalog::typefacts::FIRST_NORMAL_OID;
+    const CONTAINERS: [u32; 4] = [2988, 1070, 3882, 2860]; // record_eq, array_eq, range_eq, multirange_eq
+    let Some(u) = n.as_unique() else { return false };
+    u.plan.lefttree.is_some_and(|s| s.as_sort().is_some()) && u.uniqOperators.iter().all(|&o| o < FIRST_NORMAL_OID && !CONTAINERS.contains(&o))
+}
+
 /// A recursive term whose facts `f` (rerun.rs `of_plan`) act or call a user function.
 pub fn acts(f: &Found) -> bool {
     Effects::of_found(*f).acts || f.user_call

@@ -158,7 +158,7 @@ fn set_op_shape<'p>(b: &mut Builder<'p, '_>, so: &'p SetOp<'p>) -> Result<SetSha
         return Err(Refusal::shape(k, id, STOPPED_LEFT));
     }
     let pull_loud = loud_left && on_root_path(b, id);
-    let whole = stream.is_none() && (grouped || ahead);
+    let whole = stream.is_none() && (grouped || ahead || crate::effects::setop::unique_sort(rn));
     // construct C2: a quiet right input (`stop_unseen`) the grouped form reads whole where PG's sorted walk may stop holds
     // the Ahead licence of code that neither acts nor raises (its rows may differ run to run: the read re-runs nothing)
     let quiet_right = (grouped && !hashed && n > 0 && rn.as_sort().is_none()).then(|| crate::effects::quiet_ahead(e)).flatten();

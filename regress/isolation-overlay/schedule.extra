@@ -505,3 +505,4 @@ test: setop-feeder-rerun
 test: topk-group-array
 test: window-subplan-copies
 test: rerun-set-in-lazy-build
+test: setop-distinct-volatile
