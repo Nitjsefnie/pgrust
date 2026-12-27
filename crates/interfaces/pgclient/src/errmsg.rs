@@ -199,6 +199,20 @@ mod tests {
         String::from_utf8(raw).unwrap()
     }
 
+    // The server names the encoding, and its text need not keep to it.
+    #[test]
+    fn a_query_may_end_inside_a_character_of_any_encoding() {
+        for encoding in 0..wchar::_PG_LAST_ENCODING_ {
+            for last in 0x80..=0xff {
+                let query = [b'a', b'b', last];
+                let raw =
+                    build_message(&body(&[(b'M', b"x"), (b'p', b"3"), (b'q', &query)]), None, encoding, true);
+                let want = [b"ERROR:  x\nLINE 1: ", &query[..], b"\n          ^\nQUERY:  ", &query, b"\n"].concat();
+                assert_eq!(raw, want, "encoding {encoding}, byte {last:#x}");
+            }
+        }
+    }
+
     #[test]
     fn caret_basic() {
         let m = text(

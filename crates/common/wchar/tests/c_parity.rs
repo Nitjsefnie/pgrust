@@ -52,6 +52,16 @@ fn mblen_tables_match_c() {
     }
 }
 
+// C's texts end in a NUL, which is what a length function reads past them.
+#[test]
+fn mblen_of_a_text_cut_behind_its_first_byte_is_that_before_a_nul() {
+    for e in 0..42i32 {
+        for b in 0..=255u8 {
+            assert_eq!(pg_encoding_mblen(e, &[b]), pg_encoding_mblen(e, &[b, 0]), "enc {e} b {b}");
+        }
+    }
+}
+
 #[test]
 fn dsplen_tables_match_c() {
     for e in 0..42i32 {

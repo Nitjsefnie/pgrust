@@ -72,3 +72,19 @@ fn a_name_pattern_is_one_literal() {
     let want = r" E'^(a\\\\b''\\.c\\$)$' COLLATE pg_catalog.default";
     assert!(text.contains(want), "{text}");
 }
+
+// Of a character cut short by the text's end no more is read than is there.
+#[test]
+fn a_character_cut_short_is_no_end_of_psql() {
+    for encoding in ["GB18030", "SJIS", "BIG5"] {
+        let server = Server::start(encoding, |q| match q {
+            b"select 1;" => fake_server::one_value(b"a", b"ab\x81"),
+            _ => Vec::new(),
+        });
+        let out = server.psql(&["-U", "u"], b"select 1;\nselect 'ab\x81\n';\n");
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert!(shown.starts_with(" a  \n----\n ab\n(1 row)"), "{encoding}: {out:?}");
+        assert_eq!(server.seen(b'Q').last().unwrap(), b"select 'ab\x81\n';\0", "{encoding}: {out:?}");
+        assert!(out.status.success());
+    }
+}

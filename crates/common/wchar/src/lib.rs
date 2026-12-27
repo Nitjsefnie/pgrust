@@ -809,12 +809,12 @@ fn pg_uhc_dsplen(s: &[u8]) -> i32 {
     }
 }
 
-/// Like the C, reads `s[1]` when the high bit is set — callers must supply the
-/// lookahead byte or use [`pg_encoding_mblen_or_incomplete`].
+/// The second byte decides. A text that ends before it gives what C reads from
+/// the terminating NUL there: 2, more than the text holds.
 fn pg_gb18030_mblen(s: &[u8]) -> i32 {
     if !is_highbit_set(s[0]) {
         1
-    } else if (0x30..=0x39).contains(&s[1]) {
+    } else if matches!(s.get(1), Some(0x30..=0x39)) {
         4
     } else {
         2
