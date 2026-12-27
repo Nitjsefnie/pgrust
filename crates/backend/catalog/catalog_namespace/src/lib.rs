@@ -183,6 +183,11 @@ pub fn isAnyTempNamespace(namespaceId: Oid) -> PgResult<bool> {
     Ok(name.starts_with(b"pg_temp_") || name.starts_with(b"pg_toast_temp_"))
 }
 
+/// `pg_toast_temp_N` of any session.
+pub fn isAnyTempToastNamespace(namespaceId: Oid) -> PgResult<bool> {
+    Ok(syscache_seams::pg_namespace_nspname::call(namespaceId)?.is_some_and(|n| n.name_str().starts_with(b"pg_toast_temp_")))
+}
+
 pub fn isOtherTempNamespace(namespaceId: Oid) -> PgResult<bool> {
     if isTempOrTempToastNamespace(namespaceId) {
         return Ok(false);

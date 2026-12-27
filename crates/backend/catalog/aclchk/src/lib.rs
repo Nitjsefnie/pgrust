@@ -11,13 +11,14 @@ use cache_syscache::cacheinfo::{
     PARAMETERACLNAME, PARAMETERACLOID, PROCOID, RELOID, TYPEOID,
 };
 use cache_syscache::{
-    ReleaseSysCache, SearchSysCache1, SearchSysCache2, SysCacheGetAttr, SysCacheGetAttrNotNull,
-    SysCacheKey,
+    CatCTuple, ReleaseSysCache, SearchSysCache1, SearchSysCache2, SysCacheGetAttr,
+    SysCacheGetAttrNotNull, SysCacheKey,
 };
 use datum::Datum;
 use types_core::catalog::{
     BOOTSTRAP_SUPERUSERID, DATABASE_RELATION_ID, EXTENSION_RELATION_ID, LANGUAGE_RELATION_ID,
-    NAMESPACE_RELATION_ID, PROCEDURE_RELATION_ID, RELATION_RELATION_ID, TYPE_RELATION_ID,
+    NAMESPACE_RELATION_ID, PROCEDURE_RELATION_ID, RELATION_RELATION_ID, RELPERSISTENCE_TEMP,
+    TYPE_RELATION_ID,
 };
 use types_core::Oid;
 use types_error::{
@@ -59,6 +60,7 @@ const ANUM_PG_LANGUAGE_LANACL: i32 = 9;
 const ANUM_PG_PARAMETER_ACL_PARACL: i32 = 3;
 const ANUM_PG_CLASS_RELNAMESPACE: i32 = 3;
 const ANUM_PG_CLASS_RELOWNER: i32 = 6;
+const ANUM_PG_CLASS_RELPERSISTENCE: i32 = 17;
 const ANUM_PG_CLASS_RELKIND: i32 = 18;
 pub(crate) const ANUM_PG_CLASS_RELNATTS: i32 = 19;
 pub(crate) const ANUM_PG_CLASS_RELACL: i32 = 32;
@@ -391,6 +393,19 @@ pub fn pg_class_aclcheck_ext(table_oid: Oid, roleid: Oid, mode: u64) -> PgResult
     Ok((r, is_missing))
 }
 
+/// Whether the pg_class row is a pgrcolumnar table's companion: an ordinary table in a toast namespace, another session's
+/// temporary one too. It holds whole rows of its parent, past the parent's row security and grants, so its rows are
+/// reached through the parent alone: only a superuser has rights on them, and only maintenance is granted.
+fn is_companion(class_tuple: &CatCTuple) -> PgResult<bool> {
+    let att = |n| SysCacheGetAttrNotNull(RELOID, class_tuple, n);
+    if att(ANUM_PG_CLASS_RELKIND)?.as_u8() != RELKIND_RELATION {
+        return Ok(false);
+    }
+    let namespace = att(ANUM_PG_CLASS_RELNAMESPACE)?.as_oid();
+    Ok(catalog::IsToastNamespace(namespace)
+        || att(ANUM_PG_CLASS_RELPERSISTENCE)?.as_u8() == RELPERSISTENCE_TEMP && catalog_namespace::isAnyTempToastNamespace(namespace)?)
+}
+
 pub fn pg_class_aclmask(table_oid: Oid, roleid: Oid, mask: u64, how: AclMaskHow) -> PgResult<u64> {
     pg_class_aclmask_ext(table_oid, roleid, mask, how, None)
 }
@@ -434,11 +449,7 @@ pub fn pg_class_aclmask_ext(
         return Ok(mask);
     }
 
-    // An ordinary table in a toast namespace is a pgrcolumnar table's companion: whole rows of its parent, past the
-    // parent's row security and column grants. Its rows are read through the parent alone; maintenance stays.
-    if relkind == RELKIND_RELATION
-        && catalog::IsToastNamespace(SysCacheGetAttrNotNull(RELOID, &tuple, ANUM_PG_CLASS_RELNAMESPACE)?.as_oid())
-    {
+    if is_companion(&tuple)? {
         mask &= ACL_MAINTAIN;
     }
 
@@ -660,7 +671,12 @@ pub fn pg_attribute_aclmask_ext(
         return Err(undefined_table(table_oid));
     };
     let owner_id = SysCacheGetAttrNotNull(RELOID, &class_tuple, ANUM_PG_CLASS_RELOWNER)?.as_oid();
+    let companion = is_companion(&class_tuple)?;
     ReleaseSysCache(class_tuple);
+    if companion {
+        ReleaseSysCache(att_tuple);
+        return Ok(0);
+    }
 
     let result = with_acl_datum(acl_datum, |acl| aclmask(acl, roleid, owner_id, mask, how))?;
     ReleaseSysCache(att_tuple);
@@ -694,7 +710,11 @@ pub fn pg_attribute_aclcheck_all_ext(
     };
     let owner_id = SysCacheGetAttrNotNull(RELOID, &class_tuple, ANUM_PG_CLASS_RELOWNER)?.as_oid();
     let nattrs = SysCacheGetAttrNotNull(RELOID, &class_tuple, ANUM_PG_CLASS_RELNATTS)?.as_i16();
+    let companion = is_companion(&class_tuple)?;
     ReleaseSysCache(class_tuple);
+    if companion {
+        return Ok(ACLCHECK_NO_PRIV);
+    }
 
     // Failure is reported when there are no non-dropped columns, for either
     // value of `how`.

@@ -125,6 +125,8 @@ fn temp_predicates_and_state() {
 
     assert!(isAnyTempNamespace(NS_TEMP).unwrap());
     assert!(isAnyTempNamespace(NS_TEMP_TOAST).unwrap());
+    assert!(isAnyTempToastNamespace(NS_TEMP_TOAST).unwrap());
+    assert!(!isAnyTempToastNamespace(NS_TEMP).unwrap());
     assert!(!isAnyTempNamespace(NS_PUBLIC).unwrap());
     assert!(!isOtherTempNamespace(NS_TEMP).unwrap());
 
