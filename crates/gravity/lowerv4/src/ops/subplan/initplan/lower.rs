@@ -93,9 +93,11 @@ struct Init<'g> {
     ahead: Option<gravity_decompose::effects::Licence>,
 }
 
-/// Whether pipeline `q` is a member of a (non-CTE) InitPlan: a rerun set holding it re-arms the InitPlan, never runs it.
-pub(crate) fn member(gx: &Gx<'_, '_>, q: usize) -> bool {
-    gx.graph.init_plans.iter().filter(|i| !matches!(i.link, SubLink::Cte)).any(|i| members(gx, i.pipeline as usize).contains(&q))
+/// Whether pipeline `q` is a member of a (non-CTE) InitPlan rerun set `set` holds: the set re-arms the InitPlan, never runs
+/// `q`. An InitPlan the set does not hold may have the set itself among its members (a statement inside a scalar subquery):
+/// the set runs its members there as anywhere.
+pub(crate) fn member(gx: &Gx<'_, '_>, set: &[u16], q: usize) -> bool {
+    gx.graph.init_plans.iter().filter(|i| !matches!(i.link, SubLink::Cte) && set.contains(&i.pipeline)).any(|i| members(gx, i.pipeline as usize).contains(&q))
 }
 
 /// The InitPlan's members: pipeline `k` and, transitively, every producer of a slot one of them reads (the range the

@@ -497,5 +497,6 @@ test: initplan-arm-stores
 test: merge-sorted-cte
 test: site-hole
 test: setop-kept-empty
+test: lateral-set-in-initplan
 test: pgrc-deferred-fk
 test: pgrc-fk-serialize

@@ -1,0 +1,27 @@
+Parsed test spec with 1 sessions
+
+starting permutation: prune column plain gate
+step prune: SELECT (SELECT count(*) FROM ls_t a WHERE a.g IN (SELECT c.g FROM ls_c c LEFT JOIN LATERAL (SELECT DISTINCT b.id FROM ls_p b WHERE a.x >= 'x1' AND b.id <= c.id) d ON true WHERE c.id > a.id)) AS n;
+n
+-
+3
+(1 row)
+
+step column: SELECT (SELECT count(*) FROM ls_t a WHERE a.g IN (SELECT c.g FROM ls_c c LEFT JOIN LATERAL (SELECT DISTINCT b.id FROM ls_p b WHERE a.x >= b.x AND b.id <= c.id) d ON true WHERE c.id > a.id)) AS n;
+n
+-
+3
+(1 row)
+
+step plain: SELECT count(*) FROM ls_t a WHERE a.g IN (SELECT c.g FROM ls_c c LEFT JOIN LATERAL (SELECT DISTINCT b.id, length(c.x) AS l FROM ls_t b WHERE a.x >= a.x) d ON true WHERE c.id > a.id);
+count
+-----
+    3
+(1 row)
+
+step gate: SELECT (SELECT sum(a.id) FROM ls_t a WHERE a.g IN (SELECT t.g FROM ls_c c LEFT JOIN LATERAL (SELECT DISTINCT b.id, length(c.x) AS l FROM ls_t b WHERE a.x >= a.x) d ON true JOIN ls_t t ON c.x = t.x)) AS s;
+  s
+---
+210
+(1 row)
+

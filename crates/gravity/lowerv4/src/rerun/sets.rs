@@ -523,7 +523,7 @@ pub(crate) fn sub_set_index(gx: &crate::graph::Gx<'_, '_>, k: usize, j: usize, p
 /// other count of copies and references: none.
 fn init_copy(gx: &crate::graph::Gx<'_, '_>, ik: usize, node: i32, plan_id: i32) -> Option<usize> {
     let ps = gx.pipelines();
-    let init = |r: &gravity_decompose::graph::Rerun| !r.pipelines.is_empty() && r.pipelines.iter().all(|&q| crate::ops::subplan::initplan::lower::member(gx, q as usize));
+    let init = |r: &gravity_decompose::graph::Rerun| !r.pipelines.is_empty() && r.pipelines.iter().all(|&q| crate::ops::subplan::initplan::lower::member(gx, &r.pipelines, q as usize));
     let copies: PgVec<'_, usize> = gx.graph.reruns.iter().enumerate().filter(|(_, r)| r.plan_id == plan_id && r.node_id == node && init(r)).map(|(i, _)| i).collect_in(gx.mcx);
     let at = |&(q, i): &(usize, usize)| matches!(ps[q].ops.get(i), Some(Op::SubPlan(d)) if d.plan_id == plan_id) && crate::rerun::inner::op_node(&ps[q], i) == node;
     let refs: PgVec<'_, usize> = ps.inners().iter().enumerate().filter(|(_, x)| at(&x.0)).map(|(e, _)| ps.len() + e).collect_in(gx.mcx);
@@ -584,7 +584,7 @@ pub(crate) fn owner_set(gx: &crate::graph::Gx<'_, '_>, ik: usize) -> Option<(i32
     // rangefuncs#223: a merge join's run the set refills (ops/mergejoin/nest_refill.rs) reads as a probe's build does
     let probe = |o: &Op<'_>| matches!(o, Op::Join(JoinDesc::Probe { slot, .. } | JoinDesc::Merge { slot, .. }) if gx.life_of(ik, *slot).is_some_and(|l| r.pipelines.contains(&l.0)));
     // D1262: a set holding an InitPlan's members re-arms it at every re-open, whatever the inner reads
-    let init = || r.pipelines.iter().any(|&m| crate::ops::subplan::initplan::lower::member(gx, m as usize));
+    let init = || r.pipelines.iter().any(|&m| crate::ops::subplan::initplan::lower::member(gx, &r.pipelines, m as usize));
     // D1107 (material): a plan Material the set refills, read by a nest inner embedded under `ik` (the reader two or more
     // levels below the set's nest, join#782; or anywhere in a nested SubPlan's own inner, the psql trigger list's parent
     // SubPlan): the re-open or call runs the set before the inner that embeds the reader opens
@@ -654,11 +654,11 @@ fn shared_at(gx: &crate::graph::Gx<'_, '_>, own: Option<usize>, set: &[u16]) -> 
     rs.iter().enumerate().any(|(i, r)| Some(i) != own && r.pipelines.iter().any(|&q| set.contains(&q) && run(set, q) && run(&r.pipelines, q) && !apart(i, q)))
 }
 
-/// Whether rerun set `set`'s run only re-arms member `q`, never runs it: an InitPlan's member (D1262: it runs again at the
+/// Whether rerun set `set`'s run only re-arms member `q`, never runs it: a member of an InitPlan it holds (D1262: it runs again at the
 /// InitPlan's next read, PG's chgParam) or a member of a CTE the set re-arms (setop_rec-0043, `rearmed`: it runs again in
 /// the CTE's next pull, PG's ExecReScanCteScan clearing the store).
 pub(crate) fn rearm_only(gx: &crate::graph::Gx<'_, '_>, set: &[u16], q: usize) -> bool {
-    crate::ops::subplan::initplan::lower::member(gx, q) || rearmed(gx, set, q)
+    crate::ops::subplan::initplan::lower::member(gx, set, q) || rearmed(gx, set, q)
 }
 
 /// setop_rec-0043: the rerun set (its index) that re-arms CTE pipeline `q` (ops/ctescan/lower.rs `rearms`: one nest's or
@@ -966,6 +966,12 @@ mod tests {
         g.init_plans.push(gravity_decompose::graph::InitPlan { plan_id: 2, pipeline: 0, link: gravity_decompose::ops::shared::subplan::SubLink::Expr, param: 7, params: ints, slot: None, volatility: gravity_decompose::effects::Volatility::Immutable, raise_free: true, parallel_safe: true, attach: -1 });
         for (node_id, plan_id) in [(5, 0), (9, 3)] {
             assert_eq!(declared(&g, node_id, plan_id).ok(), Some(true), "an InitPlan member shared by two sets");
+        }
+        // the InitPlan around both sets (a statement inside a scalar subquery: p1 reads p0) re-arms nothing in them
+        g.init_plans[0].pipeline = 1;
+        for (node_id, plan_id) in [(5, 0), (9, 3)] {
+            let e = declared(&g, node_id, plan_id).expect_err("p0 is in both sets, inside an InitPlan");
+            assert!(matches!(e, Reason::Shape { why } if why.0 == D_RERUN_SHARED), "{e:?}");
         }
     }
 
