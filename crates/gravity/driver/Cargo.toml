@@ -377,6 +377,10 @@ name = "exact_draw_statement_cap"
 path = "tests/exact_draw_statement_cap.rs"
 
 [[test]]
+name = "fair_share_past_pool"
+path = "tests/fair_share_past_pool.rs"
+
+[[test]]
 name = "free_schedule"
 path = "tests/free_schedule.rs"
 

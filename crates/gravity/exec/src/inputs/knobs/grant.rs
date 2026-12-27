@@ -458,6 +458,10 @@ fn queued(program: &gravity_program::Program, pipelines: &[gravity_program::Pipe
     if let Some(a) = ask.raise.and_then(|r| raise_now(pool, r, need)) {
         return Ok(granted(a, ask.estimate, ask.mode).with_feedback(fb));
     }
+    // the login role, whose share of the pool other roles' holders never keep it from (`GrantPool`'s `take_fair`)
+    if miscinit_seams::get_session_user_id::is_installed() {
+        gravity_driver::mem::grant::asks_as(miscinit_seams::get_session_user_id::call());
+    }
     // D4403: a small statement (the lanes slice's ask, else a small reservation at its unchanged ask) takes the small
     // buffer, else the big lane at once, else waits for either; any other statement the big lane's queue as before
     let a = match small_ask(pool, &ask, need).map(|g| admit_small_waiting(pool, g, need, wait)).transpose().inspect_err(|_| feedback_end(fb))?.flatten() {

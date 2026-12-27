@@ -47,6 +47,40 @@ pub const STALL_PROGRESS: u64 = KNOBS[K::StallProgress as usize].default;
 
 pub const TURN_CAP: core::time::Duration = core::time::Duration::from_millis(KNOBS[K::TurnCapMs as usize].default);
 
+/// How long an ask waits before it may run at its floor past the pool (`fair`): `cut`, the floor is less than it asks (it
+/// may spill, so the wait every ask that cannot fit whole has before it halves comes first).
+#[inline]
+pub fn fair_wait(cut: bool) -> core::time::Duration {
+    let w = get_ms(K::FairWaitMs);
+    if cut { w.max(bytes_wait()) } else { w }
+}
+
+/// Between two tries of `fair` by one waiter: a try reads every backend account's role.
+pub const FAIR_RETRY: core::time::Duration = core::time::Duration::from_millis(20);
+
+/// What `fair` reads of the pool: its big `lane` and whole `capacity`, what the asking role's statements hold in it
+/// (`mine`), how many `others` (roles) hold any, and what was admitted by `fair` and still runs, all roles' and `mine`.
+#[derive(Clone, Copy, Debug)]
+pub struct FairView {
+    pub capacity: u64,
+    pub lane: u64,
+    pub mine: u64,
+    pub others: u64,
+    pub past: u64,
+    pub past_mine: u64,
+}
+
+/// Whether a statement of a role that holds less than its fair share of the pool may take `need` past it. A share is no
+/// quota: a role alone uses the whole pool, and a role past its share waits in the pool's queue as before. The share is
+/// the lane over the roles that hold any of it, never less than what may go past the pool, and a role that holds nothing
+/// always has one statement; together they hold at most `capacity / fair_past_div` past the pool, but for the first of each
+/// role.
+pub fn fair(need: u64, v: FairView) -> bool {
+    let past = v.capacity / get(K::FairPastDiv).max(1);
+    let share = if v.mine == 0 { v.lane } else { (v.lane / (v.others + 1)).max(past) };
+    v.others != 0 && v.mine.saturating_add(need) <= share && (v.past_mine == 0 || v.past.saturating_add(need) <= past)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct StallBounds {
     pub stall: core::time::Duration,
@@ -170,6 +204,7 @@ pub enum Admitted {
     Bound,
     Overdrawn,
     Solo,
+    Fair,
 }
 
 impl Admitted {
@@ -183,6 +218,7 @@ impl Admitted {
             Admitted::Bound => "halved at the wait's bound",
             Admitted::Overdrawn => "past the pool (overdraw)",
             Admitted::Solo => "alone past the pool",
+            Admitted::Fair => "within its role's share, past the pool",
         }
     }
 }
@@ -538,6 +574,34 @@ mod draw {
         assert_eq!(draw_wait(false, true, w - Duration::from_millis(1)), DrawWait::Wait);
         assert_eq!(draw_wait(true, false, w), DrawWait::Refuse);
         assert_eq!(w, Duration::from_millis(2_000));
+    }
+}
+
+#[cfg(test)]
+mod fair_share {
+    use super::{fair, FairView};
+
+    const MIB: u64 = 1 << 20;
+    const V: FairView = FairView { capacity: 800 * MIB, lane: 750 * MIB, mine: 0, others: 1, past: 0, past_mine: 0 };
+
+    #[test]
+    fn a_role_goes_past_the_pool_only_within_its_share() {
+        assert!(fair(40 * MIB, V));
+        assert!(!fair(40 * MIB, FairView { others: 0, ..V }), "alone: the pool's queue");
+        assert!(fair(40 * MIB, FairView { mine: 335 * MIB, ..V }), "up to half beside one other role");
+        assert!(!fair(40 * MIB, FairView { mine: 336 * MIB, ..V }));
+        assert!(fair(40 * MIB, FairView { mine: 60 * MIB, others: 50, ..V }), "a share is never under what may go past the pool");
+        assert!(!fair(40 * MIB, FairView { mine: 61 * MIB, others: 50, ..V }));
+        assert!(fair(300 * MIB, FairView { others: 50, ..V }), "a role that holds nothing has one statement");
+        assert!(!fair(751 * MIB, V), "a need past the lane runs alone");
+    }
+
+    #[test]
+    fn what_goes_past_the_pool_is_bounded_but_for_the_first_of_a_role() {
+        let some = FairView { mine: 40 * MIB, past: 60 * MIB, past_mine: 40 * MIB, ..V };
+        assert!(fair(40 * MIB, some));
+        assert!(!fair(41 * MIB, some));
+        assert!(fair(41 * MIB, FairView { mine: 0, past_mine: 0, ..some }));
     }
 }
 
