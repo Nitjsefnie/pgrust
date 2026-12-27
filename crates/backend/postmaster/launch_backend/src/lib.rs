@@ -407,6 +407,8 @@ macro_rules! inherited {
             // child as one pair; check_hba / check_usermap read the child's
             // copy, so a reload during authentication changes nothing.
             parsed_auth_lines: types_startup::ParsedAuthLines,
+            // pgtz.c's timezone_cache: the postmaster's loaded zones.
+            timezones: Vec<(Box<[u8]>, pgtz::PgTzRef)>,
             $($field: $ty,)+
         }
         impl Inherited {
@@ -421,6 +423,7 @@ macro_rules! inherited {
                     object_access_hook: objectaccess::object_access_hook(),
                     object_access_hook_str: objectaccess::object_access_hook_str(),
                     parsed_auth_lines: hba::parsed_auth_lines(),
+                    timezones: pgtz::timezone_cache_snapshot(),
                     $($field: init_small::globals::$get(),)+
                 }
             }
@@ -439,6 +442,7 @@ macro_rules! inherited {
                 objectaccess::set_object_access_hook(self.object_access_hook);
                 objectaccess::set_object_access_hook_str(self.object_access_hook_str);
                 init_small::globals::InheritParsedAuthLines(self.parsed_auth_lines.clone());
+                pgtz::timezone_cache_inherit(&self.timezones);
                 $(init_small::globals::$set(self.$field);)+
             }
         }

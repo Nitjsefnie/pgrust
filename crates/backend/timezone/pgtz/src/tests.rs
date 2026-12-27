@@ -136,6 +136,22 @@ fn tz_handles_outlive_the_resolving_thread_and_the_session_cache() {
     assert_eq!(again.name(), here.name());
 }
 
+// A child thread starts with its postmaster's zones (fork's copy of timezone_cache): the same objects, its own map.
+#[test]
+fn a_child_shares_its_postmasters_zones() {
+    setup();
+    let (tz, zones) = (pg_tzset(b"Europe/Prague").unwrap().expect("zone loads"), super::timezone_cache_snapshot());
+    std::thread::spawn(move || {
+        super::timezone_cache_inherit(&zones);
+        assert!(PgTzRef::ptr_eq(&tz, &pg_tzset(b"europe/prague").unwrap().unwrap()));
+        super::release_session_cache();
+        assert_eq!(super::session_cache_len(), 0);
+    })
+    .join()
+    .unwrap();
+    assert!(super::cache_lookup(b"EUROPE/PRAGUE").is_some());
+}
+
 // fp-timezone-pgtz#1: no cap on POSIX zones (pgtz.c hash_create, no max);
 // 5000 resolve, and the session-exit release frees all but held handles.
 #[test]

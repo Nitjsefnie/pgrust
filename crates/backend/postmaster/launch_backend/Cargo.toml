@@ -30,6 +30,7 @@ init_small = { path = "../../utils/init/init_small" }
 types_dest = { path = "../../../_support/types/types_dest" }
 fd = { path = "../../storage/file/fd" }
 dfmgr = { path = "../../utils/fmgr/dfmgr" }
+pgtz = { path = "../../timezone/pgtz" }
 objectaccess = { path = "../../catalog/objectaccess" }
 hba = { path = "../../libpq/hba" }
 miscinit = { path = "../../utils/init/miscinit" }

@@ -10748,6 +10748,7 @@ dependencies = [
  "pgrc_am",
  "pgstat",
  "pgsync",
+ "pgtz",
  "pmchild_seams",
  "pmsignal",
  "postinit",

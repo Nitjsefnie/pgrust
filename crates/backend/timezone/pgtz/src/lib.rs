@@ -3,6 +3,8 @@
 //! The cache is PER SESSION like C's `timezone_cache` (pgtz.c:209, freed
 //! with the backend): a thread-local map of shared handles (`PgTzRef`),
 //! released at session exit via mcx session cleanup, no cap on POSIX zones.
+//! A child thread starts with the postmaster's entries, as a forked backend does
+//! (`timezone_cache_inherit`, by launch_backend's `Inherited`).
 //! Handles, not `&'static` pointers: a zone escapes its session (the
 //! process-shared DynamicZoneAbbrev table, GUC extras, log_timezone on
 //! helper threads), and each holder's own reference keeps it alive -- the
@@ -12,7 +14,8 @@ use core::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use localtime::{pg_tz_acceptable, tzload, tzparse, PgTz, PgTzRef, TzLoadError, TzState, TZ_STRLEN_MAX};
+pub use localtime::PgTzRef;
+use localtime::{pg_tz_acceptable, tzload, tzparse, PgTz, TzLoadError, TzState, TZ_STRLEN_MAX};
 use pgstrcasecmp::pg_toupper;
 use types_core::primitive::MAXPGPATH;
 use types_error::{PgError, PgResult, ERROR, LOG};
@@ -175,15 +178,32 @@ fn cache_lookup(uppername: &[u8]) -> Option<PgTzRef> {
     TIMEZONE_CACHE.with(|c| c.borrow().as_ref().and_then(|m| m.get(uppername).cloned()))
 }
 
-fn cache_insert(uppername: &[u8], tz: PgTz) -> PgTzRef {
+fn with_cache<R>(f: impl FnOnce(&mut BTreeMap<Box<[u8]>, PgTzRef>) -> R) -> R {
     TIMEZONE_CACHE.with(|c| {
-        let mut slot = c.borrow_mut();
-        let map = slot.get_or_insert_with(|| {
+        f(c.borrow_mut().get_or_insert_with(|| {
             mcx::register_session_cleanup(Box::new(release_session_cache));
             BTreeMap::new()
-        });
-        map.entry(uppername.into()).or_insert_with(|| PgTzRef::new(tz)).clone()
+        }))
     })
+}
+
+fn cache_insert(uppername: &[u8], tz: PgTz) -> PgTzRef {
+    with_cache(|map| map.entry(uppername.into()).or_insert_with(|| PgTzRef::new(tz)).clone())
+}
+
+/// This thread's zones, for a child thread: C's forked backend starts with the postmaster's `timezone_cache` entries.
+/// Each is some 40 KiB, so the children share the postmaster's instead of loading GMT and the configured zones again.
+pub fn timezone_cache_snapshot() -> Vec<(Box<[u8]>, PgTzRef)> {
+    TIMEZONE_CACHE.with(|c| c.borrow().iter().flatten().map(|(name, tz)| (name.clone(), tz.clone())).collect())
+}
+
+/// Seeds this thread's cache with the zones of `timezone_cache_snapshot`.
+pub fn timezone_cache_inherit(zones: &[(Box<[u8]>, PgTzRef)]) {
+    for (name, tz) in zones {
+        with_cache(|map| {
+            map.entry(name.clone()).or_insert_with(|| tz.clone());
+        });
+    }
 }
 
 /// Session exit: drop this session's entries and its session timezone handle
