@@ -844,6 +844,16 @@ pub fn fetch_once<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointerD
     out
 }
 
+/// Whether `snapshot` sees the row of ID `id`.
+pub(crate) fn sees<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, id: u64, snapshot: &Snapshot<'mcx>) -> PgResult<bool> {
+    let kind = kind_of(snapshot)?;
+    let mut f = begin(rel);
+    f.one_off = true;
+    let out = fetch_id(mcx, &mut f, id, kind, snapshot, None, false);
+    f.end();
+    Ok(out?.visible)
+}
+
 fn successor<'mcx>(mcx: Mcx<'mcx>, heaps: &[crate::tombs::Opened<'mcx>], id: u64) -> PgResult<Option<u64>> {
     for h in heaps {
         let dirty: Snapshot<'mcx> = Some(Rc::new(SnapshotData::sentinel(mcx, SnapshotType::SNAPSHOT_DIRTY)));

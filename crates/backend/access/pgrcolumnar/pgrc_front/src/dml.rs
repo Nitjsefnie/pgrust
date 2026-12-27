@@ -57,13 +57,16 @@ pub fn delete<'mcx>(
     rel: &Relation<'mcx>,
     tid: &ItemPointerData,
     cid: CommandId,
-    _snapshot: &Snapshot<'mcx>,
+    crosscheck: &Snapshot<'mcx>,
     wait: bool,
     tmfd: &mut TM_FailureData,
     changing_part: bool,
 ) -> PgResult<TM_Result> {
     let r = rowident_at(mcx, rel, tid)?;
     tmfd.ctid = *tid;
+    if !crosschecked(mcx, rel, r, crosscheck)? {
+        return Ok(TM_Result::TM_Updated);
+    }
     let res = visible(stageb::write(mcx, rel, r, None, cid, wait, changing_part, tmfd)?, "delete")?;
     if res == TM_Result::TM_Ok {
         crate::stats::deleted(rel);
@@ -81,7 +84,7 @@ pub fn update<'mcx>(
     otid: &ItemPointerData,
     slot: &mut SlotData<'mcx>,
     cid: CommandId,
-    _snapshot: &Snapshot<'mcx>,
+    crosscheck: &Snapshot<'mcx>,
     wait: bool,
     tmfd: &mut TM_FailureData,
     lockmode: &mut LockTupleMode,
@@ -90,6 +93,9 @@ pub fn update<'mcx>(
     *lockmode = LockTupleMode::LockTupleNoKeyExclusive;
     let r = rowident_at(mcx, rel, otid)?;
     tmfd.ctid = *otid;
+    if !crosschecked(mcx, rel, r, crosscheck)? {
+        return Ok(TM_Result::TM_Updated);
+    }
     let res = visible(stageb::write(mcx, rel, r, Some(&mut *slot), cid, wait, false, tmfd)?, "update")?;
     if res == TM_Result::TM_Ok {
         crate::stats::updated(rel);
@@ -168,6 +174,12 @@ fn rowident_at<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemPointerData
     }
     let mut view = ViewRef::default();
     position::rowident(&position::locate(mcx, rel, tid, &mut view)?)
+}
+
+/// Whether the crosscheck snapshot (a foreign key's action under REPEATABLE READ, which reads by a newer one) sees row `r`:
+/// one it does not see is not written but reported as updated, a serialization failure, as heap_delete does.
+fn crosschecked<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, r: u64, crosscheck: &Snapshot<'mcx>) -> PgResult<bool> {
+    Ok(crosscheck.is_none() || crate::ixfetch::sees(mcx, rel, r, crosscheck)?)
 }
 
 /// heap_delete / heap_update raise on a row the command cannot see.

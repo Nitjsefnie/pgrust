@@ -3190,7 +3190,7 @@ pub fn table_tuple_delete<'mcx>(
             tmfd,
             changingPart,
         ),
-        TableAm::Pgrcolumnar => ::pgrc_front::dml::delete(mcx, rel, tid, cid, snapshot, wait, tmfd, changingPart),
+        TableAm::Pgrcolumnar => ::pgrc_front::dml::delete(mcx, rel, tid, cid, crosscheck, wait, tmfd, changingPart),
     }
 }
 
@@ -3225,7 +3225,7 @@ pub fn table_tuple_update<'mcx>(
         TableAm::Pgrcolumnar => {
             // IX1 L2: the new version has a new ID, so every index takes an entry for it
             *update_indexes = TU_UpdateIndexes::TU_All;
-            ::pgrc_front::dml::update(mcx, rel, otid, slot, cid, snapshot, wait, tmfd, lockmode)
+            ::pgrc_front::dml::update(mcx, rel, otid, slot, cid, crosscheck, wait, tmfd, lockmode)
         }
     }
 }

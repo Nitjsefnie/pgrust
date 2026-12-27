@@ -497,3 +497,4 @@ test: initplan-arm-stores
 test: merge-sorted-cte
 test: site-hole
 test: pgrc-deferred-fk
+test: pgrc-fk-serialize
