@@ -233,7 +233,7 @@ fn the_governors_bar_and_the_cancel_line_hold_for_it() {
 /// `idle` cursor or a running one, holds the rest: whether
 /// `past(its reservation)` and then two MiB more were served, and how long both took.
 fn drawn_past(role: u32, idle: bool, past: impl FnOnce(u64) -> u64 + Send + 'static) -> (bool, bool, Duration) {
-    session(role, 22, || {
+    session(role, 22, move || {
         let program = Arc::new(p_group_share(4));
         let want = Grant::of(SORT);
         let need = footprint(want, &program, 1);
