@@ -987,8 +987,9 @@ pub fn admit_small_waiting(pool: &gravity_driver::GrantPool, want: gravity_drive
     let mut abort_only = false;
     // off once a cancel the governor's refusal does not raise (an exempt statement) woke the wait: it waits as before
     let mut canceled_ends = true;
+    let client = ClientWatch::new();
     loop {
-        let wake = || interrupts::pending_abort() || (!abort_only && interrupts::pending()) || (canceled_ends && mcx::governor::watchdog_cancel_pending());
+        let wake = || client.ends() || interrupts::pending_abort() || (!abort_only && interrupts::pending()) || (canceled_ends && mcx::governor::watchdog_cancel_pending());
         match pool.admit_small_until(want, need, left, &wake) {
             Some(Err(r)) if r.interrupted => {
                 interrupts::check()?;
@@ -1031,8 +1032,9 @@ pub fn admit_waiting(pool: &gravity_driver::GrantPool, want: gravity_driver::Gra
     }
     let mut left = wait;
     let mut abort_only = false;
+    let client = ClientWatch::new();
     loop {
-        let wake = || interrupts::pending_abort() || (!abort_only && interrupts::pending());
+        let wake = || client.ends() || interrupts::pending_abort() || (!abort_only && interrupts::pending());
         match pool.admit_need_until(want, need, left, &wake) {
             Err(r) if r.interrupted => {
                 interrupts::check()?;
@@ -1050,6 +1052,38 @@ pub fn admit_waiting(pool: &gravity_driver::GrantPool, want: gravity_driver::Gra
             }
             r => return Ok(r),
         }
+    }
+}
+
+/// A queued statement's look at its client, one a `CLIENT_LOOK`. PostgreSQL has no such queue: its statement runs, ends and
+/// finds the client gone at its next send, so clients that reset their connections would keep every connection slot here
+/// for as long as the queue lasts. One whose client has gone ends (ProcessInterrupts' "connection to client lost") before
+/// it has begun, as a connection queued for its slot does (lmgr_proc connqueue.rs).
+struct ClientWatch {
+    next: core::cell::Cell<u64>,
+    gone: core::cell::Cell<bool>,
+}
+
+const CLIENT_LOOK: core::time::Duration = core::time::Duration::from_millis(500);
+
+impl ClientWatch {
+    fn new() -> ClientWatch {
+        ClientWatch { next: core::cell::Cell::new(pg_clock::mono_ns() + CLIENT_LOOK.as_nanos() as u64), gone: core::cell::Cell::new(false) }
+    }
+
+    /// Whether the client has gone and the session can end for it now.
+    fn ends(&self) -> bool {
+        let now = pg_clock::mono_ns();
+        if !self.gone.get() && now >= self.next.get() {
+            self.next.set(now + CLIENT_LOOK.as_nanos() as u64);
+            let watched = elog::config::where_to_send_output() == types_dest::CommandDest::Remote && pqcomm_seams::pq_check_connection::is_installed();
+            if watched && matches!(pqcomm_seams::pq_check_connection::call(), Ok(false)) {
+                self.gone.set(true);
+                init_small::globals::SetClientConnectionLost(true);
+                init_small::globals::SetInterruptPending(true);
+            }
+        }
+        self.gone.get() && cancelpoll::interrupts::pending()
     }
 }
 

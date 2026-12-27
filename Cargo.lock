@@ -8071,6 +8071,7 @@ dependencies = [
  "planner_seams",
  "portalmem",
  "postgres_seams",
+ "pqcomm_seams",
  "pquery",
  "procsignal_seams",
  "relcache_seams",

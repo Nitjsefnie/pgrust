@@ -76,6 +76,7 @@ plancache = { path = "../../backend/utils/cache/plancache" }
 plancache_portal_seams = { path = "../../backend/utils/cache/plancache_portal_seams" }
 gravity_entry_seams = { path = "../../backend/tcop/gravity_entry_seams" }
 postgres_seams = { path = "../../backend/tcop/postgres_seams" }
+pqcomm_seams = { path = "../../backend/libpq/pqcomm_seams" } # inputs/knobs/grant.rs: a queued statement's look at its client
 # C9: the cancel-at-step witness lever sends its statement's backend a SIGINT
 procsignal_seams = { path = "../../backend/storage/ipc/procsignal_seams" }
 timeout_seams = { path = "../../backend/utils/misc/timeout_seams" }
@@ -164,6 +165,10 @@ path = "tests/admit_drop_list.rs"
 [[test]]
 name = "admit_reentry"
 path = "tests/admit_reentry.rs"
+
+[[test]]
+name = "client_gone_ends_the_queue"
+path = "tests/client_gone_ends_the_queue.rs"
 
 [[test]]
 name = "d2373_session_end_order"
