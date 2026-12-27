@@ -902,9 +902,13 @@ fn catch_up_dropped_stamp(rel: &Relation<'_>, slot: crate::catalog::RelSlot) -> 
     if !rel.rd_att.attrs.iter().any(|a| a.attisdropped) {
         return Ok(());
     }
-    let Some(head_fp) = crate::catalog::generations(slot).and_then(|(gens, head)| gens.into_iter().find(|g| g.gen == head)).map(|g| g.schema_fp) else {
-        return Ok(());
-    };
+    // the generation the publish chains on, as `columns_verdict`'s: an aborted ALTER's at the head is walked past (its
+    // stamp is of a column nobody has)
+    let check = crate::probe::SnapshotCommitCheck::new(None);
+    let base = crate::catalog::visible(slot, &check);
+    check.take_error()?;
+    let crate::catalog::Lookup::Gen(base) = base? else { return Ok(()) };
+    let head_fp = base.schema_fp;
     let live = pgrc_format::ident::schema_fingerprint(&crate::schema::col_schemas(rel)?);
     if head_fp == live {
         return Ok(());
