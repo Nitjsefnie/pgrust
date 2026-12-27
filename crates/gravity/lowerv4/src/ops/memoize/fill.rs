@@ -210,7 +210,8 @@ impl StepMech for Fill<'_> {
 /// cells read through the inner's site, which a cache entry outlives (the next outer row's scan reads other windows): each
 /// is made site-free here, in the fill under the inner's site, as nest.loop's `site_free` makes it for the owner's
 /// continuation: a code its rendered varlena (the dictionary's resident image, copied into the entry like any varlena), a
-/// window element its order word (the packed arm's retain, a by-value word). `None` when the row holds no such cell.
+/// window element its order word (the packed arm's retain, a by-value word), or its image where the column's values may
+/// pass a word. `None` when the row holds no such cell.
 fn site_free<'r>(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, r: &RowVals<'r>) -> Option<RowVals<'r>> {
     let sited = |c: &Cell| matches!(c.rep, Rep::Code { .. } | Rep::PackedNum { form: NumForm::Window, .. } | Rep::PackedNumDyn);
     if !r.row.cells.iter().any(sited) {
@@ -225,7 +226,7 @@ fn site_free<'r>(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, r: &RowV
             }
             let tf = crate::step::expr::tf_datum(c.typid);
             let cr = rep::CellRef { cell: &*c, val: v.0, null: v.1 };
-            let (cell, val) = if matches!(c.rep, Rep::Code { .. }) {
+            let (cell, val) = if matches!(c.rep, Rep::Code { .. }) || rep::packednum::datum::wide(c) {
                 let (d, null) = rep::datum(&mut cx, cr, &tf);
                 let life = CellLife { until: Until::Row, home: CellHome::FrameSlot };
                 (Cell { rep: Rep::VarlenaPtr, life, at: rep::word::datum::off_lane(c.at), null: Nullable::Maybe, ..*c }, (d, Some(null)))

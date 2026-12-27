@@ -20,9 +20,9 @@ use crate::rep::{CellRef, Lx, RetainHome};
 
 /// Kept row cell `i`'s scan form: the word `retain` makes of `c` and the cell `P'` reloads it as (`Rep::Code`, or
 /// `Rep::PackedNum` in its `Word` form; in kept slot `i`, for the statement), or `None` for a cell that keeps its datum
-/// (a `PackedNumDyn` lane among them: its word has no scale of its own).
+/// (a `PackedNumDyn` lane among them: its word has no scale of its own; and a wide lane, whose value may pass a word).
 pub(crate) fn scan_form(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>, tf: &TypeFacts, i: u16) -> Option<(Value, Cell)> {
-    if !matches!(c.cell.rep, Rep::Code { .. } | Rep::PackedNum { .. }) {
+    if !matches!(c.cell.rep, Rep::Code { .. } | Rep::PackedNum { .. }) || crate::rep::packednum::datum::wide(c.cell) {
         return None;
     }
     let k = crate::rep::retain(cx, c, tf, Until::Statement, RetainHome::Frame);

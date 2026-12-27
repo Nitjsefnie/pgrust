@@ -1,32 +1,33 @@
 //! Kind `rep.packed.order` (`OrderArm`, cards/M6.md L3, M6-plan §3.2): the order image of a packed numeric lane
 //! (`Rep::PackedNum`, a pgrc `numeric(p, s)` column) — one exact signed word, the value's mantissa at the lane's scale:
-//! a packed window's element as is, a verbatim part's stored image through rep.packed.datum's `retain`
+//! a packed window's element as is, a verbatim part's stored image through rep.packed.datum's `order_word`
 //! (`agg_final::num_mantissa` at the column's scale; a stored `numeric(p, s)` value always has dscale `s`), a kept word as
 //! is. PostgreSQL's order (`cmp_numerics`, numeric.c): `-Inf` below every finite value, `+Inf` above, `NaN` above both and
 //! equal to itself; the sentinels `MANT_NINF < finite < MANT_PINF < MANT_NAN` order so as signed words (a finite
 //! mantissa of p <= 18 digits is below 10^18). Equal words are equal values (one scale: `1.0` and `1.00` are one
 //! stored value). DESC and NULLS fold in the caller (rep/word/order.rs `fold`). Owner M6-TYPES.
 use gravity_decompose::catalog::typefacts::{KeyColl, TypeFacts};
-use gravity_program::{Rep, Until};
+use gravity_program::Rep;
 use types_core::catalog::NUMERICOID;
 
 use crate::face::kinds::KindId;
 use crate::admit::refusal::Reason;
 use crate::ops::Table;
-use crate::rep::{self, CellRef, DatumArm, Lx, OrderArm, RetainHome, Words};
+use crate::rep::{CellRef, Lx, OrderArm, Words};
 
 pub(crate) const ROWS: Table = Table { kinds: &[(KindId::RepPackedOrder, &ARM)], ..crate::ops::NONE };
 
 pub(crate) const ARM: OrderArm = OrderArm { image, name: None };
 
 /// The mantissa word (0 for a NULL: `fold` places it by its flag).
-fn image(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>, tf: &TypeFacts, _coll: KeyColl) -> Words {
+fn image(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>, _tf: &TypeFacts, _coll: KeyColl) -> Words {
     if !matches!(c.cell.rep, Rep::PackedNum { .. }) {
         crate::refuse!(cx, Reason::Bug { payload: "a packed order image over a cell that is not a packed numeric" });
     }
-    let retain = rep::arm::<DatumArm>(&*cx, KindId::RepPackedDatum).retain;
-    let kept = retain(cx, c, tf, Until::Row, RetainHome::Frame);
-    Words { w: [Some(kept.val), None], exact: true }
+    if super::datum::wide(c.cell) {
+        crate::refuse!(cx, Reason::Bug { payload: "a mantissa order word over a packed lane whose values may pass it" });
+    }
+    Words { w: [Some(super::datum::order_word(cx, c).val), None], exact: true }
 }
 
 #[cfg(test)]
@@ -38,7 +39,7 @@ mod tests {
     use gravity_interp::Interp;
     use gravity_ir::builder::ProgramBuilder;
     use gravity_ir::{IntCond, Type};
-    use gravity_program::{NumTypmod, NumForm};
+    use gravity_program::{NumTypmod, NumForm, Until};
 
     /// The order word of a kept packed word `m` (`None`: NULL).
     fn ord(m: Option<i64>) -> i64 {

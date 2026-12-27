@@ -178,7 +178,8 @@ impl Loop<'_> {
 
     /// A pgrc inner's dictionary (`Rep::Code`) and window (`PackedNum` `Window`) cells read through the inner's site, which
     /// the owner's continuation does not lower under: each is made site-free here, under the inner's site (a code its
-    /// rendered varlena, a window element its order word); `None` when the row holds no such cell.
+    /// rendered varlena, a window element its order word, or its image where the column's values may pass a word); `None` when
+    /// the row holds no such cell.
     fn site_free<'r>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, r: &RowVals<'r>) -> Option<RowVals<'r>> {
         use gravity_program::{NumForm, Rep};
         let sited = |c: &Cell| matches!(c.rep, Rep::Code { .. } | Rep::PackedNum { form: NumForm::Window, .. } | Rep::PackedNumDyn);
@@ -203,7 +204,7 @@ impl Loop<'_> {
                 }
                 let tf = crate::step::expr::tf_datum(c.typid);
                 let cr = crate::rep::CellRef { cell: &*c, val: v.0, null: v.1 };
-                let (cell, val) = if matches!(c.rep, Rep::Code { .. }) {
+                let (cell, val) = if matches!(c.rep, Rep::Code { .. }) || crate::rep::packednum::datum::wide(c) {
                     let (d, null) = crate::rep::datum(&mut cx, cr, &tf);
                     let life = CellLife { until: Until::Row, home: CellHome::FrameSlot };
                     (Cell { rep: Rep::VarlenaPtr, life, at: crate::rep::word::datum::off_lane(c.at), null: Nullable::Maybe, ..*c }, (d, Some(null)))

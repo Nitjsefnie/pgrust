@@ -14,7 +14,7 @@ use gravity_program::{Rep, Until};
 use crate::face::fold::{NumRoad, NumShortImpl, NumShortMech};
 use crate::face::strategy::NUM_MEMO;
 use crate::frame::env::Env;
-use crate::rep::{CellRef, RetainHome};
+use crate::rep::CellRef;
 pub(crate) use crate::ops::agg::numeric::raw::word::{mantissa, num_avg_ds, num_sum_ds};
 
 /// A row's term at the aggregate's scale: `lo` with `hi` (`None`: `lo`'s sign), the specials code (`None`: no leaf can be
@@ -105,9 +105,10 @@ pub(crate) fn word(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, s
     let null = c.null.unwrap_or(f);
     let mut cx = env.lx(b, env.node);
     if matches!(c.cell.rep, Rep::PackedNum { .. }) && crate::rep::num_of(c.cell.rep).scale == scale {
-        let k = crate::rep::retain(&mut cx, c, &crate::step::expr::tf_datum(1700), Until::Statement, RetainHome::Frame);
+        // a wide column's value past the word is `NO_MANTISSA`, which every caller tests
+        let m = if c.cell.life.reaches(Until::Statement) { c.val } else { crate::rep::packednum::datum::order_word(&mut cx, c).val };
         env.memo = cx.memo;
-        return (k.val, null, ds.then(|| b.iconst(Type::I64, scale as i64)));
+        return (m, null, ds.then(|| b.iconst(Type::I64, scale as i64)));
     }
     let (p, none) = crate::rep::datum(&mut cx, c, &crate::step::expr::tf_datum(1700));
     env.memo = cx.memo;

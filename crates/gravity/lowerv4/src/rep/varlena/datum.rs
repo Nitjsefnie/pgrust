@@ -83,7 +83,7 @@ pub(crate) const fn kept_life(until: Until, home: RetainHome) -> CellLife {
 }
 
 /// The copy as one host call (a length known only per row).
-fn host_copy(b: &mut FunctionBuilder<'_>, dst: Value, src: Value, n: Value) {
+pub(crate) fn host_copy(b: &mut FunctionBuilder<'_>, dst: Value, src: Value, n: Value) {
     let h = b.declare_host_once("rep_keep_copy", &[Type::I64, Type::I64, Type::I64], None, keep_copy as *const () as usize, HostFlags { touches_memory: true, ..HostFlags::default() });
     b.call_host(h, &[dst, src, n], None);
 }

@@ -142,7 +142,7 @@ pub(crate) fn packed_cell(cx: &mut Lx<'_, '_, '_>, node: i32, c: CellRef<'_>, k:
     if !k.image.is_mantissa() || k.words != 1 || facts.scale != k.scale {
         shape(node, "a numeric group key over a packed lane at a scale other than the key's (no common scale)");
     }
-    let Some(w) = crate::rep::order_words(cx, c, tf, KeyColl::NONE).w[0] else { crate::refuse!(node, Reason::Bug { payload: "a packed order image with no word" }) };
+    let crate::rep::Words { w: [Some(w), None], exact: true } = crate::rep::order_words(cx, c, tf, KeyColl::NONE) else { crate::refuse!(node, Reason::Bug { payload: "a packed order image that is not one exact word" }) };
     Some((Cell { rep: Rep::Word { bytes: 8 }, typid: types_core::INT8OID, num: NumTypmod::NONE, life: c.cell.life, at: At::Value(0), null: c.cell.null }, w))
 }
 

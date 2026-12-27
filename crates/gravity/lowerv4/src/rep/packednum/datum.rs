@@ -5,8 +5,9 @@
 //! - `datum` (`Window`): a verbatim element is the datum; a mantissa becomes the numeric image PostgreSQL stores for it
 //!   (`agg_final::num_word`: canonical digits, the column's dscale, NaN from its sentinel) in a frame slot, valid for the
 //!   row and memoised per (row, cell). `Word` (a kept order word): the same image from the word.
-//! - `retain`: keeps the order word (`PackedNum { form: Word }`): a packed window's mantissa as is, a verbatim image's through
-//!   `agg_final::num_mantissa` at the column's scale (a stored `numeric(p, s)` value always has dscale `s`). No copy.
+//! - `retain`: a narrow column keeps the order word (`order_word`, `PackedNum { form: Word }`): a packed window's mantissa as
+//!   is, a verbatim image's through `agg_final::num_mantissa` at the column's scale (a stored `numeric(p, s)` value always has
+//!   dscale `s`). No copy. A wider column's value may pass the word (`wide`): its image is copied, as a varlena's is.
 //! - no block form: a verbatim window's elements are pointers, so a mask road cannot read the lane as words.
 use gravity_abi::ctx::site_off;
 use gravity_abi::site::site;
@@ -116,7 +117,23 @@ fn datum(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>, _tf: &TypeFacts) -> (Value, Va
     (p, none)
 }
 
-fn retain(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>, _tf: &TypeFacts, _until: Until, _home: RetainHome) -> Kept {
+/// Whether `c` is a lane whose verbatim windows may hold values no mantissa word carries (`NumTypmod::narrow`).
+pub(crate) fn wide(c: &Cell) -> bool {
+    matches!(c.rep, Rep::PackedNum { facts, form: NumForm::Window } if !facts.narrow())
+}
+
+fn retain(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>, tf: &TypeFacts, until: Until, home: RetainHome) -> Kept {
+    if !wide(c.cell) {
+        return order_word(cx, c);
+    }
+    use crate::rep::varlena::datum::{host_copy, keep_with, varsize_any};
+    let k = keep_with(cx, c, tf, until, home, &varsize_any, &host_copy);
+    Kept { cell: Cell { rep: Rep::VarlenaPtr, ..k.cell }, ..k }
+}
+
+/// `c`'s order word at the column's scale, valid for the statement. Over a `wide` cell it is `NO_MANTISSA` for a value past
+/// the word, so its caller tests for that.
+pub(crate) fn order_word(cx: &mut Lx<'_, '_, '_>, c: CellRef<'_>) -> Kept {
     if c.cell.rep == Rep::PackedNumDyn {
         // N14: its readers (the keyed extreme's step, D3139's float cast) read it at the row; a mantissa kept alone would
         // lose its scale
@@ -180,5 +197,53 @@ mod tests {
             let got = unsafe { core::slice::from_raw_parts(p, want.len()) };
             assert_eq!(got, want, "{m} at scale {s}");
         }
+    }
+
+    /// `retain` of a `numeric(38, 10)` lane keeps the image: a verbatim value past i64 byte for byte, a packed one as
+    /// PostgreSQL stores it. A `numeric(15, 2)` lane keeps the word.
+    #[test]
+    fn a_wide_lane_is_kept_as_its_image() {
+        use super::*;
+        use crate::cell::{LaneId, Nullable};
+        use crate::rep::varlena::datum::tests::AtArg;
+        use crate::rep::{Frame, RepHosts};
+        use gravity_interp::Interp;
+        use gravity_ir::builder::ProgramBuilder;
+        use gravity_program::{LaneLife, LifeId, NumTypmod};
+        let kept = |num: NumTypmod, verbatim: bool, elem: u64, dst: &mut [u64; 6]| -> (u64, Rep) {
+            let rig = mcx::MemoryContext::new("GravityPlanRig");
+            let tf = *gravity_decompose::catalog::typefacts::row_of(1700).expect("numeric's facts");
+            let c = Cell { rep: Rep::PackedNum { facts: num, form: NumForm::Window }, typid: 1700, num, life: CellLife::of_lane(LaneLife::PGRC), at: At::Lane(LaneId::col(3)), null: Nullable::Maybe };
+            let mut pb = ProgramBuilder::new();
+            let render = pb.declare_host("agg_render", &[Type::Ptr, Type::I64, Type::I64, Type::I64], Some(Type::Ptr), gravity_kernels::host_abi::agg_render as *const () as usize, Default::default());
+            let f = pb.declare_func("k", &[Type::Ptr, Type::I64], &[Type::I64]);
+            let mut b = pb.define(f);
+            let (e, d) = (b.params()[0], b.params()[1]);
+            let form = b.bconst(verbatim);
+            let mut space = AtArg(d);
+            let k = {
+                let mut cx = Lx::new(&mut b, 1, rig.mcx());
+                cx.at = Some(Frame { ctx: e, site: Some(0), hosts: RepHosts { render }, tables: None });
+                cx.num_kinds = Some(std::rc::Rc::from([(0usize, 3u16, form)]));
+                cx.space = Some(&mut space);
+                rep::retain(&mut cx, CellRef { cell: &c, val: e, null: None }, &tf, Until::Life, RetainHome::Record(LifeId(0)))
+            };
+            b.ret(&[k.val]);
+            let prog = pb.finish();
+            (Interp::new(&prog).run(f, &[&raw const elem as u64, dst.as_mut_ptr() as u64]).expect("runs")[0], k.cell.rep)
+        };
+        // 10^20 at scale 10: digits 1, weight 5, display scale 10
+        let past: [u8; 8] = [0x20, 0, 0, 0, 0x05, 0x85, 0x01, 0x00];
+        let (mut dst, wide) = ([0u64; 6], NumTypmod::of(38, 10));
+        let (at, r) = kept(wide, true, past.as_ptr() as u64, &mut dst);
+        assert_eq!((at, r, dst[0]), (dst.as_ptr() as u64, Rep::VarlenaPtr, u64::from_ne_bytes(past)), "the verbatim image is copied");
+        let (mut dst, mut image) = ([0u64; 6], [0u64; 6]);
+        let (at, r) = kept(wide, false, 12_345, &mut dst);
+        // SAFETY: `image` is 48 writable bytes (num_image writes at most `NUM_IMAGE_BYTES`).
+        assert_ne!(unsafe { num_image(12_345, 10, image.as_mut_ptr() as u64) }, 0);
+        assert_eq!((at, r, dst), (dst.as_ptr() as u64, Rep::VarlenaPtr, image), "the packed value is kept as its image");
+        let (mut dst, narrow) = ([0u64; 6], NumTypmod::of(15, 2));
+        let word = Rep::PackedNum { facts: narrow, form: NumForm::Word };
+        assert_eq!((kept(narrow, false, 12_345, &mut dst), dst), ((12_345, word), [0; 6]), "a narrow lane keeps its word");
     }
 }

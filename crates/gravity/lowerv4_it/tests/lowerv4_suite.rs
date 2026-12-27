@@ -211,3 +211,5 @@ mod t_window_stream;
 mod t_never_null;
 #[path = "../../lowerv4/tests/window_running.rs"]
 mod t_window_running;
+#[path = "../../lowerv4/tests/wide_numeric_kept.rs"]
+mod t_wide_numeric_kept;
