@@ -2147,6 +2147,7 @@ fn wake_resident() {
 fn resident_loop() {
     let step = mempolicy::watchdog::RESIDENCY_PRESSED_MS;
     let (mut since_residency, mut since_retained, mut at) = (0i64, 0i64, pg_clock::mono_ns());
+    let mut cut = false;
     loop {
         pgsync::thread::park_timeout(std::time::Duration::from_millis(step as u64));
         let now = pg_clock::mono_ns();
@@ -2164,6 +2165,9 @@ fn resident_loop() {
             RESIDENCY_AT.store(WATCH_MS.load(Ordering::Relaxed).max(1), Ordering::Relaxed);
             RESIDENCY_PASSES.fetch_add(1, Ordering::Relaxed);
             mcx::governor::note_residency_read();
+            if !std::mem::replace(&mut cut, true) {
+                pagepool::thread_started();
+            }
         }
         // unwind-ok: log-then-die
         since_retained = std::panic::catch_unwind(|| retained_tick(since_retained)).unwrap_or(0);
@@ -2966,6 +2970,7 @@ pub fn start(thread_init: impl FnOnce() + Send + 'static) {
             let mut broker_sec = 0u64;
             let mut limit_due = false;
             let mut since_decide = 0i64;
+            let mut cut = false;
             loop {
                 // C3: GOVERNOR_CADENCE_MS, down to 10 ms near the cancel line (`sample_period`)
                 // unwind-ok: log-then-die
@@ -3029,6 +3034,9 @@ pub fn start(thread_init: impl FnOnce() + Send + 'static) {
                         warn_line(&msg, &hint, "high_tick");
                     }
                 }));
+                if !std::mem::replace(&mut cut, true) {
+                    pagepool::thread_started();
+                }
             }
         }));
 }

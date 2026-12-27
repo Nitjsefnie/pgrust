@@ -9,6 +9,7 @@ name = "launcher"
 path = "src/lib.rs"
 
 [dependencies]
+pagepool = { workspace = true }
 pgsync = { workspace = true }
 datum = { workspace = true }
 types_fmgr = { workspace = true }

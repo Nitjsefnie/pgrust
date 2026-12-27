@@ -1179,6 +1179,23 @@ fn retire_db_all_pools(dboid: types_core::Oid) {
     parallel::standing::retire_db(dboid);
 }
 
+/// A pooled thread's wait for its next task (`idle`: at most so long): one that has waited `CUT_AFTER` keeps only the
+/// pages it uses (`pagepool::thread_started`), since a task can leave a run of each size class touched whole.
+fn recv_idle<T>(rx: &pgsync::mpsc::Receiver<T>, idle: Option<std::time::Duration>) -> Result<T, pgsync::mpsc::RecvTimeoutError> {
+    use pgsync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
+    const CUT_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+    let first = idle.map_or(CUT_AFTER, |d| d.min(CUT_AFTER));
+    match rx.recv_timeout(first) {
+        Err(Timeout) if idle != Some(first) => {}
+        done => return done,
+    }
+    pagepool::thread_started();
+    match idle {
+        Some(d) => rx.recv_timeout(d - first),
+        None => rx.recv().map_err(|_| Disconnected),
+    }
+}
+
 pub mod wpool {
     //! §3.1 P-pool + the phase-4 retention increment: a process-lifetime pool
     //! of parked standby threads for BGWORKER_CLASS_PARALLEL launches. A
@@ -1286,7 +1303,7 @@ pub mod wpool {
         if cfg!(pgrust_sim) {
             return rx.recv().ok();
         }
-        match rx.recv_timeout(idle) {
+        match crate::recv_idle(rx, Some(idle)) {
             Ok(task) => Some(task),
             Err(RecvTimeoutError::Disconnected) => None,
             Err(RecvTimeoutError::Timeout) => {

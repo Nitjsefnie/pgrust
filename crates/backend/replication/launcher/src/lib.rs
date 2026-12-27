@@ -1170,6 +1170,7 @@ pub fn ApplyLauncherMain(_main_arg: u64) -> PgResult<()> {
             }
         }
 
+        pagepool::thread_started();
         let rc = latch::WaitLatch(
             g::MyLatch(),
             WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,

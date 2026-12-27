@@ -788,7 +788,7 @@ pub fn idle_tails(resume: bool) -> (usize, bool) {
     (0, false)
 }
 
-/// A long-lived thread's start is over: each small run it took gives its whole pages past its last used block back to the
+/// A long-lived thread's start is over, or a pooled one has waited for work a while: each small run it took gives its whole pages past its last used block back to the
 /// OS (`idle_tails`'s cut, to its end and with no switch). A start takes a 64 KiB run in most size classes, whole where the
 /// pool had it warm, and a thread that then waits kept three times what it uses. Later takes back a page at a time.
 pub fn thread_started() {
