@@ -61,9 +61,12 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
 		printf '%s\n' "$POSTGRES_PASSWORD" > "$pwfile"
 		pwargs=(--pwfile="$pwfile")
 	fi
+	# md5 tells initdb to store passwords as MD5; the md5 line below takes SCRAM ones too, as in the official image
+	auth_host="$POSTGRES_HOST_AUTH_METHOD"
+	if [ "$auth_host" = md5 ]; then auth_host=scram-sha-256; fi
 	# shellcheck disable=SC2086
 	"$PGBIN/initdb" -D "$PGDATA" -U "$POSTGRES_USER" --encoding UTF8 \
-		--auth-local=trust --auth-host="$POSTGRES_HOST_AUTH_METHOD" \
+		--auth-local=trust --auth-host="$auth_host" \
 		"${pwargs[@]}" $POSTGRES_INITDB_ARGS
 	[ -n "${pwfile:-}" ] && rm -f "$pwfile"
 
@@ -101,6 +104,8 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
 	echo 'pgrust init process complete; ready for start up.'
 fi
 
+# roles that run programs or read files can read the server's environment
+unset "${!POSTGRES_@}"
 shift
 exec "$PGBIN/postgres" -D "$PGDATA" -k /var/run/postgresql \
 	-c listen_addresses='*' -c io_method=sync -c max_stack_depth="$max_depth" "$@"
