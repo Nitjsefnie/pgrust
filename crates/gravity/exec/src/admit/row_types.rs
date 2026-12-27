@@ -23,11 +23,19 @@ use types_tuple::TupleDescData;
 pub fn check<'p>(pstmt: &'p PlannedStmt<'p>, mcx: Mcx<'_>) -> PgResult<()> {
     let mut c = Check { pstmt, mcx, open: Vec::new(), index: None }; // alloc: Cold
     let mut r = Ok(());
-    gravity_decompose::rerun::each_plan_node(pstmt, &mut |n| {
-        if r.is_ok() {
-            r = c.node(n);
-        }
-    });
+    // PostgreSQL's order: a MERGE checks its actions as it starts, any other write once its plan gave a row
+    for pass in 0..3 {
+        gravity_decompose::rerun::each_plan_node(pstmt, &mut |n| {
+            if r.is_ok() {
+                r = match (pass, n.as_modify_table()) {
+                    (0, Some(m)) if m.operation == CmdType::CMD_MERGE => c.write(m),
+                    (1, _) => c.node(n),
+                    (2, Some(m)) if m.operation != CmdType::CMD_MERGE => c.write(m),
+                    _ => Ok(()),
+                };
+            }
+        });
+    }
     let mut closed = Ok(());
     for rel in c.open.into_iter().filter_map(|(_, rel)| rel) {
         closed = closed.and(rel.close(NoLock));
@@ -135,18 +143,11 @@ impl<'p, 'm> Check<'p, 'm> {
             NodeTag::T_IndexOnlyScan => self.exprs(&n.as_index_only_scan().unwrap().recheckqual),
             NodeTag::T_BitmapIndexScan => self.exprs(&n.as_bitmap_index_scan().unwrap().indexqualorig),
             NodeTag::T_BitmapHeapScan => self.exprs(&n.as_bitmap_heap_scan().unwrap().bitmapqualorig),
-            NodeTag::T_ModifyTable => self.write(n.as_modify_table().unwrap()),
             _ => Ok(()),
         }
     }
 
     fn write(&mut self, m: &'p ModifyTable<'p>) -> PgResult<()> {
-        for l in [&m.withCheckOptionLists, &m.returningLists, &m.onConflictSet, &m.mergeActionLists, &m.mergeJoinConditions] {
-            self.exprs(l)?;
-        }
-        if let Some(w) = m.onConflictWhere {
-            nodes_core::NodeWalker::visit(self, w)?;
-        }
         let row = m.plan.lefttree.and_then(|s| s.as_plan()).map(|s| &s.targetlist);
         for (i, rti) in m.resultRelations.iter().enumerate() {
             let Some(rel) = self.rel(rti)? else { continue };
@@ -181,6 +182,12 @@ impl<'p, 'm> Check<'p, 'm> {
                 }
                 _ => {}
             }
+        }
+        for l in [&m.withCheckOptionLists, &m.returningLists, &m.onConflictSet, &m.mergeActionLists, &m.mergeJoinConditions] {
+            self.exprs(l)?;
+        }
+        if let Some(w) = m.onConflictWhere {
+            nodes_core::NodeWalker::visit(self, w)?;
         }
         Ok(())
     }
@@ -235,4 +242,53 @@ fn value(has: Oid, position: i32, e: Node<'_>) -> PgResult<()> {
 fn mistyped(has: Oid, position: i32, wants: Oid) -> Box<PgError> {
     let f = |o: Oid| format_type::format_type_be(o).unwrap_or_else(|_| o.to_string()); // alloc: Cold
     row_type_mismatch(format!("Table has type {} at ordinal position {position}, but query expects {}.", f(has), f(wants))) // alloc: Cold
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use types_core::{INT4OID, TEXTOID};
+
+    /// A table (int, text, a dropped column) against plans made while its columns were something else.
+    #[test]
+    fn a_plan_of_other_columns_is_refused() {
+        syscache_seams::lookup_pg_type_typcache_shape::set(|_| Ok(None)); // the message names a type by its OID
+        let cx = mcx::MemoryContext::new("row_types");
+        let m = cx.mcx();
+        let mut desc = tupdesc::CreateTemplateTupleDesc(m, 3).unwrap();
+        for (a, t) in desc.attrs.iter_mut().zip([INT4OID, TEXTOID, INT4OID]) {
+            a.atttypid = t;
+        }
+        desc.attrs[2].attisdropped = true;
+        let value = |t| Node::mk_const(m, t, -1, 0, 4, datum::Datum::from_i32(1), false, true).unwrap();
+        let null = Node::mk_const(m, INT4OID, -1, 0, 4, datum::Datum::null(), true, true).unwrap();
+        let var = |a, t| Node::mk_var(m, 1, a, t, -1, 0, 0).unwrap();
+        let list = |vals: &[Node<'_>]| {
+            let mut l = NodeList::with_capacity(m, vals.len()).unwrap();
+            for (i, v) in vals.iter().enumerate() {
+                l.lappend(m, Node::mk_target_entry(m, *v, i as i16 + 1, None, false).unwrap()).unwrap();
+            }
+            l
+        };
+        let detail = |r: PgResult<()>| r.unwrap_err().detail.unwrap().to_string();
+
+        assert!(fit(1, &list(&[var(1, INT4OID), var(2, TEXTOID)]), &desc));
+        assert!(!fit(1, &list(&[var(2, INT4OID)]), &desc), "an int that is a text now");
+        assert!(!fit(1, &list(&[var(3, INT4OID)]), &desc), "dropped");
+        assert!(!fit(1, &list(&[var(4, INT4OID)]), &desc), "past the end");
+        assert!(fit(2, &list(&[var(2, INT4OID)]), &desc), "another table's column");
+
+        let (int, text) = (value(INT4OID), value(TEXTOID));
+        assert!(new_row(&list(&[int, text, null]), &desc).is_ok());
+        assert_eq!(detail(new_row(&list(&[int, int, null]), &desc)), "Table has type 25 at ordinal position 2, but query expects 23.");
+        assert_eq!(detail(new_row(&list(&[int, text, int]), &desc)), "Query provides a value for a dropped column at ordinal position 3.");
+        assert_eq!(detail(new_row(&list(&[int, text]), &desc)), "Query has too few columns.");
+        assert_eq!(detail(new_row(&list(&[int, text, null, int]), &desc)), "Query has too many columns.");
+
+        let cols = |c: &[i32]| IntList::from_slice(m, c).unwrap();
+        assert!(assigned(&list(&[text, int]), &cols(&[2, 1]), &desc).is_ok());
+        assert_eq!(detail(assigned(&list(&[int]), &cols(&[2]), &desc)), "Table has type 25 at ordinal position 2, but query expects 23.");
+        assert_eq!(detail(assigned(&list(&[int]), &cols(&[3]), &desc)), "Query provides a value for a dropped column at ordinal position 3.");
+        assert!(targets_fit(&list(&[text]), &[2], &desc) && !targets_fit(&list(&[int]), &[2], &desc));
+    }
 }
