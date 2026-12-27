@@ -227,14 +227,22 @@ pub struct State {
     owner: Option<(memledger::Owner, memledger::Kind)>,
 }
 
+/// The protocols in the order their prepares run: the Inits, then the others, each as declared. The copies of one InitPlan
+/// (a subplan under several arms of an Append) share its handle word and the last laid cell is the one their code fills, so a
+/// prepare that keeps a cell (exec pruning, a rerun set, a nest's pruning) must see that one, never an earlier copy's.
+fn laid_in_order(protos: &[Proto]) -> impl Iterator<Item = &Proto> {
+    let init = |p: &&Proto| p.kind == ProtoKind::Init;
+    protos.iter().filter(init).chain(protos.iter().filter(move |p| !init(p)))
+}
+
 impl State {
-    /// Every declared protocol prepared in declaration order; a kind no landed milestone runs is an ERROR by name (the
+    /// Every declared protocol prepared in `laid_in_order`'s order; a kind no landed milestone runs is an ERROR by name (the
     /// lowerer refuses its kind first, so this is a bug's wall, never a served statement's).
     pub fn prepare(cx: &mut Prepare<'_>) -> PgResult<State> {
         let program = cx.program;
         let Some(d) = program.v4.as_deref() else { return Ok(State::default()) };
         let mut lives = cx.charged_vec();
-        for p in d.protos.iter() {
+        for p in laid_in_order(&d.protos) {
             let Some(imp) = protocol(p.kind) else {
                 let msg = format!("gravity: v4 protocol {} not built (M{})", p.kind.name(), p.kind.milestone()); // alloc: Cold
                 return Err(Box::new(PgError::error(msg))); // alloc: Cold
@@ -483,6 +491,14 @@ mod drained_tests {
     use super::*;
     use gravity_abi::breaker::{Breaker, BreakerKind};
     use gravity_program::{Arena, Code, End, Layout, Pipeline, SiteDesc, WritePlan};
+
+    #[test]
+    fn a_reader_between_two_copies_of_an_initplan_is_prepared_after_both() {
+        let init = |q: u16| Proto::new(ProtoKind::Init, q).words(7, 1).arg(1);
+        let protos = [init(0), Proto::new(ProtoKind::Prune, 1), init(3), Proto::new(ProtoKind::Prune, 4)];
+        let order: Vec<_> = laid_in_order(&protos).map(|p| (p.kind, p.pipeline)).collect(); // alloc: Cold
+        assert_eq!(order, [(ProtoKind::Init, 0), (ProtoKind::Init, 3), (ProtoKind::Prune, 1), (ProtoKind::Prune, 4)]);
+    }
 
     /// An on-demand set: its members, and the owner of a rerun set.
     struct Set(Vec<usize>, Option<usize>); // alloc: Cold
