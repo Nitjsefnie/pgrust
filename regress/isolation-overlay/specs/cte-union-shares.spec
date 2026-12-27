@@ -1,5 +1,5 @@
 # A CTE that is a union whose first arm reads another CTE, which the statement reads too: the shared table is made once, in program order, and
-# held until the CTE's last reader.
+# held until the CTE's last reader. In `both` and `between` the shared CTE is a union itself: its arms fill one table.
 
 setup
 {
@@ -22,5 +22,7 @@ step twice	{ SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM u
 step once	{ SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM u0) s(id, c); }
 step loop	{ DO $$ DECLARE r record; n int := 0; s bigint := 0; BEGIN FOR r IN WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0 UNION ALL SELECT id, g FROM u1 LOOP n := n + 1; s := s + r.id; END LOOP; RAISE NOTICE '% %', n, s; END $$; }
 step first	{ DO $$ DECLARE c CURSOR FOR WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0; r record; BEGIN OPEN c; FETCH c INTO r; RAISE NOTICE '%', r.count; CLOSE c; END $$; }
+step both	{ WITH u0(id, g) AS (SELECT 1, 1 UNION ALL SELECT 2, 2 UNION ALL SELECT 3, 3), u1 AS MATERIALIZED (SELECT id, g FROM u0 UNION ALL SELECT id, g FROM us_c) SELECT q.id, (SELECT count(*) FROM u0 WHERE id = q.id), (SELECT sum(id) FROM u1) FROM us_t q WHERE id < 5 ORDER BY 1; }
+step between	{ WITH u0(id, g) AS (SELECT 1, 1 UNION ALL SELECT 2, 2 UNION ALL SELECT 3, 3), u1 AS MATERIALIZED (SELECT id, g FROM us_t UNION ALL SELECT id, g FROM u0 UNION ALL SELECT id, g FROM us_i) SELECT a.id, (SELECT sum(id) FROM u1) FROM u0 a; }
 
-permutation thrice twice once loop first
+permutation thrice twice once loop first both between

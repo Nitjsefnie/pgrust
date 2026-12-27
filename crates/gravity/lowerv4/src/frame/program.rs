@@ -633,7 +633,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     // exact request's window fill (PLAN-v5 §2.5; W4) only through its object's spool (m10_win_ask, exec ops/window/proto.rs)
     for (p, cte) in px.protos.iter().filter(|p| gravity_program::protos::pulled(p)).map(|p| (p.pipeline as usize, p.kind == ProtoKind::Cte)).collect_in(plan_mcx) {
         let m = gravity_program::protos::members_in(&pipelines, &px.protos, p);
-        if !(cte && Px::streamed(&pipelines, &px.protos, p, &m, node)) && !m.shared.is_empty() && !(cte && fed_ahead(&mut pipelines, &px.protos, &deferred, p, &m.shared)) { // C7STREAM F1: nest/spool_stream.rs
+        if !(cte && Px::streamed(&pipelines, &px.protos, p, &m, node)) && !m.shared.is_empty() && !(cte && fed_ahead(&mut pipelines, &px.protos, &deferred, p, &m)) { // C7STREAM F1: nest/spool_stream.rs
             crate::refuse!(node, Reason::Shape { why: crate::admit::refusal::ShapeWhy(if cte { "a CTE whose producer a pipeline outside it also reads" } else { crate::ops::window::lower::PULLED_SHARED }) });
         }
         // a pulled set runs leader-serial (RT-2f: it stops and resumes inside a reader's call): every member is planned so.
@@ -750,10 +750,11 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
 }
 
 /// Whether what CTE `p` shares with a pipeline outside its pulled set (`shared`) is read by the feeds of a union before its last
-/// alone (`ProtoKind::Feeds`) and runs in program order: it is made before any pull then, and held here through the CTE's last
-/// reader. A slot number another pipeline fills again before that reader is not.
-fn fed_ahead(pipelines: &mut [Pipeline], protos: &[gravity_program::protos::Proto], deferred: &[bool], p: usize, shared: &[u16]) -> bool {
-    use gravity_program::protos::{arms_of, members_in, ProtoKind};
+/// alone (`ProtoKind::Feeds`) and runs in program order: it is made before any pull then, and what the set itself reads is held
+/// here through the CTE's last reader. A slot number another pipeline fills again before that reader is not. What only fills
+/// that (another CTE's union below its store) was read when the store was made: its number is free again.
+fn fed_ahead(pipelines: &mut [Pipeline], protos: &[gravity_program::protos::Proto], deferred: &[bool], p: usize, set: &gravity_program::protos::Members) -> bool {
+    use gravity_program::protos::{arms_of, members_in, producers_in, ProtoKind};
     let last_feed: Vec<_> = protos.iter().filter(|x| x.kind != ProtoKind::Feeds).copied().collect(); // alloc: Program
     if !members_in(pipelines, &last_feed, p).shared.is_empty() {
         return false;
@@ -763,15 +764,22 @@ fn fed_ahead(pipelines: &mut [Pipeline], protos: &[gravity_program::protos::Prot
     let next = (p + 1..pipelines.len()).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(pipelines.len());
     let readers = || (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out));
     let last = if readers().any(|j| deferred[j]) { next - 1 } else { readers().max().unwrap_or(p) };
+    // what a member reads, and the earlier feeds of a union a member reads: one record
+    let mut read: Vec<usize> = Vec::new(); // alloc: Program
+    for r in set.shared.iter().rev().map(|&r| r as usize) {
+        if set.members.iter().any(|&m| producers_in(pipelines, protos, m as usize).any(|x| x == r)) || protos.iter().any(|x| x.kind == ProtoKind::Feeds && x.peer as usize == r && read.contains(&(x.pipeline as usize))) {
+            read.push(r); // alloc: Program
+        }
+    }
     let held = |r: usize| {
         let arms = |s: u8| arms_of(pipelines, protos, r, s);
-        !deferred[r] && pipelines[r].lazy_for < 0 && pipelines[r].produces().is_none_or(|s| !(r + 1..=last).any(|j| pipelines[j].produces() == Some(s) && !arms(s).contains(&j)))
+        pipelines[r].produces().is_none_or(|s| !(r + 1..=last).any(|j| pipelines[j].produces() == Some(s) && !arms(s).contains(&j)))
     };
-    if !shared.iter().all(|&r| held(r as usize)) {
+    if set.shared.iter().any(|&r| deferred[r as usize] || pipelines[r as usize].lazy_for >= 0) || !read.iter().all(|&r| held(r)) {
         return false;
     }
-    for &r in shared {
-        pipelines[r as usize].live_through = pipelines[r as usize].live_through.max(last as i16);
+    for r in read {
+        pipelines[r].live_through = pipelines[r].live_through.max(last as i16);
     }
     true
 }
