@@ -132,7 +132,8 @@ fn quoting_follows_pqescapeinternal() {
     assert_eq!(lit(b"\xc3' or 1=1 --", utf8), Err("invalid multibyte character"));
     assert_eq!(id(b"\xc3\"x", utf8), Err("invalid multibyte character"));
     // SJIS 0x83 0x5c is one character: its second byte is no backslash.
-    assert_eq!(lit(b"\x83\x5c", wchar::PG_SJIS).unwrap(), b" E'\x83\x5c'");
+    assert_eq!(lit(b"\x83\x5c", wchar::PG_SJIS).unwrap(), b"'\x83\x5c'");
+    assert_eq!(lit(b"\x83\x5c\\", wchar::PG_SJIS).unwrap(), b" E'\x83\x5c\\\\'");
     assert_eq!(lit(b"\xe9'", wchar::PG_LATIN1).unwrap(), b"'\xe9'''");
 }
 

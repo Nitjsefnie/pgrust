@@ -74,12 +74,26 @@ impl PsqlState {
         match quote {
             Quote::Plain => Some(value.clone()),
             Quote::Literal => self.escape_literal(value),
-            Quote::Ident => Some(double_quotes(value, b'"')),
+            Quote::Ident => self.escape_with(value, PgConn::escape_identifier),
         }
     }
 
+    /// PQescapeLiteral; None = no connection or text the client encoding does
+    /// not allow, which is reported here.
     pub fn escape_literal(&self, text: &[u8]) -> Option<Vec<u8>> {
-        Some(double_quotes(text, b'\''))
+        self.escape_with(text, PgConn::escape_literal)
+    }
+
+    fn escape_with(
+        &self,
+        text: &[u8],
+        escape: fn(&PgConn, &[u8]) -> Result<Vec<u8>, &'static str>,
+    ) -> Option<Vec<u8>> {
+        let Some(conn) = &self.conn else {
+            log::error("cannot escape without active connection");
+            return None;
+        };
+        escape(conn, text).map_err(log::info).ok()
     }
 
     /// SetVariable (variables.c:282); None deletes. false = refused, which is
@@ -112,15 +126,6 @@ impl PsqlState {
         };
         true
     }
-}
-
-fn double_quotes(text: &[u8], quote: u8) -> Vec<u8> {
-    let mut out = vec![quote];
-    for &b in text {
-        out.extend(std::iter::repeat_n(b, 1 + usize::from(b == quote)));
-    }
-    out.push(quote);
-    out
 }
 
 /// fputs(text, stdout) for text that need not be UTF-8.

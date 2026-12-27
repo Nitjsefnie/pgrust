@@ -3562,20 +3562,23 @@ fn escape_internal(s: &[u8], encoding: i32, as_ident: bool) -> Result<Vec<u8>, &
     }
     let quote = if as_ident { b'"' } else { b'\'' };
     let mut out = Vec::with_capacity(s.len() + 5);
-    if !as_ident && s.contains(&b'\\') {
-        out.extend_from_slice(b" E");
-    }
     out.push(quote);
+    let mut backslashes = false;
     let mut p = 0;
     while p < s.len() {
         let n = if s[p] & 0x80 == 0 { 1 } else { wchar::pg_encoding_mblen(encoding, &s[p..]) as usize };
-        if s[p] == quote || (!as_ident && s[p] == b'\\') {
+        let backslash = !as_ident && s[p] == b'\\';
+        backslashes |= backslash;
+        if s[p] == quote || backslash {
             out.push(s[p]);
         }
         out.extend_from_slice(&s[p..p + n]);
         p += n;
     }
     out.push(quote);
+    if backslashes {
+        out.splice(..0, *b" E");
+    }
     Ok(out)
 }
 
