@@ -227,6 +227,8 @@ fn sorted_run(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
 /// `sorted`: `spool` would hand the readers a sort's run (`sorted_run`). A run that spilled has room for one reader's merge
 /// (kernels ops/sort `begin_in`), so a second CteScan that reads beside the first needs the store, whose readers have a
 /// cursor each, as PostgreSQL's tuplestore gives them.
+/// No CteScan at all (its one reader is a CTE nothing reads, which PostgreSQL does not plan): over the shortcut its sorts and
+/// aggregates would run, and raise, though PostgreSQL never starts them.
 fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
     let stmt = b.stmt;
     let scan = |x: Node<'_>| usize::from(x.node_tag() == NodeTag::T_CteScan && x.as_cte_scan().is_some_and(|c| c.ctePlanId == plan_id));
@@ -260,7 +262,7 @@ fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
             each_sub(e, &mut hashed);
         }
     });
-    (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
+    all == 0 || (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
 }
 
 /// Each SubPlan in expression tree `n` (`read_on_demand`'s hashed sets).

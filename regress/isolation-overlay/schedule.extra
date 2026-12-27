@@ -498,5 +498,6 @@ test: merge-sorted-cte
 test: site-hole
 test: setop-kept-empty
 test: lateral-set-in-initplan
+test: cte-unread
 test: pgrc-deferred-fk
 test: pgrc-fk-serialize

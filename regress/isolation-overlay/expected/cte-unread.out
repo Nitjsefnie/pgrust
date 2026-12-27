@@ -1,0 +1,29 @@
+Parsed test spec with 1 sessions
+
+starting permutation: sort distinct union merge read
+step sort: WITH a AS MATERIALIZED (SELECT 1 / (id - 5) AS v FROM cu_t ORDER BY 1), b AS (SELECT * FROM a) SELECT count(*) FROM cu_t;
+count
+-----
+   20
+(1 row)
+
+step distinct: WITH a AS MATERIALIZED (SELECT DISTINCT 1 / (id - 5) AS v FROM cu_t), b AS (SELECT * FROM a) SELECT count(*) FROM cu_t;
+count
+-----
+   20
+(1 row)
+
+step union: WITH a AS MATERIALIZED (SELECT 1 / (id - 5) AS v FROM cu_t UNION SELECT id FROM cu_t), b AS (SELECT * FROM a) SELECT count(*) FROM cu_t;
+count
+-----
+   20
+(1 row)
+
+step merge: SET enable_hashagg = off; WITH a AS MATERIALIZED (SELECT id, g FROM cu_t UNION SELECT g, id FROM cu_t), b AS (SELECT * FROM a) SELECT count(*), sum(id) FROM cu_t; RESET enable_hashagg;
+count|sum
+-----+---
+   20|210
+(1 row)
+
+step read: WITH a AS MATERIALIZED (SELECT DISTINCT 1 / (id - 5) AS v FROM cu_t), b AS (SELECT * FROM a) SELECT count(*) FROM b;
+ERROR:  division by zero
