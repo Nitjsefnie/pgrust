@@ -1,0 +1,86 @@
+Parsed test spec with 1 sessions
+
+starting permutation: policy int divides raises text sort agg setop lateral nested initplan
+step policy: SET ROLE regress_go_reader; SELECT id, secret FROM go_docs ORDER BY id; RESET ROLE;
+id|secret
+--+------
+ 1|f     
+ 2|f     
+ 4|f     
+ 5|f     
+ 7|f     
+ 8|f     
+10|f     
+11|f     
+(8 rows)
+
+step int: SELECT sum((SELECT count(*) FROM go_b b JOIN go_t u ON b.x = u.x WHERE t.id = 5)) FROM go_t t;
+sum
+---
+890
+(1 row)
+
+step divides: SELECT sum((SELECT count(*) FROM go_b b JOIN go_t u ON b.x = u.x WHERE 6 / t.id > 5)) FROM go_t t;
+sum
+---
+890
+(1 row)
+
+step raises: SELECT sum((SELECT count(*) FROM go_b b JOIN go_t u ON b.x = u.x AND 1 / (u.id - 5) >= 0 WHERE t.id = 99)) FROM go_t t;
+sum
+---
+  0
+(1 row)
+
+step text: SELECT sum((SELECT count(*) FROM go_b b JOIN go_t u ON b.x = u.x WHERE t.x = 'x5')) FROM go_t t;
+ sum
+----
+1780
+(1 row)
+
+step sort: SELECT sum((SELECT count(*) FROM (SELECT id FROM go_t ORDER BY x LIMIT 7) c WHERE t.x = 'x5')) FROM go_t t;
+sum
+---
+ 14
+(1 row)
+
+step agg: SELECT sum((SELECT count(*) FROM (SELECT id, count(*) FROM go_t GROUP BY id) c WHERE t.x = 'x5')) FROM go_t t;
+sum
+---
+ 40
+(1 row)
+
+step setop: SELECT sum((SELECT count(*) FROM (SELECT id FROM go_t EXCEPT SELECT id FROM go_b WHERE id < 9) c WHERE t.x = 'x5')) FROM go_t t;
+sum
+---
+ 24
+(1 row)
+
+step lateral: SELECT t.id, l.c FROM go_t t LEFT JOIN LATERAL (SELECT count(*) c FROM go_b b JOIN go_t u ON b.x = u.x WHERE t.x = 'x5') l ON true WHERE t.id < 7 ORDER BY 1;
+id|  c
+--+---
+ 1|  0
+ 2|  0
+ 3|  0
+ 4|  0
+ 5|890
+ 6|  0
+(6 rows)
+
+step nested: SELECT t.id, (SELECT sum((SELECT count(*) FROM go_b b JOIN go_t u ON b.x = u.x WHERE t.x = 'x5' AND o.id = 3)) FROM go_docs o) AS n FROM go_t t WHERE t.id < 7 ORDER BY 1;
+id|  n
+--+---
+ 1|  0
+ 2|  0
+ 3|  0
+ 4|  0
+ 5|890
+ 6|  0
+(6 rows)
+
+step initplan: SELECT sum((SELECT count(*) FROM go_b b JOIN go_t u ON b.x = u.x WHERE (SELECT max(o.id) > t.id FROM go_docs o))) FROM go_t t;
+ sum
+----
+9790
+(1 row)
+

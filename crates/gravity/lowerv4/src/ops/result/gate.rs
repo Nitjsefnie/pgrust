@@ -386,8 +386,9 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
                         }
                     }
                 }
-                // D1755: a qual over a per-execution parameter (an InitPlan's) too, but not where a mask may skip `q`
-                Op::Gate(n) if feeds_alone(gx, k, q, j, false) => {
+                // D1755: a qual over a per-execution parameter (an InitPlan's) too, but not where a mask may skip `q`, nor one
+                // whose value `k` may not have (`held`): the gate's own step alone checks it then
+                Op::Gate(n) if feeds_alone(gx, k, q, j, false) && held(&gx.graph, k, *n) => {
                     let (exec, rf) = n.as_list().map_or_else(|| (has_exec(*n), crate::effects::raise_free(gx, *n)), |l| (l.iter().any(has_exec), l.iter().all(|c| crate::effects::raise_free(gx, c))));
                     let g = (!exec).then(|| gate(px, q, j));
                     if let Some(g) = g.as_ref().filter(|_| masked && !rf) {
@@ -432,6 +433,40 @@ impl<'g> Reach<'g> {
     fn masked(&self, q: usize, j: usize) -> bool {
         self.kept.iter().any(|m| m.skips(q, j))
     }
+}
+
+/// Whether every executor parameter one-time qual `n` reads holds, whenever pipeline `k` runs, the value the gate's own
+/// step will read: an outer row's (a nest's or a correlated SubPlan's) only where `k` runs again at each of that owner's
+/// rows, an InitPlan's only where `k` runs again with every rerun set that re-arms the InitPlan. A `k` built once for all
+/// outer rows (a hash build, a Sort) runs ahead of the first one, its columns unset; one a set keeps (`graph.kept`) runs
+/// at the first row alone and fills what the later rows read.
+fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_nodes::Node<'_>) -> bool {
+    use gravity_decompose::graph::ParamOwner;
+    let again = |r: &gravity_decompose::graph::Rerun| r.pipelines.contains(&(k as u16)) && !g.kept.contains(&(k as u16));
+    let known = |id: i32| {
+        let owned = g.params.iter().filter(|(p, _)| *p == id).map(|(_, r)| match r.owner {
+            ParamOwner::Nest { node } => (node, 0),
+            ParamOwner::SubPlan { plan_id } => (-1, plan_id),
+        });
+        let mut owned = owned.peekable();
+        if owned.peek().is_some() {
+            return owned.all(|(node, plan)| g.reruns.iter().any(|r| r.plan_id == plan && (plan != 0 || r.node_id == node) && again(r)));
+        }
+        let mut inits = g.init_plans.iter().filter(|i| i.param == id || i.params.iter().any(|p| p == id)).peekable();
+        inits.peek().is_some() && inits.all(|i| g.reruns.iter().filter(|r| r.pipelines.contains(&i.pipeline)).all(again))
+    };
+    let mut all = true;
+    let mut read = |q| {
+        gravity_decompose::expr::walk(q, &mut |x| {
+            all &= x.as_param().is_none_or(|p| p.paramkind != types_nodes::primnodes::ParamKind::PARAM_EXEC || known(p.paramid));
+            all
+        });
+    };
+    match n.as_list() {
+        Some(l) => l.iter().for_each(&mut read),
+        None => read(n),
+    }
+    all
 }
 
 /// Bit `x` of a run_empty mask.
@@ -506,7 +541,7 @@ pub(crate) fn feeder_checks_gate(px: &mut Px<'_, '_>, k: usize, q: usize, j: usi
     if qual_calls(gx, n) {
         !r.quiet && !r.masked(q, j) && !exec
     } else {
-        !exec || !r.masked(q, j)
+        !exec || !r.masked(q, j) && held(&gx.graph, k, n)
     }
 }
 
@@ -588,5 +623,51 @@ impl<'g> StepMech for Feeder<'g> {
     /// D2152: a stopped feeder closes the call (no source open, no window: PG never pulls below the stopped node).
     fn closes(&self, _b: &mut FunctionBuilder<'_>, _env: &Env) -> Option<Value> {
         self.stop.get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::held;
+    use gravity_decompose::effects::Volatility;
+    use gravity_decompose::graph::{InitPlan, ParamOwner, ParamRep, PipelineGraph, Rerun};
+    use gravity_decompose::ops::shared::subplan::SubLink;
+    use types_nodes::list::{IntList, NodeList};
+    use types_nodes::primnodes::{Param, ParamKind};
+    use types_nodes::Node;
+
+    /// G1: SubPlan 1 (param 0) runs pipelines 1 and 2 again at each outer row, 2 kept from the first; 0 is its hash build,
+    /// built once ahead of them; nest 7 (param 1) runs 1 again. InitPlan 3 (param 2) runs once, InitPlan 4 (param 3) again
+    /// with SubPlan 1. Only a pipeline that runs again with the owner reads the row's value.
+    #[test]
+    fn a_pipeline_built_ahead_of_the_outer_row_checks_no_gate_over_its_columns() {
+        let ctx = mcx::MemoryContext::new("gate");
+        let m = ctx.mcx();
+        let arena = gravity_program::Arena::new(1 << 16);
+        let a = arena.handle();
+        let sets = [IntList::from_slice(m, &[2]).unwrap(), IntList::from_slice(m, &[3]).unwrap()];
+        let mut g = PipelineGraph::new(a);
+        for (node_id, plan_id, members) in [(9, 1, &[1u16, 2, 5][..]), (7, 0, &[1][..])] {
+            let mut pipelines = gravity_program::ArenaVec::new_in(a); // alloc: Cold
+            members.iter().for_each(|&p| pipelines.push(p));
+            g.reruns.push(Rerun { node_id, plan_id, pipelines, slots: [0; 4] });
+        }
+        g.kept.push(2);
+        for (id, owner) in [(0, ParamOwner::SubPlan { plan_id: 1 }), (1, ParamOwner::Nest { node: 7 })] {
+            g.params.push((id, ParamRep { owner, typid: 25, typmod: -1, coll: 0, out: None }));
+        }
+        for (i, params) in sets.iter().enumerate() {
+            let (plan_id, pipeline) = (3 + i as i32, 4 + i as u16);
+            g.init_plans.push(InitPlan { plan_id, pipeline, link: SubLink::Expr, param: 2 + i as i32, params, slot: None, volatility: Volatility::Immutable, raise_free: true, parallel_safe: true, attach: -1 });
+        }
+        let prm = |id| Node::mk(m, Param { paramkind: ParamKind::PARAM_EXEC, paramid: id, paramtype: 16, paramtypmod: -1, ..Default::default() }).unwrap();
+        let at = |id| [0, 1, 2].map(|k| held(&g, k, prm(id)));
+        assert_eq!(at(0), [false, true, false], "the SubPlan's outer row: not the build, not a kept member");
+        assert_eq!(at(1), [false, true, false], "the nest's outer row");
+        assert_eq!(at(2), [true, true, true], "an InitPlan run once");
+        assert_eq!(at(3), [false, true, false], "an InitPlan run again with the outer row");
+        assert_eq!(at(9), [false; 3], "a parameter no owner is known for");
+        let both = Node::mk(m, NodeList::from_slice(m, &[prm(2), prm(0)]).unwrap()).unwrap();
+        assert!(!held(&g, 0, both), "one of two quals is enough");
     }
 }

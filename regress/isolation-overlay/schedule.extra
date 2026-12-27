@@ -491,3 +491,4 @@ test: held-error-text
 test: prune-subplan
 test: pgrc-dropped-column-cursor
 test: pgrc-drop-through-parent
+test: gate-outer-column
