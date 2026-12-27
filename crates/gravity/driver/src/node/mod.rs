@@ -208,6 +208,8 @@ pub(crate) struct Inner {
     pub(crate) spill_index: usize,
     /// The slot the running pipeline produces into (its spill stream), else its first consumed slot.
     pub(crate) own_slot: u8,
+    /// The running pipeline: a chunk it pins is its own (`RegionBuf::pinned_by`).
+    pub(crate) own_pipe: u16,
     /// D1324: the running pipeline's consumed slots (`STREAM_CONSUMED | k` names `consumes[k]`) and whether it claims spill
     /// partitions (S5: such a pipe reads the spilled streams of the slots before it, declared consumed or not).
     pub(crate) consumes: &'static [u8],
@@ -388,8 +390,10 @@ pub struct Node {
     /// owner's `reattach` (the owner's inner reads the set's owner regions and key images there after the run), unpinned
     /// at the set's next run (`rerun_unpin`), whose reset re-lays them; `rerun_keep`: the set and hold depth whose
     /// `reattach` keeps the run's pins (`Entry::rerun_nested`).
-    rerun_pins: Vec<(u16, Vec<usize>)>,
-    /// D2988: a set's last filed pin list, emptied at its next run (`rerun_keep_begin`) for that run's `unfile` to fill: a
+    /// Each under its set's first member; a kept member's (`RunLife::FirstRun`) under `KEPT_PINS | member`, given back only
+    /// when a run fills it again.
+    rerun_pins: Vec<(u32, Vec<usize>)>,
+    /// D2988: a set's last filed pin list, emptied at its next run (`rerun_keep_begin`) for that run's `file_pins` to fill: a
     /// rescanned set files and unfiles its pins once per rescan, without a list allocated and freed each time.
     pins_spare: Vec<usize>,
     rerun_keep: Option<(u16, usize)>,
@@ -431,6 +435,8 @@ pub struct Node {
 }
 
 const CONTROL_SLACK: usize = 512;
+/// `Node::rerun_pins`' key bit of a kept member's pins (over any pipeline index, a set's own key).
+const KEPT_PINS: u32 = 1 << 16;
 
 /// D3957: an image arena of `bytes` the allocator or the kernel refused, as the statement's error (53200 at the glue). It
 /// names no SPILL-DEBT row: the arena is the program's control memory, built before any slot opens, never a breaker's region.
@@ -867,17 +873,34 @@ impl Node {
     /// D2641: a pin under the running call's floor (a pull's, a lazy build's or an Init run's `reattach` kept it under the
     /// held call's pins: a recursive term's group table inside the CTE's pulled driver, one pull per generation) cannot move,
     /// the held calls count the chunks below their floor: it stays filed, and this run's `file_pins` trades it for a new pin.
-    pub(crate) fn rerun_keep_begin(&mut self, set: u16) -> Option<(u16, usize)> {
-        if let Some(i) = self.rerun_pins.iter().position(|(s, _)| *s == set) {
+    /// `refilled`: the members, when this run fills the kept ones among them again (D4120), whose pins go with the last run's.
+    pub(crate) fn rerun_keep_begin(&mut self, set: u16, refilled: &[u16]) -> Option<(u16, usize)> {
+        let key = u32::from(set);
+        for &m in refilled {
+            if let Some(i) = self.rerun_pins.iter().position(|(s, _)| *s == KEPT_PINS | u32::from(m)) {
+                let l = self.rerun_pins.swap_remove(i).1;
+                self.pins_of(key).extend(l); // alloc: Exec
+            }
+        }
+        if let Some(i) = self.rerun_pins.iter().position(|(s, _)| *s == key) {
             let mut bases = self.rerun_pins.swap_remove(i).1;
             let stale = self.unpin(&bases);
             if !stale.is_empty() {
-                self.rerun_pins.push((set, stale)); // alloc: Exec
+                self.rerun_pins.push((key, stale)); // alloc: Exec
             }
             bases.clear();
             self.pins_spare = bases;
         }
         self.rerun_keep.replace((set, self.held_sites.len()))
+    }
+
+    /// The pins filed under `key`.
+    fn pins_of(&mut self, key: u32) -> &mut Vec<usize> {
+        let i = self.rerun_pins.iter().position(|(s, _)| *s == key).unwrap_or_else(|| {
+            self.rerun_pins.push((key, Vec::new())); // alloc: Exec
+            self.rerun_pins.len() - 1
+        });
+        &mut self.rerun_pins[i].1
     }
 
     /// The pinned chunks of `bases` at or over the running call's floor move to the free tail; the bases under the floor
@@ -904,16 +927,38 @@ impl Node {
         self.rerun_keep = prev;
     }
 
-    /// `reattach` after set `set`'s run: the `kept` chunks its members pinned, which `keep_nested` moved into the pinned
-    /// prefix from `from` on, filed as the set's (no other set's any more), so the set's next run unpins them. D2641: the
-    /// set's pins still filed here are its last run's that lay under the floor (`rerun_keep_begin`): each trades places
-    /// with one of this run's and leaves the pinned prefix (`trade_stale`), so a set re-run inside a resumed pull holds one
-    /// run's pins, never one per pull.
+    /// `reattach` after set `set`'s run: the `kept` chunks pinned in it, which `keep_nested` moved into the pinned prefix from
+    /// `from` on, filed for the run that makes them again. The set's own are its next run's to unpin; a kept member's stay
+    /// until a run fills it again; one a run inside filed (another set's, a pull's) stays that one's; one of a pipeline no
+    /// next run of the set runs again (`Lifetimes::life_across`) stays pinned to the statement's end. All filed as the
+    /// set's, a table filled once inside the run was given to other pins at the set's next run and read after.
+    /// D2641: the set's pins still filed here are its last run's that lay under the floor (`rerun_keep_begin`): each trades
+    /// places with one of this run's and leaves the pinned prefix (`trade_stale`), so a set re-run inside a resumed pull
+    /// holds one run's pins, never one per pull.
     pub(crate) fn file_pins(&mut self, set: u16, from: usize, kept: usize) {
-        let mut bases = self.unfile(from, kept);
-        // a statement pin (a keyed emit's kept array, `PIN_STATEMENT`) is no set's: its cache word outlives the set's runs
-        bases.retain(|b| !self.inner.stmt_pins.contains(b));
-        if let Some(i) = self.rerun_pins.iter().position(|(s, _)| *s == set) {
+        let key = u32::from(set);
+        let mut bases = core::mem::take(&mut self.pins_spare);
+        bases.clear();
+        for i in from..from + kept {
+            let c = &self.inner.chunks[i];
+            let (base, by) = (c.as_ptr() as usize, c.pinned_by);
+            // a statement pin (a keyed emit's kept array, `PIN_STATEMENT`) is no set's: its cache word outlives the set's runs
+            if self.inner.stmt_pins.contains(&base) || self.pull_pinned(base) || self.rerun_pins.iter().any(|(s, l)| *s != key && l.contains(&base)) {
+                continue;
+            }
+            // D3914: a pass of a pipeline runs whenever that pipeline does
+            let by = self.program.pipelines.get(by as usize).and_then(|p| p.pass_of()).map_or(by, |p| p as u16);
+            let life = match self.program.v4.as_deref() {
+                Some(d) if by != u16::MAX => d.lifetimes.life_across(set, by),
+                _ => Some(gravity_program::lifetime::RunLife::EveryRun),
+            };
+            match life {
+                Some(gravity_program::lifetime::RunLife::EveryRun) => bases.push(base), // alloc: Exec
+                Some(gravity_program::lifetime::RunLife::FirstRun) => self.pins_of(KEPT_PINS | u32::from(by)).push(base), // alloc: Exec
+                None => {}
+            }
+        }
+        if let Some(i) = self.rerun_pins.iter().position(|(s, _)| *s == key) {
             let stale = self.rerun_pins.swap_remove(i).1;
             let n = &mut self.inner;
             let at = (n.chunk_next, n.pinned);
@@ -921,18 +966,7 @@ impl Node {
             (n.chunk_next, n.pinned) = at;
             bases.extend(left); // alloc: Exec
         }
-        self.rerun_pins.push((set, bases)); // alloc: Exec
-    }
-
-    /// The bases of chunks `[from, from + n)`, taken off every set's filed pins (review r2 F1: they are the filing set's
-    /// now; a set's next run never moves one under its floor, D2641).
-    pub(crate) fn unfile(&mut self, from: usize, n: usize) -> Vec<usize> {
-        let mut bases = core::mem::take(&mut self.pins_spare);
-        bases.clear();
-        bases.extend(self.inner.chunks[from..from + n].iter().map(|c| c.as_ptr() as usize)); // alloc: Exec
-        self.rerun_pins.iter_mut().for_each(|(_, l)| l.retain(|p| !bases.contains(p)));
-        self.unfile_pulls(&bases);
-        bases
+        self.rerun_pins.push((key, bases)); // alloc: Exec
     }
 
     /// M8 (RT-2e): a rerun's resets its members did not open (an error or a cancel stopped the run first) are dropped: those
@@ -1031,6 +1065,7 @@ impl Node {
             }
         };
         self.inner.own_slot = self.own_slot_of(q);
+        self.inner.own_pipe = q as u16;
         self.inner.op_owner = self.slot_owner(self.inner.own_slot);
         self.inner.own_kind = self.own_kind_of(q);
         self.inner.feed_owner = self.feed_owner_of(q);
@@ -1476,6 +1511,7 @@ impl Node {
             }
         };
         self.inner.own_slot = self.own_slot_of(p);
+        self.inner.own_pipe = p as u16;
         self.inner.op_owner = self.slot_owner(self.inner.own_slot);
         self.inner.own_kind = self.own_kind_of(p);
         self.inner.feed_owner = self.feed_owner_of(p);

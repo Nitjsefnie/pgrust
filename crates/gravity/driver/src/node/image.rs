@@ -279,6 +279,7 @@ pub(crate) fn build_image(a: ArenaRef, program: &Program, derive: &mut dyn Deriv
             spill: core::ptr::null_mut(),
             spill_index: 0,
             own_slot: 0,
+            own_pipe: u16::MAX,
             consumes: &[],
             spill_parts: false,
             refill_off: 0,

@@ -1,0 +1,52 @@
+Parsed test spec with 1 sessions
+
+starting permutation: except union intersect text direct
+step except: SELECT (SELECT string_agg(v::text, ' ') FROM (SELECT (SELECT count(*) FROM (SELECT q1.id FROM kf_t q1 WHERE q1.id <> oo.k EXCEPT SELECT q2.id FROM kf_c q2 JOIN (SELECT DISTINCT id FROM kf_t) y ON y.id = q2.id)) v FROM kf_t oo(k))) AS n;
+                                      n
+---------------------------------------
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+(1 row)
+
+step union: SELECT (SELECT string_agg(v::text, ' ') FROM (SELECT (SELECT count(*) FROM (SELECT id FROM kf_c WHERE id < 3 UNION SELECT q2.id FROM kf_c q2 JOIN (SELECT DISTINCT id FROM kf_t) y ON y.id = q2.id WHERE q2.id <> oo.k)) v FROM kf_t oo(k))) AS n;
+                                                          n
+-----------------------------------------------------------
+20 20 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19
+(1 row)
+
+step intersect: SELECT (SELECT string_agg(v::text, ' ') FROM (SELECT (SELECT count(*) FROM (SELECT q1.id FROM kf_t q1 WHERE q1.id <> oo.k INTERSECT SELECT q2.id FROM kf_c q2 JOIN (SELECT DISTINCT id FROM kf_t) y ON y.id = q2.id)) v FROM kf_t oo(k))) AS n;
+                                                          n
+-----------------------------------------------------------
+19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19 19
+(1 row)
+
+step text: SELECT (SELECT string_agg(v::text, ' ') FROM (SELECT (SELECT sum(length(m)) FROM (SELECT q1.t AS m FROM kf_n q1 WHERE q1.id <> oo.k EXCEPT SELECT y.m FROM kf_c q2 JOIN (SELECT id, max(t) AS m FROM kf_n GROUP BY id) y ON y.id = q2.id AND q2.id < 9)) v FROM kf_t oo(k))) AS n;
+                                                                                                  n
+---------------------------------------------------------------------------------------------------
+1400 1400 1400 1400 1400 1400 1400 1400 1320 1280 1280 1280 1280 1280 1280 1280 1280 1280 1280 1280
+(1 row)
+
+step direct: SELECT k, (SELECT count(*) FROM (SELECT q1.id FROM kf_t q1 WHERE q1.id <> oo.k EXCEPT SELECT q2.id FROM kf_c q2 JOIN (SELECT DISTINCT id FROM kf_t) y ON y.id = q2.id)) AS n FROM kf_t oo(k) ORDER BY 1;
+ k|n
+--+-
+ 1|0
+ 2|0
+ 3|0
+ 4|0
+ 5|0
+ 6|0
+ 7|0
+ 8|0
+ 9|0
+10|0
+11|0
+12|0
+13|0
+14|0
+15|0
+16|0
+17|0
+18|0
+19|0
+20|0
+(20 rows)
+

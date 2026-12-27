@@ -109,6 +109,10 @@ name = "concurrent_grants"
 path = "tests/concurrent_grants.rs"
 
 [[test]]
+name = "d1339_nested_kept_pins"
+path = "tests/d1339_nested_kept_pins.rs"
+
+[[test]]
 name = "d1431_rerun_consumed"
 path = "tests/d1431_rerun_consumed.rs"
 

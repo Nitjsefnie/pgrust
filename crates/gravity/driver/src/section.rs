@@ -1678,6 +1678,7 @@ impl Entry {
                 }
             };
             slot.inner.own_slot = own_slot;
+            slot.inner.own_pipe = pipeline as u16;
             (slot.inner.op_owner, slot.inner.own_kind) = (op_owner, own_kind);
             (slot.inner.feed_owner, slot.inner.stmt_owner) = (feed_owner, stmt_owner);
             // LEDGER2 step 5: the worker's partial region for this slot charged to its owner
@@ -1966,6 +1967,7 @@ impl Entry {
             }
             slot.state_stale = true;
             slot.inner.own_slot = own_slot;
+            slot.inner.own_pipe = pipeline as u16;
             (slot.inner.op_owner, slot.inner.own_kind) = (op_owner, own_kind);
             (slot.inner.feed_owner, slot.inner.stmt_owner) = (feed_owner, stmt_owner);
             (slot.inner.consumes, slot.inner.spill_parts) = reads;

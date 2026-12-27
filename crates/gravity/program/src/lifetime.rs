@@ -306,6 +306,29 @@ impl<A: Allocator + Clone> Lifetimes<A> {
         self.rearms.get(set as usize)
     }
 
+    /// How long pipeline `p`'s product lives across the next runs of the members whose first is `first`: its life among them,
+    /// or that of what the run re-arms; `None`: no such run runs `p` again (another set's member; a lazy build, an InitPlan's
+    /// or a CTE's pipeline that ran inside the run once for the statement).
+    pub fn life_across(&self, first: u16, p: u16) -> Option<RunLife> {
+        let (own, m) = (self.member(first)?.runner, self.member(p)?);
+        if m.runner == own {
+            return Some(m.life);
+        }
+        let Runner::Set(set) = own else { return None };
+        let r = self.rearms(set)?;
+        if let Some(&(_, life)) = r.nested.iter().find(|n| n.0 == p) {
+            return Some(life);
+        }
+        let again = match m.runner {
+            Runner::Set(_) => false,
+            Runner::Init(w) => r.inits.iter().any(|i| i.0 == w),
+            Runner::SubHash(w) => r.subhash.contains(&w),
+            Runner::Cte(w) => r.ctes.contains(&w),
+            Runner::Window(w) => r.windows.contains(&w),
+        };
+        again.then_some(RunLife::EveryRun)
+    }
+
     /// One look at each of `members`: `None` unless every one is declared and they all share one runner (and for none);
     /// else whether any is kept and whether any is the lazy build of a member probe.
     pub fn run_of(&self, members: &[u16]) -> Option<RunNeeds> {

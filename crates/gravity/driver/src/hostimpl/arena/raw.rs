@@ -384,6 +384,7 @@ unsafe fn pin_road(ctx: *mut Ctx, bytes: usize, zeroed: usize, now: bool, road: 
     n.chunks[n.pinned..=idx].rotate_right(1);
     n.pinned += 1;
     n.chunk_next = n.chunk_next.max(n.pinned - 1) + 1;
+    n.chunks[n.pinned - 1].pinned_by = n.own_pipe;
     let p = n.chunks[n.pinned - 1].as_mut_ptr();
     let zeroed = zeroed.min(bytes);
     if zeroed < bytes && (cfg!(debug_assertions) || crate::sink::scribble()) {

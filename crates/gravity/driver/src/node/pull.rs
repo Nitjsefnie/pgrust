@@ -98,7 +98,7 @@ pub(crate) fn trade_stale<T>(chunks: &mut Vec<T>, base: impl Fn(&T) -> usize, st
 /// filed (`sets`: `Node::rerun_pins`); only these become the pull's. A set's filed pin (a recursive term's owner region,
 /// filed by the set's run inside the pull) stays the set's, so the set's next run unpins it or trades it from under its
 /// floor (`trade_stale`, D2641); taken as the pull's, it stayed pinned to the statement's end: one chunk per generation.
-pub(crate) fn unheld(bases: Vec<usize>, sets: &[(u16, Vec<usize>)]) -> Vec<usize> {
+pub(crate) fn unheld(bases: Vec<usize>, sets: &[(u32, Vec<usize>)]) -> Vec<usize> {
     bases.into_iter().filter(|b| !sets.iter().any(|(_, l)| l.contains(b))).collect() // alloc: Exec
 }
 
@@ -196,7 +196,7 @@ pub(crate) mod d2751_pull_keeps_set_pins {
 
     #[test]
     fn a_pull_takes_only_the_chunks_no_set_holds() {
-        let sets = [(1u16, vec![7, 9]), (2, vec![])]; // alloc: Cold
+        let sets = [(1u32, vec![7, 9]), (2, vec![])]; // alloc: Cold
         assert_eq!(unheld(vec![5, 7, 8, 9], &sets), [5, 8]); // alloc: Cold
         assert_eq!(unheld(vec![7], &sets), Vec::<usize>::new()); // alloc: Cold
         assert_eq!(unheld(vec![3], &[]), [3]); // alloc: Cold
@@ -390,7 +390,7 @@ impl Node {
         self.pulls.iter().any(|p| p.pins.contains(&base))
     }
 
-    /// Chunk bases `bases` taken off every pull's filed pins (`unfile`: one owner per pinned chunk).
+    /// Chunk bases `bases` taken off every pull's filed pins (one owner per pinned chunk).
     pub(crate) fn unfile_pulls(&mut self, bases: &[usize]) {
         self.pulls.iter_mut().for_each(|p| p.pins.retain(|b| !bases.contains(b)));
     }
@@ -524,6 +524,11 @@ impl Node {
         let held = self.held_sites.get(h.sites).copied();
         debug_assert_eq!(held, Some(self.program.pipelines[q].driving_site), "reattach of a pipeline not the innermost held");
         self.held_sites.truncate(h.sites);
+        if parked {
+            // the window its resume reads is the parked pipeline's, as its pins are (`file_pins`)
+            let (from, to, by) = (self.inner.pinned, self.inner.chunk_next, self.inner.own_pipe);
+            self.inner.chunks.iter_mut().take(to).skip(from).for_each(|c| c.pinned_by = by);
+        }
         let pointed = self.point_at(q);
         (self.inner.refill_off, self.inner.fill_base) = h.fill;
         (self.inner.scratch, self.inner.scratch_end) = h.scratch;

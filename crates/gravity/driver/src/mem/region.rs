@@ -66,6 +66,9 @@ pub struct RegionBuf {
     /// from the take to the drop, so its account is the pool's in-use bytes for it. Never written, never in `len`,
     /// `whole` or `reserve`; 0 for any other region.
     round: usize,
+    /// The pipeline whose run pinned the chunk last (`arena::pin`; `u16::MAX` none): `Node::file_pins` gives a rerun set's pins
+    /// back by it.
+    pub(crate) pinned_by: u16,
 }
 
 /// D1704: every region's base alignment, the widest word a table lays (`u64`). The server's allocator gives 16 at any ask
@@ -245,7 +248,7 @@ impl GiveParts {
     pub(crate) fn take_back(self) -> RegionBuf {
         let GiveParts { at, reserve, charge, res, pool, kept, plain, len, slack, given, .. } = self;
         debug_assert!(plain, "a plain allocator region");
-        let mut b = RegionBuf { ptr: at, len, held: crate::mem::grant::Held::settled(pool, kept), reserve, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge, lay: 0, cut: 0, slack, given, res, pool: false, dead: false, round: 0 }; // alloc: Cold
+        let mut b = RegionBuf { ptr: at, len, held: crate::mem::grant::Held::settled(pool, kept), reserve, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge, lay: 0, cut: 0, slack, given, res, pool: false, dead: false, round: 0, pinned_by: u16::MAX }; // alloc: Cold
         b.parked();
         b
     }
@@ -432,7 +435,7 @@ pub fn park_witness_take(share: usize, reserve: usize) -> Option<RegionBuf> {
 
 impl RegionBuf {
     pub const fn empty() -> RegionBuf {
-        RegionBuf { ptr: NonNull::<u64>::dangling().cast(), len: 0, held: crate::mem::grant::Held::NONE, reserve: 0, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge: memledger::Charge::NONE, lay: 0, cut: 0, slack: 0, given: 0, res: crate::mem::resident::NONE, pool: false, dead: false, round: 0 } // alloc: Cold
+        RegionBuf { ptr: NonNull::<u64>::dangling().cast(), len: 0, held: crate::mem::grant::Held::NONE, reserve: 0, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge: memledger::Charge::NONE, lay: 0, cut: 0, slack: 0, given: 0, res: crate::mem::resident::NONE, pool: false, dead: false, round: 0, pinned_by: u16::MAX } // alloc: Cold
     }
 
     /// `bytes` (> 0) at `REGION_ALIGN`, zeroed or not, held by nothing yet; `None` when the allocator refuses.
@@ -450,7 +453,7 @@ impl RegionBuf {
         let (owner, release) = memledger::charge::context();
         let charge = memledger::Charge::open(owner, release, memledger::kind(), memledger::charge::Door::Heap, bytes as u64);
         let res = crate::mem::resident::register(p as usize, bytes, bytes, charge.acct(), false, false, charge.nr_home());
-        Some(RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve: bytes, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res, pool: false, dead: false, round: 0 }) // alloc: Cold
+        Some(RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve: bytes, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res, pool: false, dead: false, round: 0, pinned_by: u16::MAX }) // alloc: Cold
     }
 
     /// pagepool P3: `alloc` from the page pool (`Tag::REGION`, statement-lived; zeroed or not as asked): the block on the
@@ -468,7 +471,7 @@ impl RegionBuf {
         let (owner, release) = memledger::charge::context();
         let charge = memledger::Charge::open(owner, release, memledger::kind(), memledger::charge::Door::Pool, have as u64);
         let res = crate::mem::resident::register(ptr.as_ptr() as usize, have, have, charge.acct(), false, false, charge.nr_home());
-        Some(RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve: bytes, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res, pool: true, dead: false, round: have - bytes }) // alloc: Cold
+        Some(RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve: bytes, committed: 0, extra: Vec::new(), rw: 0, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res, pool: true, dead: false, round: have - bytes, pinned_by: u16::MAX }) // alloc: Cold
     }
 
     /// pagepool P3: `map_reserved` from the page pool: a span of the reservation's mapped length, its first `bytes` (whole
@@ -491,7 +494,7 @@ impl RegionBuf {
         let ptr = NonNull::new(s.as_ptr())?;
         let (owner, release) = memledger::charge::context();
         let charge = memledger::Charge::open(owner, release, memledger::kind(), memledger::charge::Door::Pool, had as u64);
-        let mut b = RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve, committed: 0, extra: Vec::new(), rw, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res: crate::mem::resident::NONE, pool: true, dead: false, round: 0 }; // alloc: Cold
+        let mut b = RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve, committed: 0, extra: Vec::new(), rw, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res: crate::mem::resident::NONE, pool: true, dead: false, round: 0, pinned_by: u16::MAX }; // alloc: Cold
         b.pool_dead_off(rw, had - rw);
         let charged = b.charge.committed() as usize;
         b.res = crate::mem::resident::register(ptr.as_ptr() as usize, b.pool_extent(), charged, b.charge.acct(), false, false, b.charge.nr_home());
@@ -595,7 +598,7 @@ impl RegionBuf {
         let (owner, release) = memledger::charge::context();
         let charge = memledger::Charge::open(owner, release, memledger::kind(), memledger::charge::Door::Mapped, rw as u64);
         let res = crate::mem::resident::register(p as usize, rw, rw, charge.acct(), true, true, charge.nr_home());
-        Some(RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve, committed: 0, extra: Vec::new(), rw, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res, pool: false, dead: false, round: 0 }) // alloc: Cold
+        Some(RegionBuf { ptr, len: bytes, held: crate::mem::grant::Held::NONE, reserve, committed: 0, extra: Vec::new(), rw, floor: false, laid: false, charge, lay: 0, cut: 0, slack: 0, given: 0, res, pool: false, dead: false, round: 0, pinned_by: u16::MAX }) // alloc: Cold
     }
 
     #[cfg(not(target_os = "linux"))]

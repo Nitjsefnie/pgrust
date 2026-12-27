@@ -1052,7 +1052,7 @@ impl Entry {
             None => return Err(Error::Refused(format!("gravity: Bug: a run again of pipelines {members:?} the program's lifetimes do not declare as one runner's (gravity_program lifetime)").into())), // alloc: Cold
         };
         // D1339 row C (ported, proto4): the set's last pins unpinned, this run's kept past the owner's reattach (`Node::rerun_keep_begin`)
-        let keep = exec.node.rerun_keep_begin(members.first().copied().unwrap_or(u16::MAX));
+        let keep = exec.node.rerun_keep_begin(members.first().copied().unwrap_or(u16::MAX), if refill { members } else { &[] });
         for &m in members {
             let kept = |p: &Program| p.v4.as_deref().and_then(|d| d.lifetimes.member(m)).is_some_and(|x| x.life == gravity_program::lifetime::RunLife::FirstRun);
             let (product, kept) = (exec.node.program().pipelines.get(m as usize).map(|x| x.produces()), needs.kept && kept(exec.node.program()));
