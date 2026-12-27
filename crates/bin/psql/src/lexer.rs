@@ -664,9 +664,9 @@ impl Scanner {
         false
     }
 
-    /// Whether the next argument begins with a pipe.
-    pub fn at_pipe(&mut self) -> bool {
-        self.here().is_some_and(|(text, _, pos)| text[pos..].iter().find(|b| !SPACE.contains(b)) == Some(&b'|'))
+    /// Whether the next argument begins with `first`.
+    pub fn at(&mut self, first: u8) -> bool {
+        self.here().is_some_and(|(text, _, pos)| text[pos..].iter().find(|b| !SPACE.contains(b)) == Some(&first))
     }
 
     /// psql_scan_slash_command_end: a double backslash ends the command and is

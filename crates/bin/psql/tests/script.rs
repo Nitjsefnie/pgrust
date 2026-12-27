@@ -338,9 +338,28 @@ fn ctrl_c_drops_what_was_read_of_a_statement() {
 
 #[test]
 fn ctrl_c_fails_the_copy_it_interrupts() {
-    let (status, server) = interrupted(b"copy t from stdin;\na\nb\n", b"c\n");
-    assert_eq!((status, server.seen(b'f')), (Some(3), vec![b"canceled by user\0".to_vec()]));
+    // The copy alone: what stands behind it runs, as behind any other failure.
+    let (status, server) = interrupted(b"copy t from stdin;\na\nb\n", b"select 2;\n");
+    assert_eq!((status, server.seen(b'f')), (Some(0), vec![b"canceled by user\0".to_vec()]));
     assert!(server.seen(b'c').is_empty());
+    assert_eq!(server.queries(), ["copy t from stdin;", "select 2;"]);
+}
+
+#[test]
+fn a_connect_that_cannot_be_read_leaves_a_script_without_a_connection() {
+    for name in [&b"\"dbname=x usr=postgres\""[..], b"\"postgresql://h:port:x/\"", b"-reuse-previous=on \"a=b\"", b"caf\xe9"] {
+        let server = server();
+        let out = server.psql(&["-q"], &[b"\\c ", name, b"\ndelete from t;\n"].concat());
+        assert_eq!((status(&out), server.queries().len()), (2, 0), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn bytes_the_encoding_refuses_are_left_to_the_server() {
+    let server = Server::start("UTF8", answer);
+    server.psql(&["-q"], b"\\dt \xe9\n");
+    let queries = server.seen(b'Q');
+    assert!(queries.len() == 1 && queries[0].windows(4).any(|w| w == b"'\xc0 '"), "a query that fails, not none");
 }
 
 #[test]
@@ -382,6 +401,9 @@ fn a_branch_not_taken_is_not_run() {
                   select 2 \\if 0 \\\\ + ( 3 \\else \\\\ + 4 \\endif \\\\ + 5;\n";
     let (queries, err) = sent(script);
     assert_eq!((queries, err.as_str()), (vec!["select 1;".into(), "select 2  + 4  + 5;".into()], ""));
+    for g in ["\\g (format=csv) |cat", "\\gx (format=csv title='a b') |cat", "\\g ( format=csv border=2 ) |cat", "\\g |cat"] {
+        assert_eq!(sent(&format!("\\if false\nselect 1 {g} \\endif\nselect 2;\n\\endif\n")), (Vec::new(), String::new()), "{g}");
+    }
     let (queries, err) = sent("\\endif\n\\if maybe\nselect 1;\n");
     assert!(queries.is_empty());
     assert_eq!(

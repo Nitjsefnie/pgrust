@@ -168,8 +168,14 @@ fn ignore_command(st: &PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
 fn whole_line_argument(st: &PsqlState, cmd: &[u8], scan: &mut Scanner) {
     let whole_line = match cmd {
         b"!" | b"copy" | b"h" | b"help" | b"ef" | b"ev" | b"sf" | b"sf+" | b"sv" | b"sv+" | b"unrestrict" => true,
-        // OT_FILEPIPE: a pipe's command is the rest of the line.
-        b"g" | b"gx" | b"o" | b"out" | b"w" | b"write" => scan.at_pipe(),
+        // OT_FILEPIPE: a pipe's command is the rest of the line; process_command_g_options stand before \g's.
+        b"g" | b"gx" => {
+            if scan.at(b'(') {
+                while option(st, scan, OptionKind::Normal, false).is_some_and(|o| !o.ends_with(b")")) {}
+            }
+            scan.at(b'|')
+        }
+        b"o" | b"out" | b"w" | b"write" => scan.at(b'|'),
         _ => false,
     };
     if whole_line {
@@ -378,10 +384,7 @@ fn connect_command(st: &mut PsqlState, scan: &mut Scanner) -> bool {
     let args = [first, arg(), arg(), arg()].map(|a| a.map(String::from_utf8).transpose());
     match args {
         [Ok(dbname), Ok(user), Ok(host), Ok(port)] => connect::reconnect(st, reuse, [dbname, user, host, port]),
-        _ => {
-            log::error(connect::NOT_UTF8);
-            false
-        }
+        _ => connect::not_connected(st, connect::NOT_UTF8),
     }
 }
 

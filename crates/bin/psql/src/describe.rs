@@ -125,7 +125,15 @@ fn process_pattern(
     for (var, regex) in [(Some(namevar), name), (schemavar, schema.clone())] {
         let (Some(var), Some(regex)) = (var, regex) else { continue };
         if regex != b"^(.*)$" {
-            let literal = st.escape_literal(&regex).ok_or(Reported)?;
+            // Bytes the encoding refuses are the server's to refuse: that ends a transaction, as C's literal does.
+            let refused = st.conn.as_ref().is_some_and(|c| c.escape_literal(&regex).is_err());
+            let literal = if refused {
+                let mut invalid = [0; 2];
+                wchar::pg_encoding_set_invalid(st.popt.encoding, &mut invalid);
+                [b"'", &invalid[..], b"'"].concat()
+            } else {
+                st.escape_literal(&regex).ok_or(Reported)?
+            };
             clauses.push(format!(
                 "{var} OPERATOR(pg_catalog.~) {} COLLATE pg_catalog.default",
                 widen(&literal)

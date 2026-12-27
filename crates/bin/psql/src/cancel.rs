@@ -2,8 +2,9 @@
 //!
 //! C sends the request from the signal handler. Here the handler, which runs on
 //! the main thread, only notes the signal and wakes a thread that sends it, so
-//! the request goes over a connection as encrypted as the session's. A read
-//! the main thread waits in ends with it, as in C, where the handler jumps out.
+//! the request goes over a connection as encrypted as the session's. A signal
+//! that comes while the main thread waits for input ends that wait and nothing
+//! else, as in C, where the handler jumps out of it.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Mutex;
@@ -14,6 +15,10 @@ use pgclient::{CancelTarget, PgConn};
 static RUNNING: Mutex<Option<CancelTarget>> = Mutex::new(None);
 /// cancel_pressed.
 static PRESSED: AtomicBool = AtomicBool::new(false);
+/// sigint_interrupt_enabled: the main thread waits for input.
+static WAITING: AtomicBool = AtomicBool::new(false);
+/// A signal came while it did.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 /// A connection is being made, which no server can be asked to cancel.
 static CONNECTING: AtomicBool = AtomicBool::new(false);
 /// Where the handler wakes the thread that sends requests.
@@ -31,8 +36,8 @@ pub fn clear() {
     PRESSED.store(false, Ordering::Relaxed);
 }
 
-/// Runs `read`, a wait for input that only a Ctrl-C of its own ends, not one
-/// left over from an earlier command (C's sigint_interrupt_jmp).
+/// Runs `read`, which only a Ctrl-C of its own ends, not one left over from an
+/// earlier command.
 pub fn fresh<T>(read: impl FnOnce() -> T) -> T {
     let before = PRESSED.swap(false, Ordering::Relaxed);
     let done = read();
@@ -67,6 +72,10 @@ pub fn connecting<T>(connect: impl FnOnce() -> T) -> T {
 
 #[cfg(unix)]
 extern "C" fn on_sigint(_: libc::c_int) {
+    if WAITING.load(Ordering::Relaxed) {
+        INTERRUPTED.store(true, Ordering::Relaxed);
+        return;
+    }
     PRESSED.store(true, Ordering::Relaxed);
     // SAFETY: write is async-signal-safe; the pipe stays open.
     unsafe { libc::write(WAKE.load(Ordering::Relaxed), b"!".as_ptr().cast(), 1) };
@@ -123,11 +132,24 @@ pub fn setup() {
 #[cfg(not(unix))]
 pub fn setup() {}
 
+/// Runs `read` once there is input on `fd`. None: Ctrl-C came first, which is
+/// spent with this: no request goes to the server and no later command stops.
+pub fn read_input<T>(fd: i32, read: impl FnOnce() -> T) -> Option<T> {
+    // the unit tests share the process's one signal state
+    #[cfg(test)]
+    let _alone = tests::ALONE.lock();
+    WAITING.store(true, Ordering::Relaxed);
+    let done = wait_input(fd).then(read);
+    WAITING.store(false, Ordering::Relaxed);
+    let interrupted = INTERRUPTED.swap(false, Ordering::Relaxed);
+    done.filter(|_| !interrupted)
+}
+
 /// Waits for input on `fd`; false = Ctrl-C came first.
 #[cfg(unix)]
-pub fn wait_input(fd: i32) -> bool {
+fn wait_input(fd: i32) -> bool {
     loop {
-        if pressed() {
+        if INTERRUPTED.load(Ordering::Relaxed) {
             return false;
         }
         let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
@@ -141,13 +163,15 @@ pub fn wait_input(fd: i32) -> bool {
 }
 
 #[cfg(not(unix))]
-pub fn wait_input(_fd: i32) -> bool {
+fn wait_input(_fd: i32) -> bool {
     true
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    pub static ALONE: Mutex<()> = Mutex::new(());
 
     #[test]
     fn ctrl_c_ends_a_wait_before_the_next_line_is_read() {
@@ -167,8 +191,9 @@ mod tests {
                 libc::write(ends[1], b"begin;\n".as_ptr().cast(), 7);
             }
         });
-        assert!(!wait_input(ends[0]), "the signal, not the line typed after it");
-        clear();
+        assert!(read_input(ends[0], || ()).is_none(), "the signal, not the line typed after it");
+        assert!(!pressed(), "spent with the wait");
+        assert!(read_input(ends[0], || ()).is_some());
         typed.join().unwrap();
     }
 }

@@ -7,7 +7,7 @@ use std::io::{ErrorKind, Write};
 use std::rc::Rc;
 
 use crate::commands::{handle_slash, Outcome};
-use crate::input::{os_error, Input, Typed};
+use crate::input::{drop_typed, os_error, Input, Typed};
 use crate::lexer::{Scanned, Scanner};
 use crate::query::send_query;
 use crate::{cancel, log, prompt, put, PsqlState, EXIT_BADCONN, EXIT_FAILURE, EXIT_USER};
@@ -187,8 +187,8 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
             }
         }
         scan.finish();
-        if interactive {
-            st.unsupported = false;
+        if interactive && std::mem::take(&mut st.unsupported) && drop_typed() {
+            log::info("The lines typed or pasted behind it are dropped: they may count on it."); // or be its data
         }
         if st.unsupported {
             result = EXIT_USER;

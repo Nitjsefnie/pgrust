@@ -16,6 +16,8 @@ use crate::{cancel, prompt};
 /// it with ErrorKind::Interrupted, also one that met the end or a last line.
 pub struct Input {
     reader: BufReader<File>,
+    /// Its end was met: a terminal that is asked again reads on (feof).
+    ended: bool,
     pub is_stdin: bool,
 }
 
@@ -24,34 +26,31 @@ impl Input {
     pub fn stdin() -> Input {
         // SAFETY: descriptor 0 is open (the Rust runtime sees to it) and stays
         // so: this Input lives as long as the process.
-        Input { reader: BufReader::new(unsafe { File::from_raw_fd(0) }), is_stdin: true }
+        Input { reader: BufReader::new(unsafe { File::from_raw_fd(0) }), ended: false, is_stdin: true }
     }
 
     pub fn open(path: &[u8]) -> std::io::Result<Input> {
         // SAFETY: on Unix and WASI a path is any bytes.
         let path = unsafe { OsStr::from_encoded_bytes_unchecked(path) };
-        Ok(Input { reader: BufReader::new(File::open(path)?), is_stdin: false })
+        Ok(Input { reader: BufReader::new(File::open(path)?), ended: false, is_stdin: false })
     }
 
     /// More bytes than are buffered, or the buffered ones; none at the end.
     fn fill(&mut self) -> std::io::Result<&[u8]> {
-        let interrupted = || Err(std::io::Error::from(ErrorKind::Interrupted));
-        if self.reader.buffer().is_empty() {
-            loop {
-                if !cancel::wait_input(self.reader.get_ref().as_raw_fd()) {
-                    return interrupted();
-                }
-                match self.reader.fill_buf() {
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(e) => return Err(e),
-                    Ok(_) => break,
-                }
+        while self.reader.buffer().is_empty() && !self.ended {
+            let fd = self.reader.get_ref().as_raw_fd();
+            match cancel::read_input(fd, || self.reader.fill_buf().map(<[u8]>::is_empty)) {
+                None => return Err(ErrorKind::Interrupted.into()),
+                Some(Err(e)) if e.kind() == ErrorKind::Interrupted => {}
+                Some(read) => self.ended = read?,
             }
         }
-        if cancel::pressed() {
-            return interrupted();
-        }
         Ok(self.reader.buffer())
+    }
+
+    /// clearerr: what is typed behind the end is read again.
+    pub fn clear_end(&mut self) {
+        self.ended = false;
     }
 
     /// fgets(buf, size, stream), appended to `out`: at most size - 1 bytes, up
@@ -259,12 +258,32 @@ fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
 /// A byte of the terminal: Ctrl-C too where a signal said so, None at the end.
 #[cfg(unix)]
 fn typed_byte() -> Option<u8> {
-    if !cancel::wait_input(0) {
-        return Some(CTRL_C);
+    let read = || {
+        let mut b = [0u8; 1];
+        // SAFETY: one byte is read into a buffer of one.
+        (unsafe { libc::read(0, b.as_mut_ptr().cast(), 1) } > 0).then_some(b[0])
+    };
+    cancel::read_input(0, read).unwrap_or(Some(CTRL_C))
+}
+
+/// Drops what was typed or pasted ahead of the next prompt; whether there was any.
+#[cfg(unix)]
+pub fn drop_typed() -> bool {
+    let mut dropped = false;
+    loop {
+        let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+        // SAFETY: p is one valid pollfd; the terminal's queue is emptied. A long paste comes in pieces.
+        let more = unsafe { libc::poll(&mut p, 1, 100) > 0 && p.revents == libc::POLLIN };
+        if unsafe { libc::tcflush(0, libc::TCIFLUSH) } != 0 || !more {
+            return dropped;
+        }
+        dropped = true;
     }
-    let mut b = [0u8; 1];
-    // SAFETY: one byte is read into a buffer of one.
-    (unsafe { libc::read(0, b.as_mut_ptr().cast(), 1) } > 0).then_some(b[0])
+}
+
+#[cfg(not(unix))]
+pub fn drop_typed() -> bool {
+    false
 }
 
 /// Whether more was typed, or pasted, than was read.
@@ -490,6 +509,20 @@ mod tests {
         assert_eq!(out, "\x1b[1m> abcdefgh\u{4e2d}\n".as_bytes());
         screen.put(&mut out, &line[9]);
         assert_eq!((screen.row, screen.col), (3, 2));
+    }
+
+    #[test]
+    fn the_end_stays_met_until_it_is_cleared() {
+        use std::io::{Seek, SeekFrom};
+        let mut i = input("end", b"half");
+        let mut got = Vec::new();
+        assert!(i.fgets(100, &mut got).unwrap());
+        // what a terminal would give after the end
+        i.reader.get_mut().seek(SeekFrom::Start(0)).unwrap();
+        assert!(!i.fgets(100, &mut got).unwrap(), "one end, not two");
+        i.clear_end();
+        assert!(i.fgets(100, &mut got).unwrap());
+        assert_eq!(got, b"halfhalf");
     }
 
     #[test]

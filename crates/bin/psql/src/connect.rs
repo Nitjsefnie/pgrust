@@ -142,6 +142,20 @@ fn connect_options(old: &Options, dbname: Option<&str>, others: [(&str, Option<&
     Ok(new)
 }
 
+/// A \\connect that failed before it reached a server: an interactive session
+/// keeps the old connection, a script is left with none, nor anything to re-use.
+pub fn not_connected(st: &mut PsqlState, why: &str) -> bool {
+    log::error(why);
+    if !st.interactive {
+        st.conn = None;
+        st.conninfo.clear();
+        unsync_variables(st);
+    } else if st.conn.is_some() {
+        log::info("Previous connection kept");
+    }
+    false
+}
+
 /// do_connect. false = it failed: an interactive session keeps the old
 /// connection, a script is left with none, nor anything to re-use.
 pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>; 4]) -> bool {
@@ -160,10 +174,7 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
     let others = [("user", user.as_deref()), ("host", host.as_deref()), ("port", port.as_deref())];
     let mut opts = match connect_options(&old, dbname.as_deref(), others) {
         Ok(o) => o,
-        Err(e) => {
-            log::error(e);
-            return false;
-        }
+        Err(e) => return not_connected(st, &e),
     };
     opts.retain(|(k, _)| k != "fallback_application_name");
     opts.push(("fallback_application_name".into(), st.progname.clone()));
@@ -192,13 +203,7 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
             }
             return false;
         }
-        Err(e) => {
-            log::error(format!("\\connect: {e}"));
-            st.conn = None;
-            st.conninfo.clear();
-            unsync_variables(st);
-            return false;
-        }
+        Err(e) => return not_connected(st, &format!("\\connect: {e}")),
     };
     adopt(st, conn);
     if !st.quiet {

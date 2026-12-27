@@ -1,6 +1,6 @@
 //! Running a query and showing what comes of it (common.c, copy.c).
 
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, ErrorKind, Write};
 
 use pgclient::{CopyData, ExecStatus, PgConn, QueryResult, TransactionStatus};
 
@@ -238,15 +238,13 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
     let cancellable = cancel::Cancellable::new(conn);
     if !st.autocommit && conn.transaction_status() == TransactionStatus::Idle && !no_begin(query) {
         if !control(conn, "BEGIN") {
-            check_connection(st);
-            return false;
+            return false; // a lost connection is the next statement's to find, which then does not run either
         }
     }
     // ON_ERROR_ROLLBACK: a failed statement takes only itself back.
     let savepoint = st.on_error_rollback.is_some_and(|always| always || st.interactive)
         && conn.transaction_status() == TransactionStatus::InTrans;
     if savepoint && !control(conn, "SAVEPOINT pg_psql_temporary_savepoint") {
-        check_connection(st);
         return false;
     }
     let mut savepoint_gone = false;
@@ -380,7 +378,9 @@ const COPYBUFSIZ: usize = 8192;
 /// handleCopyIn: the current command source up to "\." or its end goes to the
 /// server as it is, or nowhere when `conn` is None. `prompt`: a user types it.
 fn handle_copy_in(conn: Option<&mut PgConn>, input: &mut Input, binary: bool, prompt: Option<&[u8]>) -> bool {
-    cancel::fresh(|| copy_in(conn, input, binary, prompt))
+    let done = copy_in(conn, input, binary, prompt);
+    input.clear_end();
+    done
 }
 
 fn copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool, prompt: Option<&[u8]>) -> bool {
@@ -392,7 +392,11 @@ fn copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool, promp
         ask();
     }
     let mut read_ok = true;
-    let mut why = "aborted because of read failure";
+    let mut why = "";
+    let failure = |e: std::io::Error| match e.kind() {
+        ErrorKind::Interrupted => "canceled by user",
+        _ => "aborted because of read failure",
+    };
     let mut sent = true;
     let mut buf = Vec::with_capacity(COPYBUFSIZ);
     let mut at_line_begin = true;
@@ -401,8 +405,8 @@ fn copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool, promp
         if binary {
             match input.read_some() {
                 Ok(b) => buf = b,
-                Err(_) => {
-                    read_ok = false;
+                Err(e) => {
+                    (read_ok, why) = (false, failure(e));
                     buf.clear();
                 }
             }
@@ -414,7 +418,7 @@ fn copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool, promp
             }
             match input.fgets(COPYBUFSIZ - start, &mut buf) {
                 Ok(more) => done = !more,
-                Err(_) => (done, read_ok) = (true, false),
+                Err(e) => (done, read_ok, why) = (true, false, failure(e)),
             }
             if !done {
                 let ends = buf.last() == Some(&b'\n');
@@ -437,9 +441,6 @@ fn copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool, promp
         }
     }
     let Some(conn) = conn else { return read_ok };
-    if cancel::pressed() {
-        (read_ok, why) = (false, "canceled by user");
-    }
     // The result, good or bad, is the caller's to fetch.
     let ended = if read_ok { conn.put_copy_end() } else { conn.put_copy_fail(why) };
     read_ok && sent && ended.is_ok()
