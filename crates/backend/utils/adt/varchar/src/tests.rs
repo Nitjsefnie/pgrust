@@ -227,6 +227,7 @@ fn hash_ignores_trailing_blanks() {
 fn char_name_conversions() {
     let ctx = MemoryContext::new("t");
     let mcx = ctx.mcx();
+    assert_eq!(char_bpchar(mcx, 0xF8u8 as i8).unwrap().data(), b"\\370", "never invalid UTF-8");
     let v = char_bpchar(mcx, b'x' as i8).unwrap();
     assert_eq!(v.data(), b"x");
     let n = bpchar_name(b"abc   ");

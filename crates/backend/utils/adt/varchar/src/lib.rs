@@ -187,7 +187,13 @@ pub fn bpchar<'mcx>(
 }
 
 pub fn char_bpchar<'mcx>(mcx: Mcx<'mcx>, c: i8) -> PgResult<Varlena<'mcx>> {
-    varlena::cstring_to_text(mcx, &[c as u8])
+    // Text is valid UTF-8 everywhere (the only server encoding): a high byte is charout's `\ooo`, as "char" to text
+    // has it. C stores the bare byte.
+    let b = c as u8;
+    if !b.is_ascii() {
+        return varlena::cstring_to_text(mcx, &[b'\\', b'0' + (b >> 6), b'0' + (b >> 3 & 7), b'0' + (b & 7)]);
+    }
+    varlena::cstring_to_text(mcx, &[b])
 }
 
 pub fn bpchar_name(s: &[u8]) -> [u8; NAMEDATALEN] {
