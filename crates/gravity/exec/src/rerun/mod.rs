@@ -351,18 +351,12 @@ fn prunes_of<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto],
 /// The PARAM_EXEC ids the prune info's exec steps read (every partitioned rel's `execparamids`).
 fn exec_params(pstmt: &'static PlannedStmt<'static>, index: u16, cx: &Prepare<'_>) -> ChargedVec<i32> {
     let mut out = cx.charged_vec();
-    let Some(info) = pstmt.partPruneInfos.nth(index as usize).as_partition_prune_info() else { return out };
-    for l in info.prune_infos.iter().filter_map(|l| l.as_list()) {
-        for r in l.iter().filter_map(|r| r.as_partitioned_rel_prune_info()) {
-            let mut x = r.execparamids.next_member(-1);
-            while x >= 0 {
-                if !out.contains(&x) {
-                    out.with_vec(|v| v.push(x)); // alloc: Exec charged cx.owner
-                }
-                x = r.execparamids.next_member(x);
-            }
+    let _ = crate::ops::append::prune::each_exec_param(pstmt, index, |x| {
+        if !out.contains(&x) {
+            out.with_vec(|v| v.push(x)); // alloc: Exec charged cx.owner
         }
-    }
+        Ok(())
+    });
     out
 }
 

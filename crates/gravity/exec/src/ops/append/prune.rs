@@ -272,6 +272,23 @@ fn exec_steps_ask(info: &PartitionPruneInfo<'_>) -> bool {
     rels.flat_map(|r| r.exec_pruning_steps.iter()).filter_map(|s| s.as_partition_prune_step_op()).any(|s| s.exprs.iter().any(gravity_decompose::expr::has_subplan))
 }
 
+/// The PARAM_EXEC ids the prune info's exec steps read (every partitioned rel's `execparamids`), in order, repeats included:
+/// the caller dedups against what it has kept. None when a step asks a SubPlan (`exec_steps_ask`): no exec step runs then, and
+/// the ids hold the SubPlan's own params, which nothing sets before its filter runs it.
+pub(crate) fn each_exec_param(pstmt: &'static PlannedStmt<'static>, index: u16, mut f: impl FnMut(i32) -> PgResult<()>) -> PgResult<()> {
+    let Some(info) = pstmt.partPruneInfos.nth(index as usize).as_partition_prune_info().filter(|i| !exec_steps_ask(i)) else { return Ok(()) };
+    for l in info.prune_infos.iter().filter_map(|l| l.as_list()) {
+        for r in l.iter().filter_map(|r| r.as_partitioned_rel_prune_info()) {
+            let mut x = r.execparamids.next_member(-1);
+            while x >= 0 {
+                f(x)?;
+                x = r.execparamids.next_member(x);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The subplans surviving initial AND exec pruning: `initial_valid`'s steps, then `ExecInitPartitionExecPruning` / `ExecFindMatchingSubPlans` over `es_param_exec_vals` filled from `words`; one state per call (`// alloc: Bind`).
 /// D2585: the initial results are the run's held decision when one is held (`decide`), so no initial step runs twice
 /// in an execution (PostgreSQL's ExecInitPartitionExecPruning reads ExecDoInitialPruning's results); else evaluated here.
@@ -620,18 +637,12 @@ impl crate::ops::Protocol for NestPrune {
 fn nest_param_ids(pstmt: &'static PlannedStmt<'static>, index: u16, owner: Option<(memledger::Owner, memledger::Kind)>) -> memledger::ChargedVec<i32> {
     let (o, k) = owner.map_or((None, memledger::Kind::Region), |(o, k)| (Some(o), k));
     let mut out = memledger::ChargedVec::new(o, k); // alloc: Exec charged o
-    let Some(info) = pstmt.partPruneInfos.nth(index as usize).as_partition_prune_info() else { return out };
-    for l in info.prune_infos.iter().filter_map(|l| l.as_list()) {
-        for r in l.iter().filter_map(|r| r.as_partitioned_rel_prune_info()) {
-            let mut x = r.execparamids.next_member(-1);
-            while x >= 0 {
-                if !out.contains(&x) {
-                    out.with_vec(|v| v.push(x)); // alloc: Exec charged o
-                }
-                x = r.execparamids.next_member(x);
-            }
+    let _ = each_exec_param(pstmt, index, |x| {
+        if !out.contains(&x) {
+            out.with_vec(|v| v.push(x)); // alloc: Exec charged o
         }
-    }
+        Ok(())
+    });
     out
 }
 
@@ -669,16 +680,20 @@ mod tests {
     fn a_step_that_asks_a_subquery_is_never_compiled() {
         use types_nodes::plannodes::{PartitionPruneStepOp, PartitionedRelPruneInfo};
         use types_nodes::{list::NodeList, primnodes::SubPlan, Node};
-        let ctx = mcx::MemoryContext::new("prune-subplan");
-        let m = ctx.mcx();
+        let m = Box::leak(Box::new(mcx::MemoryContext::new("prune-subplan"))).mcx();
         let info = |e| {
             let step = Node::mk(m, PartitionPruneStepOp { exprs: NodeList::make1(m, e).unwrap(), ..Default::default() }).unwrap();
-            let rel = Node::mk(m, PartitionedRelPruneInfo { exec_pruning_steps: NodeList::make1(m, step).unwrap(), ..Default::default() }).unwrap();
+            let rel = Node::mk(m, PartitionedRelPruneInfo { execparamids: Bitmapset::make_singleton(m, 3).unwrap(), exec_pruning_steps: NodeList::make1(m, step).unwrap(), ..Default::default() }).unwrap();
             let rels = Node::mk_list(m, NodeList::make1(m, rel).unwrap()).unwrap();
             PartitionPruneInfo { prune_infos: NodeList::make1(m, rels).unwrap(), ..Default::default() }
         };
-        assert!(exec_steps_ask(&info(Node::mk(m, SubPlan::default()).unwrap())));
-        assert!(!exec_steps_ask(&info(Node::mk_const(m, 23, -1, 0, 4, datum::Datum::from_u64(1), false, true).unwrap())));
+        let (ask, plain) = (info(Node::mk(m, SubPlan::default()).unwrap()), info(Node::mk_const(m, 23, -1, 0, 4, datum::Datum::from_u64(1), false, true).unwrap()));
+        assert!(exec_steps_ask(&ask) && !exec_steps_ask(&plain));
+        // no step runs, so no param is read either: the ids hold the SubPlan's own output, set by its filter alone
+        for (i, ids) in [(ask, &[][..]), (plain, &[3])] {
+            let stmt = Box::leak(Box::new(PlannedStmt { partPruneInfos: NodeList::make1(m, Node::mk(m, i).unwrap()).unwrap(), ..Default::default() }));
+            assert_eq!(nest_param_ids(stmt, 0, None)[..], *ids);
+        }
     }
 
     /// EXPLAIN ANALYZE's proof (main 09-24): a run's set equal to the pin is counted per info, a different one is an

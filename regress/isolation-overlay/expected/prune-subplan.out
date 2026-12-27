@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: inlist range nested semi
+starting permutation: inlist range nested semi hashed
 step inlist: SELECT a.id, b.id AS bi, b.g FROM ps_o a LEFT JOIN ps_p b ON b.id = a.id AND b.id IN ((SELECT 4), ps_f(4), (SELECT a.id)) ORDER BY 1;
  id| bi|g
 ---+---+-
@@ -36,4 +36,14 @@ step semi: SELECT a.id FROM ps_o a WHERE EXISTS (SELECT 1 FROM ps_p b WHERE b.id
 150
 299
 (3 rows)
+
+step hashed: SET enable_seqscan = on; SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off; SELECT a.id, (SELECT count(*) FROM ps_p b WHERE b.id = CASE WHEN a.id IN (SELECT o.id FROM ps_o o WHERE o.id < 200) THEN a.id ELSE 4 END) AS n FROM ps_o a ORDER BY 1;
+ id|n
+---+-
+  3|1
+150|1
+299|1
+400|1
+   |1
+(5 rows)
 

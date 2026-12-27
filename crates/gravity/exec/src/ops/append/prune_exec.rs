@@ -47,7 +47,7 @@ pub(crate) fn late(p: &Proto, a: PruneArg, pstmt: &'static PlannedStmt<'static>,
         return Ok(None);
     }
     let mut cells: memledger::ChargedVec<(i32, u64)> = cx.charged_vec();
-    each_exec_param(pstmt, a.index, |x| {
+    prune::each_exec_param(pstmt, a.index, |x| {
         if cells.iter().any(|c| c.0 == x) {
             return Ok(());
         }
@@ -74,22 +74,6 @@ pub(crate) fn late(p: &Proto, a: PruneArg, pstmt: &'static PlannedStmt<'static>,
     cx.nulls.get_mut(base..base + n).into_iter().flatten().for_each(|b| *b = 0);
     let prune = ExecPrune { index: a.index as u32, nsubplans: a.nsubplans, params };
     Ok(Some(Box::new(LatePrune { pstmt, prune, arg: a, pipeline: p.pipeline as usize, reader: (p.peer != NONE).then_some(p.peer as usize), base, n, known, cells, decided: Cell::new(false), skip: SkipWords::zeroed(n, cx.charged_vec()) }))) // alloc: Exec
-}
-
-/// The PARAM_EXEC ids the prune info's exec steps read (every partitioned rel's `execparamids`), in order, repeats included:
-/// the caller dedups against what it has kept.
-fn each_exec_param(pstmt: &'static PlannedStmt<'static>, index: u16, mut f: impl FnMut(i32) -> PgResult<()>) -> PgResult<()> {
-    let Some(info) = pstmt.partPruneInfos.nth(index as usize).as_partition_prune_info() else { return Ok(()) };
-    for l in info.prune_infos.iter().filter_map(|l| l.as_list()) {
-        for r in l.iter().filter_map(|r| r.as_partitioned_rel_prune_info()) {
-            let mut x = r.execparamids.next_member(-1);
-            while x >= 0 {
-                f(x)?;
-                x = r.execparamids.next_member(x);
-            }
-        }
-    }
-    Ok(())
 }
 
 impl LatePrune {
