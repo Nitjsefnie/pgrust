@@ -548,6 +548,28 @@ pub fn numeric_pack_at_scale(payload: &[u8], scale: i32) -> NumericPack {
     NumericPack::Packed(signed as i64)
 }
 
+/// Whether a numeric payload (as [`numeric_pack_at_scale`] reads it) is a value `numeric(precision, scale)` can hold as
+/// PostgreSQL's own cast leaves it: a special, or display scale `scale` and below `10^(precision - scale)`. A user's cast
+/// function that takes the typmod may store any other value there. A malformed image does not fit.
+pub fn numeric_fits_typmod(payload: &[u8], precision: u32, scale: i32) -> bool {
+    let word = |i: usize| payload.get(2 * i..2 * i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let Some(h) = word(0) else { return false };
+    let (dscale, weight, digits) = match h & NUMERIC_SIGN_MASK {
+        NUMERIC_SPECIAL => return true,
+        s if s & NUMERIC_SHORT != 0 => {
+            let w = i32::from(h & NUMERIC_SHORT_WEIGHT_MASK) - if h & NUMERIC_SHORT_WEIGHT_SIGN_MASK != 0 { 64 } else { 0 };
+            (i32::from(h >> 7 & 0x3F), w, 1)
+        }
+        _ => match word(1) {
+            Some(w) => (i32::from(h & 0x3FFF), i32::from(w as i16), 2),
+            None => return false,
+        },
+    };
+    // the first digit is not 0, so the value's decimal digits end where it begins
+    let top = word(digits).map_or(i32::MIN, |d| 4 * weight + d.checked_ilog10().map_or(0, |l| l as i32 + 1));
+    dscale == scale && top <= precision as i32 - scale
+}
+
 fn checked_pow10(e: i64) -> Option<i128> {
     if e < 0 || e > 38 {
         return None;

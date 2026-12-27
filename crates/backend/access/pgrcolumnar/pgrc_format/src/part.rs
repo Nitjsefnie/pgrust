@@ -363,6 +363,10 @@ impl SectionEntry {
 
 pub const FOOTER_FIXED_LEN: usize = 96;
 
+/// [`FooterFixed::flags`]: a `numeric(p, s)` column of the part holds a value its typmod does not admit (a user's cast
+/// function that takes the typmod stored it), so no reader may take a value's scale or digits from the typmod.
+pub const FOOTERF_OFF_TYPMOD: u32 = 1 << 0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct FooterFixed {

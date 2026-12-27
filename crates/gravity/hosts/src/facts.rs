@@ -61,8 +61,16 @@ impl Facts for RelcacheFacts<'_> {
         // the relcache's attnullability (from pg_constraint) tells them apart, as the planner's plancat.rs reads it
         let i = attno as usize - 1;
         let a = r.rd_att.attrs.get(i).filter(|a| !a.attisdropped).map(|a| (a.atttypid, a.atttypmod, a.attlen, a.attbyval, r.rd_att.compact_attr(i).attnullability == ATTNULLABLE_VALID));
+        let mut f = a.and_then(|(t, m, len, byval, notnull)| based(AttFact::plain(t, m, len, byval, notnull)));
+        // a user's cast function that takes the typmod may store any value in a pgrc numeric(p, s) column: nothing then
+        // follows from the typmod (heap's readers check each image). A publish that changes it sends D4804's message
+        if let Some(f) = f.as_mut().filter(|f| f.numeric_scale().is_some() && matches!(TableAm::of(&r), Some(TableAm::Pgrcolumnar)) && layout_read(relid)) {
+            if self.resident(&r).is_ok_and(|l| l.off_typmod()) {
+                f.base_typmod = -1;
+            }
+        }
         let _ = r.close(NoLock);
-        a.and_then(|(t, m, len, byval, notnull)| based(AttFact::plain(t, m, len, byval, notnull)))
+        f
     }
 
     fn dropped_layout(&self, relid: u32, attno: i16) -> Option<AttLayout> {

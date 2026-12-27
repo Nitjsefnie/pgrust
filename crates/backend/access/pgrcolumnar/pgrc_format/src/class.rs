@@ -114,8 +114,8 @@ pub enum TypeSemantics {
     /// keys and blooms per the profile's collation gate.
     TextCollated,
     /// numeric elected to the A6b fixed-scale i64 lane at `scale`
-    /// (`aux32` of the stream entry, spec §6.3).
-    PackedNumeric { scale: i32 },
+    /// (`aux32` of the stream entry, spec §6.3). `precision`: the typmod's digits, which bound a value beside `scale`.
+    PackedNumeric { scale: i32, precision: u32 },
     /// numeric NOT packed (no shared scale elected): byte-length stats and
     /// NDV only; no keys, no sums, no blooms.
     NumericUnpacked,

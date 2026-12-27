@@ -16,7 +16,8 @@ use super::{
 use crate::format::class::StorageClass;
 use crate::key::{
     bool_key, f32_order_key, f64_order_key, interval_cmp_key, memcmp_fixed_exact_key,
-    memcmp_fixed_prefix_key, memcmp_var_prefix_key, numeric_pack_at_scale, signed_word_key,
+    memcmp_fixed_prefix_key, memcmp_var_prefix_key, numeric_fits_typmod, numeric_pack_at_scale,
+    signed_word_key,
     timetz_utc_key, unsigned_flip_key, unsigned_small_key, NumericPack,
 };
 
@@ -449,6 +450,32 @@ fn numeric_pack_specials_and_malformed_are_typed() {
     let last = p.len() - 2;
     p[last..].copy_from_slice(&10_000u16.to_le_bytes());
     assert_eq!(numeric_pack_at_scale(&p, 2), NumericPack::Malformed);
+}
+
+#[test]
+fn numeric_fits_typmod_is_the_scale_and_the_digits() {
+    // (mantissa, display scale), precision, scale
+    for (v, ds, p, s, fits) in [
+        (0i128, 3u32, 15u32, 3i32, true),
+        (0, 0, 15, 3, false),
+        (999_999_999_999_999, 3, 15, 3, true),
+        (-999_999_999_999_999, 3, 15, 3, true),
+        (1_000_000_000_000_000, 3, 15, 3, false),
+        (123_456, 5, 15, 3, false),
+        (12, 1, 15, 3, false),
+        (99, 0, 2, 0, true),
+        (100, 0, 2, 0, false),
+        (999, 5, 3, 5, true),
+        (1000, 5, 3, 5, false),
+    ] {
+        for form in [numeric_payload(v, ds), numeric_payload_short(v, ds)] {
+            assert_eq!(numeric_fits_typmod(&form, p, s), fits, "{v}e-{ds} in numeric({p}, {s})");
+        }
+    }
+    for special in [numeric_payload_nan(), numeric_payload_pinf(), numeric_payload_ninf()] {
+        assert!(numeric_fits_typmod(&special, 15, 3));
+    }
+    assert!(!numeric_fits_typmod(&[0x12], 15, 3));
 }
 
 #[test]

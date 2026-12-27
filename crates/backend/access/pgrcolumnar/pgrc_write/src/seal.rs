@@ -36,7 +36,7 @@ use pgrc_format::abi::{
     verify_roundtrip, ByteArena, CodecVtable, ColumnMetaBuilder, EncodeInput, GranuleEncoder,
     KernelCtx, KernelKey,
 };
-use pgrc_format::class::{ColSchema, StorageClass, CLASS_BYVAL};
+use pgrc_format::class::{ColSchema, StorageClass, TypeSemantics, CLASS_BYVAL};
 use pgrc_format::enc::{EncodingId, Wrapper};
 use pgrc_format::geom::{self, GranuleGrain, GRANULES_PER_BAND, GRANULE_ROWS};
 use pgrc_format::rowid::MAX_GRANULES_PER_PART;
@@ -219,6 +219,8 @@ pub struct SealReport {
     /// Utf8Chars claim that failed per-part verification and ran
     /// BytesOnly). Measurement witnesses, never part bytes.
     pub notes: Vec<crate::elect::SealNote>,
+    /// Some `numeric(p, s)` column holds a value its typmod does not admit ([`pgrc_format::part::FOOTERF_OFF_TYPMOD`]).
+    pub off_typmod: bool,
     /// IXBULKSORT: the declared cluster key's sort permutation (`perm[s]` = the arrival position of the row sealed at
     /// position `s`); `None` when the seal kept arrival order. The writer takes it at the cut
     /// ([`crate::writer::Placed`]); never part bytes.
@@ -819,6 +821,7 @@ impl PartAsm {
         self.report.nonnull_crosschecks += out.report.nonnull_crosschecks;
         self.report.col_hashes.extend(out.report.col_hashes);
         self.report.notes.extend(out.report.notes);
+        self.report.off_typmod |= out.report.off_typmod;
         self.plane_slices.extend(out.plane_slices);
         self.facts_slices.extend(out.facts_slices);
         self.dist_cols.extend(out.dist);
@@ -929,7 +932,7 @@ impl PartAsm {
             granule_count,
             band_count,
             section_count: self.sections.len() as u32,
-            flags: 0,
+            flags: if self.report.off_typmod { pgrc_format::part::FOOTERF_OFF_TYPMOD } else { 0 },
             section_table_off,
             section_table_crc,
             part_no: 0, // patched at publish
@@ -1628,6 +1631,14 @@ fn seal_stream_pinned(
     // first). The overflow region is a `ChargedVec` of its own.
     let mut img = HeldCharge::new(col.owner());
     let class = col.schema.class;
+    if let (0, TypeSemantics::PackedNumeric { scale, precision }) = (path_ord, col.schema.semantics) {
+        for r in 0..rows {
+            if col.varlena_payload(r)?.is_some_and(|p| !pgrc_meta::key::numeric_fits_typmod(p, precision, scale)) {
+                report.off_typmod = true;
+                break;
+            }
+        }
+    }
     let stats = col.stream_stats();
     let shape = ExtentShape {
         extent_count: band_count as u64,

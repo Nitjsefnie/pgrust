@@ -283,7 +283,7 @@ fn full_registry_election_goldens() {
         bool_col(3),
         text_col(4),
         // numeric images ride the varlena class, typmod-scaled (no octet-length lane: not a text or bytea column)
-        ColSchema { semantics: TypeSemantics::PackedNumeric { scale: 2 }, ..text_col(5) },
+        ColSchema { semantics: TypeSemantics::PackedNumeric { scale: 2, precision: 15 }, ..text_col(5) },
         text_col(6), // incompressible bytea-like payloads
     ];
     let mut w = open_writer(schema, stamp(91, 1));
@@ -1628,6 +1628,29 @@ fn seal_one_text_column(vfs: &mut MemVfs, values: &[Vec<u8>], fxid: u64) {
         w.append_row(&[RawDatum::Bytes(&img)], &mut kit.ext, &mut env).expect("append");
     }
     publish(&mut w, vfs, &mut kit, fxid);
+}
+
+/// A part whose `numeric(15, 2)` column holds a value of another scale or of too many digits says so in its footer
+/// (`FOOTERF_OFF_TYPMOD`), whatever lane its stream took; one whose every value fits does not.
+#[test]
+fn a_part_with_a_numeric_outside_its_typmod_is_marked() {
+    for (i, (odd, marked)) in [("7.25", false), ("NaN", false), ("7.125", true), ("7.2", true), ("1e13", true), ("99999999999999.99", true), ("1e30", true)].into_iter().enumerate() {
+        let mut vfs = mem_with_dir();
+        let numeric = ColumnPosture { numeric: true, ..ColumnPosture::default() };
+        let mut kit = FullKit::new(CodecCandidates::new(ColumnPosture::default()).with_column(1, 0, numeric));
+        let schema = vec![ColSchema { semantics: TypeSemantics::PackedNumeric { scale: 2, precision: 15 }, ..text_col(1) }];
+        let mut w = open_writer(schema, stamp(500 + i as u64, 1));
+        for r in 0..3000 {
+            let text = if r == 2999 { odd.to_string() } else { decimal_string(r, 2) };
+            let img = adt_numeric::io::numeric_in(&text, -1, None).expect("parse").expect("non-soft").as_bytes().to_vec();
+            let sources: [&dyn crate::elect::CandidateSource; 1] = [&kit.cands];
+            let mut env = SealEnv { vfs: &mut vfs, sources: &sources, resolver: &kit.resolver, shred: &mut kit.shred, shred_opts: &kit.opts };
+            w.append_row(&[RawDatum::Bytes(&img)], &mut kit.ext, &mut env).expect("append");
+        }
+        publish(&mut w, &mut vfs, &mut kit, 500 + i as u64);
+        let flags = open_part(&mut vfs, "part-0.pgrc").footer().flags;
+        assert_eq!(flags & pgrc_format::part::FOOTERF_OFF_TYPMOD != 0, marked, "{odd}");
+    }
 }
 
 #[test]

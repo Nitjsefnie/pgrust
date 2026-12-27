@@ -2827,7 +2827,7 @@ fn cents(i: u64) -> Option<i64> {
 
 /// `numeric(15,2)`'s schema: a verbatim varlena with the packed-numeric semantics of its typmod.
 fn money_col(attno: u32) -> ColSchema {
-    ColSchema { attno, class: StorageClass::VarlenaVerbatim, typlen: -1, typbyval: false, typalign: b'i', collation_class: CollationClass::C, semantics: TypeSemantics::PackedNumeric { scale: 2 } }
+    ColSchema { attno, class: StorageClass::VarlenaVerbatim, typlen: -1, typbyval: false, typalign: b'i', collation_class: CollationClass::C, semantics: TypeSemantics::PackedNumeric { scale: 2, precision: 15 } }
 }
 
 /// The canonical numeric image of `c` cents (the payload the AM stores and the packed codec rebuilds).

@@ -201,7 +201,7 @@ fn type_semantics(atttypid: Oid, atttypmod: i32) -> TypeSemantics {
         // UNCONSTRAINED column keeps counts + byte lengths + NDV — no
         // keys (1.0 vs 1.00 collapse display scales), no blooms.
         NUMERICOID => match numeric_typmod_scale(atttypmod) {
-            Some(scale) => TypeSemantics::PackedNumeric { scale },
+            Some(scale) => TypeSemantics::PackedNumeric { scale, precision: ((atttypmod - 4) >> 16) as u32 & 0xffff },
             None => TypeSemantics::NumericUnpacked,
         },
         // Closed by the sound default: bpchar, name, json/jsonb/xml,
@@ -705,7 +705,7 @@ mod semantics_tests {
         assert_eq!(type_semantics(ENUM, -1), TypeSemantics::EnumEqOnly);
         assert_eq!(byval_hint(DOM_INT), Some(ClassHint::Signed));
         assert_eq!(type_semantics(DOM_INT, -1), TypeSemantics::SignedInt);
-        assert_eq!(type_semantics(DOM_NUM, -1), TypeSemantics::PackedNumeric { scale: 2 });
+        assert_eq!(type_semantics(DOM_NUM, -1), TypeSemantics::PackedNumeric { scale: 2, precision: 15 });
         assert_eq!(byval_hint(DOM_DOM), Some(ClassHint::Signed));
         assert_eq!(byval_hint(DOM_ENUM), Some(ClassHint::None));
         assert_eq!(type_semantics(DOM_ENUM, -1), TypeSemantics::EnumEqOnly);

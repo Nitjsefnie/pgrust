@@ -34,7 +34,7 @@ fn granule(cx: &AdmitCx<'_>) -> AdmitResult {
         Err(r) => return Ok(Err(r)),
     };
     let rel = table::table_open(mcx, site.relation as Oid, NoLock)?;
-    let recipe = GranuleRecipe::from_plan_lanes(&rel, attnos, &lane_words(site, gravity_abi::ctx::lane::KIND_CODES), &packed_words(site));
+    let recipe = GranuleRecipe::from_plan_lanes(&rel, attnos, &lane_words(site, gravity_abi::ctx::lane::KIND_CODES), &packed_words(site), &lane_words(site, gravity_abi::ctx::lane::KIND_BYREF));
     rel.close(NoLock)?;
     let recipe = match sample {
         Some(smp) => recipe.and_then(|r| r.with_sample(smp.handler as Oid, smp.repeatable.is_some())),

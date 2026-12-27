@@ -299,7 +299,7 @@ fn packed_numeric_degrade_couples_keys_and_sums() {
     let profile = MetaProfile::derive(
         StorageClass::VarlenaVerbatim,
         CollationClass::C,
-        TypeSemantics::PackedNumeric { scale: 2 },
+        TypeSemantics::PackedNumeric { scale: 2, precision: 15 },
     )
     .unwrap();
     // Clean granule: everything packs.
@@ -1460,7 +1460,7 @@ fn batched_equals_pervalue_packed_numeric_with_poison() {
     let profile = MetaProfile::derive(
         class,
         CollationClass::C,
-        TypeSemantics::PackedNumeric { scale: 2 },
+        TypeSemantics::PackedNumeric { scale: 2, precision: 15 },
     )
     .unwrap();
     let mut rng = Rng::new(0xD57A_0008);

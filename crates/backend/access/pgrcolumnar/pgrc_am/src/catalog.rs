@@ -545,14 +545,17 @@ fn election_digest(g: &Generation) -> Option<u64> {
         return None;
     }
     let (mut h, mut last) = (0xcbf2_9ce4_8422_2325u64, 0);
+    let mut off_typmod = 0;
     for i in 0..g.manifest.parts.len() {
-        let d = g.parts.get(i)?.part.shred_digest().ok()?;
+        let part = &g.parts.get(i)?.part;
+        off_typmod |= part.footer().flags & pgrc_format::part::FOOTERF_OFF_TYPMOD;
+        let d = part.shred_digest().ok()?;
         if d != 0 && d != last {
             h = d.to_le_bytes().iter().fold(h, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
             last = d;
         }
     }
-    Some(h)
+    Some(h ^ u64::from(off_typmod))
 }
 
 /// D4804: generations `a` and `b` carry the same open parts in the same order (what an election read answers is a
@@ -581,8 +584,9 @@ impl Generation {
     /// `shred_election`: the first part in manifest order that elected a jsonb path fixes its lane kind and scale;
     /// `shred_dict` / `shred_object_roots`: every electing part's seal and object-roots flag), as one digest: in
     /// manifest order, each part's digest of the stream entries those reads consult, a run of equal parts counted
-    /// once. Two generations of one digest answer each of those reads alike (a merge of unlike parts moves it). `None`: a part's path table or
-    /// stream directory did not read, or the open parts are not the manifest's.
+    /// once, and whether any part holds a value outside its numeric column's typmod (`FOOTERF_OFF_TYPMOD`; Gravity's
+    /// `att`). Two generations of one digest answer each of those reads alike (a merge of unlike parts moves it). `None`:
+    /// a part's path table or stream directory did not read, or the open parts are not the manifest's.
     pub fn election_digest(&self) -> Option<u64> {
         election_digest(self)
     }

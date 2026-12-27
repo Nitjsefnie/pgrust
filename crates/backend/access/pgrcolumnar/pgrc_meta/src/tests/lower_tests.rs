@@ -28,7 +28,7 @@ fn packed_profile(scale: i32) -> MetaProfile {
     MetaProfile::derive(
         StorageClass::VarlenaVerbatim,
         CollationClass::C,
-        TypeSemantics::PackedNumeric { scale },
+        TypeSemantics::PackedNumeric { scale, precision: 18 },
     )
     .expect("derives")
 }

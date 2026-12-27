@@ -255,7 +255,7 @@ impl MetaProfile {
                 }
                 _ => bad("TextCollated semantics require VarlenaVerbatim"),
             },
-            TypeSemantics::PackedNumeric { scale } => match class {
+            TypeSemantics::PackedNumeric { scale, .. } => match class {
                 StorageClass::VarlenaVerbatim => p(
                     KeyDerivation::PackedNumeric { scale },
                     false,
@@ -388,7 +388,7 @@ mod zone_word_class_tests {
             TypeSemantics::Bool,
             TypeSemantics::MemcmpOrdered,
             TypeSemantics::TextCollated,
-            TypeSemantics::PackedNumeric { scale: 2 },
+            TypeSemantics::PackedNumeric { scale: 2, precision: 15 },
             TypeSemantics::NumericUnpacked,
             TypeSemantics::IntervalCmp,
             TypeSemantics::TimetzUtc,

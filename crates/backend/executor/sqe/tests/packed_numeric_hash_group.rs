@@ -60,7 +60,7 @@ fn seal_bank(dir: &str) {
             typbyval: false,
             typalign: b'i',
             collation_class: CollationClass::C,
-            semantics: TypeSemantics::PackedNumeric { scale: 2 },
+            semantics: TypeSemantics::PackedNumeric { scale: 2, precision: 15 },
         },
     ];
     let cands = CodecCandidates::new(ColumnPosture::default()).with_column(

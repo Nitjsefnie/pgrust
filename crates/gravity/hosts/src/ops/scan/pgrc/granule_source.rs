@@ -146,6 +146,8 @@ pub struct PartList {
     rows: u64,
     /// The parts' deleted rows (their delete vectors'), with `rows` and `granules` (SCANSTATS' denominators per bind).
     deleted: u64,
+    /// Some part holds a value outside its `numeric(p, s)` column's typmod (`FOOTERF_OFF_TYPMOD`).
+    off_typmod: bool,
     generation: u64,
     /// The generation's part-grain answers as the catalog holds them (`None`: the tests'
     /// in-memory parts; the part records are read from the parts then, a declared plain read).
@@ -410,12 +412,14 @@ impl PartList {
         let mut starts = Vec::with_capacity(parts.len()); // alloc: Exec
         let (mut granules, mut rows, mut deleted) = (0u64, 0u64, 0u64);
         let mut generation = 0xcbf2_9ce4_8422_2325u64;
+        let mut off_typmod = false;
         // bounded("catalog-sized: one entry per part of the relation's catalog list, hashed once per list built")
         for p in &parts {
             starts.push(granules);
             granules += p.granules as u64;
             rows += p.rows;
             deleted += p.deletes.as_ref().map_or(0, |d| d.deleted_rows);
+            off_typmod |= p.part.as_ref().is_some_and(|x| x.footer().flags & pgrc_format::part::FOOTERF_OFF_TYPMOD != 0);
             // D1125: the open part's identity, never its path alone. pgrc reuses a part's file name (a same-transaction
             // TRUNCATE restarts at part-0; a rolled-back publish's numbers are taken again), and a new part of the same rows,
             // granules and length then hashed equal: the zone store served the old part's census / order / extrema and a
@@ -436,7 +440,13 @@ impl PartList {
         let paths: usize = parts.iter().map(|p| if let PartIoSpec::Path(c) = &p.io { c.as_bytes_with_nul().len() } else { 0 }).sum();
         let own = parts.capacity() * core::mem::size_of::<PartSpec>() + starts.capacity() * core::mem::size_of::<u64>() + paths;
         let held = memledger::Charge::open(FACES_HOLDER, memledger::Release::Evict, memledger::Kind::Region, memledger::charge::Door::Heap, own as u64);
-        PartList { held, parts, starts, granules, rows, deleted, generation, answers: None, faces, zones: OnceLock::new(), lacking: None, derived: Mutex::new(Vec::new()), warm_off: pgsync::atomic::AtomicBool::new(false), registered: pgsync::atomic::AtomicBool::new(false), zones_charge: OnceLock::new() } // alloc: Cold
+        PartList { held, parts, starts, granules, rows, deleted, off_typmod, generation, answers: None, faces, zones: OnceLock::new(), lacking: None, derived: Mutex::new(Vec::new()), warm_off: pgsync::atomic::AtomicBool::new(false), registered: pgsync::atomic::AtomicBool::new(false), zones_charge: OnceLock::new() } // alloc: Cold
+    }
+
+    /// Whether some part holds a value outside its `numeric(p, s)` column's typmod: a program over the list then reads
+    /// the relation's numerics as if they had none (`RelcacheFacts::att`).
+    pub fn off_typmod(&self) -> bool {
+        self.off_typmod
     }
 
     /// D4552 (a): the list about to be shared (the residency table's, its statements'): the `Arc` block it goes into joins
@@ -2269,12 +2279,14 @@ impl GranuleRecipe {
     /// dictionary-coded the column publishes its codes, a part that stored it
     /// verbatim publishes the byte-ranked codes of its distinct values (`Dict::Ranked`, cached with its `Fp128` table).
     pub fn from_plan_codes(rel: &Relation<'_>, attnos: &[i16], codes: &[u64]) -> PgResult<GranuleRecipe> {
-        GranuleRecipe::from_plan_lanes(rel, attnos, codes, &[])
+        GranuleRecipe::from_plan_lanes(rel, attnos, codes, &[], &[])
     }
 
     /// `from_plan_codes` with the lanes in `packed` (a mask over `attnos`) being unconstrained numeric columns read as
     /// their packed codes (N14, `dyn_scale`): a packed stream's mantissas at its elected scale, a verbatim one's images.
-    pub fn from_plan_lanes(rel: &Relation<'_>, attnos: &[i16], codes: &[u64], packed: &[u64]) -> PgResult<GranuleRecipe> {
+    /// `images`: the lanes the program reads by reference, so a `numeric(p, s)` column among them (one whose values may
+    /// lie outside its typmod, `PartList::off_typmod`) is decoded to its images whatever its streams are.
+    pub fn from_plan_lanes(rel: &Relation<'_>, attnos: &[i16], codes: &[u64], packed: &[u64], images: &[u64]) -> PgResult<GranuleRecipe> {
         // D2989: a pgrcolumnar materialized view is the same storage as a pgrcolumnar table
         if !matches!(rel.rd_rel.relkind, RELKIND_RELATION | RELKIND_MATVIEW) || TableAm::of(rel) != Some(TableAm::Pgrcolumnar) {
             return Err(err("gravity: pgrc AM only"));
@@ -2316,7 +2328,7 @@ impl GranuleRecipe {
             let (kind, w) = lane_of_class(c.class);
             kinds[k] = kind;
             widths[k] = w;
-            if let (TypeSemantics::PackedNumeric { scale }, Some(NUMERICOID)) = (c.semantics, rel.rd_att.attrs.get(a as usize - 1).map(|t| t.atttypid)) {
+            if let (TypeSemantics::PackedNumeric { scale, .. }, Some(NUMERICOID), false) = (c.semantics, rel.rd_att.attrs.get(a as usize - 1).map(|t| t.atttypid), laneset::has(images, k)) {
                 kinds[k] = lane::KIND_FIXED;
                 widths[k] = 8;
                 scales[k] = scale as u32;
@@ -5477,6 +5489,11 @@ impl GranuleRangeSource {
             return Err(err("gravity: granule source lane outside the face table"));
         }
         let list = Arc::clone(&rp.list);
+        // a publish between the program's lowering (or its last check) and this execution's snapshot: its lanes still trust
+        // the typmods
+        if list.off_typmod && (0..natts).any(|k| self.recipe.numeric.has(k) && !self.recipe.dyn_scale.has(k)) {
+            return Err(Box::new(PgError::error("a concurrent write stored a numeric value outside its column's precision and scale").with_sqlstate(types_error::ERRCODE_T_R_SERIALIZATION_FAILURE).with_hint("Run the statement again."))); // alloc: Cold
+        }
         self.faces.clear();
         // bounded("key-columns: one face per scanned column, at most MaxTupleAttributeNumber (1664) columns")
         for k in 0..natts {
