@@ -399,12 +399,50 @@ fn rerun_set_in(b: &Builder<'_, '_>, p0: usize, params: &[i32], k: Kind, owner: 
                 slot_set(&mut foreign, *s);
             }
             set.push(i as u16);
+            // a RIGHT or FULL join's drain runs again with its probe, as PG's ExecReScanHashJoin rescans the outer side and
+            // clears the marks: lowering hands the probe's rows to the drain's own end, which this run fills anew
+            let mut probes = probes_of(b, p0, i);
+            probes.retain(|q| !set.contains(q));
+            for &q in probes.iter() {
+                let d = b.graph.pipelines[q as usize].desc;
+                for s in d.consumes.iter().chain(d.produces().iter()) {
+                    slot_set(&mut slots, *s);
+                }
+                for s in d.consumes.iter() {
+                    if (q as usize + 1..=i).any(|j| b.graph.pipelines[j].desc.produces() == Some(*s)) {
+                        return Err(Refusal::shape(k, node_id, "a slot a rerun set reads refilled by a later pipeline"));
+                    }
+                    slot_set(&mut foreign, *s);
+                }
+                set.push(q);
+            }
         } else if let OnRescan::Keep(by) = answer {
             kept.push(KeptRec { node_id, plan_id, pipeline: i as u16, by }); // alloc: Cold
         }
     }
+    set.sort_unstable();
     regather(b, p0, &mut set, &mut slots).map_err(|why| Refusal::shape(k, node_id, why))?;
     Ok((set, slots))
+}
+
+/// The pipelines since `p0` that probe for pipeline `d`'s join drain (a union's arms each), none when `d` drains no join.
+fn probes_of(b: &Builder<'_, '_>, p0: usize, d: usize) -> ArenaVec<u16> {
+    let mut out: ArenaVec<u16> = ArenaVec::new_in(b.arena); // alloc: Cold
+    let ps = &b.graph.pipelines;
+    let drains = ps[d].ops.iter().find_map(|o| match o {
+        crate::Op::Join(crate::join::JoinDesc::Drain { matches, .. }) => Some(*matches),
+        _ => None,
+    });
+    let Some(m) = drains else { return out };
+    for q in (p0..d).rev() {
+        if q + 1 < d && ps[q + 1].desc.consumes.contains(&m) {
+            break; // an earlier life of the slot number
+        }
+        if ps[q].desc.produces() == Some(m) {
+            out.push(q as u16); // alloc: Cold
+        }
+    }
+    out
 }
 
 /// D2117: the pipelines nested SubPlan `plan_id` (at node `node_id`, its plan mapped since pipeline `p0`, its embedded
