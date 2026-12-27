@@ -775,7 +775,7 @@ const SESSION_CODE: &[&str] = &[
     "backend/snowball/", "backend/statistics/", "backend/tcop/", "backend/tsearch/", "backend/utils/adt/",
     "backend/utils/fmgr/", "backend/utils/mb/", "common/", "contrib/", "gravity/decompose/", "gravity/exec/",
     "gravity/expr/", "gravity/fn/", "gravity/hosts/", "gravity/ir/", "gravity/kernels/", "gravity/lower/",
-    "gravity/lowerv4/", "gravity/program/", "pl/",
+    "gravity/lowerv4/", "gravity/program/", "interfaces/pgclient/", "pl/",
 ];
 
 const SHARED_CODE: &str = "backend/executor/runtime/";
