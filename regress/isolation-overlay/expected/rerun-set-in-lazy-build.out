@@ -1,0 +1,21 @@
+Parsed test spec with 1 sessions
+
+starting permutation: distinct sorted empty
+step distinct: SELECT count(*), sum(a.id), sum(b.id) FROM rl_t a JOIN (SELECT o.id, o.g FROM rl_t o WHERE o.g <> (SELECT max(g) FROM (SELECT DISTINCT i.g FROM rl_t i WHERE i.id < o.id) q)) b ON a.g = b.g;
+count|sum|sum
+-----+---+---
+   75|785|785
+(1 row)
+
+step sorted: SELECT count(*), sum(a.id), sum(b.id) FROM rl_t a JOIN (SELECT o.id, o.g FROM rl_t o WHERE o.g < (SELECT sum(id) FROM (SELECT i.id FROM rl_t i WHERE i.id < o.id ORDER BY i.g, i.id LIMIT 3) q)) b ON a.g = b.g;
+count|sum| sum
+-----+---+----
+   85|900|1020
+(1 row)
+
+step empty: SELECT count(*), sum(a.id), sum(b.id) FROM (SELECT * FROM rl_t WHERE id < 0) a JOIN (SELECT o.id, o.g FROM rl_t o WHERE o.g <> (SELECT max(g) FROM (SELECT DISTINCT i.g FROM rl_t i WHERE i.id < o.id) q)) b ON a.g = b.g;
+count|sum|sum
+-----+---+---
+    0|   |   
+(1 row)
+

@@ -85,10 +85,8 @@ impl SlotLives {
     /// opened zeroed for the owner (`keep_unrun`) or reset in place (`reset_kept`). Otherwise the open is the caller's to
     /// judge (an append.arms run's later arm, else L3).
     pub(super) fn adopt(&mut self, slot: u8, lazy: bool) -> bool {
-        if self.pending.has(slot) && lazy {
-            return true;
-        }
-        if self.reset.has(slot) || self.unrun.has(slot) {
+        // a lazy build may be a rerun member too (what an outer-first join's build reads, a rerun set of its own among it)
+        if (self.pending.has(slot) && lazy) || self.reset.has(slot) || self.unrun.has(slot) {
             self.reset.unset(slot);
             self.unrun.unset(slot);
             return true;
@@ -336,6 +334,24 @@ mod tests {
         assert_eq!(l.deferred_besides(4), 0);
         l.open(4);
         assert_eq!(l.deferred_besides(5), 0);
+    }
+
+    /// What an outer-first join's build reads is a lazy build's (`pend`) and may be a rerun member (`keep_unrun`) at once:
+    /// its run produced the slot, so the set's next member reads it.
+    #[test]
+    fn a_pending_slot_of_a_rerun_member_has_run_once_its_member_opened_it() {
+        let arena = Arena::new(1 << 14);
+        let mut l = SlotLives::new_in(4, arena.handle());
+        l.open(1);
+        l.pend(1);
+        l.keep_unrun(1, &[2], true);
+        assert_eq!(l.unrun_reader(1, 3, None), Some(2), "never run: its owner alone opens over it");
+        assert!(l.adopt(1, true));
+        assert_eq!(l.unrun_reader(1, 3, None), None);
+        l.reset_kept(1);
+        assert!(l.adopt(1, true), "the next rerun, pending still");
+        l.built(1);
+        assert!(!l.adopt(1, true), "no mark of a run already made is left");
     }
 
     /// D4358: a co-split's cut holds a slot's run as it lies (`hold_as_laid`) until the slot opens again (a rerun's fresh run),
