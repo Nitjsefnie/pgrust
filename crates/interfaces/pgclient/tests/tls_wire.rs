@@ -222,3 +222,16 @@ fn a_server_gone_raises_no_sigpipe() {
     drop(conn);
     assert_eq!(RAISED.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn the_key_log_is_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir().join(format!("pgclient_keylog_{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let (port, _) = server(login);
+    connect(port, &format!("sslmode=require sslkeylogfile={}", path.display()));
+    let made = std::fs::metadata(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(made.len() > 0);
+    assert_eq!(made.permissions().mode() & 0o777, 0o600);
+}

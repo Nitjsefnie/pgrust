@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::io::Write;
 use std::os::fd::RawFd;
+use std::os::unix::fs::OpenOptionsExt;
 
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::error::ErrorStack;
@@ -344,8 +345,9 @@ pub(crate) fn initialize(opts: &[(String, String)], host: &str) -> Result<Pendin
     if let Some(keylog) = nonempty(opts, "sslkeylogfile") {
         let path = keylog.to_string();
         ctx.set_keylog_callback(move |_, line| {
+            // The keys open the recorded session to whoever reads them.
             if let Ok(mut f) =
-                std::fs::OpenOptions::new().create(true).append(true).open(&path)
+                std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path)
             {
                 let _ = writeln!(f, "{line}");
             }
