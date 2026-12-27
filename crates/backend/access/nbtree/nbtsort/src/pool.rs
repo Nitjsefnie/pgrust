@@ -335,6 +335,7 @@ impl runtime::TaskSetWork for BtBuildPool {
             Ok(Ok(())) => {}
             Ok(Err(e)) => self.fail(e),
             Err(unwind) => {
+                let unwind = elog::settle_panic(unwind, ERROR);
                 self.fail(
                     PgError::new(ERROR, "parallel index build worker panicked in a morsel")
                         .into(),
@@ -530,6 +531,7 @@ fn btbuild_pool_driver(shared: &parallel::ParallelShared) {
             }
         }
         Err(unwind) => {
+            let unwind = elog::settle_panic(unwind, ERROR);
             bp.fail(PgError::new(ERROR, "parallel index build pool executor panicked").into());
             latch::SetLatch(::types_storage::latch::LatchHandle::proc(
                 shared.parallel_leader_proc_number,

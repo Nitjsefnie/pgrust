@@ -1035,6 +1035,9 @@ fn postgres_main_inner(dbname: &str, username: &str) -> PgResult<()> {
                         }
                         Err(payload) => {
                             pending = Box::new(pg_error_from_panic(payload));
+                            if pending.level() >= FATAL {
+                                return Err(pending);
+                            }
                         }
                     }
                 }
@@ -1089,8 +1092,8 @@ pub(crate) fn pg_error_from_panic(payload: Box<dyn std::any::Any + Send>) -> PgE
     // like postgres does"): a plain panic (an unwrap, an index, an assert, an
     // unported seam) is C's abort(), not ERROR XX000: the backend thread dies
     // as crashed and the postmaster runs the crash restart. The panic hook
-    // already logged its message, location and query.
-    match ::types_error::pg_error_from_panic(payload) {
+    // already logged its message, location and query. One raised in the session's own code ends this session alone.
+    match ::types_error::pg_error_from_panic(elog::settle_panic(payload, FATAL)) {
         Ok(e) => e,
         Err(payload) => elog::abort_on_plain_panic(payload),
     }

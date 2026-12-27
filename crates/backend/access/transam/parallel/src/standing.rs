@@ -713,6 +713,8 @@ pub fn is_exit_unwind(payload: &(dyn std::any::Any + Send)) -> bool {
         || payload.is::<ipc::KilledBySignal>()
 }
 
+pub use elog::settle_panic;
+
 /// a structured error unwound as a panic (`PgError` / `Box<PgError>`,
 /// the ereport-through-infallible-code idiom): the only payload a containment
 /// layer may turn into an ERROR. Everything else is an exit payload

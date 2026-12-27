@@ -764,6 +764,40 @@ pub fn abort_on_plain_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
     std::panic::resume_unwind(Box::new(types_error::PanicExitThread))
 }
 
+/// Where a plain panic can have left nothing but its own session half done: the parser, the planner, the executors, the
+/// functions, the client protocol. Everything else (storage, WAL, the pools, the shared caches) is C's abort().
+const SESSION_CODE: &[&str] = &[
+    "backend/catalog/", "backend/commands/", "backend/executor/", "backend/lib/", "backend/libpq/", "backend/nodes/",
+    "backend/optimizer/", "backend/parser/", "backend/partitioning/", "backend/regex/", "backend/rewrite/",
+    "backend/snowball/", "backend/statistics/", "backend/tcop/", "backend/tsearch/", "backend/utils/adt/",
+    "backend/utils/fmgr/", "backend/utils/mb/", "common/", "contrib/", "gravity/decompose/", "gravity/exec/",
+    "gravity/expr/", "gravity/fn/", "gravity/hosts/", "gravity/ir/", "gravity/kernels/", "gravity/lower/",
+    "gravity/lowerv4/", "gravity/program/", "pl/",
+];
+
+thread_local! {
+    static SESSION_PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The panic hook's note, before anything unwinds: `file` raised a plain panic, `locked` says the thread holds a lock on
+/// shared memory. `settle_panic` reads it.
+pub fn note_plain_panic(file: &str, locked: bool) {
+    let own = file.rsplit_once("crates/").is_some_and(|(_, f)| SESSION_CODE.iter().any(|d| f.starts_with(d)));
+    SESSION_PANIC.with(|c| c.set(own && !locked && config::crit_section_count() == 0));
+}
+
+/// A caught unwind: a plain panic that `note_plain_panic` found to be the session's own is an error of `level` (a session
+/// ends by FATAL, a worker fails its statement by ERROR), so no statement of one role ends every other's session. Any
+/// other payload comes back as it is, and a plain panic among them is C's abort() (`abort_on_plain_panic`).
+#[cold]
+pub fn settle_panic(payload: Box<dyn std::any::Any + Send>, level: ErrorLevel) -> Box<dyn std::any::Any + Send> {
+    let plain = payload.is::<&'static str>() || payload.is::<String>();
+    if plain && SESSION_PANIC.with(|c| c.replace(false)) {
+        return Box::new(Box::new(PgError::new(level, "internal error, see the server log")));
+    }
+    payload
+}
+
 // Current-frame mutators (errcode, errmsg, errdetail, ...). Each returns
 // Err("errstart was not called") with no report in flight (CHECK_STACK_DEPTH).
 

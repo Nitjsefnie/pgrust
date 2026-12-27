@@ -469,6 +469,9 @@ fn install_panic_hook() {
             if p.is::<elog::PgError>() || p.is::<Box<elog::PgError>>() {
                 return;
             }
+            let mut locked = false;
+            lwlock::ForEachLWLockHeldByMe(|_, _| locked = true);
+            elog::note_plain_panic(info.location().map_or("", |l| l.file()), locked);
             default_hook(info);
             // The statement the backend was executing — the panic line alone
             // is unactionable from a fuzz soak without it (r21 alter.rs:3954).

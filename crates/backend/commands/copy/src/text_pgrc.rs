@@ -690,7 +690,7 @@ impl runtime::TaskSetWork for Shared {
 fn unwound(
     payload: Box<dyn std::any::Any + Send>,
 ) -> Result<Box<PgError>, Box<dyn std::any::Any + Send>> {
-    match payload.downcast::<Box<PgError>>() {
+    match elog::settle_panic(payload, ERROR).downcast::<Box<PgError>>() {
         Ok(e) => Ok(*e),
         Err(payload) => payload.downcast::<PgError>(),
     }

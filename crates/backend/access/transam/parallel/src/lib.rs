@@ -1627,7 +1627,7 @@ pub fn ParallelWorkerMain(main_arg: u64) -> PgResult<()> {
 
     elog::config::set_where_to_send_output(prev_dest);
     elog::set_frontend_redirect(prev_redirect);
-    let result = match body {
+    let result = match body.map_err(|unwind| elog::settle_panic(unwind, ERROR)) {
         Ok(r) => r,
         // A FATAL inside the body proc_exits; converting its unwind to an
         // ERROR would resurrect the exit this thread is committed to (the

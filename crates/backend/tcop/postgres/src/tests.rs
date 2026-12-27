@@ -781,6 +781,20 @@ fn d2933_plain_panic_takes_the_crash_path_not_xx000() {
         assert!(payload.is::<types_error::PanicExitThread>(), "C's abort(): the crash path");
     }
 
+    // raised in the session's own code with nothing shared held: this session's FATAL; storage code, a held lock, a
+    // critical section: the crash path
+    let own = "/src/crates/backend/utils/adt/numeric/src/lib.rs";
+    let after = |file: &str, locked: bool, crit: u32| {
+        init_small::globals::SetCritSectionCount(crit);
+        elog::note_plain_panic(file, locked);
+        init_small::globals::SetCritSectionCount(0);
+        std::panic::catch_unwind(|| main_loop::pg_error_from_panic(Box::new("boom")).level())
+    };
+    assert_eq!(after(own, false, 0).unwrap(), types_error::FATAL);
+    for crash in [after(own, true, 0), after(own, false, 1), after("crates/backend/storage/buffer/bufmgr/src/ops.rs", false, 0), after("/rustc/library/core/src/slice/sort.rs", false, 0)] {
+        assert!(crash.unwrap_err().is::<types_error::PanicExitThread>());
+    }
+
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         main_loop::pg_error_from_panic(Box::new(types_error::PanicExitThread))
     }));

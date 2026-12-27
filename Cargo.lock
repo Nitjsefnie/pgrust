@@ -19115,6 +19115,7 @@ dependencies = [
  "logicalworker",
  "lsyscache",
  "ltree",
+ "lwlock",
  "mbutils",
  "mcxt_stats",
  "miscinit",

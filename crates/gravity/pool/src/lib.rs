@@ -110,7 +110,7 @@ impl TaskSetWork for Background {
             // a background job's structured error is dropped, as before; D2933: an exit payload (a PANIC, a
             // FATAL, a kill: never swallowed, stack.rs's durability law) or a bug's plain panic (C's abort())
             // reaches the thread top
-            if let Err(unwind) = unwind::catch(job) {
+            if let Err(unwind) = unwind::catch(job).map_err(|u| parallel::standing::settle_panic(u, types_error::ERROR)) {
                 if !parallel::standing::is_structured_error(&*unwind) {
                     parallel::standing::resume_exit_or_abort(unwind);
                 }
@@ -506,6 +506,7 @@ impl TaskSetWork for Work {
             Ok(Ok(())) => {}
             Ok(Err((ordinal, e))) => self.fail(range.start, ordinal, e),
             Err(unwind) => {
+                let unwind = parallel::standing::settle_panic(unwind, types_error::ERROR);
                 // an exit unwind (a FATAL's thread exit, a PANIC, a kill) fails the section and goes on, never
                 // flattened; D611: PoolRetireRaw (a fence that moved between the pre-claim gate and this claim) is an
                 // exit too: the thread must die RAW and respawn, never be swallowed here and retire again at every

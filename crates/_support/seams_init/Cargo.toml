@@ -133,6 +133,7 @@ bufmgr = { path = "../../backend/storage/buffer/bufmgr" }
 fd = { path = "../../backend/storage/file/fd" }
 dsm_core = { path = "../../backend/storage/ipc/dsm_core" }
 ipc = { path = "../../backend/storage/ipc/ipc" }
+lwlock = { path = "../../backend/storage/lmgr/lwlock" }
 ipci = { path = "../../backend/storage/ipc/ipci" }
 latch = { path = "../../backend/storage/ipc/latch" }
 pmsignal = { path = "../../backend/storage/ipc/pmsignal" }

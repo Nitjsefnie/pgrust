@@ -74,7 +74,7 @@ pub(crate) fn pg_error_from_panic(payload: Box<dyn std::any::Any + Send>) -> PgE
     {
         std::panic::resume_unwind(payload);
     }
-    match ::types_error::pg_error_from_panic(payload) {
+    match ::types_error::pg_error_from_panic(elog::settle_panic(payload, ERROR)) {
         Ok(e) => e,
         Err(payload) => elog::abort_on_plain_panic(payload),
     }
