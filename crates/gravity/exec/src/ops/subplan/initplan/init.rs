@@ -61,7 +61,7 @@ pub(super) struct InitRt {
     pub(super) ran: RefCell<ChargedVec<(u32, bool)>>,
     /// The exec param of pair 0; pair `k` is param `first + k` (M8-SUB's B1: an InitPlan's setParams are consecutive).
     pub(super) first: i32,
-    /// The members in program order: `p` and its exclusive producers.
+    /// The members in program order: `p` and its exclusive producers, less what a rerun set inside runs (`run_members`).
     pub(super) members: Box<[u16]>,
     /// The runner's frame while it runs this execution's program (`Live::frame`).
     pub(super) frame: Cell<Option<Frame>>,
@@ -277,11 +277,10 @@ pub(crate) fn eager(p: &Proto) -> bool {
     p.peer != gravity_program::protos::NONE && p.arg & abi::INIT_EAGER != 0
 }
 
-/// The Init's members (`p` and its exclusive producers), their slots checked as the members' alone.
+/// The pipelines the Init's run runs (`Program::run_members`), the slots of its whole closure checked as the closure's alone.
 fn members_of(p: &Proto, program: &gravity_program::Program) -> PgResult<Box<[u16]>> {
-    let members = program.members(p.pipeline as usize).members.into_boxed_slice(); // alloc: Exec
-    exclusive_slots(program, &members, "nest.initplan")?;
-    Ok(members)
+    exclusive_slots(program, &program.members(p.pipeline as usize).members, "nest.initplan")?;
+    Ok(program.run_members(p.pipeline as usize).into_boxed_slice()) // alloc: Exec
 }
 
 /// An empty list on `owner` (`None`: uncharged), for the state's lists kept for the execution.
@@ -600,6 +599,27 @@ mod tests {
         assert_eq!((again, third), (first, first), "a done Init needs no frame and runs no member again");
         assert_eq!(r.runs, [[2u16, 3, 5]]);
         assert!(l.deferred(3) && !l.deferred(4));
+    }
+
+    /// X-E: a correlated SubPlan's pipeline inside the InitPlan runs once per outer row, never ahead of the first one, whose
+    /// params it would read unset.
+    #[test]
+    fn an_inits_run_leaves_a_correlated_subplans_pipeline_to_its_owner() {
+        use gravity_abi::breaker::{Breaker, BreakerKind};
+        use gravity_program::protos::V4Descs;
+        use gravity_program::{Arena, Code, End, Layout, Pipeline, SiteDesc, WritePlan};
+        let st = Arena::new(1 << 16);
+        let sites = [SiteDesc::range_source(st.handle(), 7, &[1])];
+        let layout = Layout { nsites: 1, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
+        let agg = |s| End::Breaker(Breaker::sized(BreakerKind::PlainAgg, 64).in_slot(s));
+        // 0 the SubPlan's aggregate, 1 the InitPlan's scan asking for it per row, 2 its cell end
+        let end = Pipeline::serial(-1, End::Sink, gravity_program::Reason::NoDrivingSite).consuming(&[1]);
+        let pipes = [Pipeline::eligible(0, agg(0), 10), Pipeline::eligible(0, agg(1), 10).consuming(&[0]), end];
+        let init = Proto::new(ProtoKind::Init, 2).words(5, 1);
+        let p = gravity_program::Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.map(|p| (p, Code::hand(crate::ops::ctescan::raw::test_noop))));
+        let p = p.with_v4(V4Descs::new(vec![Proto::new(ProtoKind::Rerun, 0).peer(1).words(3, 1), init])); // alloc: Cold
+        assert_eq!(&members_of(&init, &p).unwrap()[..], [1, 2]);
+        assert_eq!(p.members(2).members, [0, 1, 2], "its slots stay the closure's");
     }
 
     #[test]

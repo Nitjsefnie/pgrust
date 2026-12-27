@@ -28,12 +28,10 @@ pub struct Pull {
 }
 
 impl Pull {
-    /// Pipeline `k`'s pulled set (`Program::members`: `k` and its exclusive producers), in program order, `k` last, pulled
+    /// Pipeline `k`'s pulled set (`Program::run_members`: `k` and its exclusive producers), in program order, `k` last, pulled
     /// through `raw`.
     pub fn new(program: &Program, k: usize, what: &'static str, raw: RawPull) -> PgResult<Pull> {
-        let mut m: Vec<u16> = program.members(k).members; // alloc: Exec
-        m.sort_unstable();
-        m.dedup();
+        let m = program.run_members(k); // alloc: Exec
         if m.last() != u16::try_from(k).ok().as_ref() {
             return Err(glue::internal(&format!("gravity: {what}: its pulled set does not end in its pipeline"))); // alloc: Cold
         }

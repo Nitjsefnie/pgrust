@@ -142,9 +142,7 @@ fn rearm(p: &Pull) -> PgResult<()> {
 
 /// The pulled fill's set: pipeline `k` and its exclusive producers, in program order, the fill last.
 fn members(program: &gravity_program::Program, k: usize, mut out: ChargedVec<u16>) -> PgResult<ChargedVec<u16>> {
-    let mut m: Vec<u16> = program.members(k).members; // alloc: Exec
-    m.sort_unstable();
-    m.dedup();
+    let m = program.run_members(k); // alloc: Exec
     match m.last() == u16::try_from(k).ok().as_ref() {
         true => {
             out.with_vec(|v| {

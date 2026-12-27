@@ -42,9 +42,8 @@ impl Lazy {
         if pipeline >= program.pipelines.len() {
             return Err(bad("a LAZY nest.subplan's build pipeline is not the program's"));
         }
-        let members = program.members(pipeline).members.into_boxed_slice();
-        crate::ops::subplan::initplan::init::exclusive_slots(program, &members, "nest.subplan (LAZY)")?;
-        Ok(Lazy::new(members))
+        crate::ops::subplan::initplan::init::exclusive_slots(program, &program.members(pipeline).members, "nest.subplan (LAZY)")?;
+        Ok(Lazy::new(program.run_members(pipeline).into_boxed_slice()))
     }
 
     pub(crate) fn deferred(&self, pipeline: usize) -> bool {

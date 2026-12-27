@@ -794,6 +794,27 @@ impl Program {
     pub fn members(&self, p: usize) -> Members {
         members_in(&self.pipelines[..], self.v4.as_deref().map_or(&[][..], |d| &d.protos[..]), p)
     }
+
+    /// What an on-demand owner (an InitPlan's cell, a LAZY hashed set, a CTE, a pulled fill or merge inner) runs of its
+    /// closure (`members`), in program order: less every member of a rerun set not holding `p` (a SubPlan's or a nest's
+    /// inner, a recursive union's term). Its owner's `m8_rerun` runs it once per outer row, whose params it reads: run ahead
+    /// of the first row it would read them unset, by reference a null pointer. A set holding `p` re-arms the owner instead:
+    /// its members stay the owner's to run again.
+    /// D4189: less every pipeline that waits for such a member's first row too (`Pipeline::lazy_for`: D824's lazy build of
+    /// its probe and the producers fed into it, D1005; one waiting for one of those in turn): the probe's wait runs them
+    /// once, inside its owner's run (`Entry::build_wait`), never the build again over its feeder's table already freed
+    /// (D4103's 'unsupported execution (kind 2)').
+    pub fn run_members(&self, p: usize) -> Vec<u16> {
+        let protos = self.v4.as_deref().map_or(&[][..], |d| &d.protos[..]);
+        let holds_p = |x: &Proto| protos.iter().any(|y| y.kind == ProtoKind::Rerun && y.words.base == x.words.base && y.pipeline as usize == p);
+        let rerun = |q: usize| protos.iter().any(|x| x.kind == ProtoKind::Rerun && x.pipeline as usize == q && !holds_p(x));
+        // a lazy build precedes its probe (lowerv4 frame/program.rs), so the walk ends
+        let next = |x: &usize| usize::try_from(self.pipelines[*x].lazy_for).ok().filter(|r| r > x && *r < self.pipelines.len());
+        let waits = |q: usize| core::iter::successors(Some(q), next).any(rerun);
+        let mut m = self.members(p).members;
+        m.retain(|&q| !waits(q as usize));
+        m
+    }
 }
 
 /// The pipelines `q` waits for, over `pipelines` in program order and the program's `protos`: the nearest earlier producer

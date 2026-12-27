@@ -116,31 +116,6 @@ pub fn prepare_bare(program: &gravity_program::Program, words: &mut [u64], nulls
     Ok(())
 }
 
-/// The CTE's pulled set: pipeline `p` and its exclusive producers (`Program::members`), in program order, less every member
-/// of a rerun set not holding `p` (a recursive union's term, a nest's inner): its owner's `m8_rerun` runs it, never the pull
-/// (W8-RECURSE F7). setop_rec-0043: a set holding `p` re-arms the CTE (lowerv4 ops/ctescan/lower.rs `rearms`, `rearm`
-/// below): its members here stay the pull's, which runs them again after each re-arm; such a set holding `p` but not every
-/// member of the pull is a Bug by name (exec rerun/mod.rs checks the other half).
-/// D4189: less every pipeline that waits for such a member's first row too (`Pipeline::lazy_for`: D824's lazy build of a
-/// term's probe and the producers fed into it, D1005; one waiting for one of those in turn): the probe's wait runs them
-/// once, inside its owner's run (`Entry::build_wait`). Left in the pull, whose lazy test asks for the probe among these
-/// members, they ran at its first call, ahead of the term's first row, and the build again at the wait, over its
-/// feeder's table already freed (D4103's 'unsupported execution (kind 2)').
-pub(crate) fn members(program: &gravity_program::Program, p: usize) -> PgResult<Vec<u16>> {
-    let protos = program.v4.as_ref().map_or(&[][..], |d| &d.protos[..]);
-    let holds_p = |x: &Proto| protos.iter().any(|y| y.kind == ProtoKind::Rerun && y.words.base == x.words.base && y.pipeline as usize == p);
-    let rerun = |q: usize| protos.iter().any(|x| x.kind == ProtoKind::Rerun && x.pipeline as usize == q && !holds_p(x));
-    if rerun(p) {
-        return Err(bad(&format!("Bug: nest.cte's pipeline {p} is a rerun set's member (W8-RECURSE F7)"))); // alloc: Cold
-    }
-    // a lazy build precedes its probe (lowerv4 frame/program.rs), so the walk ends
-    let waits = |q: usize| core::iter::successors(Some(q), |&x| usize::try_from(program.pipelines[x].lazy_for).ok().filter(|&r| r > x && r < program.pipelines.len())).skip(1).any(rerun);
-    let mut m: Vec<u16> = program.members(p).members.into_iter().filter(|&q| !rerun(q as usize) && !waits(q as usize)).collect(); // alloc: Exec
-    m.sort_unstable();
-    m.dedup();
-    Ok(m)
-}
-
 /// setop_rec-0043 (PG's ExecReScanCteScan: tuplestore_clear, the plan re-run lazily at the next read): the CTE re-armed
 /// by a rerun set's run (ops/ctescan/raw.rs `rearm_ctes`, as `rearm_sets`): its answers start again (no end, no error,
 /// nothing held) and the driver's pull state and kept slots of its pulled set are reset through the runner's frame
@@ -176,7 +151,7 @@ fn lay(p: &Proto, program: &gravity_program::Program, words: &mut [u64], nulls: 
     if p.words.n != 1 || base >= words.len() || base >= nulls.len() || k >= program.pipelines.len() {
         return Err(bad("nest.cte's declaration is not one handle word over one of the program's pipelines"));
     }
-    let members = members(program, k)?;
+    let members = program.run_members(k);
     if members.last() != Some(&p.pipeline) {
         return Err(bad("nest.cte's pulled set does not end in the CTE's pipeline"));
     }
@@ -353,22 +328,22 @@ mod tests {
         p.with_v4(V4Descs::new(rerun.iter().map(|&m| Proto::new(ProtoKind::Rerun, m).peer(2).words(0, 1)).collect()))
     }
 
-    /// F7: a rerun member leaves the pull (its owner reruns it); the CTE's pipeline as one is a Bug by name.
+    /// F7: a rerun member leaves the pull (its owner reruns it); a set holding the CTE's own pipeline takes none out.
     #[test]
     fn a_rerun_member_leaves_the_pulled_set_and_a_set_holding_the_ctes_own_pipeline_rearms_it() {
-        assert_eq!(members(&program(&[]), 2).unwrap(), vec![0, 1, 2]); // alloc: Cold
-        assert_eq!(members(&program(&[1]), 2).unwrap(), vec![0, 2], "the probe (a rerun member) is its owner's"); // alloc: Cold
-        assert_eq!(members(&program(&[2]), 2).unwrap(), vec![0, 1, 2], "setop_rec-0043: the set re-arms the CTE; the pull keeps its set"); // alloc: Cold
-        assert_eq!(members(&program(&[0, 1, 2]), 2).unwrap(), vec![0, 1, 2]); // alloc: Cold
+        assert_eq!(program(&[]).run_members(2), vec![0, 1, 2]); // alloc: Cold
+        assert_eq!(program(&[1]).run_members(2), vec![0, 2], "the probe (a rerun member) is its owner's"); // alloc: Cold
+        assert_eq!(program(&[2]).run_members(2), vec![0, 1, 2], "setop_rec-0043: the set re-arms the CTE; the pull keeps its set"); // alloc: Cold
+        assert_eq!(program(&[0, 1, 2]).run_members(2), vec![0, 1, 2]); // alloc: Cold
     }
 
     /// D4189: the lazy build of a probe the pull leaves to its owner leaves with it (the probe's wait runs it, once); the
     /// lazy build of a probe the pull keeps stays (`Entry::pull_nested` steps past it and the wait runs it).
     #[test]
     fn a_lazy_build_follows_its_probe_out_of_the_pulled_set() {
-        assert_eq!(members(&program_with(&[1], true), 2).unwrap(), vec![2], "the probe is its owner's, so its lazy build is the probe's wait's"); // alloc: Cold
-        assert_eq!(members(&program_with(&[], true), 2).unwrap(), vec![0, 1, 2], "the pull's own probe: its lazy test steps past the build"); // alloc: Cold
-        assert_eq!(members(&program_with(&[2], true), 2).unwrap(), vec![0, 1, 2], "a set holding the CTE's pipeline re-arms it: the pull keeps its set"); // alloc: Cold
+        assert_eq!(program_with(&[1], true).run_members(2), vec![2], "the probe is its owner's, so its lazy build is the probe's wait's"); // alloc: Cold
+        assert_eq!(program_with(&[], true).run_members(2), vec![0, 1, 2], "the pull's own probe: its lazy test steps past the build"); // alloc: Cold
+        assert_eq!(program_with(&[2], true).run_members(2), vec![0, 1, 2], "a set holding the CTE's pipeline re-arms it: the pull keeps its set"); // alloc: Cold
     }
 
     /// setop_rec-0043: a re-arm clears the end, the error and a held one, and resets the pull through the frame; inside the

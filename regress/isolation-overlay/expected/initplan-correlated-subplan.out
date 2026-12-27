@@ -1,0 +1,49 @@
+Parsed test spec with 1 sessions
+
+starting permutation: initplan function raises notin notin_raises window again
+step initplan: SELECT (SELECT count(*) FROM ic_t b WHERE b.x = (SELECT max(y) FROM ic_o WHERE y <= b.x)) AS n;
+n
+-
+5
+(1 row)
+
+step function: SELECT (SELECT count(*) FROM ic_t b WHERE b.id = (SELECT max(id) FROM ic_o WHERE id < length(b.x))) AS n;
+n
+-
+1
+(1 row)
+
+step raises: SELECT (SELECT count(*) FROM ic_t b WHERE b.id = (SELECT max(3 * b.id / b.id + 0 * o.id) FROM ic_o o WHERE o.id >= b.id)) AS n;
+n
+-
+1
+(1 row)
+
+step notin: SELECT count(*) FROM ic_t c WHERE c.x NOT IN (SELECT b.x FROM ic_t b WHERE b.x = (SELECT max(y) FROM ic_o WHERE y >= b.x));
+count
+-----
+   18
+(1 row)
+
+step notin_raises: SELECT count(*) FROM ic_t c WHERE c.id NOT IN (SELECT b.id FROM ic_t b WHERE b.id = (SELECT max(3 * b.id / b.id + 0 * o.id) FROM ic_o o WHERE o.id >= b.id));
+count
+-----
+   19
+(1 row)
+
+step window: SELECT (SELECT string_agg(id::text, ',' ORDER BY id) FROM (SELECT id, row_number() OVER (ORDER BY id) FROM ic_t b WHERE b.x = (SELECT max(y) FROM ic_o WHERE y <= b.x)) q) AS ids;
+ids         
+------------
+1,3,10,12,19
+(1 row)
+
+step again: SELECT c.id, (SELECT string_agg(coalesce((SELECT max(y) FROM ic_o WHERE y <= b.x), '-'), ',' ORDER BY b.id) FROM ic_t b WHERE b.id < c.id) AS ys FROM ic_t c WHERE c.id < 6 ORDER BY 1;
+id|ys         
+--+-----------
+ 1|           
+ 2|x1         
+ 3|x1,x1      
+ 4|x1,x1,x3   
+ 5|x1,x1,x3,x3
+(5 rows)
+
