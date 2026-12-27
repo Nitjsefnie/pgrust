@@ -78,6 +78,17 @@ pub fn cstring_result(v: PgVec<'_, u8>) -> Datum {
     d
 }
 
+/// An image already built in the result's context `mcx`, returned as it is (PG_RETURN_ARRAYTYPE_P): no second copy of what
+/// may be most of the statement's memory. One off palloc's alignment is copied (`byref_result`).
+pub fn image_result(mcx: Mcx<'_>, image: PgVec<'_, u8>) -> PgResult<Datum> {
+    if image.as_ptr() as usize % 8 != 0 {
+        return byref_result(mcx, &image);
+    }
+    let d = Datum::from_usize(image.as_ptr() as usize);
+    core::mem::forget(image);
+    Ok(d)
+}
+
 /// Image copy into `mcx` at C's palloc alignment (8): the aligned-payload lane (numeric digits).
 pub fn byref_result(mcx: Mcx<'_>, image: &[u8]) -> PgResult<Datum> {
     ::mcx::check_alloc_size(image.len())?;

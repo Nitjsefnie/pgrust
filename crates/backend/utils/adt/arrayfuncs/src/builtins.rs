@@ -136,11 +136,19 @@ pub fn fc_array_in(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResu
 
 pub fn fc_array_out(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
     let mcx = fcinfo.result_mcx();
-    let array = arg_array_bytes(fcinfo, 0, mcx)?;
-    let element_type = crate::foundation::arr_elemtype(&array);
+    let owned;
+    // read in place when plain, as C's detoast returns it
+    let array: &[u8] = match arg_array_plain(fcinfo, 0).filter(|a| a.as_ptr() as usize % 8 == 0) {
+        Some(plain) => plain,
+        None => {
+            owned = arg_array_bytes(fcinfo, 0, mcx)?;
+            &owned
+        }
+    };
+    let element_type = crate::foundation::arr_elemtype(array);
     let flinfo = flinfo.expect("array_out: NULL flinfo");
     let ams = cached_meta(flinfo, element_type, IOFuncSelector::IOFunc_output, false)?;
-    let out = array_out(mcx, &array, &ams.meta, &mut ams.proc)?;
+    let out = array_out(mcx, array, &ams.meta, &mut ams.proc)?;
     Ok(cstring_result(out))
 }
 
@@ -361,7 +369,7 @@ pub fn fc_array_agg_finalfn(
     let dims = [st.nelems];
     let lbs = [1i32];
     let img = crate::build::make_md_array_result(mcx, st, 1, &dims, &lbs)?;
-    byref_result(mcx, &img)
+    ::types_fmgr::image_result(mcx, img)
 }
 
 fn alloc_build_state<'m>(
