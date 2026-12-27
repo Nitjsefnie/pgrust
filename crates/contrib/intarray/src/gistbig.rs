@@ -122,11 +122,22 @@ pub(crate) fn fc_g_intbig_compress(
     Ok(fcinfo.arg(0))
 }
 
+/// C passes the key through; a column of another storage has its index keys shortened or compressed, and the readers
+/// take a plain image.
 pub(crate) fn fc_g_intbig_decompress(
     _f: Option<&mut FmgrInfo>,
     fcinfo: &mut Fcinfo,
 ) -> PgResult<Datum> {
-    Ok(fcinfo.arg(0))
+    // SAFETY: gist fmgr protocol.
+    let entry = unsafe { entry_arg(fcinfo, 0) };
+    if crate::is_plain_4b(entry.key) {
+        return Ok(fcinfo.arg(0));
+    }
+    // SAFETY: the armed result mcx outlives this call.
+    let mcx = unsafe { fcinfo.result_mcx_detached() };
+    let img = detoasted_image(mcx, entry.key)?;
+    let key = Datum::from_usize(img.as_ptr() as usize);
+    entry_result(fcinfo, &GISTENTRY::init(key, entry.offset, false, entry.page_is_leaf))
 }
 
 pub(crate) fn fc_g_intbig_same(f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {

@@ -258,8 +258,20 @@ pub fn fc_ghstore_compress(f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgR
 }
 
 // ghstore isn't toastable: identity.
+/// C passes the key through; a column of another storage has its index keys shortened or compressed, and the readers
+/// take a plain image.
 pub fn fc_ghstore_decompress(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
-    Ok(fcinfo.arg(0))
+    // SAFETY: gist fmgr protocol.
+    let entry = unsafe { entry_arg(fcinfo, 0) };
+    // SAFETY: non-null varlena key readable through its header.
+    if unsafe { varatt::varatt_is_4b_u(entry.key.as_usize() as *const u8) } {
+        return Ok(fcinfo.arg(0));
+    }
+    // SAFETY: the armed result mcx outlives this call.
+    let mcx = unsafe { fcinfo.result_mcx_detached() };
+    let img = detoasted_image(mcx, entry.key)?;
+    let key = Datum::from_usize(img.as_ptr() as usize);
+    entry_result(fcinfo, &GISTENTRY::init(key, entry.offset, false, entry.page_is_leaf))
 }
 
 pub fn fc_ghstore_same(f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
