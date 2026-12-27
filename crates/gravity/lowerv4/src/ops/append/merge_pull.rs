@@ -76,7 +76,7 @@ pub(crate) fn empty<'g>(px: &Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech +
         let Some(l) = gx.life_of(k, slot) else { bug(p.node_id, "a pull-form run arm with no producer") };
         // ... a CteScan arm's the CTE's row
         let q = l.0 as usize;
-        let row = if crate::ops::ctescan::lower::is_cte(gx, q) { crate::ops::ctescan::lower::cols(px, q, p.node_id) } else { crate::frame::iface::sort_cols(px, q) };
+        let row = if crate::ops::ctescan::lower::stored(gx, q) { crate::ops::ctescan::lower::cols(px, q, p.node_id) } else { crate::frame::iface::sort_cols(px, q) };
         let cols = row.iter().map(|n| {
             let typ = n.as_target_entry().map_or(types_core::INT8OID, |te| gravity_decompose::catalog::expr_type::type_of(te.expr).unwrap_or_else(|| gravity_decompose::catalog::expr_type::result_type(te.expr)));
             match gravity_decompose::catalog::typefacts::facts_of(gx.facts, typ) {
@@ -197,7 +197,7 @@ pub(crate) fn make<'g>(px: &mut Px<'g, '_>, k: usize, m: &Merge<'_>, cols: &type
             gravity_decompose::Source::Breaker { slot } => {
                 let Some(l) = gx.life_of(q, slot) else { bug(p.node_id, "a pull-form run arm with no producer") };
                 runs += 1;
-                Some((l.0 as usize, slot, runs - 1, crate::ops::ctescan::lower::is_cte(gx, l.0 as usize)))
+                Some((l.0 as usize, slot, runs - 1, crate::ops::ctescan::lower::stored(gx, l.0 as usize)))
             }
             _ => None,
         };

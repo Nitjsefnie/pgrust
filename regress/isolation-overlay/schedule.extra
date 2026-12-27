@@ -494,3 +494,4 @@ test: pgrc-drop-through-parent
 test: gate-outer-column
 test: kept-fill-nested-rerun
 test: initplan-arm-stores
+test: merge-sorted-cte

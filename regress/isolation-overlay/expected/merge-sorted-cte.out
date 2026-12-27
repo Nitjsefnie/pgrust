@@ -1,0 +1,80 @@
+Parsed test spec with 1 sessions
+
+starting permutation: distinct rows last notin sorted descending grouped
+step distinct: WITH a AS MATERIALIZED (SELECT DISTINCT id FROM mc_b ORDER BY id) SELECT count(*), sum(id) FROM (SELECT id FROM a UNION ALL SELECT id FROM mc_t WHERE id < 4 ORDER BY 1 LIMIT 1000) z;
+count|sum
+-----+---
+   43|826
+(1 row)
+
+step rows: WITH a AS MATERIALIZED (SELECT DISTINCT id FROM mc_b ORDER BY id) SELECT id FROM a UNION ALL SELECT id FROM mc_t WHERE id < 4 ORDER BY 1 LIMIT 9;
+id
+--
+ 1
+ 1
+ 2
+ 2
+ 3
+ 3
+ 4
+ 5
+ 6
+(9 rows)
+
+step last: WITH a AS MATERIALIZED (SELECT DISTINCT id FROM mc_b ORDER BY id) SELECT id FROM mc_t WHERE id < 4 UNION ALL SELECT id FROM a ORDER BY 1 LIMIT 9;
+id
+--
+ 1
+ 1
+ 2
+ 2
+ 3
+ 3
+ 4
+ 5
+ 6
+(9 rows)
+
+step notin: WITH a AS MATERIALIZED (SELECT DISTINCT id FROM mc_b WHERE id < 5 ORDER BY id), c AS (SELECT id FROM a UNION ALL SELECT id FROM mc_t WHERE id < 2 ORDER BY 1 LIMIT 1000) SELECT id FROM mc_t WHERE id NOT IN (SELECT id FROM c) ORDER BY 1;
+id
+--
+ 5
+ 6
+(2 rows)
+
+step sorted: WITH a AS MATERIALIZED (SELECT id FROM mc_b ORDER BY id) SELECT id FROM a UNION ALL SELECT id FROM mc_t WHERE id < 4 ORDER BY 1 LIMIT 9;
+id
+--
+ 1
+ 1
+ 2
+ 2
+ 3
+ 3
+ 4
+ 5
+ 6
+(9 rows)
+
+step descending: WITH a AS MATERIALIZED (SELECT DISTINCT id FROM mc_b ORDER BY id DESC) SELECT id FROM a UNION ALL SELECT id FROM mc_t WHERE id < 4 ORDER BY 1 DESC LIMIT 4;
+id
+--
+40
+39
+38
+37
+(4 rows)
+
+step grouped: WITH a AS MATERIALIZED (SELECT g, count(*) AS n FROM mc_b GROUP BY g ORDER BY g) SELECT g, n FROM a UNION ALL SELECT id, 0 FROM mc_t WHERE id < 4 ORDER BY 1, 2 LIMIT 9;
+g|n
+-+-
+0|8
+1|0
+1|8
+2|0
+2|8
+3|0
+3|8
+4|8
+(8 rows)
+

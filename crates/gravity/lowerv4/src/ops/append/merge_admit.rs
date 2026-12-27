@@ -172,7 +172,7 @@ pub(crate) fn builtin_keys(gx: &Gx<'_, '_>, m: &Merge<'_>) -> bool {
 pub(crate) fn cte_arm(gx: &Gx<'_, '_>, m: &Merge<'_>, a: usize) -> bool {
     let ps = gx.pipelines();
     let Source::Breaker { slot } = ps[a].source else { return false };
-    !crate::frame::instr::on() && gx.life_of(a, slot).is_some_and(|l| crate::ops::ctescan::lower::is_cte(gx, l.0 as usize) && matches!(ps[l.0 as usize].ops.last(), Some(Op::Project(_))))
+    !crate::frame::instr::on() && gx.life_of(a, slot).is_some_and(|l| crate::ops::ctescan::lower::stored(gx, l.0 as usize) && matches!(ps[l.0 as usize].ops.last(), Some(Op::Project(_))))
         && crate::ops::append::merge::prune_of(gx, m.reader).is_none()
         && !crate::rerun::sets::in_owner_set(gx, m.reader)
         && (a + 1..=m.reader).all(|q| ps[q].desc.produces() != Some(slot) && !ps[q].desc.consumes.contains(&slot))

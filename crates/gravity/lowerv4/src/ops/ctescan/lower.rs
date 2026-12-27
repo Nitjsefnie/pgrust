@@ -386,6 +386,12 @@ pub(crate) fn is_cte(gx: &Gx<'_, '_>, p: usize) -> bool {
     gx.graph.init_plans.iter().any(|i| i.pipeline as usize == p && matches!(i.link, SubLink::Cte))
 }
 
+/// Whether pipeline `p` fills a CTE's own store. A CTE whose plan ends in a sort or a DISTINCT, read as that breaker's rows
+/// (decompose `spool`), has none: a reader of the store finds it empty.
+pub(crate) fn stored(gx: &Gx<'_, '_>, p: usize) -> bool {
+    is_cte(gx, p) && gx.end_kind(p) == crate::graph::EndKind::Breaker(BreakerKind::Materialize)
+}
+
 /// Whether CTE `k` takes D1385's eager form (`cte_of` admitted it): a member of a rerun set, not re-armed (`rearms`).
 fn rerun_member(gx: &Gx<'_, '_>, k: usize) -> bool {
     gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(k as u16))) && !rearms(gx, k)
