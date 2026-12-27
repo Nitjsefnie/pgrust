@@ -188,7 +188,7 @@ pub(crate) fn wide<'t, 'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, r
         fires::fire("num.lean.word"); // fire signal (D3224 A2: a code front record's wide sum one word per row)
         let mut bad = b.bconst(false);
         let mut leaf = |_: &mut FunctionBuilder<'_>, c: i16, s: i16, _: &mut Value| seed(&seeds[..], c, s);
-        let w = crate::ops::agg::numeric::strategies::num_share::eval(b, t, &mut bad, &mut leaf, &mut Some(PgVec::new_in(env.mcx)));
+        let w = crate::ops::agg::numeric::strategies::num_share::eval(b, t, &mut bad, &mut leaf, &mut Some(PgVec::new_in(env.mcx)), true);
         b.cond_br(bad, (l_wide, &[]), (l_add, &[]));
         b.switch_to(l_add);
         word_add(b, env, (base, off, valid), w, avg.then_some(32));
@@ -237,7 +237,7 @@ pub(crate) fn tree<'t, 'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, r
     for &(leaf, w) in &seeds {
         memo.put(leaf, Val { lo: w, hi: None, sp: None, ok: yes, kids: PgVec::new_in(mcx), sel: PgVec::new_in(mcx), ds: None, raw: None });
     }
-    let term = crate::ops::agg::numeric::strategies::num_window::term(b, env, row, t, &mut memo);
+    let (term, _) = crate::ops::agg::numeric::strategies::num_window::term(b, env, row, t, &mut memo); // packed words: none is past its typmod
     // D3224 A2: in a code front's record (this window's rows alone) a term under 10^33 at the slot's scale adds with no
     // range or overflow test: WINDOW_ROWS terms stay under 2^126 (D299's range, the i128)
     let fits = a.dscale_slot == NONE && matches!(a.reg, R::SumNum | R::AvgNum) && scale_of(t) == a.scale && digits_of(t) <= 33;
@@ -361,7 +361,7 @@ fn lean_term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, t: &
     for &(leaf, w) in seeds {
         memo.put(leaf, Val { lo: w, hi: None, sp: None, ok: yes, kids: PgVec::new_in(mcx), sel: PgVec::new_in(mcx), ds: None, raw: None });
     }
-    crate::ops::agg::numeric::strategies::num_keyed::wide_term(b, env, row, t, &mut memo)
+    crate::ops::agg::numeric::strategies::num_keyed::wide_term(b, env, row, t, &mut memo).0
 }
 
 /// A column leaf's packed word read again (`wide`'s cold path); `None` for a leaf whose cell is gone.

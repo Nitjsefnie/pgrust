@@ -25,7 +25,7 @@ use crate::admit::refusal::{Reason, Variant};
 
 use crate::ops::agg::numeric::strategies::memo_num::Memo;
 use crate::ops::agg::numeric::strategies::num_tree::{bounded, digits_of, scale_of, Tree, NARROW};
-use crate::ops::agg::numeric::strategies::num_window::{finite, leaf_codes, mul128x64, sext, Val};
+use crate::ops::agg::numeric::strategies::num_window::{finite, flagged, mul128x64, sext, Val};
 use crate::ops::agg::trans::plain::of_agg;
 use crate::props::class_kind;
 use crate::ops::agg::hashagg::{AccAt, Agg, GroupRec};
@@ -84,14 +84,16 @@ pub(crate) fn compile<'g, 'p>(nums: &mut Option<PgVec<'g, (i16, Tree<'g>, bool)>
 }
 
 /// One row's tree term folded into `acc`: a wide product's i256 by its class (`fold_wide`), a packed one by
-/// class.num_packed's fold under V4R-68's window guard `g` (`None`: add_sum per row; a wide sum is never guarded).
+/// class.num_packed's fold under V4R-68's window guard `g` (`None`: add_sum per row; a wide sum is never guarded). `home`:
+/// the slot carried registers close into (num_exact.rs).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn fold_term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, a: &AggDecl<'_>, class: &dyn FoldClass, t: &'t Tree, wide: bool, memo: &mut Memo<'t>, acc: Acc<'_>, g: Option<Value>) {
+pub(crate) fn fold_term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, a: &AggDecl<'_>, class: &dyn FoldClass, t: &'t Tree, wide: bool, memo: &mut Memo<'t>, acc: Acc<'_>, home: Option<Acc<'_>>, g: Option<Value>) {
+    use crate::ops::agg::numeric::strategies::num_exact;
     if wide {
         // D619: packed windows take the lean i256 add; the generic fold below runs for a verbatim one, its subtrees kept
         let (lean, mark) = (crate::ops::agg::numeric::strategies::num_lean::wide(b, env, row, a, class, t, &acc), memo.len());
-        let term = wide_term(b, env, row, t, memo);
-        class.fold_wide(b, env, a, acc, &term);
+        let (term, past) = wide_term(b, env, row, t, memo);
+        num_exact::fold(b, env, row, a, Some(class), t, past, acc, home, |b, env, acc| class.fold_wide(b, env, a, acc, &term));
         if lean.is_some() {
             memo.truncate(mark);
         }
@@ -99,8 +101,8 @@ pub(crate) fn fold_term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &Ro
     } else {
         // D3224 A1: likewise a packed window's tree term folds without the specials (num_lean.rs `tree`)
         let (lean, mark) = (crate::ops::agg::numeric::strategies::num_lean::tree(b, env, row, a, t, &acc, g), memo.len());
-        let term = crate::ops::agg::numeric::strategies::num_window::term(b, env, row, t, memo);
-        crate::ops::agg::numeric::class_num::fold(b, env, a, acc, &term, g);
+        let (term, past) = crate::ops::agg::numeric::strategies::num_window::term(b, env, row, t, memo);
+        num_exact::fold(b, env, row, a, None, t, past, acc, home, |b, env, acc| crate::ops::agg::numeric::class_num::fold(b, env, a, acc, &term, g));
         if lean.is_some() {
             memo.truncate(mark);
         }
@@ -116,10 +118,10 @@ pub(crate) fn step<'a>(gr: &GroupRec<'_, '_>, b: &mut FunctionBuilder<'_>, env: 
         let mut memo = Memo::new(false, mcx);
         // D3233 (road case.select): a CASE with a NULL arm folds only the rows that take a non-NULL one
         match crate::ops::agg::numeric::strategies::num_case::select(b, env, row, t, mcx) {
-            None => fold_term(b, env, row, &a.d, a.class, t, *wide, &mut memo, acc, None),
+            None => fold_term(b, env, row, &a.d, a.class, t, *wide, &mut memo, acc, None, None),
             Some((at, sel, on)) => {
                 memo.sel = Some((at, sel));
-                crate::ops::agg::trans::filter::acc_when(b, env, on, acc, |b, env, acc| fold_term(b, env, row, &a.d, a.class, t, *wide, &mut memo, acc, None));
+                crate::ops::agg::trans::filter::acc_when(b, env, on, acc, |b, env, acc| fold_term(b, env, row, &a.d, a.class, t, *wide, &mut memo, acc, None, None));
             }
         }
     };
@@ -158,26 +160,11 @@ pub(crate) fn step<'a>(gr: &GroupRec<'_, '_>, b: &mut FunctionBuilder<'_>, env: 
 }
 
 /// class.num_wide's term for the row: the root wide node (num_tree `compile_wide`) as its exact i256 (`wide_val`) and its
-/// specials code (see the module doc).
-pub(crate) fn wide_term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, t: &'t Tree, memo: &mut Memo<'t>) -> WideTerm {
+/// specials code (see the module doc), with the rows whose value num_exact.rs makes.
+pub(crate) fn wide_term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, t: &'t Tree, memo: &mut Memo<'t>) -> (WideTerm, Option<crate::ops::agg::numeric::strategies::num_exact::Past<'t>>) {
     let (w, v) = wide_val(b, env, row, t, memo);
-    let ok = v.ok;
-    let mut flags: PgVec<'_, Value> = PgVec::new_in(env.mcx);
-    leaf_codes(&v, &mut flags);
-    let sp = match flags.as_slice() {
-        [] => None,
-        [c0, rest @ ..] => {
-            let special = rest.iter().fold(*c0, |a, &c| b.int_bin(IntBinOp::Or, a, c));
-            let (l_slow, l_join) = (b.create_block(&[]), b.create_block(&[Type::I64]));
-            b.cond_br(special, (l_slow, &[]), (l_join, &[env.zero]));
-            b.switch_to(l_slow);
-            let code = crate::ops::agg::numeric::strategies::memo_num::code(b, env, t, &v);
-            b.br(l_join, &[code]);
-            b.switch_to(l_join);
-            Some(b.block_params(l_join)[0])
-        }
-    };
-    WideTerm { w, sp, ok }
+    let (sp, past) = flagged(b, env, t, &v);
+    (WideTerm { w, sp, ok: v.ok }, past)
 }
 
 /// Node `t`'s exact value for the row as four words of two's complement at its scale, with its `Val` for the specials
@@ -324,7 +311,7 @@ mod tests {
                 crate::frame::stop::tests::run1(&[], &mut |b, env| {
                     let row = RowVals { row: crate::cell::Row::new_in(env.mcx), vals: mcx::PgVec::new_in(env.mcx), cols: mcx::PgVec::new_in(env.mcx), carry: crate::frame::row::Carry::new(env.zero, env.mcx), next: env.zero, at: env.zero };
                     let mut memo = Memo::new(false, env.mcx);
-                    wide_term(b, env, &row, t, &mut memo).w[i]
+                    wide_term(b, env, &row, t, &mut memo).0.w[i]
                 }) as u64
             };
             [word(0), word(1), word(2), word(3)]

@@ -71,6 +71,106 @@ pub(crate) mod datum {
     }
 }
 
+/// `num_exact.rs`'s entries: a numeric of one row as PostgreSQL's arithmetic makes it. Each takes a NULL as the pointer 0 and
+/// answers the image it wrote in `slot` (`ROOM` bytes, 8-aligned; 0 for a NULL), or -1 with its error stashed.
+pub(crate) mod exact {
+    use gravity_decompose::catalog::numeric::{F_NUMERIC_ADD, F_NUMERIC_DIV, F_NUMERIC_MUL};
+    use gravity_fn::agg_final::{SP_OVERFLOW, SUM_HI_LIMIT};
+    use gravity_fn::shims::byref_ref as pg;
+    use gravity_fn::{ErrSlot, PgError, Region, Ret, View};
+
+    use crate::ops::agg::numeric::num_datum::{header, place, PAST, UNSCALED};
+    use crate::ops::agg::numeric::num_wide::mantissa;
+
+    /// An image's bytes (over 450 digits: past them no term fits).
+    pub(crate) const ROOM: usize = 256;
+
+    fn failed(e: Box<PgError>) -> i64 {
+        (gravity_fn::stash_error(e), -1).1
+    }
+
+    unsafe fn put(slot: u64, f: impl FnOnce(*mut ErrSlot, *mut Region) -> Ret) -> i64 {
+        let (mut e, mut r) = (ErrSlot::NONE, Region::over(core::slice::from_raw_parts_mut(slot as usize as *mut u8, ROOM)));
+        let v = f(&mut e, &mut r);
+        if v.status == gravity_fn::OK { v.val } else { failed(e.take().unwrap_or_else(|| Box::new(PgError::error(PAST)))) } // alloc: Cold
+    }
+
+    /// A datum's payload, copied to an aligned home.
+    unsafe fn payload(p: u64) -> Result<Vec<u8>, Box<PgError>> {
+        gravity_fn::with_payload(p as usize as *const u8, |x| x.to_vec()) // alloc: Cold
+    }
+
+    gravity_kernels::contract::host! {
+        /// `a op b` (numeric_add / mul / div, else numeric_sub). # Safety: `a`, `b` 0 or live numeric varlenas, `slot` as above.
+        #[cold]
+        pub(crate) unsafe fn node(a: u64, b: u64, op: u64, slot: u64) -> i64 {
+            if a == 0 || b == 0 {
+                return 0;
+            }
+            let f = match op as u32 { F_NUMERIC_ADD => pg::numeric_add, F_NUMERIC_MUL => pg::numeric_mul, F_NUMERIC_DIV => pg::numeric_div, _ => pg::numeric_sub };
+            match (payload(a), payload(b)) {
+                (Ok(x), Ok(y)) => put(slot, |e, r| f(e, r, View::of(&x), View::of(&y))),
+                (Err(e), _) | (_, Err(e)) => failed(e),
+            }
+        }
+
+        /// The i128 `hi:lo` at `scale`. # Safety: `slot` as above.
+        #[cold]
+        pub(crate) unsafe fn word(lo: i64, hi: i64, scale: i64, slot: u64) -> i64 {
+            put(slot, |e, r| gravity_fn::agg_final::num_sum(e, r, lo, hi, scale))
+        }
+
+        /// `p::numeric(typmod)`. # Safety: `p` 0 or a live numeric varlena, `slot` as above.
+        #[cold]
+        pub(crate) unsafe fn cast(p: u64, typmod: i64, slot: u64) -> i64 {
+            if p == 0 {
+                return 0;
+            }
+            match payload(p) {
+                Ok(x) => put(slot, |e, r| pg::numeric(e, r, View::of(&x), typmod)),
+                Err(e) => failed(e),
+            }
+        }
+
+        /// Datum `p` as a sum's term at `scale`: its i256 into `out[0..4]`, its display scale into `out[4]`, and its specials
+        /// code (`SP_OVERFLOW` past the class's range; 0 finite, or NULL). `form` bit 0: the class sums in 256 bits, else
+        /// a term leaves D299's range past 2^126; bit 1: the sum tracks its terms' display scales, else each is `scale`.
+        /// # Safety: `p` 0 or a live numeric varlena, `out` five writable words.
+        #[cold]
+        pub(crate) unsafe fn term(p: u64, scale: i64, form: i64, out: u64) -> i64 {
+            let out = out as usize as *mut [u64; 5];
+            out.write([0; 5]);
+            if p == 0 {
+                return 0;
+            }
+            let x = match payload(p) {
+                Ok(x) => x,
+                Err(e) => return failed(e),
+            };
+            let (neg, weight, dscale, first) = match header(&x) {
+                Ok(h) => h,
+                Err(code) => return code,
+            };
+            let unscaled = || failed(Box::new(PgError::error(UNSCALED))); // alloc: Cold
+            if form & 2 == 0 && dscale as i64 != scale {
+                return unscaled();
+            }
+            match mantissa((first..x.len() / 2).map(|i| place(&x, i) as u64), weight as i32, scale as i32, 1, neg) {
+                Ok(w) => {
+                    let (hi, top) = (w[1] as i64, ((w[1] as i64) >> 63) as u64);
+                    if form & 1 == 0 && !((-SUM_HI_LIMIT..SUM_HI_LIMIT).contains(&hi) && w[2] == top && w[3] == top) {
+                        return SP_OVERFLOW;
+                    }
+                    out.write([w[0], w[1], w[2], w[3], dscale as u64]);
+                    0
+                }
+                Err(SP_OVERFLOW) => SP_OVERFLOW,
+                Err(_) => unscaled(),
+            }
+        }
+    }
+}
+
 /// `num_dyn.rs`'s entries.
 pub(crate) mod dynsum {
     use gravity_abi::breaker::NumDyn;

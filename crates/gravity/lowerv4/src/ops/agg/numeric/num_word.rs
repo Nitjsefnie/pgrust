@@ -164,20 +164,36 @@ pub(crate) fn sentinel(b: &mut FunctionBuilder<'_>, env: &Env, m: Value, ok: Val
     (b.select(s, env.zero, m), b.int_bin(IntBinOp::And, s, ok))
 }
 
+/// Mantissa word `m` against `10^digits`: `Ult` is `|m| < 10^digits` (as `num_konst`'s `bounded` tests it; no sentinel is),
+/// `Uge` its opposite. A datum's column may hold a value past its typmod (a user's cast function that takes the typmod
+/// stored it), which arithmetic sized by the typmod's digits would wrap. A packed lane's values keep to it.
+pub(crate) fn digits_test(b: &mut FunctionBuilder<'_>, m: Value, digits: u32, cond: IntCond) -> Value {
+    let l = 10i64.pow(digits);
+    let (l1, l2) = (b.iconst(Type::I64, l - 1), b.iconst(Type::I64, 2 * l - 1));
+    let x = b.int_bin(IntBinOp::Add, m, l1);
+    b.icmp(cond, x, l2)
+}
+
 /// A mantissa word's finite value (0 for a special) and specials code; `NO_MANTISSA` raises where `ok`.
 pub(crate) fn specials(b: &mut FunctionBuilder<'_>, env: &Env, m: Value, ok: Value) -> (Value, Value) {
     let none = b.iconst(Type::I64, NO_MANTISSA);
     let bad = b.icmp(IntCond::Eq, m, none);
     let bad = b.int_bin(IntBinOp::And, bad, ok);
     raise(b, env, bad, 0);
+    let sp = code_of(b, env, m);
+    let special = b.icmp(IntCond::Ne, sp, env.zero);
+    (b.select(special, env.zero, m), sp)
+}
+
+/// A mantissa word's specials code (0 finite, or `NO_MANTISSA`).
+pub(crate) fn code_of(b: &mut FunctionBuilder<'_>, env: &Env, m: Value) -> Value {
     let mut sp = env.zero;
     for (w, code) in [(MANT_NINF, SP_NINF), (MANT_PINF, SP_PINF), (MANT_NAN, SP_NAN)] {
         let (wv, cv) = (b.iconst(Type::I64, w), b.iconst(Type::I64, code));
         let is = b.icmp(IntCond::Eq, m, wv);
         sp = b.select(is, cv, sp);
     }
-    let special = b.icmp(IntCond::Ne, sp, env.zero);
-    (b.select(special, env.zero, m), sp)
+    sp
 }
 
 /// PostgreSQL's `x + y` over specials codes (0 finite): NaN wins, opposite infinities make NaN, an infinity carries;

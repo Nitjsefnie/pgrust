@@ -16,6 +16,7 @@ use mcx::{GrowIn, PgVec};
 use crate::frame::env::Env;
 use crate::frame::row::RowVals;
 
+use crate::ops::agg::numeric::strategies::num_exact::Past;
 use crate::ops::agg::numeric::strategies::num_tree::{digits_of, scale_of, Tree, NARROW};
 
 crate::strategies! {
@@ -50,8 +51,9 @@ pub(crate) struct Val<'v> {
     pub kids: PgVec<'v, Val<'v>>,
     pub sel: PgVec<'v, Value>,
     pub ds: Option<Value>,
-    /// A column leaf's word and validity under its arm (`sp` its sentinel flag): the cold block works its code out.
-    pub raw: Option<(Value, Value)>,
+    /// A column leaf's word, its validity under its arm (`sp` its sentinel flag) and, for a datum's, the digits `sp` holds
+    /// it to (`column`): the cold block works its code out.
+    pub raw: Option<(Value, Value, Option<u32>)>,
 }
 
 pub(crate) fn sext(b: &mut FunctionBuilder<'_>, v: Value) -> Value {
@@ -123,13 +125,7 @@ pub(crate) fn finite<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVa
             Val { hi: Some(b.iconst(Type::I64, (*m >> 64) as i64)), ..leaf(b.iconst(Type::I64, *m as i64), None, yes) }
         }
         Tree::PastWord { m: None, .. } => crate::refuse!(env.node, crate::admit::refusal::Reason::Bug { payload: "a numeric constant past an i128 in a strict tree" }),
-        Tree::Col { c, scale, .. } => {
-            let Some(cell) = row.col(*c) else { crate::refuse!(env.node, crate::admit::refusal::Reason::Bug { payload: "a numeric leaf the row does not carry" }) };
-            let (m, null, _) = crate::ops::agg::numeric::num_word::word(b, env, cell, *scale, false);
-            let ok = b.int_bin(IntBinOp::Xor, null, yes);
-            let (fin, special) = crate::ops::agg::numeric::num_word::sentinel(b, env, m, ok);
-            Val { raw: Some((m, lv(b, ok))), ..leaf(fin, Some(special), ok) }
-        }
+        Tree::Col { c, scale, digits } => column(b, env, row, (*c, *scale), Some(*digits), live, mcx),
         Tree::Int { c, typid, .. } => {
             let Some(cell) = row.col(*c) else { crate::refuse!(env.node, crate::admit::refusal::Reason::Bug { payload: "a numeric leaf the row does not carry" }) };
             let mut cx = env.lx(b, env.node);
@@ -199,6 +195,31 @@ pub(crate) fn finite<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVa
     v
 }
 
+/// Column `c`'s leaf at `scale`. `digits`: its typmod's, which a datum's value is held to before a node's arithmetic
+/// trusts them (`digits_test`, in the place of the sentinel's test).
+fn column<'v>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, (c, scale): (i16, i16), digits: Option<u32>, live: Option<Value>, mcx: mcx::Mcx<'v>) -> Val<'v> {
+    use crate::ops::agg::numeric::num_word::{digits_test, sentinel, word};
+    let Some(cell) = row.col(c) else { crate::refuse!(env.node, crate::admit::refusal::Reason::Bug { payload: "a numeric leaf the row does not carry" }) };
+    let digits = digits.filter(|_| !packed(row, c));
+    let (m, null, _) = word(b, env, cell, scale, false);
+    let yes = b.bconst(true);
+    let ok = b.int_bin(IntBinOp::Xor, null, yes);
+    let (lo, special) = match digits {
+        None => sentinel(b, env, m, ok),
+        Some(d) => {
+            let s = digits_test(b, m, d, IntCond::Uge);
+            (b.select(s, env.zero, m), b.int_bin(IntBinOp::And, s, ok))
+        }
+    };
+    let on = live.map_or(ok, |l| b.int_bin(IntBinOp::And, ok, l));
+    Val { lo, hi: None, sp: Some(special), ok, kids: PgVec::new_in(mcx), sel: PgVec::new_in(mcx), ds: None, raw: Some((m, on, digits)) }
+}
+
+/// Whether column `c` of the row is a packed lane.
+pub(crate) fn packed(row: &RowVals, c: i16) -> bool {
+    row.col(c).is_some_and(|x| matches!(x.cell.rep, gravity_program::Rep::PackedNum { .. }))
+}
+
 /// PS4-21: a one-word node `v` as numeric(p, s) holds it (`cast_word`, `k` = s less its scale); where `on` and no leaf
 /// below is special (NaN passes a typmod), a value past p digits raises apply_typmod's numeric field overflow for `typmod`.
 fn cast(b: &mut FunctionBuilder<'_>, env: &Env, v: &Val, k: i16, p: u32, typmod: i32, on: Value) -> Value {
@@ -247,25 +268,33 @@ fn neg128(b: &mut FunctionBuilder<'_>, env: &Env, lo: Value, hi: Value) -> (Valu
     (nlo, b.int_bin(IntBinOp::Sub, h, borrow))
 }
 
-/// Tree `t`'s term for the row: its finite value and, when a leaf is special, the tree's specials code (the cold block).
-pub(crate) fn term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, t: &'t Tree, memo: &mut crate::ops::agg::numeric::strategies::memo_num::Memo<'t>) -> crate::ops::agg::numeric::num_word::Term {
-    let v = finite(b, env, row, t, memo, None);
-    let mut flags = mcx::PgVec::new_in(env.mcx);
-    leaf_codes(&v, &mut flags);
-    let sp = match flags.as_slice() {
-        [] => None,
-        [c0, rest @ ..] => {
-            let special = rest.iter().fold(*c0, |a, &c| b.int_bin(IntBinOp::Or, a, c));
-            let (l_slow, l_join) = (b.create_block(&[]), b.create_block(&[Type::I64]));
-            b.cond_br(special, (l_slow, &[]), (l_join, &[env.zero]));
-            b.switch_to(l_slow);
-            let code = crate::ops::agg::numeric::strategies::memo_num::code(b, env, t, &v);
-            b.br(l_join, &[code]);
-            b.switch_to(l_join);
-            Some(b.block_params(l_join)[0])
-        }
+/// Tree `t`'s term for the row: its finite value and, when a leaf is special, the tree's specials code (`flagged`), with
+/// the rows whose value num_exact.rs makes.
+pub(crate) fn term<'t>(b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, t: &'t Tree, memo: &mut crate::ops::agg::numeric::strategies::memo_num::Memo<'t>) -> (crate::ops::agg::numeric::num_word::Term, Option<Past<'t>>) {
+    let v = match t {
+        // a datum's column alone: no arithmetic trusts its digits (never the memo's leaf, which a tree's node reads)
+        Tree::Col { c, scale, .. } if !packed(row, *c) => memo.get(t).unwrap_or_else(|| column(b, env, row, (*c, *scale), None, None, memo.mcx)),
+        _ => finite(b, env, row, t, memo, None),
     };
-    crate::ops::agg::numeric::num_word::Term { lo: v.lo, hi: v.hi, sp, ok: v.ok, ds: v.ds }
+    let (sp, past) = flagged(b, env, t, &v);
+    (crate::ops::agg::numeric::num_word::Term { lo: v.lo, hi: v.hi, sp, ok: v.ok, ds: v.ds }, past)
+}
+
+/// Tree `t`'s specials code for the row (`None`: no leaf of its value `v` is ever flagged), worked out in the cold block of
+/// a row with a flagged leaf; the rows with a datum past its typmod part there (num_exact.rs `split`).
+pub(crate) fn flagged<'v>(b: &mut FunctionBuilder<'_>, env: &Env, t: &Tree, v: &Val<'v>) -> (Option<Value>, Option<Past<'v>>) {
+    let mut flags = mcx::PgVec::new_in(env.mcx);
+    leaf_codes(v, &mut flags);
+    let [c0, rest @ ..] = flags.as_slice() else { return (None, None) };
+    let special = rest.iter().fold(*c0, |a, &c| b.int_bin(IntBinOp::Or, a, c));
+    let (l_slow, l_join) = (b.create_block(&[]), b.create_block(&[Type::I64]));
+    b.cond_br(special, (l_slow, &[]), (l_join, &[env.zero]));
+    b.switch_to(l_slow);
+    let past = crate::ops::agg::numeric::strategies::num_exact::split(b, env, v);
+    let code = crate::ops::agg::numeric::strategies::memo_num::code(b, env, t, v);
+    b.br(l_join, &[code]);
+    b.switch_to(l_join);
+    (Some(b.block_params(l_join)[0]), past)
 }
 
 pub(crate) fn leaf_codes(v: &Val, out: &mut PgVec<'_, Value>) {
@@ -319,6 +348,42 @@ mod tests {
         assert_eq!(run(&Tree::Add(wide(c), k(125, 2))), c * 10 + 125);
         assert_eq!(run(&Tree::Sub(k(125, 2), wide(c))), 125 - c * 10);
         assert_eq!(run(&Tree::Mul(wide(-c), k(-7, 0))), c * 7);
+    }
+
+    /// A numeric(8, 2) datum past eight digits (a user's cast function stored it) is flagged as a tree's leaf, whose node
+    /// would wrap (99999999.25 squared passes an i64); alone it is its mantissa. A packed lane's word is not tested.
+    #[test]
+    fn a_datum_past_its_typmod_is_flagged_under_a_node() {
+        use crate::cell::{At, Cell, CellHome, CellLife, Nullable, Row};
+        use gravity_program::{NumForm, NumTypmod, Rep, Until};
+        let cx = mcx::MemoryContext::new("past typmod");
+        let col = |c| mcx::box_in(Tree::Col { c, scale: 2, digits: 8 }, cx.mcx());
+        let square = Tree::Mul(col(1), col(1));
+        // `t`'s low word, or its leaves' flag
+        let run = |t: &Tree, rep: Rep, word: i64, flag: bool| {
+            crate::frame::stop::tests::run1(&[], &mut |b, env| {
+                let cell = Cell { rep, typid: 1700, num: NumTypmod::NONE, life: CellLife { until: Until::Statement, home: CellHome::FrameSlot }, at: At::Value(0), null: Nullable::Never };
+                let val = b.iconst(Type::I64, word);
+                let row = RowVals { row: Row { cells: mcx::pg_vec![in env.mcx; cell] }, vals: mcx::pg_vec![in env.mcx; (val, None)], cols: mcx::pg_vec![in env.mcx; Some(0)], carry: crate::frame::row::Carry::new(env.zero, env.mcx), next: env.zero, at: env.zero };
+                let mut memo = crate::ops::agg::numeric::strategies::memo_num::Memo::new(true, env.mcx);
+                if matches!(t, Tree::Col { .. }) {
+                    return term(b, env, &row, t, &mut memo).0.lo;
+                }
+                let v = finite(b, env, &row, t, &mut memo, None);
+                let mut flags = PgVec::new_in(env.mcx);
+                leaf_codes(&v, &mut flags);
+                let any = flags.iter().fold(b.bconst(false), |a, &f| b.int_bin(IntBinOp::Or, a, f));
+                if flag { b.conv(gravity_ir::ConvOp::Zext, Type::I64, any) } else { v.lo }
+            })
+        };
+        let image = |t: &str| adt_numeric::numeric_in(t, -1, None).unwrap().unwrap();
+        let (within, past) = (image("999999.25"), image("99999999.25"));
+        let (within, past) = (within.as_bytes().as_ptr() as i64, past.as_bytes().as_ptr() as i64);
+        assert_eq!((run(&square, Rep::VarlenaPtr, within, false), run(&square, Rep::VarlenaPtr, within, true)), (99_999_925 * 99_999_925, 0));
+        assert_eq!(run(&square, Rep::VarlenaPtr, past, true), 1, "the past value's product");
+        assert_eq!(run(&col(1), Rep::VarlenaPtr, past, false), 9_999_999_925, "the column alone");
+        let word = Rep::PackedNum { facts: NumTypmod::of(8, 2), form: NumForm::Word };
+        assert_eq!(run(&square, word, 9_999_999_925, true), 0, "a packed lane keeps to its typmod");
     }
 
     /// PS4-21: a typmod cast's word is apply_typmod's (numeric_in of the value's text under the typmod): rounded half away

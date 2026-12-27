@@ -2,6 +2,7 @@
 pub(crate) mod memo_num;
 pub(crate) mod num_case;
 pub(crate) mod num_const;
+pub(crate) mod num_exact;
 pub(crate) mod num_keyed;
 pub(crate) mod num_lean;
 pub(crate) mod num_narrow;

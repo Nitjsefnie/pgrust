@@ -9,7 +9,9 @@
 //! `e * (1 - d) * (1 + t)`); a node whose digits bound (num_tree `digits_of`: its columns' typmod precisions, every column
 //! of a tree has one) is at most 18 takes its operation and its sides' rescales unchecked (`1 - d`, `1 + t` over
 //! numeric(15, 2): 16 digits). Not shared: subtrees that differ (by a constant, a column or a scale); checked: a node past
-//! 18 digits, the block adds (num_partial.rs). Road off: every reference read and every node checked (P1's terms).
+//! 18 digits, the block adds (num_partial.rs). A column that is no packed lane may hold a value past its typmod: under a
+//! tree its word is below 10^18 or its row's terms are bad (`limit`), and a node takes that for its bound (`past`). Road
+//! off: every reference read and every node checked (P1's terms).
 //! Kept as is: term equality and the typmod digit bound decide. Does not apply (labelled in e2e
 //! v4/m6_th01_p3_levers.sql): no shared subtree, subtrees that differ by a constant, a volatile term, NULL-bearing columns.
 use gravity_ir::builder::FunctionBuilder;
@@ -22,6 +24,7 @@ use crate::admit::refusal::Reason;
 
 use crate::ops::agg::numeric::strategies::num_partial::checked;
 use crate::ops::agg::numeric::strategies::num_tree::{digits_of, scale_of, Tree, NARROW};
+use crate::ops::agg::numeric::strategies::num_window::packed;
 use crate::ops::agg::hashagg::GroupRec;
 
 crate::strategies! {
@@ -64,7 +67,8 @@ pub(crate) fn terms<'m, 't>(b: &mut FunctionBuilder<'_>, env: &mut Env, rec: &Gr
             return m;
         }
         let Some(cell) = row.col(c) else { crate::refuse!(rec.node, Reason::Bug { payload: "a partial's column the row lacks" }) };
-        let (m, x) = crate::ops::agg::numeric::strategies::num_narrow::term(b, env, cell, scale, narrow);
+        let limit = !packed(row, c) && ts.iter().any(|t| matches!(t, Of::Tree(t) if !columns(t, &mut |x| x != c)));
+        let (m, x) = crate::ops::agg::numeric::strategies::num_narrow::term(b, env, cell, scale, narrow, limit);
         *bad = b.int_bin(IntBinOp::Or, *bad, x);
         seen.push_in(((c, scale), m));
         m
@@ -72,7 +76,7 @@ pub(crate) fn terms<'m, 't>(b: &mut FunctionBuilder<'_>, env: &mut Env, rec: &Gr
     let mut shared: Shared<'_> = share.then(|| PgVec::new_in(scratch));
     let vals = ts.iter().map(|t| match t {
         Of::Col(c, scale) => leaf(b, *c, *scale, &mut bad),
-        Of::Tree(t) => eval(b, t, &mut bad, &mut leaf, &mut shared),
+        Of::Tree(t) => eval(b, t, &mut bad, &mut leaf, &mut shared, columns(t, &mut |c| packed(row, c))),
         Of::Present(_) => present.next().expect("a present term's word"),
     }).collect_in(mcx);
     (vals, bad)
@@ -89,24 +93,24 @@ fn op(b: &mut FunctionBuilder<'_>, op: IntOvfOp, x: Value, y: Value, bad: &mut V
 /// Tree `t`'s i64 at its scale (num_tree `scale_of`), each leaf column `(c, scale)` read by `leaf`; every product, rescale,
 /// sum and difference checked into `bad`. With `share` (num.share): a subtree the row evaluated is its value, and a node
 /// whose digits bound is at most 18 takes its operation and its sides' rescales unchecked (the bound is below 2^63; a
-/// special leaf is `bad` and its row's terms unread).
-pub(crate) fn eval<'t>(b: &mut FunctionBuilder<'_>, t: &'t Tree<'t>, bad: &mut Value, leaf: &mut dyn FnMut(&mut FunctionBuilder<'_>, i16, i16, &mut Value) -> Value, share: &mut Shared<'t>) -> Value {
+/// special leaf is `bad` and its row's terms unread); `trust`: every column keeps to its typmod, else to 10^18 (`past`).
+pub(crate) fn eval<'t>(b: &mut FunctionBuilder<'_>, t: &'t Tree<'t>, bad: &mut Value, leaf: &mut dyn FnMut(&mut FunctionBuilder<'_>, i16, i16, &mut Value) -> Value, share: &mut Shared<'t>, trust: bool) -> Value {
     crate::stack_check();
     if let Some(v) = share.as_ref().and_then(|m| m.iter().find(|x| x.0 == t)).map(|x| x.1) {
         return v;
     }
     // 18 digits (NARROW): i64 holds every 18-digit decimal (10^18 < 2^63), not every 19-digit one, an i64 limit
-    let exact = share.is_some() && digits_of(t) <= NARROW;
+    let exact = share.is_some() && digits_of(t) <= NARROW && (trust || past(t) <= i64::MAX as u128);
     let v = match t {
         Tree::Col { c, scale, .. } => return leaf(b, *c, *scale, bad),
         Tree::Const { m, .. } => return b.iconst(Type::I64, *m),
         Tree::Mul(x, y) => {
-            let (vx, vy) = (eval(b, x, bad, leaf, share), eval(b, y, bad, leaf, share));
+            let (vx, vy) = (eval(b, x, bad, leaf, share, trust), eval(b, y, bad, leaf, share, trust));
             op(b, IntOvfOp::SmulOvf, vx, vy, bad, exact)
         }
         Tree::Add(x, y) | Tree::Sub(x, y) => {
             let s = scale_of(t);
-            let (vx, vy) = (side(b, x, s - scale_of(x), bad, leaf, share, exact), side(b, y, s - scale_of(y), bad, leaf, share, exact));
+            let (vx, vy) = (side(b, x, s - scale_of(x), bad, leaf, share, (exact, trust)), side(b, y, s - scale_of(y), bad, leaf, share, (exact, trust)));
             op(b, if matches!(t, Tree::Add(..)) { IntOvfOp::SaddOvf } else { IntOvfOp::SsubOvf }, vx, vy, bad, exact)
         }
         Tree::Int { .. } | Tree::Case(_) | Tree::PastWord { .. } | Tree::Cast { .. } | Tree::Div { .. } => unreachable!("plan takes plain trees alone"),
@@ -117,16 +121,39 @@ pub(crate) fn eval<'t>(b: &mut FunctionBuilder<'_>, t: &'t Tree<'t>, bad: &mut V
     v
 }
 
+/// A bound on the plain tree `t`'s mantissa over columns below 10^18 (`terms`' `limit`).
+fn past(t: &Tree) -> u128 {
+    crate::stack_check();
+    let up = |x: &Tree| past(x).saturating_mul(10u128.saturating_pow((scale_of(t) - scale_of(x)) as u32));
+    match t {
+        Tree::Col { .. } => 10u128.pow(NARROW),
+        Tree::Const { m, .. } => m.unsigned_abs() as u128,
+        Tree::Mul(x, y) => past(x).saturating_mul(past(y)),
+        Tree::Add(x, y) | Tree::Sub(x, y) => up(x).saturating_add(up(y)),
+        _ => u128::MAX,
+    }
+}
+
+/// Whether every numeric column of the plain tree `t` satisfies `f`.
+fn columns(t: &Tree, f: &mut dyn FnMut(i16) -> bool) -> bool {
+    crate::stack_check();
+    match t {
+        Tree::Col { c, .. } => f(*c),
+        Tree::Mul(x, y) | Tree::Add(x, y) | Tree::Sub(x, y) => columns(x, f) && columns(y, f),
+        _ => true,
+    }
+}
+
 /// Side `x` of a sum or difference at `k` more decimal places (a constant's rescale folded here); `exact`: the sum's.
 #[allow(clippy::too_many_arguments)]
-fn side<'t>(b: &mut FunctionBuilder<'_>, x: &'t Tree<'t>, k: i16, bad: &mut Value, leaf: &mut dyn FnMut(&mut FunctionBuilder<'_>, i16, i16, &mut Value) -> Value, share: &mut Shared<'t>, exact: bool) -> Value {
+fn side<'t>(b: &mut FunctionBuilder<'_>, x: &'t Tree<'t>, k: i16, bad: &mut Value, leaf: &mut dyn FnMut(&mut FunctionBuilder<'_>, i16, i16, &mut Value) -> Value, share: &mut Shared<'t>, (exact, trust): (bool, bool)) -> Value {
     let p = 10i64.pow(k as u32);
     if let Tree::Const { m, .. } = x {
         let v = m.checked_mul(p);
         *bad = if v.is_some() { *bad } else { b.bconst(true) };
         return b.iconst(Type::I64, v.unwrap_or(0));
     }
-    let v = eval(b, x, bad, leaf, share);
+    let v = eval(b, x, bad, leaf, share, trust);
     if k == 0 {
         return v;
     }
@@ -147,7 +174,7 @@ mod tests {
         let mut b = pb.define(f);
         let p = b.params().to_vec();
         let mut bad = b.bconst(false);
-        let v = eval(&mut b, t, &mut bad, &mut |_, c, _, _| p[c as usize - 1], &mut None);
+        let v = eval(&mut b, t, &mut bad, &mut |_, c, _, _| p[c as usize - 1], &mut None, true);
         let bad = b.conv(ConvOp::Zext, Type::I64, bad);
         b.ret(&[v, bad]);
         let prog = pb.finish();
@@ -175,7 +202,7 @@ mod tests {
 
     /// TH01's `e * (1 - d)` and `e * (1 - d) * (1 + t)` over numeric(15, 2) (columns 1, 2, 3) with and without the share
     /// memo, and `e * (2 - d)` (a subtree that differs by a constant): `(terms, bad, leaf reads)` for the words `e`, `d`, `t`.
-    fn share_run(share: bool, e: i64, d: i64, t: i64) -> ([i64; 3], bool, u32) {
+    fn share_run((share, trust): (bool, bool), e: i64, d: i64, t: i64) -> ([i64; 3], bool, u32) {
         let cx = mcx::MemoryContext::new("num.share");
         let bx = |t| mcx::box_in(t, cx.mcx());
         let col = |c| bx(Tree::Col { c, scale: 2, digits: 15 });
@@ -192,7 +219,7 @@ mod tests {
             reads += 1;
             p[c as usize - 1]
         };
-        let v: Vec<Value> = [&e1d, &e1d1t, &e2d].into_iter().map(|t| eval(&mut b, t, &mut bad, &mut leaf, &mut shared)).collect(); // alloc: Program
+        let v: Vec<Value> = [&e1d, &e1d1t, &e2d].into_iter().map(|t| eval(&mut b, t, &mut bad, &mut leaf, &mut shared, trust)).collect(); // alloc: Program
         let bad = b.conv(ConvOp::Zext, Type::I64, bad);
         b.ret(&[v[0], v[1], v[2], bad]);
         let prog = pb.finish();
@@ -207,12 +234,34 @@ mod tests {
     fn a_shared_subtree_is_read_once_and_a_bounded_sum_is_unchecked() {
         let (e, d, t) = (10_494_950, 7, 4);
         let want = [e * (100 - d), e * (100 - d) * (100 + t), e * (200 - d)];
-        assert_eq!(share_run(false, e, d, t), (want, false, 7));
-        assert_eq!(share_run(true, e, d, t), (want, false, 5));
-        // a word past the column's typmod bound (never a heap value of numeric(15, 2)): unshared, 1 - d overflows and is
-        // bad; shared, it is unchecked (the bound proves a column's value never reaches it), and the product 0 * x is 0
-        assert!(share_run(false, 0, i64::MIN + 50, 0).1);
-        assert!(!share_run(true, 0, i64::MIN + 50, 0).1);
-        assert!(share_run(true, i64::MAX / 50, 4, 0).1, "a product past i64 is still bad");
+        assert_eq!(share_run((false, true), e, d, t), (want, false, 7));
+        assert_eq!(share_run((true, true), e, d, t), (want, false, 5));
+        // a word past the column's typmod bound: unshared, 1 - d overflows and is bad; shared, it is unchecked over a packed
+        // lane (whose values keep to the bound; the product 0 * x is 0)
+        assert!(share_run((false, true), 0, i64::MIN + 50, 0).1);
+        assert!(!share_run((true, true), 0, i64::MIN + 50, 0).1);
+        assert_eq!(share_run((true, false), e, d, t), (want, false, 5));
+        assert!(share_run((true, true), i64::MAX / 50, 4, 0).1, "a product past i64 is still bad");
+        // datums below 10^18, whatever their typmods: a sum of two stays unchecked, their product is checked
+        let cx = mcx::MemoryContext::new("num.share");
+        let col = |c| mcx::box_in(Tree::Col { c, scale: 2, digits: 8 }, cx.mcx());
+        let (sum, product) = (Tree::Sub(col(1), col(2)), Tree::Mul(col(1), col(2)));
+        assert!(past(&sum) <= i64::MAX as u128 && past(&product) > i64::MAX as u128);
+        let run = |t: &Tree, trust: bool, p: [i64; 2]| {
+            let mut pb = gravity_ir::builder::ProgramBuilder::new();
+            let f = pb.declare_func("t", &[Type::I64; 2], &[Type::I64; 2]);
+            let mut b = pb.define(f);
+            let ps = b.params().to_vec();
+            let mut bad = b.bconst(false);
+            let v = eval(&mut b, t, &mut bad, &mut |_, c, _, _| ps[c as usize - 1], &mut Some(PgVec::new_in(cx.mcx())), trust);
+            let bad = b.conv(ConvOp::Zext, Type::I64, bad);
+            b.ret(&[v, bad]);
+            let r = gravity_interp::Interp::new(&pb.finish()).run(f, &p.map(|x| x as u64)).expect("runs");
+            (r[0] as i64, r[1])
+        };
+        let top = 10i64.pow(18) - 1;
+        assert_eq!(run(&sum, false, [top, -top]), (2 * top, 0));
+        assert_eq!(run(&product, false, [99_999_925, 99_999_975]), (99_999_925 * 99_999_975, 0));
+        assert_eq!(run(&product, false, [9_999_999_925, 9_999_999_975]).1, 1, "a product of datums past numeric(8, 2)");
     }
 }

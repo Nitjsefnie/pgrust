@@ -252,6 +252,7 @@ impl EndMech for PlainEnd<'_, '_> {
                     true => Acc::Regs(&mut accs[f.at..f.at + f.words]),
                     false => Acc::Slot { base: rec, off: f.off, valid: f.valid },
                 };
+                let home = self.carry.then_some(Acc::Slot { base: rec, off: f.off, valid: f.valid });
                 for &id in &f.discard {
                     crate::step::expr::emit(b, env, self.node, row, id);
                 }
@@ -259,10 +260,10 @@ impl EndMech for PlainEnd<'_, '_> {
                     Some(t) => {
                         let mcx = memo.mcx;
                         match crate::ops::agg::numeric::strategies::num_case::select(b, env, row, t, mcx) {
-                            None => crate::ops::agg::numeric::strategies::num_keyed::fold_term(b, env, row, f.a, f.class, t, f.wide, memo, acc, g),
+                            None => crate::ops::agg::numeric::strategies::num_keyed::fold_term(b, env, row, f.a, f.class, t, f.wide, memo, acc, home, g),
                             Some((at, sel, on)) => {
                                 memo.sel = Some((at, sel));
-                                crate::ops::agg::trans::filter::acc_when(b, env, on, acc, |b, env, acc| crate::ops::agg::numeric::strategies::num_keyed::fold_term(b, env, row, f.a, f.class, t, f.wide, &mut *memo, acc, g));
+                                crate::ops::agg::trans::filter::acc_when(b, env, on, acc, |b, env, acc| crate::ops::agg::numeric::strategies::num_keyed::fold_term(b, env, row, f.a, f.class, t, f.wide, &mut *memo, acc, home, g));
                                 memo.sel = None;
                             }
                         }

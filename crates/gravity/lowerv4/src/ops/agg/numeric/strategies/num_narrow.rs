@@ -50,20 +50,29 @@ pub(crate) const ROWS: crate::ops::Table = crate::ops::Table { strategies: &[(NU
 /// Road num.narrow's registration value (the decode is `leaf`'s).
 struct Road;
 
-/// Cell `c`'s mantissa word at `scale` and its bad bit (NULL or a special): with `narrow` (road num.narrow) `leaf`'s,
-/// else today's.
-pub(crate) fn term(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16, narrow: bool) -> (Value, Value) {
-    match narrow.then(|| leaf(b, env, c, scale)).flatten() {
+/// Cell `c`'s mantissa word at `scale` and its bad bit (NULL or a special; `limit`: or a word from 10^18, which `leaf`'s
+/// decode never makes): with `narrow` (road num.narrow) `leaf`'s, else today's.
+pub(crate) fn term(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16, narrow: bool, limit: bool) -> (Value, Value) {
+    match narrow.then(|| leaf(b, env, c, scale, limit)).flatten() {
         Some(r) => r,
-        None => today(b, env, c, scale),
+        None => today(b, env, c, scale, limit),
     }
 }
 
-/// Today's decode (fold/num_word.rs `word`: num.short, then the host) and its bad bit.
-fn today(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16) -> (Value, Value) {
-    let (m, null, _) = crate::ops::agg::numeric::num_word::word(b, env, c, scale, false);
+/// Whether word `m` is a special (`limit`: or from 10^18).
+fn unfit(b: &mut FunctionBuilder<'_>, env: &Env, m: Value, limit: bool) -> Value {
+    use crate::ops::agg::numeric::num_word::{digits_test, sentinel};
+    if limit {
+        return digits_test(b, m, crate::ops::agg::numeric::strategies::num_tree::NARROW, IntCond::Uge);
+    }
     let yes = b.bconst(true);
-    let sp = crate::ops::agg::numeric::num_word::sentinel(b, env, m, yes).1;
+    sentinel(b, env, m, yes).1
+}
+
+/// Today's decode (fold/num_word.rs `word`: num.short, then the host) and its bad bit.
+fn today(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16, limit: bool) -> (Value, Value) {
+    let (m, null, _) = crate::ops::agg::numeric::num_word::word(b, env, c, scale, false);
+    let sp = unfit(b, env, m, limit);
     (m, b.int_bin(IntBinOp::Or, null, sp))
 }
 
@@ -72,7 +81,7 @@ const SCALES: i16 = 8;
 
 /// The narrow decode, today's past it (cold); the row memo gets the word, as `word` puts it. `None`: a packed lane, a
 /// scale past `SCALES`.
-fn leaf(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16) -> Option<(Value, Value)> {
+fn leaf(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16, limit: bool) -> Option<(Value, Value)> {
     if matches!(c.cell.rep, Rep::PackedNum { .. }) || !(0..=SCALES).contains(&scale) {
         return None;
     }
@@ -81,7 +90,7 @@ fn leaf(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16) 
     env.memo = cx.memo;
     let (key, memo, yes) = ((p, none, scale, false), env.applies(NUM_MEMO), b.bconst(true));
     if let Some((m, _)) = env.memo.num(key).filter(|_| memo) {
-        let sp = crate::ops::agg::numeric::num_word::sentinel(b, env, m, yes).1;
+        let sp = unfit(b, env, m, limit);
         return Some((m, b.int_bin(IntBinOp::Or, none, sp)));
     }
     let l_out = b.create_block(&[Type::I64, Type::Bool]);
@@ -97,7 +106,7 @@ fn leaf(b: &mut FunctionBuilder<'_>, env: &mut Env, c: CellRef<'_>, scale: i16) 
     b.set_likely(cur, true);
     b.switch_to(l_old);
     let outer = env.memo.set_aside();
-    let (m, bad) = today(b, env, c, scale);
+    let (m, bad) = today(b, env, c, scale, limit);
     env.memo.restore(outer);
     b.br(l_out, &[m, bad]);
     b.switch_to(l_out);

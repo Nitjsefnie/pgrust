@@ -92,18 +92,32 @@ fn no_widen(gx: &Gx<'_, '_>) -> Option<&'static str> {
     ops(&|k, o| matches!(o, Op::Join(JoinDesc::Merge { .. })) || matches!(*o, Op::Join(JoinDesc::Probe { slot, outer_first: true, .. }) if lazy(k, slot))).then_some(NW_D2194)
 }
 
-const PAST: &str = "gravity: a numeric term past 128 bits";
-const UNSCALED: &str = "gravity: a numeric value the mantissa fold cannot read (an unscaled image)";
+pub(crate) const PAST: &str = "gravity: a numeric term past 128 bits";
+pub(crate) const UNSCALED: &str = "gravity: a numeric value the mantissa fold cannot read (an unscaled image)";
 
-/// numeric.c's payload (the short or long header, then base-10000 digits) at `scale`: (code, value, dscale).
-pub(crate) fn read(x: &[u8], scale: i64) -> Result<(i64, i128, u64), &'static str> {
-    let rd = |i: usize| u16::from_le_bytes([x[2 * i], x[2 * i + 1]]);
-    let h = rd(0);
-    let (neg, weight, d, first) = match h & 0xC000 {
-        0xC000 => return Ok((match h & 0xF000 { 0xD000 => SP_PINF, 0xF000 => SP_NINF, _ => SP_NAN }, 0, 0)),
+/// numeric.c's payload (the short or long header, then base-10000 digits): (negative, weight, dscale, the first digit's
+/// 2-byte place), or a special's code.
+pub(crate) fn header(x: &[u8]) -> Result<(bool, i16, u16, usize), i64> {
+    let h = place(x, 0);
+    Ok(match h & 0xC000 {
+        0xC000 => return Err(match h & 0xF000 { 0xD000 => SP_PINF, 0xF000 => SP_NINF, _ => SP_NAN }),
         0x8000 => (h & 0x2000 != 0, if h & 0x0040 != 0 { (h | !0x3F) as i16 } else { (h & 0x3F) as i16 }, (h & 0x1F80) >> 7, 1),
-        s => (s == 0x4000, rd(1) as i16, h & 0x3FFF, 2),
+        s => (s == 0x4000, place(x, 1) as i16, h & 0x3FFF, 2),
+    })
+}
+
+/// The payload's 2-byte place `i`.
+pub(crate) fn place(x: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([x[2 * i], x[2 * i + 1]])
+}
+
+/// Payload `x` at `scale`: (code, value, dscale).
+pub(crate) fn read(x: &[u8], scale: i64) -> Result<(i64, i128, u64), &'static str> {
+    let (neg, weight, d, first) = match header(x) {
+        Ok(h) => h,
+        Err(code) => return Ok((code, 0, 0)),
     };
+    let rd = |i: usize| place(x, i);
     let n = x.len() / 2;
     if d as i64 > scale { return Err(UNSCALED) }
     let v = (first..n).try_fold(0i128, |v, i| v.checked_mul(10_000)?.checked_add(rd(i) as i128)).ok_or(PAST)?;

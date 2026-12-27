@@ -349,7 +349,7 @@ mod tests {
             let (c, e) = exact_reciprocal(km, ks).unwrap();
             let scales = div_scales(s, 10, km, ks).unwrap();
             for &x in xs {
-                let t = Tree::Div { x: mcx::box_in(Tree::Const { m: x, scale: s as i16, digits: 10 }, m()), c, e: e as i16, scales };
+                let t = Tree::Div { x: mcx::box_in(Tree::Const { m: x, scale: s as i16, digits: 10 }, m()), c, e: e as i16, k: (km, ks), scales };
                 let run = |part: u8| {
                     crate::frame::stop::tests::run1(&[], &mut |b, env| {
                         let row = RowVals { row: crate::cell::Row::new_in(env.mcx), vals: mcx::PgVec::new_in(env.mcx), cols: mcx::PgVec::new_in(env.mcx), carry: crate::frame::row::Carry::new(env.zero, env.mcx), next: env.zero, at: env.zero };

@@ -135,7 +135,8 @@ impl ExprExtMech for Arith {
         b.switch_to(l_read);
         let slot = { let sl = b.declare_stack_slot(64, 8); b.stack_addr(sl) };
         let w = konsts(s).map_or(0, |a| if let Arg::Const { sub, .. } = a { sub } else { 0 });
-        let [v, ok, e] = arith(b, env, s, (pa, pb), kc, &mut |b, env| { let [v, ok, _] = sub(b, env, w); (kn::or_nan(b, v, ok), ok) }, slot);
+        let packed = |a: Arg| matches!(a, Arg::Col { attno, .. } if crate::ops::agg::numeric::strategies::num_window::packed(row, attno));
+        let [v, ok, e] = arith(b, env, s, (pa, pb), (packed(s.a), packed(s.b)), kc, &mut |b, env| { let [v, ok, _] = sub(b, env, w); (kn::or_nan(b, v, ok), ok) }, slot);
         (b.br(l_out, &[v, ok, e]), b.switch_to(l_out));
         [0, 1, 2].map(|i| b.block_params(l_out)[i])
     }
@@ -159,16 +160,25 @@ fn konsts(s: &Site) -> Option<Arg> {
 }
 
 /// Site `s` over the column datums (`kc`: the constant's entry words, `(mantissa or KONST_NONE, *'s dscale)`; `kd`: its
-/// datum, in the cold block): `[datum, valid, err]`, the image written at `slot` (64 bytes, 8-aligned).
-fn arith(b: &mut FunctionBuilder<'_>, env: &mut Env, s: &Site, (pa, pb): (Value, Value), kc: Option<(Value, Value)>, kd: KDatum<'_>, slot: Value) -> [Value; 3] {
+/// datum, in the cold block; `packed`: whether each side is a packed lane, whose values keep to the typmod): `[datum, valid,
+/// err]`, the image written at `slot` (64 bytes, 8-aligned).
+fn arith(b: &mut FunctionBuilder<'_>, env: &mut Env, s: &Site, (pa, pb): (Value, Value), packed: (bool, bool), kc: Option<(Value, Value)>, kd: KDatum<'_>, slot: Value) -> [Value; 3] {
     let c = |b: &mut FunctionBuilder<'_>, v: i64| b.iconst(Type::I64, v);
     let short = crate::frame::iface::need_strategy::<NumShortImpl>(&env.node, NUM_SHORT).0;
-    let mut word = |b: &mut FunctionBuilder<'_>, env: &mut Env, a: Arg, p: Value| match (a, kc) {
-        (Arg::Col { scale, .. }, _) => { let (m, ok, _) = short.decode(b, env, p, scale, false); (m, ok) }
+    let mut word = |b: &mut FunctionBuilder<'_>, env: &mut Env, a: Arg, p: Value, packed: bool| match (a, kc) {
+        // a value past the typmod's digits (a user's cast function stored it) is the shim's: `fits` sized the word by them
+        (Arg::Col { scale, digits, .. }, _) => {
+            let (m, ok, _) = short.decode(b, env, p, scale, false);
+            if packed {
+                return (m, ok);
+            }
+            let within = crate::ops::agg::numeric::num_word::digits_test(b, m, digits, IntCond::Ult);
+            (m, b.int_bin(IntBinOp::And, ok, within))
+        }
         (Arg::Const { .. }, Some((k, _))) => { let none = c(b, kn::KONST_NONE); (k, b.icmp(IntCond::Ne, k, none)) }
         (Arg::Const { .. }, None) => crate::refuse!(env.node, Reason::Bug { payload: "a num.arith constant without its entry word" }),
     };
-    let ((ma, oka), (mb, okb)) = (word(b, env, s.a, pa), word(b, env, s.b, pb));
+    let ((ma, oka), (mb, okb)) = (word(b, env, s.a, pa, packed.0), word(b, env, s.b, pb, packed.1));
     let (ok, t) = (b.int_bin(IntBinOp::And, oka, okb), b.bconst(true));
     // `*` by a constant: dscale = the column's + the constant's own (`+` / `-`: the column's, the constant no finer)
     let ds = kc.filter(|_| s.op == F_NUMERIC_MUL).map(|x| x.1);
@@ -245,6 +255,23 @@ mod tests {
         assert_eq!(eval_copy(&s, &nan, &img(5, 2)), (vec![0x00, 0xC0], 0), "NaN: the cold host, into the slot's start");
     }
 
+    /// A value past its column's typmod (a user's cast function stored it) is the shim's: the word a numeric(8, 2)
+    /// product is sized by does not hold 99999999.25 x 999999.25. One within it, 999999.25, is open-coded.
+    #[test]
+    fn a_value_past_its_typmod_is_the_shims() {
+        let col = |attno| Arg::Col { attno, scale: 2, digits: 8 };
+        for op in [F_NUMERIC_MUL, F_NUMERIC_ADD, F_NUMERIC_SUB] {
+            for (m, cold) in [(99_999_925i64, false), (999_999_925, true), (-9_999_999_925, true), (999_999_999_999_925, true)] {
+                let s = fits(op, col(1), col(2)).expect("two numeric(8, 2) columns fit");
+                let (ia, ib) = (img(m, 2), img(99_999_925, 2));
+                let mut want = vec![0u64; 8]; // alloc: Program
+                // SAFETY: `ia` / `ib` are live numeric images, `want` 64 writable bytes.
+                let w = unsafe { num_arith_cold(want.as_mut_ptr() as u64, ia.as_ptr() as u64, ib.as_ptr() as u64, op as u64) };
+                assert_eq!(eval_copy(&s, &ia, &ib), (payload(w), if cold { 0 } else { 8 }), "{m}e-2 op {op}");
+            }
+        }
+    }
+
     /// A constant operand read at run time at the column's scale (D407): either side, dscales up to the column's (hot;
     /// `*`'s dscale the column's plus the constant's) and finer (cold): the shim's payload byte for byte.
     #[test]
@@ -293,7 +320,7 @@ mod tests {
                 (bounded(bl, kv, digits), bl.int_bin(IntBinOp::Add, ds, sc))
             });
             let kp = if matches!(s.a, Arg::Const { .. }) { pa } else { pb };
-            let [v, _, _] = arith(bl, env, s, (pa, pb), kc, &mut |_, _| (kp, t), slot);
+            let [v, _, _] = arith(bl, env, s, (pa, pb), (false, false), kc, &mut |_, _| (kp, t), slot);
             let h = bl.declare_host_once("keep", &[Type::I64; 3], Some(Type::I64), keep as *const () as usize, HostFlags { touches_memory: true, ..HostFlags::default() });
             let (sl, o) = (bl.conv(ConvOp::PtrToInt, Type::I64, slot), bl.iconst(Type::I64, outp));
             bl.call_host(h, &[v, sl, o], Some(Type::I64)).expect("returns")

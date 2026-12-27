@@ -37,8 +37,9 @@ pub(crate) enum Tree<'g> {
     Cast { x: PgBox<'g, Tree<'g>>, scale: i16, digits: u32, typmod: i32 },
     /// D4567 (a): `x / k` at a sum's root, x one word and k a positive constant whose reciprocal is a finite decimal
     /// (decompose agg numeric.rs `div_form`): x x `c` at x's scale + `e`, numeric_div's quotient exactly; its display scale,
-    /// by row from x's mantissa (`scales`: select_div_scale), is the root's dscale word, at least the node's scale.
-    Div { x: PgBox<'g, Tree<'g>>, c: i64, e: i16, scales: gravity_decompose::catalog::numeric::DivScales },
+    /// by row from x's mantissa (`scales`: select_div_scale), is the root's dscale word, at least the node's scale. `k`: the
+    /// constant's mantissa and display scale.
+    Div { x: PgBox<'g, Tree<'g>>, c: i64, e: i16, k: (i64, u32), scales: gravity_decompose::catalog::numeric::DivScales },
 }
 
 pub(crate) fn scale_of(t: &Tree) -> i16 {
@@ -224,7 +225,7 @@ fn div<'g, 'p>(op: &'p types_nodes::primnodes::OpExpr<'p>, strict: bool, whens: 
     let s = u32::try_from(scale_of(&x)).ok()?;
     let scales = div_scales(s, digits_of(&x), km, ks)?;
     let at = s + e;
-    let t = Tree::Div { x: mcx::box_in(x, mcx), c, e: e as i16, scales };
+    let t = Tree::Div { x: mcx::box_in(x, mcx), c, e: e as i16, k: (km, ks), scales };
     (scales.min() >= at && at <= 18 && digits_of(&t) <= NARROW).then_some(t)
 }
 
