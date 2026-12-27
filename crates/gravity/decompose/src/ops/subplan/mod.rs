@@ -71,7 +71,7 @@ pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> R
                 b.graph.cte_reads.push(crate::facts::demand::cte::CteRead { plan_id: s.plan_id, cols });
                 let open = b.plan(root)?;
                 let open = crate::ops::shared::union::settle(&mut b.graph, open);
-                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id) {
+                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) {
                     true => crate::ops::shared::breaker::close(b, open, BreakerKind::Materialize, ROW_LAYOUT, Budget::Share, Spill::Runs, Kind::CteScan, id)?,
                     false => crate::ops::shared::breaker::spool(b, open, Kind::CteScan, id)?,
                 };
@@ -204,6 +204,12 @@ fn reprojects(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
     })
 }
 
+/// Whether the CTE's `open` reads a sort's rows from a run that may spill.
+fn sorted_run(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
+    let Source::Breaker { slot } = &open.source else { return false };
+    crate::breakers::decl_of(&b.graph, *slot).is_some_and(|d| matches!(d.breaker.kind, BreakerKind::Sort | BreakerKind::TopK) && d.breaker.spill == Spill::Runs)
+}
+
 /// D3373 (D3095's sorted form): CTE `plan_id` is read inside an InitPlan that is no CTE (a scalar subquery over it, run
 /// on demand) or (D3746, pganalyze's collector: a NOT IN over a CTE that calls pg_lock_status(), then UNION ALL its
 /// rows) inside a hashed SubPlan's plan, and by at least one more CteScan (outside it, or in another InitPlan). Its
@@ -217,8 +223,11 @@ fn reprojects(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
 /// another CTE's plan, a pulled set whose members would take in the shortcut's producers, and by a CteScan outside that
 /// plan (the statement's tree, an InitPlan's or SubPlan's, or a third CTE's plan); lowerv4 refused "a CTE whose producer
 /// a pipeline outside it also reads". CteScans all inside one other CTE's plan (a CTE that one other CTE's plan joins to
-/// itself) keep the shortcut: that set's members take the producers and nothing outside reads them.
-fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32) -> bool {
+/// itself) keep the shortcut, but for a sort's run: that set's members take the producers and nothing outside reads them.
+/// `sorted`: `spool` would hand the readers a sort's run (`sorted_run`). A run that spilled has room for one reader's merge
+/// (kernels ops/sort `begin_in`), so a second CteScan that reads beside the first needs the store, whose readers have a
+/// cursor each, as PostgreSQL's tuplestore gives them.
+fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
     let stmt = b.stmt;
     let scan = |x: Node<'_>| usize::from(x.node_tag() == NodeTag::T_CteScan && x.as_cte_scan().is_some_and(|c| c.ctePlanId == plan_id));
     // walked in place (decompose allocates nothing once warm, core_zero_alloc): each InitPlan is listed by one node only
@@ -251,7 +260,7 @@ fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32) -> bool {
             each_sub(e, &mut hashed);
         }
     });
-    (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes)
+    (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
 }
 
 /// Each SubPlan in expression tree `n` (`read_on_demand`'s hashed sets).

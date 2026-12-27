@@ -65,6 +65,22 @@ fn a_merge_takes_a_cte_that_ends_in_a_sort() {
     }
 }
 
+/// A CTE that ends in a sort and is read twice at once (tests/ctescan/sorted-cte-twice.plan) keeps its rows in a store of its
+/// own: a run that spilled has room for one reader's merge.
+#[test]
+fn a_sorted_cte_read_twice_shares_no_run() {
+    use gravity_abi::breaker::BreakerKind::{Materialize, Sort};
+    let p = common::manifest_dir().join("tests/ctescan/sorted-cte-twice.plan");
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let l = common::lower_fixture(&text).expect("the fixture decomposes").unwrap_or_else(|e| panic!("refused: {e:?}"));
+    let ps = &l.descs.pipelines;
+    let slots = |kind| ps.iter().filter_map(|p| p.breaker()).filter(|b| b.kind == kind).map(|b| b.slot).collect::<Vec<_>>();
+    let (runs, stores) = (slots(Sort), slots(Materialize));
+    let reads = |s: &[u8]| ps.iter().filter(|p| p.consumes.iter().any(|c| s.contains(c))).map(|p| p.breaker().map(|b| b.kind)).collect::<Vec<_>>();
+    assert_eq!((runs.len(), reads(&runs)), (1, vec![Some(Materialize)]), "the run's one reader fills the store");
+    assert!(!reads(&stores).is_empty() && !reads(&stores).contains(&Some(Materialize)), "the CTE's readers read the store");
+}
+
 fn grown(plan: &str) {
     let p = common::manifest_dir().join(plan);
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
