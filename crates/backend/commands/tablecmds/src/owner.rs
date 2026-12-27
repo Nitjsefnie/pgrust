@@ -250,6 +250,13 @@ pub(crate) fn ATExecChangeOwner<'mcx>(
         change_owner_recurse_to_sequences(mcx, relation_oid, new_owner_id, lockmode)?;
     }
 
+    // outside the branch: an owner change of before this rule left the companions with the old owner, the same one heals them
+    if tableam_vocab::is_pgrcolumnar_am_oid(target_rel.rd_rel.relam) {
+        for companion in pgrc_front::companions(relation_oid)? {
+            ATExecChangeOwner(mcx, companion, new_owner_id, true, lockmode)?;
+        }
+    }
+
     objectaccess::InvokeObjectPostAlterHook(RELATION_RELATION_ID, relation_oid, 0)?;
     class_rel.close(RowExclusiveLock)?;
     target_rel.close(NoLock)

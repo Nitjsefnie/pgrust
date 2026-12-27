@@ -25,7 +25,7 @@ use types_error::{
     ERRCODE_UNDEFINED_TABLE,
 };
 use types_nodes::parsenodes::ObjectType;
-use types_rel::{RELKIND_SEQUENCE, RELKIND_VIEW};
+use types_rel::{RELKIND_RELATION, RELKIND_SEQUENCE, RELKIND_VIEW};
 
 mod defacl;
 pub use defacl::{get_user_default_acl, DefaultAclRelationId, ExecAlterDefaultPrivilegesStmt};
@@ -432,6 +432,14 @@ pub fn pg_class_aclmask_ext(
     if superuser::superuser_arg(roleid)? {
         ReleaseSysCache(tuple);
         return Ok(mask);
+    }
+
+    // An ordinary table in a toast namespace is a pgrcolumnar table's companion: whole rows of its parent, past the
+    // parent's row security and column grants. Its rows are read through the parent alone; maintenance stays.
+    if relkind == RELKIND_RELATION
+        && catalog::IsToastNamespace(SysCacheGetAttrNotNull(RELOID, &tuple, ANUM_PG_CLASS_RELNAMESPACE)?.as_oid())
+    {
+        mask &= ACL_MAINTAIN;
     }
 
     let owner_id = SysCacheGetAttrNotNull(RELOID, &tuple, ANUM_PG_CLASS_RELOWNER)?.as_oid();
