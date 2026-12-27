@@ -954,13 +954,13 @@ fn attnos_admitted(source: &Source<'_>, attnos: &[i16]) -> Result<(), Refused> {
     }
 }
 
-/// V4R-37 b: a v4 program that declares `src.prune` reads this execution's extern parameters through `GraphWords.prune`'s
+/// V4R-37 b: a v4 program that declares `src.prune` or `nest.prune` reads this execution's extern parameters through `GraphWords.prune`'s
 /// handle, which `runner::eval_keys` sets at every execution. A composed Append's own exec pruning keeps its row; any other
 /// program with the protocol gets the handle alone (`nsubplans` 0: `prune::exec_skip` leaves its arms to the protocol).
 /// D3663: so does a program with a relation set its Append prunes at the executor start (`sets`: `SiteDesc::set_prune`),
 /// whose members exec `Initial` decides under the execution's parameters.
 fn v4_prune_handle<A: gravity_program::Allocator + Clone>(v4: Option<&gravity_program::protos::V4Descs<A>>, sets: bool, prune: Option<crate::ops::append::prune::ExecPrune>, params: ParamListHandle) -> Option<crate::ops::append::prune::ExecPrune> {
-    let declares = sets || v4.is_some_and(|d| d.protos.iter().any(|p| p.kind == gravity_program::protos::ProtoKind::Prune));
+    let declares = sets || v4.is_some_and(|d| d.protos.iter().any(|p| matches!(p.kind, gravity_program::protos::ProtoKind::Prune | gravity_program::protos::ProtoKind::NestPrune)));
     match prune {
         None if declares => Some(crate::ops::append::prune::ExecPrune { index: 0, nsubplans: 0, params }),
         p => p,
@@ -3004,6 +3004,8 @@ mod tests {
         let prune = V4Descs::new(vec![Proto::new(ProtoKind::Arms, 0), Proto::new(ProtoKind::Prune, 0)]); // alloc: Cold
         let got = v4_prune_handle(Some(&prune), false, None, params).expect("src.prune declared: the handle is carried");
         assert_eq!(got.nsubplans, 0, "the handle alone: exec_skip leaves the arms to the protocol");
+        let nest = V4Descs::new(vec![Proto::new(ProtoKind::NestPrune, 0)]); // alloc: Cold
+        assert!(v4_prune_handle(Some(&nest), false, None, params).is_some_and(|p| p.nsubplans == 0), "nest.prune reads the parameters per outer row");
         let own = crate::ops::append::prune::ExecPrune { index: 3, nsubplans: 4, params };
         assert!(v4_prune_handle(Some(&prune), false, Some(own), params).is_some_and(|p| p.index == 3 && p.nsubplans == 4));
         // D3663: a relation set pruned at the executor start carries the handle alone, with no protocol
