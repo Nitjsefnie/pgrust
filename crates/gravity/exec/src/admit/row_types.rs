@@ -249,6 +249,14 @@ mod tests {
     use super::*;
     use types_core::{INT4OID, TEXTOID};
 
+    fn targets<'m>(m: Mcx<'m>, vals: &[Node<'m>]) -> NodeList<'m> {
+        let mut l = NodeList::with_capacity(m, vals.len()).unwrap();
+        for (i, v) in vals.iter().enumerate() {
+            l.lappend(m, Node::mk_target_entry(m, *v, i as i16 + 1, None, false).unwrap()).unwrap();
+        }
+        l
+    }
+
     /// A table (int, text, a dropped column) against plans made while its columns were something else.
     #[test]
     fn a_plan_of_other_columns_is_refused() {
@@ -263,32 +271,25 @@ mod tests {
         let value = |t| Node::mk_const(m, t, -1, 0, 4, datum::Datum::from_i32(1), false, true).unwrap();
         let null = Node::mk_const(m, INT4OID, -1, 0, 4, datum::Datum::null(), true, true).unwrap();
         let var = |a, t| Node::mk_var(m, 1, a, t, -1, 0, 0).unwrap();
-        let list = |vals: &[Node<'_>]| {
-            let mut l = NodeList::with_capacity(m, vals.len()).unwrap();
-            for (i, v) in vals.iter().enumerate() {
-                l.lappend(m, Node::mk_target_entry(m, *v, i as i16 + 1, None, false).unwrap()).unwrap();
-            }
-            l
-        };
         let detail = |r: PgResult<()>| r.unwrap_err().detail.unwrap().to_string();
 
-        assert!(fit(1, &list(&[var(1, INT4OID), var(2, TEXTOID)]), &desc));
-        assert!(!fit(1, &list(&[var(2, INT4OID)]), &desc), "an int that is a text now");
-        assert!(!fit(1, &list(&[var(3, INT4OID)]), &desc), "dropped");
-        assert!(!fit(1, &list(&[var(4, INT4OID)]), &desc), "past the end");
-        assert!(fit(2, &list(&[var(2, INT4OID)]), &desc), "another table's column");
+        assert!(fit(1, &targets(m, &[var(1, INT4OID), var(2, TEXTOID)]), &desc));
+        assert!(!fit(1, &targets(m, &[var(2, INT4OID)]), &desc), "an int that is a text now");
+        assert!(!fit(1, &targets(m, &[var(3, INT4OID)]), &desc), "dropped");
+        assert!(!fit(1, &targets(m, &[var(4, INT4OID)]), &desc), "past the end");
+        assert!(fit(2, &targets(m, &[var(2, INT4OID)]), &desc), "another table's column");
 
         let (int, text) = (value(INT4OID), value(TEXTOID));
-        assert!(new_row(&list(&[int, text, null]), &desc).is_ok());
-        assert_eq!(detail(new_row(&list(&[int, int, null]), &desc)), "Table has type 25 at ordinal position 2, but query expects 23.");
-        assert_eq!(detail(new_row(&list(&[int, text, int]), &desc)), "Query provides a value for a dropped column at ordinal position 3.");
-        assert_eq!(detail(new_row(&list(&[int, text]), &desc)), "Query has too few columns.");
-        assert_eq!(detail(new_row(&list(&[int, text, null, int]), &desc)), "Query has too many columns.");
+        assert!(new_row(&targets(m, &[int, text, null]), &desc).is_ok());
+        assert_eq!(detail(new_row(&targets(m, &[int, int, null]), &desc)), "Table has type 25 at ordinal position 2, but query expects 23.");
+        assert_eq!(detail(new_row(&targets(m, &[int, text, int]), &desc)), "Query provides a value for a dropped column at ordinal position 3.");
+        assert_eq!(detail(new_row(&targets(m, &[int, text]), &desc)), "Query has too few columns.");
+        assert_eq!(detail(new_row(&targets(m, &[int, text, null, int]), &desc)), "Query has too many columns.");
 
         let cols = |c: &[i32]| IntList::from_slice(m, c).unwrap();
-        assert!(assigned(&list(&[text, int]), &cols(&[2, 1]), &desc).is_ok());
-        assert_eq!(detail(assigned(&list(&[int]), &cols(&[2]), &desc)), "Table has type 25 at ordinal position 2, but query expects 23.");
-        assert_eq!(detail(assigned(&list(&[int]), &cols(&[3]), &desc)), "Query provides a value for a dropped column at ordinal position 3.");
-        assert!(targets_fit(&list(&[text]), &[2], &desc) && !targets_fit(&list(&[int]), &[2], &desc));
+        assert!(assigned(&targets(m, &[text, int]), &cols(&[2, 1]), &desc).is_ok());
+        assert_eq!(detail(assigned(&targets(m, &[int]), &cols(&[2]), &desc)), "Table has type 25 at ordinal position 2, but query expects 23.");
+        assert_eq!(detail(assigned(&targets(m, &[int]), &cols(&[3]), &desc)), "Query provides a value for a dropped column at ordinal position 3.");
+        assert!(targets_fit(&targets(m, &[text]), &[2], &desc) && !targets_fit(&targets(m, &[int]), &[2], &desc));
     }
 }
