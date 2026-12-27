@@ -46,10 +46,27 @@ pub(crate) fn producer_of(program: &Program, c: usize, slot: u8) -> Option<usize
 }
 
 /// The right side's pipelines an empty left runs empty (D1274: from the program, in program order): every pipeline after
-/// the left producer `lp` up to the right producer `rp` that no pipeline outside the side but the emit `k` reads.
+/// the left producer `lp` up to the right producer `rp` that no pipeline outside the side but the emit `k` reads. Less what
+/// runs on demand (`on_demand`): nothing of an empty side asks for it, and it runs once, at whichever call first does, so a
+/// mark left from an earlier call of the set operation gave a later one an InitPlan's NULL or a CTE without rows.
 fn skip_mask(program: &Program, k: usize, lp: usize, rp: usize, mask: ChargedVec<u64>) -> ChargedVec<u64> {
     let reads = |c: usize, x: usize| program.pipelines[c].consumes.iter().any(|&s| producer_of(program, c, s) == Some(x));
-    mask_of(program.pipelines.len(), &reads, k, lp, rp, mask)
+    let mut mask = mask_of(program.pipelines.len(), &reads, k, lp, rp, mask);
+    for p in program.v4.iter().flat_map(|d| d.protos.iter()).filter(|p| on_demand(p) && (lp + 1..=rp).contains(&(p.pipeline as usize))) {
+        for x in program.members(p.pipeline as usize).members {
+            if let Some(w) = mask.get_mut(x as usize / 64) {
+                *w &= !(1 << (x % 64));
+            }
+        }
+    }
+    mask
+}
+
+/// Whether proto `p` names a pipeline that runs, with its producers, when a reader first asks: an InitPlan, a lazy hashed
+/// SubPlan's set, a pulled set (a CTE's plan, a window's fill, a merge join's inner).
+fn on_demand(p: &Proto) -> bool {
+    use gravity_program::protos::{pulled, ProtoKind, SUBHASH_LAZY};
+    p.kind == ProtoKind::Init || p.kind == ProtoKind::SubHash && p.arg & SUBHASH_LAZY != 0 || pulled(p)
 }
 
 /// `skip_mask` over `n` pipelines where `reads(c, x)` says pipeline `c` reads pipeline `x`'s product (word w bit b =
@@ -90,8 +107,30 @@ impl Live for SkipLive {
 
 #[cfg(test)]
 mod tests {
-    use super::mask_of;
+    use super::{mask_of, skip_mask};
     use memledger::ChargedVec;
+
+    /// 0 the left producer; 1 a scan and 2 the pipeline that runs it on demand; 3 the right producer; 4 the emit.
+    #[test]
+    fn what_runs_on_demand_is_never_in_the_skip_set() {
+        use gravity_abi::breaker::{Breaker, BreakerKind};
+        use gravity_program::protos::{Proto, ProtoKind, V4Descs, SUBHASH_LAZY};
+        use gravity_program::{Arena, Code, End, Layout, Pipeline, Program, Reason, SiteDesc, WritePlan};
+        let mask = |protos: Vec<Proto>| {
+            let st = Arena::new(1 << 16);
+            let sites = [SiteDesc::range_source(st.handle(), 7, &[1])];
+            let layout = Layout { nsites: 1, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
+            let into = |s| Pipeline::eligible(0, End::Breaker(Breaker::sized(BreakerKind::PlainAgg, 64).in_slot(s)), 10);
+            let pipes = [into(0), into(3), into(2).consuming(&[3]), into(1), Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite).consuming(&[0, 1])];
+            let p = Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.map(|p| (p, Code::hand(crate::ops::ctescan::raw::test_noop)))).with_v4(V4Descs::new(protos));
+            skip_mask(&p, 4, 0, 3, ChargedVec::none()).to_vec() // alloc: Cold
+        };
+        assert_eq!(mask(vec![]), [0b1110]); // alloc: Cold
+        for p in [Proto::new(ProtoKind::Init, 2).arg(1), Proto::new(ProtoKind::Cte, 2), Proto::new(ProtoKind::SubHash, 2).arg(SUBHASH_LAZY)] {
+            assert_eq!(mask(vec![p]), [0b1000], "{:?}", p.kind); // alloc: Cold
+        }
+        assert_eq!(mask(vec![Proto::new(ProtoKind::SubHash, 2)]), [0b1110], "a set built in program order"); // alloc: Cold
+    }
 
     /// D1274: the skip set is the right side (lp, rp], less a pipeline another pipeline outside the side reads; the
     /// emit's reads do not count.

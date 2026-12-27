@@ -1,0 +1,206 @@
+Parsed test spec with 1 sessions
+
+starting permutation: initplan unrelated cte nested
+step initplan: SELECT * FROM so_show('SELECT id FROM so_b WHERE id <= o.k + 1 AND id < (SELECT count(*) FROM so_k)');
+op           |n|ids                                  
+-------------+-+-------------------------------------
+EXCEPT       |1|                                     
+EXCEPT       |2|                                     
+EXCEPT       |3|                                     
+EXCEPT       |4|                                     
+EXCEPT       |5|                                     
+EXCEPT ALL   |1|                                     
+EXCEPT ALL   |2|                                     
+EXCEPT ALL   |3|                                     
+EXCEPT ALL   |4|                                     
+EXCEPT ALL   |5|                                     
+INTERSECT    |1|                                     
+INTERSECT    |2|0,1,2                                
+INTERSECT    |3|0,1,2,3                              
+INTERSECT    |4|                                     
+INTERSECT    |5|0,1,2,3,4                            
+INTERSECT ALL|1|                                     
+INTERSECT ALL|2|0,0,0,1,1,1,1,2,2,2,2                
+INTERSECT ALL|3|0,0,0,1,1,1,1,2,2,2,2,3,3,3,3        
+INTERSECT ALL|4|                                     
+INTERSECT ALL|5|0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4
+(20 rows)
+
+step unrelated: SELECT * FROM so_show('SELECT k FROM so_k WHERE v < (SELECT 5)');
+op           |n|ids                        
+-------------+-+---------------------------
+EXCEPT       |1|                           
+EXCEPT       |2|                           
+EXCEPT       |3|                           
+EXCEPT       |4|                           
+EXCEPT       |5|                           
+EXCEPT ALL   |1|                           
+EXCEPT ALL   |2|0,0,1,1,1,2,2,2            
+EXCEPT ALL   |3|0,0,1,1,1,2,2,2,3,3,3      
+EXCEPT ALL   |4|                           
+EXCEPT ALL   |5|0,0,1,1,1,2,2,2,3,3,3,4,4,4
+INTERSECT    |1|                           
+INTERSECT    |2|0,1,2                      
+INTERSECT    |3|0,1,2,3                    
+INTERSECT    |4|                           
+INTERSECT    |5|0,1,2,3,4                  
+INTERSECT ALL|1|                           
+INTERSECT ALL|2|0,1,2                      
+INTERSECT ALL|3|0,1,2,3                    
+INTERSECT ALL|4|                           
+INTERSECT ALL|5|0,1,2,3,4                  
+(20 rows)
+
+step cte: SELECT * FROM so_show('(WITH c AS MATERIALIZED (SELECT k FROM so_k WHERE v < 8) SELECT k FROM c WHERE k <= o.k + 1)');
+op           |n|ids                        
+-------------+-+---------------------------
+EXCEPT       |1|                           
+EXCEPT       |2|                           
+EXCEPT       |3|                           
+EXCEPT       |4|                           
+EXCEPT       |5|                           
+EXCEPT ALL   |1|                           
+EXCEPT ALL   |2|0,0,1,1,1,2,2,2            
+EXCEPT ALL   |3|0,0,1,1,1,2,2,2,3,3,3      
+EXCEPT ALL   |4|                           
+EXCEPT ALL   |5|0,0,1,1,1,2,2,2,3,3,3,4,4,4
+INTERSECT    |1|                           
+INTERSECT    |2|0,1,2                      
+INTERSECT    |3|0,1,2,3                    
+INTERSECT    |4|                           
+INTERSECT    |5|0,1,2,3,4                  
+INTERSECT ALL|1|                           
+INTERSECT ALL|2|0,1,2                      
+INTERSECT ALL|3|0,1,2,3                    
+INTERSECT ALL|4|                           
+INTERSECT ALL|5|0,1,2,3,4                  
+(20 rows)
+
+step nested: SELECT * FROM so_show('(SELECT id FROM so_b WHERE id <= o.k + 1 EXCEPT SELECT k FROM so_k WHERE v < (SELECT 2) AND k < o.k)');
+op           |n|ids                            
+-------------+-+-------------------------------
+EXCEPT       |1|                               
+EXCEPT       |2|0,1                            
+EXCEPT       |3|0,1                            
+EXCEPT       |4|                               
+EXCEPT       |5|0,1                            
+EXCEPT ALL   |1|                               
+EXCEPT ALL   |2|0,0,0,1,1,1,1,2,2,2            
+EXCEPT ALL   |3|0,0,0,1,1,1,1,2,2,2,3,3,3      
+EXCEPT ALL   |4|                               
+EXCEPT ALL   |5|0,0,0,1,1,1,1,2,2,2,3,3,3,4,4,4
+INTERSECT    |1|                               
+INTERSECT    |2|2                              
+INTERSECT    |3|2,3                            
+INTERSECT    |4|                               
+INTERSECT    |5|2,3,4                          
+INTERSECT ALL|1|                               
+INTERSECT ALL|2|2                              
+INTERSECT ALL|3|2,3                            
+INTERSECT ALL|4|                               
+INTERSECT ALL|5|2,3,4                          
+(20 rows)
+
+
+starting permutation: sorted initplan unrelated cte nested
+step sorted: SET enable_hashagg = off;
+step initplan: SELECT * FROM so_show('SELECT id FROM so_b WHERE id <= o.k + 1 AND id < (SELECT count(*) FROM so_k)');
+op           |n|ids                                  
+-------------+-+-------------------------------------
+EXCEPT       |1|                                     
+EXCEPT       |2|                                     
+EXCEPT       |3|                                     
+EXCEPT       |4|                                     
+EXCEPT       |5|                                     
+EXCEPT ALL   |1|                                     
+EXCEPT ALL   |2|                                     
+EXCEPT ALL   |3|                                     
+EXCEPT ALL   |4|                                     
+EXCEPT ALL   |5|                                     
+INTERSECT    |1|                                     
+INTERSECT    |2|0,1,2                                
+INTERSECT    |3|0,1,2,3                              
+INTERSECT    |4|                                     
+INTERSECT    |5|0,1,2,3,4                            
+INTERSECT ALL|1|                                     
+INTERSECT ALL|2|0,0,0,1,1,1,1,2,2,2,2                
+INTERSECT ALL|3|0,0,0,1,1,1,1,2,2,2,2,3,3,3,3        
+INTERSECT ALL|4|                                     
+INTERSECT ALL|5|0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4
+(20 rows)
+
+step unrelated: SELECT * FROM so_show('SELECT k FROM so_k WHERE v < (SELECT 5)');
+op           |n|ids                        
+-------------+-+---------------------------
+EXCEPT       |1|                           
+EXCEPT       |2|                           
+EXCEPT       |3|                           
+EXCEPT       |4|                           
+EXCEPT       |5|                           
+EXCEPT ALL   |1|                           
+EXCEPT ALL   |2|0,0,1,1,1,2,2,2            
+EXCEPT ALL   |3|0,0,1,1,1,2,2,2,3,3,3      
+EXCEPT ALL   |4|                           
+EXCEPT ALL   |5|0,0,1,1,1,2,2,2,3,3,3,4,4,4
+INTERSECT    |1|                           
+INTERSECT    |2|0,1,2                      
+INTERSECT    |3|0,1,2,3                    
+INTERSECT    |4|                           
+INTERSECT    |5|0,1,2,3,4                  
+INTERSECT ALL|1|                           
+INTERSECT ALL|2|0,1,2                      
+INTERSECT ALL|3|0,1,2,3                    
+INTERSECT ALL|4|                           
+INTERSECT ALL|5|0,1,2,3,4                  
+(20 rows)
+
+step cte: SELECT * FROM so_show('(WITH c AS MATERIALIZED (SELECT k FROM so_k WHERE v < 8) SELECT k FROM c WHERE k <= o.k + 1)');
+op           |n|ids                        
+-------------+-+---------------------------
+EXCEPT       |1|                           
+EXCEPT       |2|                           
+EXCEPT       |3|                           
+EXCEPT       |4|                           
+EXCEPT       |5|                           
+EXCEPT ALL   |1|                           
+EXCEPT ALL   |2|0,0,1,1,1,2,2,2            
+EXCEPT ALL   |3|0,0,1,1,1,2,2,2,3,3,3      
+EXCEPT ALL   |4|                           
+EXCEPT ALL   |5|0,0,1,1,1,2,2,2,3,3,3,4,4,4
+INTERSECT    |1|                           
+INTERSECT    |2|0,1,2                      
+INTERSECT    |3|0,1,2,3                    
+INTERSECT    |4|                           
+INTERSECT    |5|0,1,2,3,4                  
+INTERSECT ALL|1|                           
+INTERSECT ALL|2|0,1,2                      
+INTERSECT ALL|3|0,1,2,3                    
+INTERSECT ALL|4|                           
+INTERSECT ALL|5|0,1,2,3,4                  
+(20 rows)
+
+step nested: SELECT * FROM so_show('(SELECT id FROM so_b WHERE id <= o.k + 1 EXCEPT SELECT k FROM so_k WHERE v < (SELECT 2) AND k < o.k)');
+op           |n|ids                            
+-------------+-+-------------------------------
+EXCEPT       |1|                               
+EXCEPT       |2|0,1                            
+EXCEPT       |3|0,1                            
+EXCEPT       |4|                               
+EXCEPT       |5|0,1                            
+EXCEPT ALL   |1|                               
+EXCEPT ALL   |2|0,0,0,1,1,1,1,2,2,2            
+EXCEPT ALL   |3|0,0,0,1,1,1,1,2,2,2,3,3,3      
+EXCEPT ALL   |4|                               
+EXCEPT ALL   |5|0,0,0,1,1,1,1,2,2,2,3,3,3,4,4,4
+INTERSECT    |1|                               
+INTERSECT    |2|2                              
+INTERSECT    |3|2,3                            
+INTERSECT    |4|                               
+INTERSECT    |5|2,3,4                          
+INTERSECT ALL|1|                               
+INTERSECT ALL|2|2                              
+INTERSECT ALL|3|2,3                            
+INTERSECT ALL|4|                               
+INTERSECT ALL|5|2,3,4                          
+(20 rows)
+
