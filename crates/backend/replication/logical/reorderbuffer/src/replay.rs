@@ -710,7 +710,6 @@ impl ReorderBuffer {
                         }
                         relations.push(rel);
                     }
-                    let mut change = self.changes[cur as usize].take().expect("live change");
                     // ReorderBufferApplyTruncate (reorderbuffer.c:2085).
                     let cb = if streaming {
                         self.callbacks
@@ -719,23 +718,18 @@ impl ReorderBuffer {
                     } else {
                         self.callbacks.apply_truncate
                     };
-                    let r = cb(self, txn, &relations, &mut change);
-                    self.changes[cur as usize] = Some(change);
-                    r?;
+                    self.lend_change(cur, |rb, change| cb(rb, txn, &relations, change))?;
                 }
                 Message => {
                     self.apply_message(txn, cur, streaming)?;
                 }
                 Invalidation => {
-                    let change = self.changes[cur as usize].take().expect("live change");
-                    let r = match &change.data {
+                    self.lend_change(cur, |_, change| match &change.data {
                         ReorderBufferChangeData::Inval { invalidations } => {
                             execute_invalidations(invalidations)
                         }
                         _ => unreachable!("invalidation change carries Inval data"),
-                    };
-                    self.changes[cur as usize] = Some(change);
-                    r?;
+                    })?;
                 }
                 InternalSnapshot => {
                     snapmgr::TeardownHistoricSnapshot(false);
@@ -967,7 +961,6 @@ impl ReorderBuffer {
         work: ChangeId,
         streaming: bool,
     ) -> PgResult<()> {
-        let mut change = self.changes[work as usize].take().expect("live change");
         let cb = if streaming {
             self.callbacks
                 .stream_change
@@ -975,8 +968,19 @@ impl ReorderBuffer {
         } else {
             self.callbacks.apply_change
         };
-        let r = cb(self, txn, relation, &mut change);
-        self.changes[work as usize] = Some(change);
+        self.lend_change(work, |rb, change| cb(rb, txn, relation, change))
+    }
+
+    /// `f` over a change taken out of its slot. It is back whichever way `f` fails, by a returned error or a raised one: the
+    /// clean-up walks the list the change still stands on.
+    fn lend_change(
+        &mut self,
+        id: ChangeId,
+        f: impl FnOnce(&mut Self, &mut crate::ReorderBufferChange) -> PgResult<()>,
+    ) -> PgResult<()> {
+        let mut change = self.changes[id as usize].take().expect("live change");
+        let r = elog::catch_raised(|| f(self, &mut change));
+        self.changes[id as usize] = Some(change);
         r
     }
 
@@ -994,9 +998,8 @@ impl ReorderBuffer {
         Ok(relcache::RelationIdGetRelation(reloid)?.is_some_and(|r| companion_of(&r).is_some()))
     }
 
-    fn apply_message(&mut self, txn: TxnId, cur: ChangeId, streaming: bool) -> PgResult<()> {
-        let change = self.changes[cur as usize].take().expect("live change");
-        let lsn = change.lsn;
+    pub(crate) fn apply_message(&mut self, txn: TxnId, cur: ChangeId, streaming: bool) -> PgResult<()> {
+        let lsn = self.change(cur).lsn;
         // ReorderBufferApplyMessage (reorderbuffer.c:2098).
         let cb = if streaming {
             self.callbacks
@@ -1005,14 +1008,12 @@ impl ReorderBuffer {
         } else {
             self.callbacks.message
         };
-        let r = match &change.data {
+        self.lend_change(cur, |rb, change| match &change.data {
             ReorderBufferChangeData::Msg { prefix, message } => {
-                cb(self, Some(txn), lsn, true, prefix, message)
+                cb(rb, Some(txn), lsn, true, prefix, message)
             }
             _ => unreachable!("message change carries Msg data"),
-        };
-        self.changes[cur as usize] = Some(change);
-        r
+        })
     }
 
     pub fn abort(

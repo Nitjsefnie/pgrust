@@ -449,6 +449,19 @@ fn a_raised_error_takes_the_historic_snapshot_down() {
     assert!(!snapmgr::HistoricSnapshotActive());
 }
 
+/// The change lent to the callback is back in its slot after a raised error: the clean-up walks the list it stands on.
+#[test]
+fn a_raised_error_leaves_the_change_on_its_list() {
+    let mut rb = rb();
+    rb.callbacks.message = refused_message_cb;
+    rb.queue_message(5, None, 43, true, b"pfx", b"body").unwrap();
+    let txn = rb.txn_by_xid(5, false, 0, false).0.unwrap();
+    let cid = rb.txn(txn).changes.head;
+    assert_eq!(rb.apply_message(txn, cid, false).unwrap_err().message(), "out of memory");
+    rb.cleanup_txn(txn).unwrap();
+    assert!(rb.txn_by_xid(5, false, 0, false).0.is_none());
+}
+
 #[test]
 fn transactional_message_is_queued() {
     let mut rb = rb();
