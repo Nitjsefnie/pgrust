@@ -428,7 +428,7 @@ fn park_salt(a: &Admitted) -> Option<u64> {
         }
     };
     mix(init_small::globals::MyDatabaseId() as u64);
-    for i in 0..a.registry.len() {
+    for i in (0..a.registry.len()).filter(|&i| !a.registry.is_unused(i)) {
         if let Some(r) = a.registry.range_recipe(i) {
             mix(r.heap as u64);
             mix(r.natts as u64);
@@ -487,7 +487,7 @@ fn depot_salt(reg: &gravity_hosts::ops::HostRegistry, db: u64, fetch: bool) -> O
         }
     };
     mix(db);
-    for i in 0..reg.len() {
+    for i in (0..reg.len()).filter(|&i| !reg.is_unused(i)) {
         if let Some(r) = reg.granule_recipe(i) {
             mix_granule(&mut mix, r);
         } else if let Some(r) = reg.fetch_recipe(i).filter(|_| fetch) {

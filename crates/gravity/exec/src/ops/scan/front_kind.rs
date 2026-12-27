@@ -32,6 +32,8 @@ pub(crate) enum TplKind {
     RungAmRows,
     /// A rung recipe this module does not know: answered as binding from the graph (never filed under the front key).
     RungOther,
+    /// A site that is no source: nothing to bind.
+    Unused,
 }
 
 pub(crate) fn tpl_kind(t: &RecipeTpl) -> TplKind {
@@ -49,6 +51,7 @@ pub(crate) fn tpl_kind(t: &RecipeTpl) -> TplKind {
         RecipeTpl::Rung(any) if any.downcast_ref::<Local<MorselTpl>>().is_some() => TplKind::RungMorsel,
         RecipeTpl::Rung(any) if any.downcast_ref::<AmRowsRecipe>().is_some() => TplKind::RungAmRows,
         RecipeTpl::Rung(_) => TplKind::RungOther,
+        RecipeTpl::Unused => TplKind::Unused,
     }
 }
 
@@ -60,7 +63,7 @@ pub(crate) fn tpl_kind(t: &RecipeTpl) -> TplKind {
 pub(crate) fn graph_use(k: TplKind) -> bool {
     match k {
         TplKind::Bitmap | TplKind::RungTree | TplKind::RungOther => true,
-        TplKind::Index | TplKind::BitmapPlan | TplKind::Range | TplKind::Granule | TplKind::Fetch | TplKind::RungTreePlan | TplKind::RungTid | TplKind::RungSample | TplKind::RungMorsel | TplKind::RungAmRows => false,
+        TplKind::Index | TplKind::BitmapPlan | TplKind::Range | TplKind::Granule | TplKind::Fetch | TplKind::RungTreePlan | TplKind::RungTid | TplKind::RungSample | TplKind::RungMorsel | TplKind::RungAmRows | TplKind::Unused => false,
     }
 }
 

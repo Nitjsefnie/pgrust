@@ -836,7 +836,7 @@ fn site_fits(site: &gravity_program::SiteDesc, s: &Source<'_>) -> bool {
     s.relation().is_some_and(|(_, relid, _)| relid == site.relation) && index == site.index
 }
 
-/// One host recipe per source site of the program, in site order: the site's own relation,
+/// One host recipe per site of the program up to its last source, in site order (no source: `RecipeTpl::Unused`): the site's own relation,
 /// index and attributes (a write widens its site), the graph's source for the access method and the plan's index clauses.
 fn registry(program: &Program, graph: &PipelineGraph<'static>, pstmt: &'static PlannedStmt<'static>, mcx: Mcx<'static>) -> PgResult<Result<Arc<RecipeSet>, Refused>> {
     let mut all: Vec<(&Source<'static>, i32)> = Vec::new(); // alloc: Program
@@ -902,8 +902,14 @@ fn registry(program: &Program, graph: &PipelineGraph<'static>, pstmt: &'static P
     let mut reg: TplVec<RecipeTpl> = raw::tpl_list(&mut root);
     let lists = raw::tpl_lists(&mut root);
     // one block of the list's final size: the root keeps no smaller blocks a growth would leave behind
-    tpl_room(&mut reg, program.sites.iter().filter(|s| s.is_source()).count(), true, RECIPE_ROOT);
-    for (si, site) in program.sites.iter().enumerate().filter(|(_, s)| s.is_source()) {
+    let sited = program.sites.iter().rposition(|s| s.is_source()).map_or(0, |last| last + 1);
+    tpl_room(&mut reg, sited, true, RECIPE_ROOT);
+    for (si, site) in program.sites.iter().enumerate().take(sited) {
+        // every reader asks for a recipe by site number
+        if !site.is_source() {
+            tpl_push(&mut reg, RecipeTpl::Unused, RECIPE_ROOT);
+            continue;
+        }
         let fits = |i: usize| site_fits(site, all[i].0);
         let find = |unused: bool| order.iter().copied().find(|&i| (!unused || !used[i]) && fits(i));
         // a driving site binds the source its pipeline read (`Pipeline::source_of`), else the first fitting one
@@ -989,6 +995,8 @@ pub enum RecipeTpl<S = SiteTpl, G = GranuleTpl> {
     HeapFetch(gravity_hosts::ops::sort::heap_fetch::HeapFetchRecipe),
     /// A later rung's recipe kind, bound by its own `BIND` table.
     Rung(Arc<dyn core::any::Any + Send + Sync>),
+    /// A site that is no source and stands before one (`registry`).
+    Unused,
 }
 
 /// A site's recipe as a rung admits it (`AdmitResult`): an index or granule walk's recipe with its own lists, until
@@ -1007,6 +1015,7 @@ impl AdmitTpl {
             RecipeTpl::Fetch(r) => RecipeTpl::Fetch(r),
             RecipeTpl::HeapFetch(r) => RecipeTpl::HeapFetch(r),
             RecipeTpl::Rung(r) => RecipeTpl::Rung(r),
+            RecipeTpl::Unused => RecipeTpl::Unused,
         }
     }
 }
@@ -1037,6 +1046,10 @@ fn registry_from(recipes: &[RecipeTpl], graph: Option<&PipelineGraph<'static>>, 
     // memsig E-pub t4: what the registry grows at bind (the sample seeds) on the binding statement's session (charge_to)
     reg.charge_to(cx.owner);
     for r in recipes {
+        if matches!(r, RecipeTpl::Unused) {
+            reg.push_unused();
+            continue;
+        }
         let mut done = false;
         for f in RUNGS.iter().flat_map(|r| r.1.iter()) {
             match f(r, &mut reg, &cx, exprs)? {
@@ -2927,6 +2940,7 @@ mod tests {
             (TplKind::RungSample, false),
             (TplKind::RungMorsel, false),
             (TplKind::RungOther, true),
+            (TplKind::Unused, false),
         ];
         for (k, w) in want {
             assert_eq!(graph_use(k), w, "{k:?}");

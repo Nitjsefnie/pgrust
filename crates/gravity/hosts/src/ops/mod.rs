@@ -37,6 +37,8 @@ pub enum Recipe {
     Fetch(FetchRecipe),
     /// A later rung's recipe kind (`recipe.rs`), derived by its own table.
     Rung(Box<dyn HostRecipe>),
+    /// A site that is no source and stands before one: it holds the entry of its number, so that entry `i` is site `i`'s.
+    Unused,
 }
 
 /// Each rung's derive and its sources' largest size (lowerv3 design §7.4): one line per rung, written once; a rung that
@@ -166,6 +168,15 @@ impl HostRegistry {
         self.push_recipe(Recipe::Rung(r));
     }
 
+    /// The entry of a site that is no source (`Recipe::Unused`); a source's entry has to follow.
+    pub fn push_unused(&mut self) {
+        self.push_recipe(Recipe::Unused);
+    }
+
+    pub fn is_unused(&self, i: usize) -> bool {
+        matches!(self.recipes.get(i), Some(Recipe::Unused))
+    }
+
     fn push_recipe(&mut self, r: Recipe) {
         if let Recipe::Rung(h) = &r {
             self.rung_hint = self.rung_hint.max(h.size_hint());
@@ -286,13 +297,39 @@ impl HostRegistry {
 
     /// Every relation a recipe reads (a relation may repeat).
     pub fn relids(&self) -> impl Iterator<Item = types_core::Oid> + '_ {
-        self.recipes.iter().map(|r| match r {
-            Recipe::Index(r) | Recipe::Bitmap(r, _) => r.heap,
-            Recipe::Range(r) => r.heap,
-            Recipe::Granule(r) => r.rel,
-            Recipe::Fetch(r) => r.rel,
-            Recipe::Rung(r) => r.rel(),
+        self.recipes.iter().filter_map(|r| {
+            Some(match r {
+                Recipe::Index(r) | Recipe::Bitmap(r, _) => r.heap,
+                Recipe::Range(r) => r.heap,
+                Recipe::Granule(r) => r.rel,
+                Recipe::Fetch(r) => r.rel,
+                Recipe::Rung(r) => r.rel(),
+                Recipe::Unused => return None,
+            })
         })
+    }
+
+    /// The entry of the next source site: the driver asks for the sources alone, in site order, Node after Node.
+    fn next_source(&mut self) -> usize {
+        assert!(!self.recipes.is_empty(), "gravity: derive without recipes");
+        loop {
+            let i = self.next % self.recipes.len();
+            self.next += 1;
+            if !self.is_unused(i) {
+                return i;
+            }
+        }
+    }
+
+    fn derive_at(&self, i: usize, desc: &SiteDesc, a: ArenaRef) -> SourceBox {
+        let r = &self.recipes[i];
+        if let Recipe::Rung(h) = r {
+            return h.derive(desc, a);
+        }
+        match DERIVES.iter().find_map(|d| (d.0)(r, i, desc, a)) {
+            Some(s) => s,
+            None => panic!("gravity: recipe {i} has no rung that derives it"),
+        }
     }
 
     pub fn rewind(&mut self) {
@@ -324,40 +361,27 @@ impl Derive for HostRegistry {
     }
 
     fn derive_source(&mut self, desc: &SiteDesc, a: ArenaRef) -> SourceBox {
-        assert!(!self.recipes.is_empty(), "gravity: derive without recipes");
-        let i = self.next % self.recipes.len();
-        self.next += 1;
-        let r = &self.recipes[i];
-        if let Recipe::Rung(h) = r {
-            return h.derive(desc, a);
-        }
-        match DERIVES.iter().find_map(|d| (d.0)(r, i, desc, a)) {
-            Some(s) => s,
-            None => panic!("gravity: recipe {i} has no rung that derives it"),
-        }
+        let i = self.next_source();
+        self.derive_at(i, desc, a)
     }
 
     /// D3014O: a worker's copy of a site a worker probes: its recipe's worker form (`index_probe.rs`), else the leader's
     /// form (which a worker's bind traps; exec's run keeps such an execution on the leader).
     fn derive_worker_source(&mut self, desc: &SiteDesc, a: ArenaRef) -> SourceBox {
-        assert!(!self.recipes.is_empty(), "gravity: derive without recipes");
-        let i = self.next % self.recipes.len();
+        let i = self.next_source();
         let attrs = crate::ops::scan::index_probe::lanes_served(desc);
         if let Some(src) = self.worker_probe(i).filter(|_| desc.worker_probe() && attrs).map(|p| crate::ops::scan::index_probe::derive(p, i, a)) {
-            self.next += 1;
             return src;
         }
         // a leaves site's worker: its share of the run's leaf walk (index_leaves.rs)
         if let Some(src) = self.leaf_site(i).and_then(|r| r.leaves()).filter(|_| desc.leaves() && attrs).map(|l| crate::ops::scan::index_leaves::derive(l, i, a)) {
-            self.next += 1;
             return src;
         }
         // a ranges site's worker: its claims' ranges (index_ranges.rs)
         if let Some(src) = self.range_site(i).and_then(|r| r.ranges()).filter(|_| desc.ranges() && attrs).map(|g| crate::ops::scan::index_ranges::derive(g, i, a)) {
-            self.next += 1;
             return src;
         }
-        self.derive_source(desc, a)
+        self.derive_at(i, desc, a)
     }
 
     fn writer_size_hint(&self) -> usize {
@@ -408,6 +432,22 @@ impl Derive for HostRegistry {
     fn derive_locker(&mut self, plan: &WritePlan, a: ArenaRef) -> ArenaBox<dyn Locker> {
         self.next = 0;
         box_locker(LockHost::new(plan), a)
+    }
+}
+
+#[cfg(test)]
+mod unused_tests {
+    #[test]
+    fn a_site_without_a_source_keeps_its_number_and_is_stepped_over() {
+        let parts = std::sync::Arc::new(pgrc_read::PartRegistry::new(1 << 20)); // alloc: Cold
+        let r = |rel| super::scan::pgrc::granule_source::GranuleRecipe::for_test(rel, &[1], parts.clone());
+        let mut reg = super::HostRegistry::new();
+        reg.push_granule(r(7));
+        reg.push_unused();
+        reg.push_granule(r(9));
+        assert_eq!((0..3).map(|i| reg.granule_recipe(i).map(|r| r.rel)).collect::<Vec<_>>(), [Some(7), None, Some(9)]);
+        assert_eq!(reg.relids().collect::<Vec<_>>(), [7, 9]);
+        assert_eq!((0..4).map(|_| reg.next_source()).collect::<Vec<_>>(), [0, 2, 0, 2], "two Nodes' sources");
     }
 }
 
