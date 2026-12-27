@@ -268,8 +268,8 @@ SHOT_OUT=/tmp/psql.png wasm/wasm-psql-web-e2e.sh # pick the screenshot path
 ```
 
 Do not serve or deploy this page with `Cross-Origin-Embedder-Policy: require-corp`.
-The app does not need cross-origin isolation, and COEP blocks PostHog's hosted
-analytics script.
+The app does not need cross-origin isolation, and COEP blocks the scripts the blog
+pages load from other hosts.
 
 Type SQL at the `pgrust=#` prompt and press **Enter** (end a statement with `;`
 to run it; an unterminated statement continues on a `pgrust-#` line). Or click
