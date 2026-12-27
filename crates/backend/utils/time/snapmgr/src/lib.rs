@@ -701,11 +701,16 @@ pub fn RegisterSnapshot(snapshot: Option<&Snapshot>) -> PgResult<Option<Snapshot
 }
 
 pub fn RegisterSnapshotOnOwner(snapshot: &Snapshot, owner: ResourceOwner) -> PgResult<Snapshot> {
-    let snap = if snapshot.copied {
-        snapshot.clone()
-    } else {
-        CopySnapshot(snapshot)
-    };
+    // the transaction snapshot of REPEATABLE READ is copied too, as PushActiveSnapshot does: its command id moves with each
+    // command (SnapshotSetCommandId), and a statement that runs on it would see what it wrote itself. PostgreSQL's callers
+    // register the active copy; the portals here register what GetTransactionSnapshot gave them.
+    let snap = with_state(|s| {
+        if !snapshot.copied || s.is_ref_to(s.current.as_ref(), snapshot) {
+            copy_snapshot_locked(s, snapshot)
+        } else {
+            snapshot.clone()
+        }
+    });
 
     resowner_seams::resource_owner_enlarge::call(owner)?;
     snap.regd_count.set(snap.regd_count.get() + 1);

@@ -272,6 +272,29 @@ fn repeatable_read_returns_registered_copy() {
     end_xact();
 }
 
+/// A statement runs on a registered snapshot: the command ids of what runs meanwhile (a trigger's INSERT) do not reach it.
+#[test]
+fn a_registered_transaction_snapshot_keeps_its_command_id() {
+    let _g = test_lock();
+    my_backend();
+    ISO_USES_XACT_SNAPSHOT.set(true);
+
+    let first = GetTransactionSnapshot().unwrap();
+    SnapshotSetCommandId(3);
+    let run = RegisterSnapshot(Some(&first)).unwrap().unwrap();
+    SnapshotSetCommandId(9);
+    assert_eq!((first.curcid.get(), run.curcid.get()), (9, 3));
+    // a copy stays what it is: one more registration of it is the same snapshot
+    let again = RegisterSnapshot(Some(&run)).unwrap().unwrap();
+    assert!(Rc::ptr_eq(&run, &again));
+    UnregisterSnapshot(Some(&again));
+    UnregisterSnapshot(Some(&run));
+
+    ISO_USES_XACT_SNAPSHOT.set(false);
+    drop((first, run, again));
+    end_xact();
+}
+
 #[test]
 fn snapshot_set_command_id_reaches_current() {
     let _g = test_lock();

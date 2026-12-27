@@ -515,3 +515,4 @@ test: correlated-nest-build
 test: correlated-cte-union
 test: hash-build-skips-feeder
 test: cte-union-shares
+test: rr-own-writes

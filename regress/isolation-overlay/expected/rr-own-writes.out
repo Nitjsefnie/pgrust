@@ -1,0 +1,116 @@
+Parsed test spec with 1 sessions
+
+starting permutation: rr select see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step select: SELECT count(ow_ins(id)) FROM ow_t;
+count
+-----
+  300
+(1 row)
+
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+600|300|  0
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr ahead see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step ahead: SELECT count(ow_upd(id)), count(*) FILTER (WHERE k = 'z') FROM ow_t;
+count|count
+-----+-----
+  300|    0
+(1 row)
+
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+300|300|  0
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr inssel see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step inssel: INSERT INTO ow_t SELECT ow_ins(id), '' FROM ow_t;
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+900|300|  0
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr delete see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step delete: DELETE FROM ow_t WHERE ow_ins(id) > 0;
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+300|300|  0
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr update see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step update: UPDATE ow_t SET k = k || ow_ins(id);
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+600|300|  0
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr trigger see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step trigger: UPDATE ow_u SET k = k;
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+300|300|300
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr merge see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step merge: MERGE INTO ow_u USING generate_series(1, 300) g ON id = g WHEN MATCHED THEN UPDATE SET k = 'm';
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+300|300|300
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: rr prepared see r
+step rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step prepared: PREPARE ow_p AS UPDATE ow_u SET k = k WHERE id < $1; EXECUTE ow_p(1000); DEALLOCATE ow_p;
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+300|300|300
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: ser select trigger see r
+step ser: BEGIN ISOLATION LEVEL SERIALIZABLE;
+step select: SELECT count(ow_ins(id)) FROM ow_t;
+count
+-----
+  300
+(1 row)
+
+step trigger: UPDATE ow_u SET k = k;
+step see: SELECT (SELECT count(*) FROM ow_t) AS t, (SELECT count(*) FROM ow_u) AS u, (SELECT count(*) FROM ow_log) AS log;
+  t|  u|log
+---+---+---
+600|300|300
+(1 row)
+
+step r: ROLLBACK;
