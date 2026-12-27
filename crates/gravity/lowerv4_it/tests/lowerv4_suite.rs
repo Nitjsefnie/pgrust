@@ -27,6 +27,8 @@ mod t_agg_d384_dup_keys;
 mod t_agg_having_counts;
 #[path = "../../lowerv4/tests/agg_m3_dense_range.rs"]
 mod t_agg_m3_dense_range;
+#[path = "../../lowerv4/tests/agg_sets_subplan_arenas.rs"]
+mod t_agg_sets_subplan_arenas;
 #[path = "../../lowerv4/tests/agg_v4r177_walk_skip.rs"]
 mod t_agg_v4r177_walk_skip;
 #[path = "../../lowerv4/tests/append_d3437_arm_order.rs"]
