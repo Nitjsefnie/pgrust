@@ -192,9 +192,10 @@ pub fn InitBufTable(size: i32) -> PgResult<()> {
 }
 
 /// Per-partition slot count InitBufTable sizes for `size` entries; also the
-/// floor BufTableShrinkToFit halves down to.
+/// floor BufTableShrinkToFit halves down to. Half full by the buffers alone: `size` has one entry a partition more, for
+/// a page changing its buffer, and with it a pool of a power of two got tables twice as large, a quarter full.
 fn partition_cap_for(size: i32) -> usize {
-    let per_part = (size.max(0) as usize / NUM_BUFFER_PARTITIONS as usize) + 1;
+    let per_part = ((size - NUM_BUFFER_PARTITIONS).max(0) as usize).div_ceil(NUM_BUFFER_PARTITIONS as usize);
     (per_part * 2).next_power_of_two().max(16)
 }
 
@@ -471,4 +472,11 @@ pub fn BufTableDelete(tag: &buftag, hashcode: u32) -> PgResult<()> {
         part.count -= 1;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_pool_of_a_power_of_two_gets_tables_half_full() {
+    let slots = |nbuffers: i32| partition_cap_for(nbuffers + NUM_BUFFER_PARTITIONS);
+    assert_eq!((slots(16), slots(16384), slots(16385), slots(131072)), (16, 256, 512, 2048));
 }
