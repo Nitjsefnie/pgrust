@@ -112,18 +112,19 @@ fn mq_putmessage(msgtype: u8, s: &[u8]) -> PgResult<i32> {
         return Ok(EOF);
     }
 
+    // C's 2-entry iovec becomes one contiguous copy; cold path (errors,
+    // notices), never per-row data. Before the handle is taken: a refusal here would drop
+    // the queue.
+    let mut buf = ::mcx::std_vec_with_capacity("libpq", 1 + s.len())?;
+    buf.push(msgtype);
+    buf.extend_from_slice(s);
+
     // Queue already gone: ignore (late-shutdown DEBUG messages).
     let Some(mut handle) = PQ_MQ_HANDLE.with(|h| h.borrow_mut().take()) else {
         return Ok(0);
     };
 
     PQ_MQ_BUSY.with(|c| c.set(MqBusy::Busy));
-
-    // C's 2-entry iovec becomes one contiguous copy; cold path (errors,
-    // notices), never per-row data.
-    let mut buf = ::mcx::std_vec_with_capacity("libpq", 1 + s.len())?;
-    buf.push(msgtype);
-    buf.extend_from_slice(s);
 
     let result = mq_send_loop(&mut handle, &buf);
 
