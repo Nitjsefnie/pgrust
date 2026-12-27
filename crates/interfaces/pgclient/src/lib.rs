@@ -3099,6 +3099,11 @@ impl PgConn {
     }
 
     fn next_result(&mut self, serves_copy_in: bool) -> PgResult<Option<QueryResult>> {
+        // getCopyResult (fe-exec.c): a lost connection ends the copy, which
+        // the states below would otherwise report again and again.
+        if self.in_copy && self.copy_server_done != self.copy_client_done && !self.conn_ok {
+            return Ok(Some(self.proto_error(self.err.clone())));
+        }
         if self.in_copy && self.copy_server_done && !self.copy_client_done {
             return Ok(Some(QueryResult::status_only(ExecStatus::CopyIn)));
         }
@@ -3313,21 +3318,22 @@ impl PgConn {
     // interrupt serviced while waiting (statement_timeout, cancel) escapes
     // and replaces the error being cleaned up after.
     pub fn drain_interruptible(&mut self) -> PgResult<()> {
-        if !self.pending_results || !self.conn_ok {
-            return Ok(());
-        }
-        loop {
+        while self.pending_results && self.conn_ok {
             match self.read_message(self.we.receive)? {
                 Ok((b'Z', body)) => {
                     self.txn_status = body.first().copied().unwrap_or(b'I');
                     self.pending_results = false;
                     self.in_copy = false;
-                    return Ok(());
                 }
                 Ok((t, body)) => self.note_async(t, &body),
-                Err(_) => return Ok(()),
+                Err(_) => break,
             }
         }
+        if !self.conn_ok {
+            self.pending_results = false; // nothing more will come
+            self.in_copy = false;
+        }
+        Ok(())
     }
 
     /// See CancelTarget::cancel.
@@ -4442,6 +4448,27 @@ mod tests {
         assert_eq!(r.status, ExecStatus::CommandOk);
         assert_eq!(r.cmd_tag, "COPY 1");
         assert!(conn.get_result().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_connection_lost_in_a_copy_ends_it() {
+        for drained in [false, true] {
+            let (mut conn, srv) = test_conn();
+            conn.pending_results = true;
+            conn.inbuf = [msg(b'H', &[0, 0, 1, 0, 0]), msg(b'd', b"1\n")].concat();
+            assert_eq!(conn.get_result().unwrap().unwrap().status, ExecStatus::CopyOut);
+            assert!(matches!(conn.get_copy_data().unwrap(), CopyData::Msg(_)));
+            drop(srv);
+            conn.wait_readable().unwrap();
+            assert!(!conn.consume_input());
+            if drained {
+                conn.drain();
+            } else {
+                let r = conn.get_result().unwrap().unwrap();
+                assert_eq!((r.status, r.err.as_str()), (ExecStatus::Error, SERVER_CLOSED_MSG));
+            }
+            assert!(conn.get_result().unwrap().is_none());
+        }
     }
 
     #[test]
