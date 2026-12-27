@@ -161,10 +161,9 @@ pub fn ldap_url_parse(url: &str) -> Result<LdapUrlDesc, i32> {
         Some(rest) => (rest, true),
         None => (url, false),
     };
-    let url = if url.len() >= 4 && url[..4].eq_ignore_ascii_case("URL:") {
-        &url[4..]
-    } else {
-        url
+    let url = match url.split_at_checked(4) {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case("URL:") => rest,
+        _ => url,
     };
     let Some(pos) = url.find("://") else {
         return Err(LDAP_URL_ERR_BADSCHEME);
@@ -280,7 +279,8 @@ pub fn ldap_url_parse(url: &str) -> Result<LdapUrlDesc, i32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ldap_url_parse, LDAP_URL_ERR_BADENCLOSURE, LDAP_URL_ERR_BADEXTS, LDAP_URL_ERR_BADURL,
+        ldap_url_parse, LDAP_URL_ERR_BADENCLOSURE, LDAP_URL_ERR_BADEXTS, LDAP_URL_ERR_BADSCHEME,
+        LDAP_URL_ERR_BADURL,
     };
 
     // fp-libpq-hba#2: OpenLDAP skip_url_prefix takes "<...>" and "URL:".
@@ -332,5 +332,7 @@ mod tests {
         assert_eq!(ldap_url_parse("ldap://h:1234").unwrap().port, 1234);
         assert_eq!(ldap_url_parse("ldap://h").unwrap().dn, None);
         assert_eq!(ldap_url_parse("ldap://a:b:389/").err(), Some(LDAP_URL_ERR_BADURL));
+        // a referral is the server's own text: a character over the "URL:" prefix's end
+        assert_eq!(ldap_url_parse("\u{fffd}\u{e9}://x").err(), Some(LDAP_URL_ERR_BADSCHEME));
     }
 }
