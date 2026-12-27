@@ -91,6 +91,9 @@ fn a_stored_row_of_no_column_has_a_width() {
     let p = common::manifest_dir().join("tests/mergejoin/full-no-columns.plan");
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let l = common::lower_fixture(&text).expect("the fixture decomposes").unwrap_or_else(|e| panic!("refused: {e:?}"));
-    let stored: Vec<u32> = l.descs.pipelines.iter().filter(|p| p.breaker().is_some_and(|b| b.kind == BreakerKind::Sort)).map(|p| p.store_row_bytes).collect();
-    assert!(!stored.is_empty() && stored.iter().all(|&w| w >= 8), "{stored:?}");
+    let ir = common::pin_ir(&l);
+    let word = |v: &str| ir.lines().find_map(|l| l.trim().strip_prefix(&format!("({v} (const i64 "))?.split(')').next()?.parse::<i64>().ok());
+    let opens: Vec<&str> = ir.lines().filter(|l| l.contains("call_host sort_open") || l.contains("call_host spool_open")).collect();
+    let widths: Vec<Option<i64>> = opens.iter().map(|l| word(l.split_whitespace().nth(4)?)).collect(); // (v (call_host open ctx width ..
+    assert!(!widths.is_empty() && widths.iter().all(|w| w.is_some_and(|w| w >= 8)), "{opens:?} {widths:?}");
 }
