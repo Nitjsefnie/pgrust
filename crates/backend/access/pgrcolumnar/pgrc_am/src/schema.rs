@@ -354,9 +354,6 @@ pub fn columns_verdict(rel: &Relation<'_>, old: &[FormData_pg_attribute]) -> PgR
     if was == now {
         return Ok(ColumnsVerdict::Same);
     }
-    if now.iter().any(|c| was.iter().any(|o| o.attno == c.attno && o != c)) {
-        return Ok(ColumnsVerdict::Rewrite);
-    }
     let locator = rel.rd_locator.get();
     let slot: crate::catalog::RelSlot = (locator.spcOid, locator.dbOid, locator.relNumber as u64);
     let fp = pgrc_format::ident::schema_fingerprint(&was);
@@ -365,8 +362,14 @@ pub fn columns_verdict(rel: &Relation<'_>, old: &[FormData_pg_attribute]) -> PgR
     check.take_error()?;
     if let crate::catalog::Lookup::Gen(g) = base? {
         if g.schema_fp != fp {
+            // a column dropped with no publish (D2189): the rewrite's scan reads under `rel`, whose added columns are
+            // no part of the stamp, so it is rebuilt here, from the old columns
+            book_dropped_stamp_of(Some(rel.name()), old, g.schema_fp)?;
             return Ok(ColumnsVerdict::Rewrite);
         }
+    }
+    if now.iter().any(|c| was.iter().any(|o| o.attno == c.attno && o != c)) {
+        return Ok(ColumnsVerdict::Rewrite);
     }
     Ok(ColumnsVerdict::Fast(was))
 }
@@ -792,6 +795,19 @@ mod dropped_tests {
             let before = schema_fingerprint(&reader);
             assert_eq!(stamped_of(&gone, before).map(|c| c.len()), Ok(2), "oid {typ}: absent from an older-drop stamp");
         }
+    }
+
+    /// ADD COLUMN after such a drop: the stamp is found among the old columns, never among the new ones, which hold a
+    /// column its parts lack (`columns_verdict` books it before the rewrite reads under the new ones).
+    #[test]
+    fn a_stamp_is_rebuilt_from_the_columns_before_an_added_one() {
+        let live = [att(1, INT4OID, 4, true, b'i', false), att(2, INT4OID, 4, true, b'i', false)];
+        let stamp = schema_fingerprint(&derive_all(&live));
+        let mut old = live;
+        drop_att(&mut old[1]);
+        let new = [old[0], old[1], att(3, INT4OID, 4, true, b'i', false)];
+        assert!(stamped_of(&old, stamp).is_ok());
+        assert!(matches!(stamped_of(&new, stamp), Err(StampMiss::NoMatch { candidates: 4 })));
     }
 
     /// D2189: DROP COLLATION ... CASCADE drops the column and the pg_collation row, so the column's kept
