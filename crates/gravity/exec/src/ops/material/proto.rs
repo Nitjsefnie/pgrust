@@ -112,6 +112,21 @@ fn lay(p: &Proto, words: &mut [u64], nulls: &mut [u8], nparams: &mut usize, draw
     Ok(Box::new(SpoolLive { obj, cte })) // alloc: Exec
 }
 
+/// `nest.spool.feeds`: the edge the on-demand closure reads (`gravity_program::protos::producers_in`); nothing is laid.
+pub struct Feeds;
+
+impl Protocol for Feeds {
+    fn kind(&self) -> ProtoKind {
+        ProtoKind::Feeds
+    }
+    fn prepare(&self, p: &Proto, _cx: &mut Prepare<'_>) -> PgResult<Option<Box<dyn Live>>> {
+        match p.peer < p.pipeline {
+            true => Ok(None),
+            false => Err(glue::internal("gravity: nest.spool.feeds: a feed that does not run after the one before it")),
+        }
+    }
+}
+
 /// D3054 `nest.spool.chunks` (lowerv4 runs.gsets_spool): reader `pipeline`'s claims are record ranges of the owned spool
 /// its fill `peer` sealed, `SPOOL_CLAIM_RECORDS` records a claim, sized once the fill ran (after the Spool proto's seal,
 /// declared before this one). The handle word (`words.base`, laid by the Spool proto) names the `OwnedSpools`.

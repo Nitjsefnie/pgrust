@@ -484,3 +484,4 @@ test: setop-resume
 test: late-arm-build
 test: hashjoin-cte-arms
 test: setop-skip-on-demand
+test: initplan-union-copies

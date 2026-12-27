@@ -26,6 +26,7 @@ use gravity_ir::builder::FunctionBuilder;
 use gravity_decompose::effects;
 use gravity_decompose::ops::modifytable::trig_facts::TRIG_INSERT;
 use gravity_decompose::ops::shared::modifytable::WriteDesc;
+use gravity_program::protos::{Proto, ProtoKind};
 use gravity_program::{ArenaRef, Cmd, LifeId};
 use types_nodes::jointype::JoinType;
 use types_nodes::{Node, NodeList};
@@ -1406,6 +1407,10 @@ pub(crate) fn end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 
     // the first feed to open does (`fresh`)
     let first = feeds[0] == k && (refill_of(gx, k).is_some() || feed_of(p).is_some_and(|s| held(gx, s, emit, &feeds)));
     let rec = record(px, feeds[0], k);
+    // the emit reads the last feed's slot alone: an InitPlan, a lazy set or a CTE over the union runs every feed with it
+    if let Some(at) = feeds.iter().position(|&f| f == k).filter(|&at| at > 0) {
+        px.declare_proto(Proto::new(ProtoKind::Feeds, k as u16).peer(feeds[at - 1] as u16));
+    }
     if let Some(w) = fresh(px, emit, &feeds) {
         return crate::ops::material::lower::fill_fresh(px.mcx(), rec, w);
     }

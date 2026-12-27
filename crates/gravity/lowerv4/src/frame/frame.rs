@@ -1374,8 +1374,10 @@ pub(crate) fn renumber_deferred(arena: gravity_program::ArenaRef, deferred: &[bo
     let seeded = protos.iter().any(|f| f.kind == gravity_program::protos::ProtoKind::Follows);
     for x in (0..pipelines.len()).filter(|&x| deferred.get(x) == Some(&true)) {
         let Some(s) = pipelines[x].produces() else { continue };
-        // D393 (append.arms): arms that fold into one production of `s` take one number together, at the last arm
-        let arms = arms_at(pipelines, protos, seeded, x, s, mcx);
+        // D393 (append.arms): arms that fold into one production of `s` take one number together, at the last arm; so do
+        // the feeds of a settled union (`ProtoKind::Feeds`: a union of 300 partitions takes one, not 300)
+        let mut arms: Vec<usize> = feeds_at(protos, x).into_iter().flat_map(|f| pipelines[f].produces().map_or_else(Vec::new, |s| arms_at(pipelines, protos, seeded, f, s, mcx))).collect(); // alloc: Program
+        arms.sort_unstable();
         if arms.last() != Some(&x) {
             continue;
         }
@@ -1388,7 +1390,11 @@ pub(crate) fn renumber_deferred(arena: gravity_program::ArenaRef, deferred: &[bo
         let Some(to) = (0..=u8::MAX).find(|&t| !used(t)).filter(|&t| !build || t < 64) else {
             crate::refuse!(node, crate::admit::refusal::Reason::Width { needed: 257, have: if build { 64 } else { 256 } })
         };
-        arms.iter().for_each(|&a| rename_slot(arena, pipelines, protos, a, s, to));
+        for &a in &arms {
+            if let Some(s) = pipelines[a].produces() {
+                rename_slot(arena, pipelines, protos, a, s, to);
+            }
+        }
     }
     // D3907 (c-random seed 7 rnd-1414: a CTE's kept run filled at the nest's first outer row, rerun/inner_once.rs
     // `kept_run_lazy`, under an ORDER BY .. LIMIT): a pipeline run in program order that feeds a deferred one (a producer
@@ -1406,6 +1412,22 @@ pub(crate) fn renumber_deferred(arena: gravity_program::ArenaRef, deferred: &[bo
         let Some(to) = (0..=u8::MAX).find(|&t| !used(t)) else { crate::refuse!(node, crate::admit::refusal::Reason::Width { needed: 257, have: 256 }) };
         arms.iter().for_each(|&a| rename_slot(arena, pipelines, protos, a, s, to));
     }
+}
+
+/// The feeds of the settled union whose last feed is pipeline `x` (`ProtoKind::Feeds` names each one's feed before it);
+/// `[x]` for any other pipeline, none for a feed another follows (they move with the last).
+fn feeds_at(protos: &[gravity_program::protos::Proto], x: usize) -> Vec<usize> {
+    let edges = || protos.iter().filter(|p| p.kind == gravity_program::protos::ProtoKind::Feeds).map(|p| (p.peer as usize, p.pipeline as usize));
+    let mut out = Vec::new(); // alloc: Program
+    if edges().any(|e| e.0 == x) {
+        return out;
+    }
+    let mut at = Some(x);
+    while let Some(f) = at {
+        out.push(f); // alloc: Program
+        at = edges().find(|e| e.1 == f).map(|e| e.0);
+    }
+    out
 }
 
 /// `renumber_deferred`'s arms of pipeline `x`'s production of `s` (D393), read off the protocols as `tail::merge_arms`
@@ -2240,6 +2262,25 @@ mod tests {
         ];
         run(&mut ps, &mut []);
         assert_eq!((ps[0].produces(), ps[1].consumes, ps[1].produces(), ps[2].produces()), (Some(2), &[2u8][..], Some(1), Some(0)));
+    }
+
+    /// An InitPlan over a settled union: its feeds p0 .. p2 on slot 0, its end p3, all deferred; p4 sorts into 0 too, in
+    /// program order. The feeds take one free number, the end's read with them.
+    #[test]
+    fn the_feeds_of_a_deferred_union_take_one_number() {
+        use gravity_abi::breaker::{Breaker, BreakerKind, Budget, Spill};
+        use gravity_program::protos::{Proto, ProtoKind};
+        use gravity_program::{Arena, End, LifeId, Pipeline};
+        let arena = Arena::new(1 << 16);
+        let a = arena.handle();
+        let br = |slot: u8| End::Breaker(Breaker { kind: BreakerKind::Materialize, slot, bytes: 0, budget: Budget::Share, spill: Spill::None });
+        let feed = || Pipeline::eligible(-1, br(0), 0);
+        let mut ps = [feed(), feed(), feed(), Pipeline::eligible(-1, End::Sink, 0).consuming_from_in(a, 0, LifeId(2)), Pipeline::eligible(-1, br(0), 0)];
+        let mut protos = [Proto::new(ProtoKind::Feeds, 1).peer(0), Proto::new(ProtoKind::Feeds, 2).peer(1)];
+        let rig = mcx::MemoryContext::new("test");
+        super::renumber_deferred(a, &[true, true, true, true, false], &mut ps, &mut protos, -1, rig.mcx());
+        assert_eq!(ps.map(|p| p.produces()), [Some(1), Some(1), Some(1), None, Some(0)]);
+        assert_eq!(ps[3].consumes, &[1u8][..]);
     }
 
     /// D3907 (c-random seed 7 rnd-1414): p0 sorts into 0; p1 reads it and sorts into 1, in program order; p2 reads 1 and

@@ -146,6 +146,10 @@ kinds! {
     Spill = 7, "spill.breakers";
     /// nest.spool / nest.selfspool (H19): the invariant inner `peer` spooled once into slot `slot`.
     Spool = 8, "nest.spool";
+    /// nest.spool.feeds: `pipeline`, a settled union's feed (an arm that appends its rows to the union's one record), runs
+    /// after `peer`, the feed before it: the record's readers consume the last feed's slot alone, and an on-demand run of
+    /// that feed takes every other with it (`producers_in`).
+    Feeds = 8, "nest.spool.feeds";
     /// runs.gsets_spool (D3054): `pipeline` reads the owned spool its fill `peer` sealed (the Spool proto's handle word
     /// `words.base`) by record ranges: its claims, sized after `peer` ran.
     SpoolChunks = 8, "nest.spool.chunks";
@@ -795,12 +799,13 @@ impl Program {
 /// The pipelines `q` waits for, over `pipelines` in program order and the program's `protos`: the nearest earlier producer
 /// of each slot `q` consumes (`Program::producer_of_slot`'s rule), with every arm folding into that production (`arms_of`),
 /// then the peers `q` follows (`ProtoKind::Follows`, M7-DRAIN V4R-377: a drain after its probe, an order edge with no
-/// slot), as `Program::producers_of` yields them. The one producer relation the on-demand closure reads, at lowering (before
+/// slot), as `Program::producers_of` yields them, and the feed of a settled union before `q` (`ProtoKind::Feeds`: the feeds
+/// fill one record, so an on-demand run takes them all). The one producer relation the on-demand closure reads, at lowering (before
 /// a `Program` exists: lowerv4's renumbering of deferred slots) and at run time alike. A pulled set's last pipeline is never
 /// one: a CTE's plan (`ProtoKind::Cte`, CT-2: its readers pull it, `m8_cte_pull`, RT-2f) and a window's pulled fill
 /// (`WINDOW_PULLED`: its object pulls it, `m10_win_ask`).
 pub fn producers_in<'a>(pipelines: &'a [crate::Pipeline], protos: &'a [Proto], q: usize) -> impl Iterator<Item = usize> + 'a {
-    let follows = protos.iter().filter(move |p| p.kind == ProtoKind::Follows && p.pipeline as usize == q).map(|p| p.peer as usize);
+    let follows = protos.iter().filter(move |p| matches!(p.kind, ProtoKind::Follows | ProtoKind::Feeds) && p.pipeline as usize == q).map(|p| p.peer as usize);
     // D3037: a CTE whose producers run ahead takes none of them into its pulled set
     let ahead = protos.iter().any(|p| p.kind == ProtoKind::Cte && p.pipeline as usize == q && p.arg & CTE_PRODUCERS_AHEAD != 0);
     pipelines[q].consumes.iter().filter(move |_| !ahead).filter_map(move |&s| (0..q).rev().find(|&p| pipelines[p].produces() == Some(s)).filter(|&p| !protos.iter().any(|x| pulled(x) && x.pipeline as usize == p) && !table_fill(protos, p, q)).map(|p| (p, s))).flat_map(move |(p, s)| arms_of(pipelines, protos, p, s)).chain(follows)
@@ -1065,6 +1070,19 @@ mod members_tests {
         assert_eq!(members_in(&ps, &[arms(0, 3)], 3).members, vec![0, 1, 2, 3]);
         assert_eq!(arms_of(&ps, &[arms(0, 3)], 4, 0), vec![4], "a production past the run");
         assert_eq!(arms_of(&ps, &[arms(0, 2)], 0, 0), vec![0], "a run whose last pipeline does not produce the slot is none");
+    }
+
+    #[test]
+    fn every_feed_of_the_union_an_init_reads_is_its_member() {
+        use gravity_abi::breaker::{Breaker, BreakerKind};
+        // 0, 2 and 3 a settled union's feeds, the last in a slot number of its own; 1 a sort feed 2 reads; 4 the InitPlan's
+        // end, which reads the last feed's slot alone
+        let serial = |end| crate::Pipeline::serial(0, end, crate::Reason::NoDrivingSite);
+        let fill = |slot: u8| serial(crate::End::Breaker(Breaker::sized(BreakerKind::Materialize, 64).in_slot(slot)));
+        let ps = [fill(0), fill(2), fill(0).consuming(&[2]), fill(1), serial(crate::End::Sink).consuming(&[1])];
+        let feeds = |k: u16, before: u16| Proto::new(ProtoKind::Feeds, k).peer(before);
+        assert_eq!(members_in(&ps, &[feeds(2, 0), feeds(3, 2)], 4), Members { members: vec![0, 1, 2, 3, 4], shared: vec![] }); // alloc: Cold
+        assert_eq!(members_in(&ps, &[], 4).members, vec![3, 4], "without the protos the last feed alone"); // alloc: Cold
     }
 
     #[test]

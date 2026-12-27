@@ -1,0 +1,33 @@
+Parsed test spec with 1 sessions
+
+starting permutation: pruned middle whole grouped alone
+step pruned: SELECT count(*) FROM iu_p a WHERE a.g NOT IN (SELECT b.g FROM iu_p b WHERE b.id <= (SELECT v FROM iu_cfg WHERE id = (SELECT 1)));
+count
+-----
+    0
+(1 row)
+
+step middle: SELECT count(*) FROM iu_p a WHERE a.g NOT IN (SELECT b.g FROM iu_p b WHERE b.id <= (SELECT v FROM iu_cfg WHERE id = (SELECT 12)));
+count
+-----
+    0
+(1 row)
+
+step whole: SELECT count(*) FROM iu_p a WHERE a.g NOT IN (SELECT b.g FROM iu_p b WHERE b.id <= (SELECT max(v) FROM iu_cfg WHERE id <= (SELECT 12)));
+count
+-----
+    0
+(1 row)
+
+step grouped: SELECT count(*) FROM iu_p a WHERE a.g NOT IN (SELECT b.g FROM iu_p b WHERE b.id <= (SELECT sum(v) FROM (SELECT v FROM iu_cfg WHERE id >= (SELECT 1) GROUP BY v) x));
+count
+-----
+    0
+(1 row)
+
+step alone: SELECT (SELECT v FROM iu_cfg WHERE id = (SELECT 1)) + (SELECT v FROM iu_cfg WHERE id = (SELECT 12)) AS sum;
+sum
+---
+ 90
+(1 row)
+
