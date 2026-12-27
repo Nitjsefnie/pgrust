@@ -147,7 +147,7 @@ pub(crate) fn install_held_hooks() {
     // above) is never held; the stash is taken to look and put back for the raise
     fn interrupt() -> bool {
         let Some(e) = gravity_hosts::take_any_error() else { return false };
-        let hit = types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_OPERATOR_INTERVENTION || e.level() >= types_error::FATAL;
+        let hit = gravity_hosts::is_interrupt(&e);
         let _ = gravity_hosts::stash(e);
         hit
     }

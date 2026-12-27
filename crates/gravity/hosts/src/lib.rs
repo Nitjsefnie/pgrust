@@ -66,11 +66,21 @@ thread_local! {
     static PENDING: Cell<Option<Box<PgError>>> = const { Cell::new(None) };
 }
 
+/// The error is an interrupt's own (a cancel, a timeout, a terminate: class 57, or FATAL and above).
+pub fn is_interrupt(e: &PgError) -> bool {
+    types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_OPERATOR_INTERVENTION || e.level() >= types_error::FATAL
+}
+
 pub fn stash(e: Box<PgError>) -> Error {
     // D3887: a host loop of the running kernel call stopped for the statement's abort bit (`cancelpoll::canceled`): the
     // error its stop raised on the way out is the cancel's, which the statement's owner raises (never this one)
     if cancelpoll::seen() {
-        note_dropped(&e);
+        // the stop's own error, raised by the CHECK_FOR_INTERRUPTS that took it: nothing is pending for the owner any more
+        // (without it the client read an internal error, which WHEN OTHERS catches as no cancel)
+        match is_interrupt(&e) {
+            true => PENDING.with(|p| p.set(Some(e))),
+            false => note_dropped(&e),
+        }
         return Error::Cancelled;
     }
     PENDING.with(|p| p.set(Some(e)));

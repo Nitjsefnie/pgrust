@@ -452,6 +452,27 @@ mod tests {
         assert_eq!(gravity_fn::take_error().as_deref().map(|e| e.message()), Some("the stop's own error"));
     }
 
+    /// A stop seen by a host loop and then raised by a CHECK_FOR_INTERRUPTS of the same call: nothing is pending for the owner
+    /// after it, so the raised error (57014) is the statement's, however the call ends; any other error of the call goes.
+    #[test]
+    fn a_stops_own_error_outlives_the_stop() {
+        let byte = core::sync::atomic::AtomicU8::new(gravity_abi::ctx::ABORT_BIT);
+        let timeout = || Box::new(PgError::error("canceling statement due to statement timeout".to_string()).with_sqlstate(types_error::ERRCODE_QUERY_CANCELED)); // alloc: Cold
+        for end in [Error::Raised(raise::bit(raise::HOST)), Error::Cancelled, Error::host("pg")] {
+            let ((), seen) = cancelpoll::scoped_seen(&byte, || {
+                assert!(cancelpoll::canceled());
+                let _ = gravity_hosts::stash(timeout());
+            });
+            let e = pg_error(end);
+            assert_eq!((seen, e.sqlstate(), e.message()), (true, types_error::ERRCODE_QUERY_CANCELED, "canceling statement due to statement timeout"));
+        }
+        cancelpoll::scoped_seen(&byte, || {
+            assert!(cancelpoll::canceled());
+            let _ = gravity_hosts::stash(Box::new(PgError::error("a host's way out".to_string()))); // alloc: Cold
+        });
+        assert!(gravity_hosts::take_error().is_none(), "the way out's error is not the statement's");
+    }
+
     /// D1493: every unsupported kind has its own number and its own text (the driver's spill kind shared 5 with the out
     /// region's, so a sort past its runs printed "a by-reference output row wider than the out region").
     #[test]
