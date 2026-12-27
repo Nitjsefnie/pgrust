@@ -1,0 +1,60 @@
+Parsed test spec with 1 sessions
+
+starting permutation: join arms armsall
+step join: WITH a AS MATERIALIZED (SELECT * FROM sr_t), b AS MATERIALIZED (SELECT id, g FROM sr_b WHERE EXISTS (SELECT FROM a WHERE a.id = sr_b.id)) SELECT id, (SELECT count(*) FROM (SELECT sr_o.id, sr_o.g WHERE EXISTS (SELECT) UNION SELECT q.id, b.g FROM sr_b q JOIN b ON b.id = q.id) s) AS c FROM sr_o ORDER BY 1;
+id| c
+--+--
+ 1|20
+ 2|20
+ 3|21
+ 4|21
+(4 rows)
+
+step arms: WITH a AS (SELECT t.id, b.x, b.n, t.g FROM sr_b t JOIN sr_t b ON t.id = b.id UNION SELECT 1, 'x5', o.n, t.g FROM sr_o o JOIN sr_t t ON o.g = t.g), b AS (SELECT FROM a) SELECT id, (SELECT count(*) FROM (SELECT id, x, n, (SELECT count(*)) FROM sr_t UNION (SELECT id, x, n, g FROM a ORDER BY 1, 2, 3, 4 LIMIT 3)) s WHERE s.id < sr_o.id) AS c FROM sr_o ORDER BY 1;
+id|c
+--+-
+ 1|0
+ 2|3
+ 3|4
+ 4|5
+(4 rows)
+
+step armsall: WITH a AS (SELECT t.id, b.x, b.n, t.g FROM sr_b t JOIN sr_t b ON t.id = b.id UNION SELECT 1, 'x5', o.n, t.g FROM sr_o o JOIN sr_t t ON o.g = t.g), b AS (SELECT FROM a) SELECT id, (SELECT count(*) FROM (SELECT id, x, n, (SELECT count(*)) FROM sr_t UNION SELECT id, x, n, g FROM a LIMIT 300) s WHERE s.id < sr_o.id) AS c FROM sr_o ORDER BY 1;
+id|c
+--+-
+ 1|0
+ 2|5
+ 3|7
+ 4|9
+(4 rows)
+
+
+starting permutation: nohash join arms armsall
+step nohash: SET enable_hashjoin = off;
+step join: WITH a AS MATERIALIZED (SELECT * FROM sr_t), b AS MATERIALIZED (SELECT id, g FROM sr_b WHERE EXISTS (SELECT FROM a WHERE a.id = sr_b.id)) SELECT id, (SELECT count(*) FROM (SELECT sr_o.id, sr_o.g WHERE EXISTS (SELECT) UNION SELECT q.id, b.g FROM sr_b q JOIN b ON b.id = q.id) s) AS c FROM sr_o ORDER BY 1;
+id| c
+--+--
+ 1|20
+ 2|20
+ 3|21
+ 4|21
+(4 rows)
+
+step arms: WITH a AS (SELECT t.id, b.x, b.n, t.g FROM sr_b t JOIN sr_t b ON t.id = b.id UNION SELECT 1, 'x5', o.n, t.g FROM sr_o o JOIN sr_t t ON o.g = t.g), b AS (SELECT FROM a) SELECT id, (SELECT count(*) FROM (SELECT id, x, n, (SELECT count(*)) FROM sr_t UNION (SELECT id, x, n, g FROM a ORDER BY 1, 2, 3, 4 LIMIT 3)) s WHERE s.id < sr_o.id) AS c FROM sr_o ORDER BY 1;
+id|c
+--+-
+ 1|0
+ 2|3
+ 3|4
+ 4|5
+(4 rows)
+
+step armsall: WITH a AS (SELECT t.id, b.x, b.n, t.g FROM sr_b t JOIN sr_t b ON t.id = b.id UNION SELECT 1, 'x5', o.n, t.g FROM sr_o o JOIN sr_t t ON o.g = t.g), b AS (SELECT FROM a) SELECT id, (SELECT count(*) FROM (SELECT id, x, n, (SELECT count(*)) FROM sr_t UNION SELECT id, x, n, g FROM a LIMIT 300) s WHERE s.id < sr_o.id) AS c FROM sr_o ORDER BY 1;
+id|c
+--+-
+ 1|0
+ 2|5
+ 3|7
+ 4|9
+(4 rows)
+

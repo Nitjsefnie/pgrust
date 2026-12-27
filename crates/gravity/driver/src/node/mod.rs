@@ -1194,9 +1194,16 @@ impl Node {
                 return Ok(());
             }
             // D393 (V4R-47): a later arm of an append.arms run folds on into the region its first arm opened (D559: a run
-            // holding producer `p`, not another run on the slot's number)
-            if self.arms_of(slot, p).is_some() {
+            // holding producer `p`, not another run on the slot's number, nor an earlier producer's region)
+            if self.arms_of(slot, p).is_some() && self.holds_life(p, slot) {
                 return Ok(());
+            }
+            if self.life_over(slot, p) {
+                if self.spill.stream(slot).life != 0 {
+                    self.spill.end_life(slot);
+                }
+                self.free_slot(slot);
+                return self.open_slot_at(slot, p, share, images, width);
             }
             if crate::grant_ledger::on() {
                 crate::grant_ledger::violation(crate::grant_ledger::Check::L3, self.inner.stmt().map_or(0, |s| s.id()), format_args!("slot {slot} produced again while its life is live"));
@@ -1695,10 +1702,14 @@ impl Node {
             // M8 (RT-2e): a rerun set's kept slot stays for the statement, its region (`settle_regions` frees it) and its
             // stream (D1638: a member's next run re-reads a kept Sort's stream; `drop_spills` ends it with the statement)
             let kept = self.slot_life.is_kept(slot);
-            if !kept && flags & crate::lives::DUE_END != 0 && self.spill.stream(slot).life != 0 && self.holds_life(q as usize, slot) {
+            // (a pipeline run on demand ends after a later one opened the slot's number: that life is not `q`'s to end)
+            if kept || !self.holds_life(q as usize, slot) {
+                continue;
+            }
+            if flags & crate::lives::DUE_END != 0 && self.spill.stream(slot).life != 0 {
                 self.spill.end_life(slot);
             }
-            if flags & crate::lives::DUE_FREE != 0 && !kept {
+            if flags & crate::lives::DUE_FREE != 0 {
                 self.free_slot(slot);
             }
         }
@@ -1714,6 +1725,19 @@ impl Node {
     fn holds_life(&self, q: usize, slot: u8) -> bool {
         let o = self.slot_life.opener(slot) as usize;
         o == q || self.sched.arms.run_of(q).is_some_and(|r| r.contains(&o))
+    }
+
+    /// Whether live slot `slot`'s life ended before producer `p` in program order, its free missed: it was due after a pipeline
+    /// that runs on demand, stepped past there (`free_after` never came). Every reader of it has to have run: one that waits
+    /// for its own demand reads it still.
+    fn life_over(&self, slot: u8, p: usize) -> bool {
+        let q = self.slot_life.opener(slot) as usize;
+        let end = self.sched.arms.run_of(q).map_or(q, |r| r.end - 1);
+        !self.slot_life.is_kept(slot)
+            && !self.slot_life.is_pending(slot)
+            && end < p
+            && self.program.last_consumer(end) < p
+            && (q + 1..p).all(|k| self.is_opened(k) || !self.program.pipelines[k].consumes.contains(&slot))
     }
 
     /// D2498: reader `p` of a pulled set's store is done; a store with no reader left whose producer ran to its end frees now
