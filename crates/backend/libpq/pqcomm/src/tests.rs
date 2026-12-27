@@ -14,6 +14,8 @@ thread_local! {
     static HAVE_PORT: Cell<bool> = const { Cell::new(true) };
     static NOBLOCK: Cell<bool> = const { Cell::new(false) };
     static WRITE_FATAL: Cell<bool> = const { Cell::new(false) };
+    // each write takes a block of its own, as a write that waits may
+    static WRITE_ALLOCATES: Cell<bool> = const { Cell::new(false) };
     // the send buffer's growth this test thread runs (lib.rs send_grow): C's flush when full unless a test grows it
     pub(super) static TEST_SEND_GROW: Cell<usize> = const { Cell::new(PQ_SEND_BUFFER_SIZE) };
 }
@@ -30,6 +32,10 @@ fn install() {
                     )
                     .with_sqlstate(types_error::ERRCODE_ADMIN_SHUTDOWN),
                 ));
+            }
+            if WRITE_ALLOCATES.with(Cell::get) {
+                let cx = ctx();
+                let _ = mcx::slice_in(cx.mcx(), &[0u8; 100_000]).unwrap();
             }
             if let Some(e) = WRITE_ERRNOS.with(|v| v.borrow_mut().pop()) {
                 return Ok(Err(e));
@@ -177,6 +183,42 @@ fn send_grow_keeps_a_result_buffered_to_the_flush() {
     assert_eq!(pq_flush().unwrap(), 0);
     assert_eq!(wire(), expect);
     TEST_SEND_GROW.with(|g| g.set(PQ_SEND_BUFFER_SIZE));
+}
+
+/// A statement past its memory limit is refused no block in the middle of a message: not the send buffer's growth, not a
+/// block of the write. The messages are whole, and the statement's own next block is refused.
+#[test]
+fn a_refused_statement_sends_whole_messages() {
+    for (grow, row) in [(PQ_SEND_BUFFER_GROWN, 1000), (PQ_SEND_BUFFER_SIZE, 1000), (PQ_SEND_BUFFER_SIZE, 20_000)] {
+        setup();
+        TEST_SEND_GROW.with(|g| g.set(grow));
+        WRITE_ALLOCATES.with(|c| c.set(true));
+        let mut expect = Vec::new();
+        mcx::governor::statement_start(1024, false);
+        mcx::governor::arm(true);
+        let sent = std::panic::catch_unwind(|| {
+            for _ in 0..100 {
+                assert_eq!(pq_putmessage(b'D', &vec![5u8; row]).unwrap(), 0);
+            }
+            assert_eq!(pq_flush().unwrap(), 0);
+        });
+        let refused = std::panic::catch_unwind(|| {
+            let cx = ctx();
+            let _ = mcx::slice_in(cx.mcx(), &[0u8; 100_000]);
+        });
+        mcx::governor::arm(false);
+        mcx::governor::statement_end();
+        WRITE_ALLOCATES.with(|c| c.set(false));
+        TEST_SEND_GROW.with(|g| g.set(PQ_SEND_BUFFER_SIZE));
+        for _ in 0..100 {
+            expect.push(b'D');
+            expect.extend_from_slice(&((row + 4) as u32).to_be_bytes());
+            expect.resize(expect.len() + row, 5);
+        }
+        assert!(sent.is_ok(), "refused inside a send: {} of {} bytes", wire().len(), expect.len());
+        assert!(wire() == expect, "{} of {} bytes", wire().len(), expect.len());
+        assert!(refused.is_err(), "the limit is armed again after the sends");
+    }
 }
 
 #[test]

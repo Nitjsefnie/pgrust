@@ -566,6 +566,23 @@ pub fn arm(on: bool) {
     let _ = on;
 }
 
+/// While it lives this thread's blocks are not refused (`arm` off, put back as it was at its drop): for a step that a
+/// refusal would leave half done, as a message half sent.
+#[must_use]
+pub struct Unrefused(bool);
+
+pub fn unrefused() -> Unrefused {
+    let was = armed();
+    arm(false);
+    Unrefused(was)
+}
+
+impl Drop for Unrefused {
+    fn drop(&mut self) {
+        arm(self.0);
+    }
+}
+
 pub fn armed() -> bool {
     #[cfg(any(feature = "std", test))]
     {

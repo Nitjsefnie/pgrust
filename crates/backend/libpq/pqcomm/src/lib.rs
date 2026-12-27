@@ -99,6 +99,8 @@ fn loc(funcname: &'static str) -> ErrorLocation {
 fn grow_zeroed(buf: &mut PgVec<'_, u8>, new_len: usize) -> PgResult<()> {
     let mcx = *buf.allocator();
     let old = buf.len();
+    // the buffer is the session's, and part of a message may lie in it: the statement's memory limit never refuses it
+    let _whole = mcx::governor::unrefused();
     buf.try_reserve_exact(new_len - old).map_err(|_| mcx.oom(new_len))?;
     // SAFETY: capacity >= new_len after the reserve; the tail is fully
     // initialized before set_len.
@@ -209,6 +211,11 @@ pub fn pq_init_buffers() -> PgResult<()> {
         st.comm_reading_msg.set(false);
     });
     Ok(())
+}
+
+/// Whether an error left a send: part of a message may be out or buffered, so nothing can be framed after it.
+pub fn pq_is_comm_busy() -> bool {
+    PQ.with(|st| st.comm_busy.get())
 }
 
 fn socket_comm_reset() {
@@ -619,6 +626,8 @@ fn internal_flush_buffer(
     start: &mut usize,
     end: &mut usize,
 ) -> PgResult<i32> {
+    // part of a message may be out: a block refused in the write would unwind past the cursors and cut the message
+    let _whole = mcx::governor::unrefused();
     while *start < *end {
         match be_secure_seams::secure_write::call(&buf[*start..*end])? {
             Ok(r) if r > 0 => {
