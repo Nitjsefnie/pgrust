@@ -242,19 +242,13 @@ fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
                 redraw(&mut out, &buf, pos);
             }
             0x1b => {
-                // Escape sequence: read [ + final byte.
-                let mut b2 = [0u8; 1];
-                if unsafe { libc::read(stdin_fd, b2.as_mut_ptr().cast(), 1) } <= 0 {
-                    continue;
-                }
-                if b2[0] != b'[' {
-                    continue;
-                }
-                let mut b3 = [0u8; 1];
-                if unsafe { libc::read(stdin_fd, b3.as_mut_ptr().cast(), 1) } <= 0 {
-                    continue;
-                }
-                match b3[0] {
+                let mut next = || {
+                    let mut b = [0u8; 1];
+                    // SAFETY: one byte is read into a buffer of one.
+                    (unsafe { libc::read(stdin_fd, b.as_mut_ptr().cast(), 1) } > 0).then_some(b[0])
+                };
+                let Some(key) = escaped_key(&mut next) else { continue };
+                match key {
                     b'A' => {
                         // Up: previous history entry.
                         if hist_idx > 0 {
@@ -291,10 +285,8 @@ fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
                             redraw(&mut out, &buf, pos);
                         }
                     }
-                    b'3' => {
-                        // Delete key: consume '~'.
-                        let mut b4 = [0u8; 1];
-                        let _ = unsafe { libc::read(stdin_fd, b4.as_mut_ptr().cast(), 1) };
+                    b'~' => {
+                        // Delete.
                         if pos < buf.len() {
                             buf.remove(pos);
                             redraw(&mut out, &buf, pos);
@@ -324,6 +316,27 @@ fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
                 redraw(&mut out, &buf, pos);
             }
         }
+    }
+}
+
+/// The key behind an ESC: `[`, parameters and the byte that ends them, or `O`
+/// and one byte. All of it is taken, for the rest of a key that means nothing
+/// here would stand in the statement. `~` is Delete, `H` and `F` the line's ends.
+#[cfg(unix)]
+fn escaped_key(next: &mut dyn FnMut() -> Option<u8>) -> Option<u8> {
+    let kind = next().filter(|k| matches!(k, b'[' | b'O'))?;
+    let mut parameters = Vec::new();
+    let last = loop {
+        match next()? {
+            c @ 0x20..=0x3f if kind == b'[' => parameters.push(c),
+            c => break c,
+        }
+    };
+    match (&parameters[..], last) {
+        (b"1" | b"7", b'~') => Some(b'H'),
+        (b"4" | b"8", b'~') => Some(b'F'),
+        (b"", _) | (b"3", b'~') => Some(last),
+        _ => None,
     }
 }
 
@@ -362,6 +375,17 @@ mod tests {
         assert_eq!(lines("nul", b"ab\0cd\nef\n\0\ngh\n"), [&b"abef"[..], b"gh"]);
         let far = [b"a\0".to_vec(), vec![b'b'; 1021], b"tail\n".to_vec()].concat();
         assert_eq!(lines("far", &far), [b"atail".to_vec()]);
+    }
+
+    #[test]
+    fn a_key_is_taken_whole() {
+        for (typed, key) in [
+            (&b"[Dx"[..], Some(b'D')), (b"OHx", Some(b'H')), (b"[1~x", Some(b'H')), (b"[3~x", Some(b'~')), (b"[1;5Dx", None), (b"[15~x", None),
+        ] {
+            let mut rest = typed.iter().copied();
+            assert_eq!(escaped_key(&mut || rest.next()), key);
+            assert_eq!(rest.next(), Some(b'x'), "{typed:?}");
+        }
     }
 
     #[test]

@@ -11,9 +11,10 @@
 
 use pgclient::{ExecStatus, PgConn, QueryResult};
 
+use crate::commands::bool_word;
 use crate::print::Table;
 use crate::query::{check_connection, error_text, print_table, result_to_table};
-use crate::{cancel, connect, log, narrow, print, widen, PsqlState, EXIT_BADCONN};
+use crate::{cancel, connect, log, narrow, print, put, widen, PsqlState, EXIT_BADCONN};
 
 /// The failure was reported where it was met.
 pub struct Reported;
@@ -27,6 +28,15 @@ fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
         log::error("You are currently not connected to a database.");
         return Err(Reported);
     };
+    if let Some(hidden) = st.vars.get(&b"ECHO_HIDDEN"[..]) {
+        let noexec = hidden.eq_ignore_ascii_case(b"noexec");
+        if noexec || bool_word(hidden) == Some(true) {
+            put([b"/******** QUERY *********/\n", &narrow(sql)[..], b"\n/************************/\n\n"].concat());
+        }
+        if noexec {
+            return Err(Reported);
+        }
+    }
     let _cancellable = cancel::Cancellable::new(conn);
     let mut last = Err(Reported);
     if conn.send_query(narrow(sql)) {
@@ -80,20 +90,34 @@ fn cell_opt(r: &QueryResult, i: usize, j: usize) -> Option<String> {
 
 // ----------------------------------------------------- name pattern -> SQL
 
-/// Port of processSQLNamePattern (fe_utils/string_utils.c): a shell-style
-/// pattern as conditions on the schema and the name, without WHERE or AND. A
-/// pattern the client encoding does not allow is reported.
+/// Port of validateSQLNamePattern (describe.c) and processSQLNamePattern
+/// (fe_utils/string_utils.c): a shell-style pattern as conditions on the schema
+/// and the name, without WHERE or AND. A pattern of more than `maxparts` names,
+/// one that names another database or one the client encoding does not allow is
+/// reported.
 fn process_pattern(
     st: &PsqlState,
     pattern: Option<&[u8]>,
     schemavar: Option<&str>,
     namevar: &str,
     visibilityrule: Option<&str>,
+    maxparts: usize,
 ) -> Result<Vec<String>, Reported> {
     let mut clauses = Vec::new();
     let mut parts = Vec::new();
     if let Some(p) = pattern {
-        // A database name before the schema's is let pass.
+        let refused = |why: &str| {
+            log::error([why.as_bytes(), b": ", p].concat());
+            Err(Reported)
+        };
+        let (dots, first) = dotted(p, st.popt.encoding);
+        if dots >= maxparts {
+            return refused("improper qualified name (too many dotted names)");
+        }
+        // Without a schema's variable C has no database name to compare.
+        if maxparts > 1 && dots == maxparts - 1 && (schemavar.is_none() || first != connect::param(st, "dbname").as_bytes()) {
+            return refused("cross-database references are not implemented");
+        }
         parts = pattern_to_regexes(p, st.popt.encoding, if schemavar.is_some() { 3 } else { 1 });
     }
     let name = parts.pop();
@@ -112,6 +136,31 @@ fn process_pattern(
         clauses.extend(visibilityrule.map(str::to_string));
     }
     Ok(clauses)
+}
+
+/// patternToSQLRegex's dotcnt and left_literal: the dots outside of quotes, and
+/// the name before the first one.
+fn dotted(pattern: &[u8], encoding: i32) -> (usize, Vec<u8>) {
+    let (mut dots, mut first, mut in_quotes) = (0, Vec::new(), false);
+    let mut rest = pattern;
+    while let Some(&c) = rest.first() {
+        let mut len = 1;
+        let mut text = &rest[..1];
+        match c {
+            b'"' if in_quotes && rest.get(1) == Some(&b'"') => len = 2,
+            b'"' => (in_quotes, text) = (!in_quotes, b""),
+            b'.' if !in_quotes => (dots, text) = (dots + 1, b""),
+            _ => {
+                len = (wchar::pg_encoding_mblen(encoding, rest).max(1) as usize).min(rest.len());
+                text = &rest[..len];
+            }
+        }
+        if dots == 0 {
+            first.extend(text.iter().map(|b| if len > 1 || in_quotes { *b } else { b.to_ascii_lowercase() }));
+        }
+        rest = &rest[len..];
+    }
+    (dots, first)
 }
 
 /// patternToSQLRegex: an anchored regular expression for each of the pattern's
@@ -173,7 +222,7 @@ fn where_clause(clauses: &[String], extra_first: &str) -> String {
 // ------------------------------------------------------------------ \l
 
 pub fn list_databases(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done {
-    let pat = process_pattern(st, pattern, None, "d.datname", None)?;
+    let pat = process_pattern(st, pattern, None, "d.datname", None, 1)?;
     let mut sql = String::from(
         "SELECT\n  d.datname as \"Name\",\n  pg_catalog.pg_get_userbyid(d.datdba) as \"Owner\",\n  pg_catalog.pg_encoding_to_char(d.encoding) as \"Encoding\",\n  CASE d.datlocprovider WHEN 'b' THEN 'builtin' WHEN 'c' THEN 'libc' WHEN 'i' THEN 'icu' END AS \"Locale Provider\",\n  d.datcollate as \"Collate\",\n  d.datctype as \"Ctype\",\n  d.datlocale as \"Locale\",\n  d.daticurules as \"ICU Rules\",\n  CASE WHEN pg_catalog.array_length(d.datacl, 1) = 0 THEN '(none)' ELSE pg_catalog.array_to_string(d.datacl, E'\\n') END AS \"Access privileges\"",
     );
@@ -207,7 +256,7 @@ pub fn list_databases(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) ->
 // ------------------------------------------------------------------ \dn
 
 pub fn list_schemas(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done {
-    let pat = process_pattern(st, pattern, None, "n.nspname", None)?;
+    let pat = process_pattern(st, pattern, None, "n.nspname", None, 2)?;
     let mut sql = String::from(
         "SELECT n.nspname AS \"Name\",\n  pg_catalog.pg_get_userbyid(n.nspowner) AS \"Owner\"",
     );
@@ -292,6 +341,7 @@ pub fn list_relations(
         Some("n.nspname"),
         "c.relname",
         Some("pg_catalog.pg_table_is_visible(c.oid)"),
+        3,
     )?;
     sql.push('\n');
     sql.push_str(&where_clause(&pat, &base));
@@ -345,6 +395,7 @@ pub fn list_functions(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) ->
         Some("n.nspname"),
         "p.proname",
         if pattern.is_some() { Some("pg_catalog.pg_function_is_visible(p.oid)") } else { None },
+        3,
     )?;
     sql.push('\n');
     sql.push_str(&where_clause(&pat, &base));
@@ -366,6 +417,7 @@ pub fn d_command(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done
         Some("n.nspname"),
         "c.relname",
         Some("pg_catalog.pg_table_is_visible(c.oid)"),
+        3,
     )?;
     let sql = format!(
         "SELECT c.oid,\n  n.nspname,\n  c.relname\nFROM pg_catalog.pg_class c\n     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\n{}\nORDER BY 2, 3;",
@@ -689,6 +741,18 @@ mod tests {
     fn regexes(pattern: &str, max: usize) -> Vec<String> {
         let parts = pattern_to_regexes(pattern.as_bytes(), wchar::PG_UTF8, max);
         parts.into_iter().map(|p| String::from_utf8(p).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_pattern_s_dots_are_counted_outside_of_quotes() {
+        let of = |pattern: &str| {
+            let (dots, first) = dotted(pattern.as_bytes(), wchar::PG_UTF8);
+            (dots, String::from_utf8(first).unwrap())
+        };
+        assert_eq!(of("Db.Public.pay"), (2, "db".into()));
+        assert_eq!(of("\"D.\"\"b\".x"), (1, "D.\"b".into()));
+        assert_eq!(of("pay"), (0, "pay".into()));
+        assert_eq!(of("a.b.c.d").0, 3);
     }
 
     #[test]

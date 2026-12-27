@@ -39,7 +39,7 @@ use std::rc::Rc;
 
 use input::Input;
 use lexer::{Quote, Scanner};
-use pgclient::{PgConn, TransactionStatus};
+use pgclient::{PgConn, ShowContext, TransactionStatus, Verbosity};
 use print::PrintOptions;
 
 /// The psql version whose behavior this port tracks.
@@ -67,7 +67,8 @@ pub struct PsqlState {
     pub on_error_rollback: Option<bool>,
     /// The script used what this port lacks (`commands::unsupported`).
     pub unsupported: bool,
-    /// A psqlrc is read, which an unsupported command does not end.
+    /// A psqlrc is read for a user at a terminal, whom an unsupported command
+    /// in it does not send away.
     pub in_psqlrc: bool,
     /// The open \if blocks of the current source.
     pub conditions: Vec<conditional::Condition>,
@@ -143,19 +144,21 @@ impl PsqlState {
             return value.is_none();
         }
         let mut value = value;
-        if let b"ON_ERROR_STOP" | b"AUTOCOMMIT" | b"ON_ERROR_ROLLBACK" | b"QUIET" | b"SINGLESTEP" | b"SINGLELINE" = &name[..] {
-            // bool_substitute_hook and the variables' own hooks (startup.c).
-            let set = match value {
-                None => b"off".to_vec(),
-                Some(v) if v.is_empty() => b"on".to_vec(),
-                Some(v) => v,
-            };
-            let only_typed = name == b"ON_ERROR_ROLLBACK" && set.eq_ignore_ascii_case(b"interactive");
-            let on = match commands::parse_bool(if only_typed { b"on" } else { &set }, &String::from_utf8_lossy(&name)) {
-                Some(on) => on,
-                None => return false,
-            };
+        if let Some(hooked) = Hooked::of(&name) {
+            let Some(set) = hooked.value(&String::from_utf8_lossy(&name), value) else { return false };
+            value = Some(set);
+        }
+        if let b"ON_ERROR_STOP" | b"AUTOCOMMIT" | b"ON_ERROR_ROLLBACK" | b"QUIET" | b"SINGLESTEP" | b"SINGLELINE"
+            | b"SHOW_ALL_RESULTS" = &name[..] {
+            let set = value.as_deref().unwrap_or_default();
+            let only_typed = set.eq_ignore_ascii_case(b"interactive");
+            let on = only_typed || commands::bool_word(set) == Some(true);
             match &name[..] {
+                b"SHOW_ALL_RESULTS" if !on => {
+                    commands::unsupported(self, b"SHOW_ALL_RESULTS off");
+                    return false;
+                }
+                b"SHOW_ALL_RESULTS" => {}
                 b"AUTOCOMMIT" => self.autocommit = on,
                 b"ON_ERROR_STOP" => self.on_error_stop = on,
                 b"ON_ERROR_ROLLBACK" => self.on_error_rollback = on.then_some(!only_typed),
@@ -166,14 +169,166 @@ impl PsqlState {
                 }
                 _ => {}
             }
-            value = Some(set);
         }
         match value {
             Some(v) => self.vars.insert(name, v),
             None => self.vars.remove(&name),
         };
+        let (verbosity, context) = self.show_errors();
+        if let Some(conn) = &mut self.conn {
+            conn.set_show_errors(verbosity, context);
+        }
         true
     }
+
+    /// Whether the variable `name`, one of a few words, is `word`.
+    pub fn is_set_to(&self, name: &str, word: &str) -> bool {
+        self.vars.get(name.as_bytes()).is_some_and(|v| v.eq_ignore_ascii_case(word.as_bytes()))
+    }
+
+    /// VERBOSITY and SHOW_CONTEXT.
+    pub fn show_errors(&self) -> (Verbosity, ShowContext) {
+        let verbosity = [("terse", Verbosity::Terse), ("verbose", Verbosity::Verbose), ("sqlstate", Verbosity::Sqlstate)];
+        let context = [("never", ShowContext::Never), ("always", ShowContext::Always)];
+        (
+            verbosity.iter().find(|(word, _)| self.is_set_to("VERBOSITY", word)).map(|v| v.1).unwrap_or_default(),
+            context.iter().find(|(word, _)| self.is_set_to("SHOW_CONTEXT", word)).map(|c| c.1).unwrap_or_default(),
+        )
+    }
+}
+
+/// What the variables with hooks take (startup.c), and hold when unset.
+enum Hooked {
+    Bool,
+    /// The words, a boolean among them or not, and the default.
+    Words(&'static str, &'static str),
+    BoolOr(&'static str, &'static str),
+    Integer(&'static str),
+    IgnoreEof,
+    Interval,
+}
+
+impl Hooked {
+    fn of(name: &[u8]) -> Option<Hooked> {
+        Some(match name {
+            b"AUTOCOMMIT" | b"ON_ERROR_STOP" | b"QUIET" | b"SINGLELINE" | b"SINGLESTEP" | b"SHOW_ALL_RESULTS"
+            | b"HIDE_TABLEAM" | b"HIDE_TOAST_COMPRESSION" => Hooked::Bool,
+            b"ON_ERROR_ROLLBACK" => Hooked::BoolOr("interactive", "on, off, interactive"),
+            b"ECHO_HIDDEN" => Hooked::BoolOr("noexec", "on, off, noexec"),
+            b"ECHO" => Hooked::Words("none", "none, errors, queries, all"),
+            b"VERBOSITY" => Hooked::Words("default", "default, verbose, terse, sqlstate"),
+            b"SHOW_CONTEXT" => Hooked::Words("errors", "never, errors, always"),
+            b"HISTCONTROL" => Hooked::Words("none", "none, ignorespace, ignoredups, ignoreboth"),
+            b"COMP_KEYWORD_CASE" => Hooked::Words("preserve-upper", "lower, upper, preserve-lower, preserve-upper"),
+            b"FETCH_COUNT" => Hooked::Integer("0"),
+            b"HISTSIZE" => Hooked::Integer("500"),
+            b"IGNOREEOF" => Hooked::IgnoreEof,
+            b"WATCH_INTERVAL" => Hooked::Interval,
+            _ => return None,
+        })
+    }
+
+    /// What the variable holds after it was given `value`; None = refused,
+    /// which is reported here.
+    fn value(&self, name: &str, value: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        let bool_text = |value: Option<Vec<u8>>| match value {
+            None => b"off".to_vec(),
+            Some(v) if v.is_empty() => b"on".to_vec(),
+            Some(v) => v,
+        };
+        let or = |default: &str| value.clone().unwrap_or_else(|| default.into());
+        let shown = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
+        match self {
+            Hooked::Bool => {
+                let v = bool_text(value);
+                commands::parse_bool(&v, name).map(|_| v)
+            }
+            Hooked::BoolOr(word, words) => {
+                let v = bool_text(value);
+                if v.eq_ignore_ascii_case(word.as_bytes()) || commands::bool_word(&v).is_some() {
+                    return Some(v);
+                }
+                commands::not_among(name, &v, words);
+                None
+            }
+            Hooked::Words(default, words) => {
+                let v = or(default);
+                if words.split(", ").any(|w| v.eq_ignore_ascii_case(w.as_bytes())) {
+                    return Some(v);
+                }
+                commands::not_among(name, &v, words);
+                None
+            }
+            Hooked::Integer(default) => {
+                let v = or(default);
+                if integer(&v).is_some() {
+                    return Some(v);
+                }
+                log::error(format!("invalid value \"{}\" for \"{name}\": integer expected", shown(&v)));
+                None
+            }
+            Hooked::IgnoreEof => {
+                let v = or("0");
+                Some(if integer(&v).is_some() { v } else { b"10".to_vec() })
+            }
+            Hooked::Interval => {
+                let v = or("2");
+                let text = shown(&v);
+                let why = match text.trim_start().parse::<f64>() {
+                    Ok(n) if n < 0.0 => ": must be greater than 0.00",
+                    Ok(n) if n > 1_000_000.0 => ": must be less than 1000000.00",
+                    Ok(_) => return Some(v),
+                    Err(_) => "",
+                };
+                log::error(format!("invalid value \"{text}\" for variable \"{name}\"{why}"));
+                None
+            }
+        }
+    }
+}
+
+/// ParseVariableNum: an int as strtol reads one of any base.
+fn integer(value: &[u8]) -> Option<i32> {
+    let text = std::str::from_utf8(value).ok()?.trim_start();
+    let (sign, text) = match text.as_bytes().first()? {
+        b'-' => (-1, &text[1..]),
+        b'+' => (1, &text[1..]),
+        _ => (1, text),
+    };
+    let (radix, digits) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => (16, hex),
+        None if text.starts_with('0') => (8, text),
+        None => (10, text),
+    };
+    let magnitude = i64::from_str_radix(digits, radix).ok().filter(|_| !digits.starts_with(['+', '-']))?;
+    i32::try_from(sign * magnitude).ok()
+}
+
+/// expand_tilde (common.c): ~ and ~user at the beginning of a file's name.
+pub fn expand_tilde(name: Vec<u8>) -> Vec<u8> {
+    let Some(rest) = name.strip_prefix(b"~") else { return name };
+    let (user, path) = rest.split_at(rest.iter().position(|&b| b == b'/').unwrap_or(rest.len()));
+    let home = if user.is_empty() { pg_path::get_home_path().map(String::into_bytes) } else { home_of(user) };
+    match home.filter(|home| !home.is_empty()) {
+        Some(home) => [&home[..], path].concat(),
+        None => name,
+    }
+}
+
+#[cfg(unix)]
+fn home_of(user: &[u8]) -> Option<Vec<u8>> {
+    let user = std::ffi::CString::new(user).ok()?;
+    // SAFETY: this process has one thread that asks for users, and what the
+    // call returned is copied at once.
+    unsafe {
+        let entry = libc::getpwnam(user.as_ptr());
+        (!entry.is_null()).then(|| std::ffi::CStr::from_ptr((*entry).pw_dir).to_bytes().to_vec())
+    }
+}
+
+#[cfg(not(unix))]
+fn home_of(_user: &[u8]) -> Option<Vec<u8>> {
+    None
 }
 
 impl PsqlState {
@@ -184,10 +339,10 @@ impl PsqlState {
 }
 
 /// What C's psql sets before it reads a word (main and EstablishVariableSpace).
-const VARIABLES: [(&str, &str); 31] = [
+const VARIABLES: [(&str, &str); 30] = [
     ("AUTOCOMMIT", "on"), ("COMP_KEYWORD_CASE", "preserve-upper"), ("ECHO", "none"), ("ECHO_HIDDEN", "off"),
     ("FETCH_COUNT", "0"), ("HIDE_TABLEAM", "off"), ("HIDE_TOAST_COMPRESSION", "off"), ("HISTCONTROL", "none"),
-    ("HISTSIZE", "500"), ("IGNOREEOF", "0"), ("LASTOID", "0"), ("LAST_ERROR_MESSAGE", ""),
+    ("HISTSIZE", "500"), ("IGNOREEOF", "0"), ("LAST_ERROR_MESSAGE", ""),
     ("LAST_ERROR_SQLSTATE", "00000"), ("ON_ERROR_ROLLBACK", "off"), ("ON_ERROR_STOP", "off"),
     ("PIPELINE_COMMAND_COUNT", "0"), ("PIPELINE_RESULT_COUNT", "0"), ("PIPELINE_SYNC_COUNT", "0"),
     ("PROMPT1", "%/%R%x%# "), ("PROMPT2", "%/%R%x%# "), ("PROMPT3", ">> "), ("QUIET", "off"),
@@ -446,6 +601,10 @@ fn main() {
 
     if psqlrc {
         process_psqlrc(&mut st, &String::from_utf8_lossy(&argv0));
+        if st.unsupported {
+            st.conn = None;
+            std::process::exit(EXIT_USER);
+        }
     }
 
     let mut result = 0;
@@ -454,11 +613,17 @@ fn main() {
         result = match action {
             Action::Query(text) => {
                 log::set_terse(true);
+                if st.is_set_to("ECHO", "all") {
+                    put([&text[..], b"\n"].concat());
+                }
                 cancel::clear();
                 i32::from(!query::send_query(&mut st, text, -1))
             }
             Action::Slash(command) => {
                 log::set_terse(true);
+                if st.is_set_to("ECHO", "all") {
+                    put([&command[..], b"\n"].concat());
+                }
                 let mut scan = Scanner::new();
                 scan.setup(command, st.popt.encoding, st.standard_strings());
                 let failed = commands::handle_slash(&mut st, &mut scan, &mut Vec::new()) == commands::Outcome::Error;
@@ -490,26 +655,28 @@ fn main() {
 }
 
 /// process_psqlrc: the system's file, then $PSQLRC or ~/.psqlrc, each in the
-/// form for this very version where there is one. Its failures end nothing.
+/// form for this very version where there is one. Its failures end nothing; what
+/// this port lacks (`commands::unsupported`) ends all but a user's session, for
+/// C would have set something up that the statements to come count on.
 fn process_psqlrc(st: &mut PsqlState, argv0: &str) {
     let home = pg_path::get_home_path();
-    let system = pg_path::find_my_exec(argv0, |_, _| {}).ok().map(|exec| pg_path::get_etc_path(&exec) + "/psqlrc");
-    let own = match std::env::var("PSQLRC").ok().filter(|rc| !rc.is_empty()) {
-        Some(rc) => Some(match (rc.strip_prefix("~/"), &home) {
-            (Some(rest), Some(home)) => format!("{home}/{rest}"),
-            _ => rc,
-        }),
-        None => home.map(|home| home + "/.psqlrc"),
+    let system = pg_path::find_my_exec(argv0, |_, _| {}).ok().map(|exec| (pg_path::get_etc_path(&exec) + "/psqlrc").into_bytes());
+    let own = match std::env::var_os("PSQLRC").filter(|rc| !rc.is_empty()) {
+        Some(rc) => Some(expand_tilde(rc.into_encoded_bytes())),
+        None => home.map(|home| (home + "/.psqlrc").into_bytes()),
     };
-    st.in_psqlrc = true;
+    st.in_psqlrc = st.interactive;
     for rc in [system, own].into_iter().flatten() {
-        let named = [format!("{rc}-{PSQL_VERSION}"), format!("{rc}-{}", client_major()), rc];
-        if let Some(rc) = named.iter().find(|rc| std::fs::File::open(rc).is_ok()) {
-            mainloop::process_file(st, Some(rc.as_bytes()));
+        let for_version = |version: &str| [&rc[..], b"-", version.as_bytes()].concat();
+        let named = [for_version(PSQL_VERSION), for_version(&client_major().to_string()), rc.clone()];
+        if let Some(rc) = named.iter().find(|rc| Input::open(rc).is_ok()) {
+            mainloop::process_file(st, Some(rc));
+        }
+        if st.unsupported {
+            break;
         }
     }
     st.in_psqlrc = false;
-    st.unsupported = false;
 }
 
 fn server_major(v: &str) -> i32 {
@@ -523,6 +690,39 @@ fn client_major() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variables_with_hooks_take_what_startup_c_takes() {
+        let set = |name: &str, value: Option<&str>| {
+            let v = Hooked::of(name.as_bytes()).unwrap().value(name, value.map(Into::into));
+            v.map(|v| String::from_utf8(v).unwrap())
+        };
+        for (name, given, held) in [
+            ("ECHO", None, "none"), ("ECHO", Some("ALL"), "ALL"), ("VERBOSITY", None, "default"), ("QUIET", None, "off"),
+            ("QUIET", Some(""), "on"), ("ECHO_HIDDEN", Some("noexec"), "noexec"), ("ECHO_HIDDEN", Some("y"), "y"),
+            ("FETCH_COUNT", None, "0"), ("FETCH_COUNT", Some(" -0x1F"), " -0x1F"), ("IGNOREEOF", Some("x"), "10"),
+            ("WATCH_INTERVAL", Some("0.5"), "0.5"),
+        ] {
+            assert_eq!(set(name, given).as_deref(), Some(held), "{name} {given:?}");
+        }
+        for (name, given) in [
+            ("ECHO", ""), ("ECHO", "bogus"), ("VERBOSITY", "on"), ("SHOW_CONTEXT", "off"), ("HISTCONTROL", "x"), ("ON_ERROR_ROLLBACK", "x"),
+            ("FETCH_COUNT", "x"), ("FETCH_COUNT", "08"), ("FETCH_COUNT", "3000000000"), ("FETCH_COUNT", "1 "), ("HISTSIZE", ""),
+            ("SHOW_ALL_RESULTS", "x"), ("WATCH_INTERVAL", "-1"), ("WATCH_INTERVAL", ""),
+        ] {
+            assert_eq!(set(name, Some(given)), None, "{name} {given}");
+        }
+    }
+
+    #[test]
+    fn a_tilde_is_a_home() {
+        assert_eq!(expand_tilde(b"~root/x".to_vec()), b"/root/x");
+        for same in [&b"a~/x"[..], b"~no such user/x", b"/x"] {
+            assert_eq!(expand_tilde(same.to_vec()), same);
+        }
+        let home = pg_path::get_home_path().unwrap();
+        assert_eq!(expand_tilde(b"~/x\xff".to_vec()), [home.as_bytes(), b"/x\xff"].concat());
+    }
 
     #[test]
     fn widened_bytes_come_back() {

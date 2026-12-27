@@ -1,8 +1,26 @@
-//! libpq's pqBuildErrorMessage3 (PQERRORS_DEFAULT verbosity,
-//! PQSHOW_CONTEXT_ERRORS) + reportErrorPosition (fe-protocol3.c:1031/1202):
+//! libpq's pqBuildErrorMessage3 + reportErrorPosition (fe-protocol3.c:1031/1202):
 //! the text PQerrorMessage / the default notice processor produce for an
 //! ErrorResponse / NoticeResponse, LINE/caret display included. Message and
 //! query are bytes in the client encoding, and stay so.
+
+/// PGVerbosity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Verbosity {
+    Terse,
+    #[default]
+    Default,
+    Verbose,
+    Sqlstate,
+}
+
+/// PGContextVisibility.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowContext {
+    Never,
+    #[default]
+    Errors,
+    Always,
+}
 
 const DISPLAY_SIZE: i32 = 60;
 const MIN_RIGHT_CUT: i32 = 10;
@@ -22,15 +40,30 @@ fn field(body: &[u8], code: u8) -> &[u8] {
 }
 
 /// "SEVERITY:  primary\n[LINE n: ...\n     ^\n][DETAIL:  ...\n][HINT:  ...\n]
-/// [QUERY:  ...\n][CONTEXT:  ...\n]" — CONTEXT only for errors (libpq's
-/// default show_context). `query` = the command in flight (cmd_queue_head's
-/// query text), consulted only when the server reports a position.
-pub fn build_message(body: &[u8], query: Option<&[u8]>, encoding: i32, is_error: bool) -> Vec<u8> {
+/// [QUERY:  ...\n][CONTEXT:  ...\n]", as much of it as `show` asks for.
+/// `query` = the command in flight (cmd_queue_head's query text), consulted
+/// only when the server reports a position.
+pub fn build_message(
+    body: &[u8],
+    query: Option<&[u8]>,
+    encoding: i32,
+    is_error: bool,
+    show: (Verbosity, ShowContext),
+) -> Vec<u8> {
+    let (mut verbosity, context) = show;
     let mut msg = match field(body, b'S') {
         b"" => b"ERROR".to_vec(),
         severity => severity.to_vec(),
     };
     msg.extend_from_slice(b":  ");
+    let sqlstate = field(body, b'C');
+    match verbosity {
+        Verbosity::Sqlstate if sqlstate.is_empty() => verbosity = Verbosity::Terse,
+        Verbosity::Sqlstate => return [&msg[..], sqlstate, b"\n"].concat(),
+        Verbosity::Verbose if !sqlstate.is_empty() => msg.extend_from_slice(&[sqlstate, b": "].concat()),
+        _ => {}
+    }
+    let terse = verbosity == Verbosity::Terse;
     msg.extend_from_slice(field(body, b'M'));
 
     let internal_query = field(body, b'q');
@@ -40,7 +73,7 @@ pub fn build_message(body: &[u8], query: Option<&[u8]>, encoding: i32, is_error:
     };
     let mut cursor = None;
     if !position.is_empty() {
-        match text {
+        match text.filter(|_| !terse) {
             Some(q) => cursor = Some((q, atoi(&String::from_utf8_lossy(position)))),
             None => {
                 msg.extend_from_slice(b" at character ");
@@ -49,21 +82,38 @@ pub fn build_message(body: &[u8], query: Option<&[u8]>, encoding: i32, is_error:
         }
     }
     msg.push(b'\n');
+    if terse {
+        return msg;
+    }
     if let Some((q, loc)) = cursor {
         report_error_position(&mut msg, q, loc, encoding);
     }
-    let context: &[u8] = if is_error { field(body, b'W') } else { b"" };
-    for (label, value) in [
-        ("DETAIL", field(body, b'D')),
-        ("HINT", field(body, b'H')),
-        ("QUERY", internal_query),
-        ("CONTEXT", context),
-    ] {
+    let mut add = |label: &str, value: &[u8]| {
         if !value.is_empty() {
-            msg.extend_from_slice(format!("{label}:  ").as_bytes());
-            msg.extend_from_slice(value);
-            msg.push(b'\n');
+            msg.extend_from_slice(&[label.as_bytes(), b":  ", value, b"\n"].concat());
         }
+    };
+    add("DETAIL", field(body, b'D'));
+    add("HINT", field(body, b'H'));
+    add("QUERY", internal_query);
+    if context == ShowContext::Always || context == ShowContext::Errors && is_error {
+        add("CONTEXT", field(body, b'W'));
+    }
+    if verbosity == Verbosity::Verbose {
+        for (label, code) in
+            [("SCHEMA NAME", b's'), ("TABLE NAME", b't'), ("COLUMN NAME", b'c'), ("DATATYPE NAME", b'd'), ("CONSTRAINT NAME", b'n')]
+        {
+            add(label, field(body, code));
+        }
+        let (function, file, line) = (field(body, b'R'), field(body, b'F'), field(body, b'L'));
+        let mut location = Vec::new();
+        if !function.is_empty() {
+            location.extend_from_slice(&[function, b", "].concat());
+        }
+        if !file.is_empty() && !line.is_empty() {
+            location.extend_from_slice(&[file, b":", line].concat());
+        }
+        add("LOCATION", &location);
     }
     msg
 }
@@ -195,7 +245,7 @@ mod tests {
     }
 
     fn text(fields: &[(u8, &[u8])], query: Option<&str>, is_error: bool) -> String {
-        let raw = build_message(&body(fields), query.map(str::as_bytes), wchar::PG_UTF8, is_error);
+        let raw = build_message(&body(fields), query.map(str::as_bytes), wchar::PG_UTF8, is_error, Default::default());
         String::from_utf8(raw).unwrap()
     }
 
@@ -206,7 +256,7 @@ mod tests {
             for last in 0x80..=0xff {
                 let query = [b'a', b'b', last];
                 let raw =
-                    build_message(&body(&[(b'M', b"x"), (b'p', b"3"), (b'q', &query)]), None, encoding, true);
+                    build_message(&body(&[(b'M', b"x"), (b'p', b"3"), (b'q', &query)]), None, encoding, true, Default::default());
                 let want = [b"ERROR:  x\nLINE 1: ", &query[..], b"\n          ^\nQUERY:  ", &query, b"\n"].concat();
                 assert_eq!(raw, want, "encoding {encoding}, byte {last:#x}");
             }
@@ -241,19 +291,19 @@ mod tests {
         let f = body(&[(b'S', b"ERREUR"), (b'M', b"caf\xe9"), (b'P', b"13")]);
         let q: &[u8] = b"select '\xe9\xe9' x";
         assert_eq!(
-            build_message(&f, Some(q), wchar::PG_LATIN1, true),
+            build_message(&f, Some(q), wchar::PG_LATIN1, true, Default::default()),
             b"ERREUR:  caf\xe9\nLINE 1: select '\xe9\xe9' x\n                    ^\n"
         );
         let f = body(&[(b'S', b"ERROR"), (b'M', b"m"), (b'P', b"12")]);
         let q: &[u8] = b"select '\x83\x5c' x";
         assert_eq!(
-            build_message(&f, Some(q), wchar::PG_SJIS, true),
+            build_message(&f, Some(q), wchar::PG_SJIS, true, Default::default()),
             b"ERROR:  m\nLINE 1: select '\x83\x5c' x\n                    ^\n"
         );
         // A character cut off by the query's end.
-        assert!(!build_message(&f, Some(b"select 1234\xe3"), wchar::PG_UTF8, true).is_empty());
+        assert!(!build_message(&f, Some(b"select 1234\xe3"), wchar::PG_UTF8, true, Default::default()).is_empty());
         // Fields without their NUL.
-        assert_eq!(build_message(b"Mboom", None, wchar::PG_UTF8, true), b"ERROR:  boom\n");
+        assert_eq!(build_message(b"Mboom", None, wchar::PG_UTF8, true, Default::default()), b"ERROR:  boom\n");
     }
 
     #[test]
@@ -280,5 +330,27 @@ mod tests {
             text(f, Some("select f()"), true),
             "ERROR:  column \"zz\" does not exist\nLINE 1: SELECT zz\n               ^\nQUERY:  SELECT zz\n"
         );
+    }
+
+    // As PQsetErrorVerbosity and PQsetErrorContextVisibility have it.
+    #[test]
+    fn a_message_holds_what_was_asked_for() {
+        let f = body(&[
+            (b'S', b"ERROR"), (b'C', b"23514"), (b'M', b"m"), (b'P', b"8"), (b'D', b"secret"), (b'W', b"ctx"),
+            (b's', b"public"), (b't', b"pay"), (b'n', b"pay_check"), (b'F', b"execMain.c"), (b'L', b"12"), (b'R', b"f"),
+        ]);
+        let shown = |f: &[u8], is_error, v, c| String::from_utf8(build_message(f, Some(b"select x"), wchar::PG_UTF8, is_error, (v, c))).unwrap();
+        use {ShowContext as C, Verbosity as V};
+        assert_eq!(shown(&f, true, V::Sqlstate, C::Errors), "ERROR:  23514\n");
+        assert_eq!(shown(&f, true, V::Terse, C::Always), "ERROR:  m at character 8\n");
+        let line = "LINE 1: select x\n               ^\nDETAIL:  secret\n";
+        assert_eq!(shown(&f, true, V::Default, C::Never), format!("ERROR:  m\n{line}"));
+        assert_eq!(shown(&f, false, V::Default, C::Always), format!("ERROR:  m\n{line}CONTEXT:  ctx\n"));
+        assert_eq!(
+            shown(&f, true, V::Verbose, C::Never),
+            format!("ERROR:  23514: m\n{line}SCHEMA NAME:  public\nTABLE NAME:  pay\nCONSTRAINT NAME:  pay_check\nLOCATION:  f, execMain.c:12\n")
+        );
+        let f = body(&[(b'S', b"ERROR"), (b'M', b"m"), (b'D', b"d")]);
+        assert_eq!(shown(&f, true, V::Sqlstate, C::Errors), "ERROR:  m\n");
     }
 }

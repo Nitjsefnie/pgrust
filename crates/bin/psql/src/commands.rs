@@ -8,7 +8,7 @@
 use std::io::Write;
 
 use crate::lexer::{OptionKind, Scanner};
-use crate::{conditional, connect, describe, help, log, mainloop, print, put, widen, PsqlState};
+use crate::{conditional, connect, describe, expand_tilde, help, log, mainloop, print, put, widen, PsqlState};
 
 /// backslashResult, as far as this port's commands go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,6 +44,9 @@ pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner, query: &mut Vec<u8>)
     if st.unsupported {
         query.clear(); // C would have done something with it
         scan.reset();
+        if matches!(&cmd[..], b"if" | b"elif") {
+            conditional::undecided(st, &cmd, scan);
+        }
     }
     if outcome == Outcome::Error {
         // Throw away the rest of the line: a command after the failed one
@@ -67,8 +70,8 @@ pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner, query: &mut Vec<u8>)
 
 /// A script written for C's psql uses what this port lacks. Going on without
 /// it could do damage (`\copy t to 'backup'` and then `truncate t`), so the
-/// script ends there with status 3, whatever ON_ERROR_STOP says; an
-/// interactive user is told, and a psqlrc goes on.
+/// script ends there with status 3, whatever ON_ERROR_STOP says, and so does
+/// one whose psqlrc uses it; an interactive user is told.
 pub fn unsupported(st: &mut PsqlState, what: &[u8]) {
     log::error([what, b" is not supported by this psql"].concat());
     st.unsupported = true;
@@ -98,8 +101,8 @@ fn on_off(b: bool) -> &'static str {
 }
 
 /// ParseVariableBool: any unambiguous beginning of true, false, yes, no, on
-/// and off, or 1 and 0; anything else is reported.
-pub fn parse_bool(value: &[u8], name: &str) -> Option<bool> {
+/// and off, or 1 and 0.
+pub fn bool_word(value: &[u8]) -> Option<bool> {
     let begins = |word: &str, at_least: usize| {
         value.len() >= at_least
             && word.as_bytes().get(..value.len()).is_some_and(|w| w.eq_ignore_ascii_case(value))
@@ -109,10 +112,24 @@ pub fn parse_bool(value: &[u8], name: &str) -> Option<bool> {
     } else if begins("false", 1) || begins("no", 1) || begins("off", 2) || value == b"0" {
         Some(false)
     } else {
-        let shown = [b"unrecognized value \"", value, b"\" for \"", name.as_bytes(), b"\": Boolean expected"];
-        log::error(shown.concat());
         None
     }
+}
+
+/// The same; anything else is reported.
+pub fn parse_bool(value: &[u8], name: &str) -> Option<bool> {
+    let on = bool_word(value);
+    if on.is_none() {
+        let shown = [b"unrecognized value \"", value, b"\" for \"", name.as_bytes(), b"\": Boolean expected"];
+        log::error(shown.concat());
+    }
+    on
+}
+
+/// PsqlVarEnumError.
+pub fn not_among(name: &str, value: &[u8], words: &str) {
+    let shown = [b"unrecognized value \"", value, b"\" for \"", name.as_bytes(), b"\"\nAvailable values are: ", words.as_bytes(), b"."];
+    log::error(shown.concat());
 }
 
 /// A switch without an argument is thrown, with one it is set.
@@ -167,10 +184,24 @@ fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut 
             }
         }
         b"x" => {
-            if !switch(option(st, scan, Normal, true), "expanded", &mut st.popt.expanded) {
-                return Outcome::Error;
-            }
-            if !st.quiet {
+            // do_pset's "expanded": on, off, or auto.
+            let arg = option(st, scan, Normal, true);
+            let now = st.popt.expanded || st.popt.auto;
+            (st.popt.expanded, st.popt.auto) = match arg.as_deref() {
+                None => (!now, false),
+                Some(v) if v.eq_ignore_ascii_case(b"auto") => (false, true),
+                Some(v) => match bool_word(v) {
+                    Some(on) => (on, false),
+                    None => {
+                        not_among("expanded", v, "on, off, auto");
+                        return Outcome::Error;
+                    }
+                },
+            };
+            if st.quiet {
+            } else if st.popt.auto {
+                println!("Expanded display is used automatically.");
+            } else {
                 println!("Expanded display is {}.", on_off(st.popt.expanded));
             }
         }
@@ -241,7 +272,7 @@ fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut 
         b"i" | b"include" => {
             return match option(st, scan, Normal, true) {
                 None => missing(),
-                Some(name) => (mainloop::process_file(st, Some(&name)) == 0).into(),
+                Some(name) => (mainloop::process_file(st, Some(&expand_tilde(name))) == 0).into(),
             }
         }
         b"restrict" => {

@@ -178,10 +178,18 @@ fn control(conn: &mut PgConn, command: &str) -> bool {
 
 type Vars = std::collections::BTreeMap<Vec<u8>, Vec<u8>>;
 
-/// SetResultVariables of a success; ROW_COUNT is PQcmdTuples.
-fn tell_success(vars: &mut Vars, tag: &str) {
-    let counted = ["INSERT ", "SELECT ", "UPDATE ", "DELETE ", "MERGE ", "FETCH ", "MOVE ", "COPY "];
-    let count = tag.rsplit(' ').next().filter(|_| counted.iter().any(|c| tag.starts_with(c))).unwrap_or("0");
+/// PQcmdTuples, "0" where it has none.
+fn row_count(tag: &str) -> &str {
+    let count = match tag.split_once(' ') {
+        Some(("INSERT", rest)) => rest.split_once(' ').map(|(_, count)| count),
+        Some(("SELECT" | "UPDATE" | "DELETE" | "MERGE" | "FETCH" | "MOVE" | "COPY", count)) => Some(count),
+        _ => None,
+    };
+    count.filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit())).unwrap_or("0")
+}
+
+/// SetResultVariables of a success.
+fn tell_success(vars: &mut Vars, count: &str) {
     for (name, value) in [("ERROR", "false"), ("SQLSTATE", "00000"), ("ROW_COUNT", count)] {
         vars.insert(name.into(), value.into());
     }
@@ -213,6 +221,12 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
     } else {
         num_copy_from_stdin
     };
+    // ECHO, of which mainloop.rs and main.rs do "all".
+    let echo = st.vars.get(&b"ECHO"[..]).map(|v| v.to_ascii_lowercase()).unwrap_or_default();
+    if echo == b"queries" {
+        put([query, b"\n"].concat());
+        let _ = std::io::stdout().flush();
+    }
     let cancellable = cancel::Cancellable::new(conn);
     if !st.autocommit && conn.transaction_status() == TransactionStatus::Idle && !no_begin(query) {
         if !control(conn, "BEGIN") {
@@ -256,20 +270,27 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
                 let returning = ["INSERT", "UPDATE", "DELETE", "MERGE"].iter().any(|p| r.cmd_tag.starts_with(p));
                 let tag = (!st.quiet && !hide_tag && (r.status == ExecStatus::CommandOk || returning))
                     .then(|| r.cmd_tag.clone());
+                if ok {
+                    savepoint_gone |= ["COMMIT", "SAVEPOINT", "RELEASE", "ROLLBACK"].contains(&&r.cmd_tag[..]);
+                    tell_success(&mut st.vars, if hide_tag { "0" } else { row_count(&r.cmd_tag) });
+                    if !hide_tag && (r.status == ExecStatus::CommandOk || returning) {
+                        st.vars.insert(b"LASTOID".to_vec(), b"0".to_vec()); // no server gives rows one now
+                    }
+                    if r.status == ExecStatus::TuplesOk {
+                        ok = print_table(&st.popt, &mut result_to_table(r));
+                    }
+                }
                 hide_tag = false;
                 if !ok {
+                    tell_failure(&mut st.vars, None);
                     continue;
-                }
-                savepoint_gone |= ["COMMIT", "SAVEPOINT", "RELEASE", "ROLLBACK"].contains(&&r.cmd_tag[..]);
-                tell_success(&mut st.vars, &r.cmd_tag);
-                if r.status == ExecStatus::TuplesOk {
-                    ok = print_table(&st.popt, &mut result_to_table(r));
                 }
                 if let Some(tag) = tag {
                     put(tag + "\n");
                     let _ = std::io::stdout().flush();
                 }
             }
+            ExecStatus::Empty if ok => tell_success(&mut st.vars, "0"),
             ExecStatus::Empty => {}
             ExecStatus::Error => {
                 log::info(error_text(conn, &r, &told));
@@ -298,6 +319,9 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
             }
         }
     }
+    if !ok && echo == b"errors" {
+        log::info([b"STATEMENT:  ", query].concat());
+    }
     if savepoint {
         ok &= match conn.transaction_status() {
             TransactionStatus::InError => control(conn, "ROLLBACK TO pg_psql_temporary_savepoint"),
@@ -317,14 +341,18 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
     }
     if let Some(conn) = st.conn.as_mut() {
         // SET client_encoding takes effect on what is read and shown next.
-        st.popt.encoding = conn.client_encoding_id();
-        st.vars.insert(b"ENCODING".to_vec(), mbutils::pg_encoding_to_char(st.popt.encoding).into());
+        let encoding = conn.client_encoding_id();
+        if st.popt.encoding != encoding {
+            st.popt.encoding = encoding;
+            st.vars.insert(b"ENCODING".to_vec(), mbutils::pg_encoding_to_char(encoding).into());
+        }
         if st.fd_transport.is_none() {
             conn.consume_input(); // on descriptors that block it would wait
         }
         print_notifications(conn);
     }
-    ok
+    // Ctrl-C came too late for the statement, and stops what follows it.
+    ok && !cancel::pressed()
 }
 
 /// The in-line data of a COPY that does not happen is read and dropped; a
@@ -429,7 +457,17 @@ fn handle_copy_out(conn: &mut PgConn) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::no_begin;
+    use super::{no_begin, row_count};
+
+    #[test]
+    fn a_row_count_is_a_number() {
+        for (tag, count) in [
+            ("INSERT 0 3", "3"), ("SELECT 12", "12"), ("COPY 7", "7"), ("CREATE TABLE", "0"), ("INSERT 3", "0"), ("SELECT", "0"),
+            ("SELECT 1;truncate/**/pay", "0"), ("SELECT 1 truncate", "0"), ("UPDATE ", "0"), ("", "0"),
+        ] {
+            assert_eq!(row_count(tag), count, "{tag}");
+        }
+    }
 
     #[test]
     fn begin_is_not_sent_before_what_controls_or_refuses_a_transaction() {

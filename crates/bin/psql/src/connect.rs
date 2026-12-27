@@ -222,7 +222,14 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
 
 /// The session goes on over `conn`; the connection it replaces is closed.
 pub fn adopt(st: &mut PsqlState, conn: PgConn) {
-    st.conninfo = conn.conn_options().to_vec();
+    // connectOptions2: an empty user is the system's, an empty database the user's.
+    let user = pgclient::resolve_user(conn.conn_options());
+    let dbname = opt(conn.conn_options(), "dbname").filter(|d| !d.is_empty()).unwrap_or(&user).to_string();
+    st.conninfo = conn.conn_options().iter().filter(|(k, _)| k != "user" && k != "dbname").cloned().collect();
+    st.conninfo.extend([("user".to_string(), user), ("dbname".to_string(), dbname)]);
+    let mut conn = conn;
+    let (verbosity, context) = st.show_errors();
+    conn.set_show_errors(verbosity, context);
     st.popt.encoding = conn.client_encoding_id();
     sync_variables(st, &conn);
     st.conn = Some(conn);
@@ -233,8 +240,9 @@ pub fn adopt(st: &mut PsqlState, conn: PgConn) {
 fn sync_variables(st: &mut PsqlState, conn: &PgConn) {
     let version = conn.parameter_status("server_version").unwrap_or("").to_string();
     let encoding = mbutils::pg_encoding_to_char(st.popt.encoding).to_string();
-    for (name, key) in [("DBNAME", "dbname"), ("USER", "user"), ("HOST", "host"), ("PORT", "port")] {
-        let value = param(st, key).to_string();
+    let (host, port) = conn.senderinfo();
+    let (dbname, user) = (param(st, "dbname").to_string(), param(st, "user").to_string());
+    for (name, value) in [("DBNAME", dbname), ("USER", user), ("HOST", host), ("PORT", port.to_string())] {
         st.tell(name, value);
     }
     st.tell("ENCODING", encoding);

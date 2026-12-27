@@ -3,7 +3,7 @@
 //! display widths (PQdsplen semantics) computed via the ported wchar crate.
 //! All text is bytes in the client encoding and leaves as such.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 
 use crate::cancel;
 
@@ -14,6 +14,8 @@ pub const FORMAT_UNALIGNED: u8 = 1;
 pub struct PrintOptions {
     pub format: u8,
     pub expanded: bool,
+    /// \x auto: expanded where the table is wider than the terminal.
+    pub auto: bool,
     pub tuples_only: bool,
     pub null_string: Vec<u8>,
     pub fieldsep: Vec<u8>,
@@ -27,6 +29,7 @@ impl Default for PrintOptions {
         PrintOptions {
             format: FORMAT_ALIGNED,
             expanded: false,
+            auto: false,
             tuples_only: false,
             null_string: Vec::new(),
             fieldsep: "|".into(),
@@ -223,6 +226,27 @@ pub fn print_table(t: &mut Table, opt: &PrintOptions, out: &mut dyn Write) -> st
     }
 }
 
+/// The terminal's width as print_aligned_text asks for it; None where standard
+/// output is none.
+fn terminal_columns() -> Option<usize> {
+    if !std::io::stdout().is_terminal() {
+        return None;
+    }
+    if let Some(n) = std::env::var("COLUMNS").ok().and_then(|c| c.parse().ok()).filter(|n| *n > 0) {
+        return Some(n);
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: all zeros is a winsize, which the call writes to.
+        let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        if unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut size) } == 0 && size.ws_col > 0 {
+            return Some(size.ws_col.into());
+        }
+    }
+    None
+}
+
 fn default_footer(nrows: usize) -> String {
     if nrows == 1 {
         "(1 row)".to_string()
@@ -265,6 +289,9 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
     } else {
         0
     };
+    if opt.auto && ncols > 1 && terminal_columns().is_some_and(|columns| columns < total_width) {
+        return print_aligned_vertical(t, opt, out);
+    }
     if let (false, Some(title)) = (opt.tuples_only, &t.title) {
         // Centered over the total table width.
         let lpad = total_width.saturating_sub(dsplen(title, enc)) / 2;

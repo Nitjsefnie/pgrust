@@ -10,7 +10,7 @@ use crate::commands::{handle_slash, Outcome};
 use crate::input::{os_error, Input, Typed};
 use crate::lexer::{Scanned, Scanner};
 use crate::query::send_query;
-use crate::{cancel, log, prompt, PsqlState, EXIT_BADCONN, EXIT_FAILURE, EXIT_USER};
+use crate::{cancel, log, prompt, put, PsqlState, EXIT_BADCONN, EXIT_FAILURE, EXIT_USER};
 
 /// process_file: 0, or what stopped it. `None` is standard input as psql reads
 /// it when told nothing, "-" the same under a name.
@@ -107,6 +107,9 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
         // No further processing of empty lines, unless within a literal.
         if line.is_empty() && !scan.in_quote() {
             continue;
+        }
+        if !interactive && st.is_set_to("ECHO", "all") {
+            put([&line[..], b"\n"].concat());
         }
         // Interactive convenience words (psql: only when buffer is empty).
         if interactive && query.is_empty() {

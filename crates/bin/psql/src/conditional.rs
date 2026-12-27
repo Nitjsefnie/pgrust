@@ -56,6 +56,15 @@ fn expression(st: &PsqlState, scan: &mut Scanner, name: &str) -> bool {
     st.branch_active() && commands::parse_bool(&words.join(&b' '), name) == Some(true)
 }
 
+/// An \\if or \\elif whose expression this port cannot read: the block is
+/// there, and neither this branch nor a later one is taken.
+pub fn undecided(st: &mut PsqlState, cmd: &[u8], scan: &Scanner) {
+    if cmd == b"elif" {
+        st.conditions.pop();
+    }
+    st.conditions.push(Condition { branch: Branch::Ignored, query_len: 0, lex_state: scan.lex_state() });
+}
+
 /// Runs `cmd` if it is one of the four, else None. Some(false) = it is out of
 /// place, which is reported.
 pub fn command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut Vec<u8>) -> Option<bool> {

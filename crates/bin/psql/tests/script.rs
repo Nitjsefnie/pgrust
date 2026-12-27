@@ -231,7 +231,7 @@ fn a_script_can_ask_how_a_statement_went() {
 
 #[test]
 fn a_psqlrc_is_read_and_ends_nothing() {
-    let rc = File::new("rc", b"\\pset null x\n\\set AUTOCOMMIT off\n\\set ON_ERROR_STOP on\n");
+    let rc = File::new("rc", b"\\nonsense\n\\set AUTOCOMMIT off\n\\set ON_ERROR_STOP on\n");
     let run = |args: &[&str]| {
         let server = server();
         let out = server.psql_with(&[("PSQLRC", rc.path())], args, b"bad;\nselect 1;\n");
@@ -239,6 +239,70 @@ fn a_psqlrc_is_read_and_ends_nothing() {
     };
     assert_eq!(run(&["-q"]), (3, vec!["BEGIN".into(), "bad;".into()]));
     assert_eq!(run(&["-qX"]), (0, vec!["bad;".into(), "select 1;".into()]));
+}
+
+// C would have set up something the statements count on.
+#[test]
+fn a_psqlrc_that_uses_what_psql_lacks_ends_a_script() {
+    for text in ["\\pset null x\n\\set AUTOCOMMIT off\n", "\\if `false`\ndelete from t;\n\\endif\n", "select 1 \\gset\n"] {
+        let rc = File::new("rc_lacks", text.as_bytes());
+        let server = server();
+        let out = server.psql_with(&[("PSQLRC", rc.path())], &["-q"], b"delete from t;\n");
+        assert_eq!((status(&out), server.queries()), (3, vec![]), "{text}");
+    }
+}
+
+#[test]
+fn a_value_psql_does_not_know_fails_the_command() {
+    for set in [
+        "VERBOSITY bogus", "ECHO x", "HISTCONTROL x", "FETCH_COUNT x", "SHOW_ALL_RESULTS x", "SHOW_CONTEXT x", "WATCH_INTERVAL x",
+        "ECHO_HIDDEN x", "HIDE_TABLEAM x",
+    ] {
+        let server = server();
+        let out = server.psql(&["-q"], format!("\\set ON_ERROR_STOP on\n\\set {set}\ndelete from t;\n").as_bytes());
+        assert_eq!((status(&out), server.queries()), (3, vec![]), "{set}");
+    }
+    for pattern in ["a.b.c.d", "other.public.t"] {
+        let server = server();
+        let out = server.psql(&["-q"], format!("\\set ON_ERROR_STOP on\n\\dt {pattern}\ndelete from t;\n").as_bytes());
+        assert_eq!((status(&out), server.queries()), (3, vec![]), "{pattern}");
+    }
+}
+
+#[test]
+fn a_file_s_tilde_is_the_home() {
+    let file = File::new("tilde", b"begin;\n");
+    let (home, name) = file.path().rsplit_once('/').unwrap();
+    let server = server();
+    let out = server.psql_with(&[("HOME", home)], &["-qX"], format!("\\i ~/{name}\n\\x auto \\\\ select 1;\n").as_bytes());
+    assert_eq!((status(&out), server.queries()), (0, vec!["begin;".into(), "select 1;".into()]), "{}", stderr(&out));
+}
+
+#[test]
+fn echo_shows_what_it_is_asked_for() {
+    let out = |script: &str| {
+        let out = server().psql(&["-q"], script.as_bytes());
+        (String::from_utf8_lossy(&out.stdout).into_owned(), stderr(&out))
+    };
+    assert_eq!(out("\\set ECHO queries\nselect 1;\n\\echo x\n").0, "select 1;\nx\n");
+    assert_eq!(out("\\set ECHO all\nselect 1;\n\\echo x\n").0, "select 1;\n\\echo x\nx\n");
+    assert!(out("\\set ECHO errors\nbad;\n").1.ends_with("STATEMENT:  bad;\n"));
+    let (shown, _) = out("\\set ECHO_HIDDEN noexec\n\\dn\n");
+    assert!(shown.starts_with("/******** QUERY *********/\nSELECT n.nspname"), "{shown}");
+}
+
+#[test]
+fn messages_are_as_long_as_verbosity_says() {
+    for (verbosity, want) in [("terse", "ERROR:  no good"), ("sqlstate", "ERROR:  42601\n"), ("verbose", "ERROR:  42601: no good")] {
+        let out = server().psql(&["-q"], format!("\\set VERBOSITY {verbosity}\nbad;\n").as_bytes());
+        assert!(stderr(&out).starts_with(want), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn an_empty_statement_went_well() {
+    let out = server().psql(&["-q"], b"\\echo :LASTOID\nbad;\n;\n\\echo :ERROR :SQLSTATE\n\\unset ENCODING\nselect 1;\n\\echo :ENCODING\n");
+    assert_eq!(out.stdout, b":LASTOID\nfalse 00000\n:ENCODING\n", "{}", stderr(&out));
 }
 
 /// psql reading a pipe that stays open: `typed` arrives, then Ctrl-C with

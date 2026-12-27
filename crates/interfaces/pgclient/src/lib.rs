@@ -18,6 +18,7 @@ use types_storage::waiteventset::{
 
 pub mod conninfo;
 mod errmsg;
+pub use errmsg::{ShowContext, Verbosity};
 pub use conninfo::{
     disallowed_proxy_option, is_connection_string, lookup_option, opt, parse_conninfo, resolve_conninfo,
     resolve_params, ConnOption, CONNINFO_OPTIONS,
@@ -173,6 +174,7 @@ pub struct PgConn {
     last_error: Vec<u8>,
     // PQsetNoticeProcessor; None = the message goes to stderr.
     notice_processor: Option<fn(&[u8])>,
+    show_errors: (Verbosity, ShowContext),
     // While connecting: connect_timeout's end, and whether it was reached.
     deadline: Option<u64>,
     timed_out: bool,
@@ -356,7 +358,7 @@ pub(crate) fn parse_diag(body: &[u8]) -> ErrorFields {
 // thing into the local log — 019_replslot_limit greps the standby log for
 // the primary's DETAIL line.
 pub(crate) fn parse_error_fields(body: &[u8]) -> String {
-    message_text(&errmsg::build_message(body, None, wchar::PG_UTF8, true))
+    message_text(&errmsg::build_message(body, None, wchar::PG_UTF8, true, Default::default()))
 }
 
 fn message_text(raw: &[u8]) -> String {
@@ -1960,6 +1962,7 @@ impl PgConn {
             copy_binary: false,
             last_error: Vec::new(),
             notice_processor: None,
+            show_errors: Default::default(),
             deadline: None,
             timed_out: false,
             we,
@@ -2022,6 +2025,11 @@ impl PgConn {
     /// (pqSaveParameterStatus).
     pub fn client_encoding_id(&self) -> i32 {
         self.client_encoding().map_or(wchar::PG_SQL_ASCII, mbutils::pg_char_to_encoding).max(wchar::PG_SQL_ASCII)
+    }
+
+    /// PQsetErrorVerbosity and PQsetErrorContextVisibility.
+    pub fn set_show_errors(&mut self, verbosity: Verbosity, context: ShowContext) {
+        self.show_errors = (verbosity, context);
     }
 
     /// PQsetNoticeProcessor: `f` gets each notice's text in the client
@@ -2710,7 +2718,7 @@ impl PgConn {
             b'N' => {
                 // defaultNoticeProcessor (fe-connect.c:7857): remote notices
                 // go to this process's stderr, formatted like an error.
-                let raw = errmsg::build_message(body, self.last_query.as_deref(), self.client_encoding_id(), false);
+                let raw = errmsg::build_message(body, self.last_query.as_deref(), self.client_encoding_id(), false, self.show_errors);
                 match self.notice_processor {
                     Some(f) => f(&raw),
                     None => eprint!("{}", String::from_utf8_lossy(&raw)),
@@ -2890,7 +2898,7 @@ impl PgConn {
 
     fn append_error_response(&mut self, body: &[u8]) {
         self.last_error =
-            errmsg::build_message(body, self.last_query.as_deref(), self.client_encoding_id(), true);
+            errmsg::build_message(body, self.last_query.as_deref(), self.client_encoding_id(), true, self.show_errors);
         let text = message_text(&self.last_error);
         self.append_conn_error(&text);
     }
