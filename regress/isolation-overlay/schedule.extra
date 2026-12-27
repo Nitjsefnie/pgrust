@@ -511,3 +511,4 @@ test: slot-number-reuse
 test: kept-member-in-initplan
 test: correlated-union-sort
 test: correlated-full-join
+test: correlated-nest-build

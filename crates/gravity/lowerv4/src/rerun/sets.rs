@@ -168,7 +168,9 @@ pub(crate) fn holds_init(gx: &crate::graph::Gx<'_, '_>, set: usize) -> bool {
 /// probe op) or a member drain of its unmarked records (the build its source, the probe's spool its `matches`; over a build
 /// kept outside the set, the marking probe clears its marks at each open: D2592, ops/hashjoin/probe_marks.rs). The runtime
 /// resets the build's region (its marks with it) at every run and lays the table out again, and the probe member re-opens
-/// after it, then the drain, whose cursor opens at record 0 (ops/hashjoin/drain/source.rs). The owner
+/// after it, then the drain, whose cursor opens at record 0 (ops/hashjoin/drain/source.rs). A probe of a nest's inner a
+/// member embeds reads as that member's (`tail`): the member runs whole after the build, the table kept across its nest's
+/// re-opens (rerun/inner_probe.rs `ok`), as PG keeps the Hash no parameter of the nest changes. The owner
 /// `k`, which lists its embedded inner's slots, is not a reader here; the embedded inners are (`Pipes::end`): D1337(H), the
 /// SubPlan's own inner probing the build (its re-open runs the set first: `owner_set`), is read as a member; any other inner
 /// probing it stays refused here.
@@ -258,7 +260,7 @@ pub(crate) fn members_close(gx: &crate::graph::Gx<'_, '_>, k: usize, set: &[u16]
         };
         readers.peek().is_some()
             && readers.all(|q| via_inner(q) || match build {
-                true => (set.contains(&(q as u16)) || sub_set(gx, q).is_some_and(|r| r.pipelines[..] == *set)) && !matches!(ps[q].source, Source::Breaker { slot } if slot == s) && ps[q].ops.iter().any(|op| matches!(op, Op::Join(JoinDesc::Probe { slot, .. }) if *slot == s))
+                true => (tail(q) || sub_set(gx, q).is_some_and(|r| r.pipelines[..] == *set)) && !matches!(ps[q].source, Source::Breaker { slot } if slot == s) && ps[q].ops.iter().any(|op| matches!(op, Op::Join(JoinDesc::Probe { slot, .. }) if *slot == s))
                     // a member drain, a set member's straight tail (a member's drain is never spooled: drain/spool_admit.rs N3,
                     // and its build never spills: spill/build.rs)
                     || (tail(q) || own_inner(q)) && matches!(ps[q].source, Source::Breaker { slot } if slot == s) && matches!(ps[q].ops.first(), Some(Op::Join(JoinDesc::Drain { .. }))),
@@ -1014,6 +1016,29 @@ mod tests {
         assert!(!close(true, false, &[0]), "the probe outside the set reads the build once");
         assert!(!close(true, true, &[0, 1]), "a reader of the build as its source that is no member drain");
         assert!(!close(false, false, &[0, 1]), "a member reading the build through no probe op");
+    }
+
+    /// `probed`, p1 probing the build in the inner of its nest join: a member's own read with p1 in the set, an outside one
+    /// without it.
+    #[test]
+    fn a_members_nest_inner_probes_its_sets_build() {
+        use gravity_decompose::join::JoinDesc;
+        use gravity_decompose::Op;
+        use gravity_program::ArenaBox;
+        use types_nodes::jointype::JoinType;
+        use types_nodes::list::NodeList;
+        let rig = mcx::MemoryContext::new("GravityPlanRig");
+        let arena = Arena::new(1 << 16);
+        let a = arena.handle();
+        let nil: &NodeList<'_> = Box::leak(Box::new(NodeList::nil())); // alloc: Cold
+        let mut g = probed(a, true, false);
+        let probe = g.pipelines[1].ops.pop().expect("p1's probe");
+        let mut inner = PipelineNode::new(a, 9, Source::Const, Pipeline::serial(-1, End::Sink, gravity_program::Reason::NoDrivingSite).consuming_one(0));
+        inner.push(probe);
+        g.pipelines[1].push(Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, params: nil, inner: ArenaBox::new_in(inner, a), qual: nil, unique: false, inner_node: 9, facts: gravity_decompose::facts::nest::NestFacts { node: 6, invariant: false, volatility: gravity_decompose::effects::Volatility::Immutable, raise_free: true, eq: None } }));
+        let gx = Gx { graph: &g, facts: &NoFacts, catalog: &gravity_expr::PgCatalog, over: None, mcx: rig.mcx() };
+        assert!(members_close(&gx, 3, &[0, 1]), "the member runs whole after the build");
+        assert!(!members_close(&gx, 3, &[0]), "a nest outside the set reads the build once");
     }
 
     /// D1337: a Hash Right Join's members: p0 builds (slot 0), p1 probes it into its spool (slot 2), p2 drains the build's
