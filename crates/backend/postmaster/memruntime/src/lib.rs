@@ -3853,6 +3853,85 @@ mod tests {
         MINE.with(|m| m.set(false));
     }
 
+    /// The memory the next two tests' blocks read, and a statement on its own thread that takes `n` blocks of `bytes`: false
+    /// when one was refused.
+    static READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn grower(n: usize, bytes: usize) -> bool {
+        mcx::governor::set_resident_probe(|| Some(READ.load(Ordering::Relaxed) as usize));
+        std::thread::spawn(move || {
+            mcx::governor::register(45, 7045);
+            mcx::governor::statement_start(0, true);
+            mcx::governor::arm(true);
+            let taken = std::panic::catch_unwind(|| {
+                let ctx = mcx::MemoryContext::new("grower");
+                let l = std::alloc::Layout::from_size_align(bytes, 8).unwrap();
+                (0..n).all(|_| ctx.mcx().alloc_uninit_bytes(l).is_ok())
+            });
+            mcx::governor::arm(false);
+            mcx::governor::statement_end();
+            taken.unwrap_or(false)
+        })
+        .join()
+        .unwrap()
+    }
+
+    /// The ladder off, the cancel line at `cancel` percent of 1000 MiB, `read` MiB sampled.
+    fn sampled(cancel: i32, read: u64) {
+        const M: u64 = 1 << 20;
+        mcx::ladder::publish(mcx::ladder::OFF, 0);
+        mcx::governor::publish_limit(1000 << 20);
+        guc_tables::backing::set_pgrust_memory_cancel_threshold(cancel);
+        publish_samples(0, 1000 * M, Some(read * M), mcx::global_footprint::bytes());
+        READ.store(read * M, Ordering::Relaxed);
+    }
+
+    /// With the ladder off a sample publishes the watchdog's own cancel line to the statements' blocks: one that crosses it
+    /// before the next sample wakes this thread, one under it does not; with the threshold off no block looks.
+    #[test]
+    fn with_the_ladder_off_a_block_past_the_cancel_line_wakes_the_watchdog() {
+        let _one = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        const M: u64 = 1 << 20;
+        for (cancel, read, now, wakes) in [(90, 850, 910, true), (90, 700, 800, false), (0, 850, 910, false)] {
+            sampled(cancel, read);
+            READ.store(now * M, Ordering::Relaxed);
+            let _ = memledger::arena::take_ladder_due();
+            assert!(grower(100, M as usize));
+            assert_eq!(memledger::arena::take_ladder_due(), wakes, "threshold {cancel}, {read} MiB sampled, {now} MiB at the crossing");
+        }
+        mcx::governor::publish_limit(0);
+        mcx::governor::publish(0, 0, mcx::global_footprint::bytes());
+    }
+
+    /// A large block that does not fit asks for room: the next sample reclaims what it lacks from parked memory and caches,
+    /// once, and a block that fits asks nothing.
+    #[test]
+    fn what_a_large_block_lacks_is_reclaimed_by_the_next_sample() {
+        let _one = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        const M: u64 = 1 << 20;
+        std::thread_local! {
+            static WANTED: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+        }
+        set_backstop_rungs(|| 0, |want| {
+            WANTED.with(|w| w.set(w.get() + want));
+            want
+        });
+        let top = mempolicy::admit::line_top((1000 * M) as usize) as u64;
+        sampled(90, 890);
+        assert!(!grower(1, 200 << 20), "refused: nobody made room");
+        make_room(1000 * M, 890 * M);
+        assert_eq!(WANTED.take(), 1090 * M - top, "what the block lacks");
+        make_room(1000 * M, 890 * M);
+        assert_eq!(WANTED.take(), 0, "asked once");
+        sampled(90, 890);
+        assert!(grower(1, 50 << 20), "it fits");
+        make_room(1000 * M, 890 * M);
+        assert_eq!(WANTED.take(), 0, "nothing asked");
+        guc_tables::backing::set_pgrust_memory_cancel_threshold(0);
+        mcx::governor::publish_limit(0);
+        mcx::governor::publish(0, 0, mcx::global_footprint::bytes());
+    }
+
     /// D4417: `bystander`'s answer, its unknown (a held pins table or registry) retried as the next sample retries it.
     fn decided(f: impl Fn() -> Option<bool>) -> bool {
         loop {

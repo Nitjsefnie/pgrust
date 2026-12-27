@@ -20,7 +20,7 @@ static GATE_LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LINE: AtomicUsize = AtomicUsize::new(0);
 /// A wait at the line ended without relief: no block waits again until a sample is under the line.
 static LINE_SPENT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-/// The most bytes a large block asked the watchdog to make room for since its last sample (`take_asked`)).
+/// The most bytes a large block asked the watchdog to make room for since its last sample (`take_asked`).
 static LINE_ASKED: AtomicUsize = AtomicUsize::new(0);
 static RESIDENT_PROBE: core::sync::atomic::AtomicPtr<()> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
@@ -623,7 +623,7 @@ pub(crate) fn admit(n: usize, context_name: &'static str, context_bytes: usize) 
 }
 
 /// D4812 (2): the block gate acts (`ladder_block_gate` = 1, with the memory ladder on).
-pub fn gate_on() -> bool {
+fn gate_on() -> bool {
     mempolicy::consts::get(mempolicy::consts::K::LadderBlockGate) != 0 && crate::ladder::on()
 }
 
