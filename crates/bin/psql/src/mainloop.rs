@@ -3,7 +3,7 @@
 //! and the rest of its own line after that.
 
 use std::cell::RefCell;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::rc::Rc;
 
 use crate::commands::{handle_slash, Outcome};
@@ -66,9 +66,17 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
         } else {
             source.borrow_mut().line().map(|l| l.map_or(Typed::Eof, Typed::Line))
         };
+        let read = match read {
+            Err(e) if e.kind() == ErrorKind::Interrupted => Ok(Typed::Interrupt),
+            read => read,
+        };
         let mut line = match read {
             Ok(Typed::Line(l)) => l,
             Ok(Typed::Eof) => break,
+            Ok(Typed::Interrupt) if !interactive => {
+                result = EXIT_USER; // a script stopped with Ctrl-C
+                break;
+            }
             Ok(Typed::Interrupt) => {
                 scan.reset();
                 query.clear();
@@ -148,6 +156,9 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
                     }
                     let outcome = handle_slash(st, &mut scan, &mut query);
                     success = outcome != Outcome::Error;
+                    if st.unsupported {
+                        break;
+                    }
                     if outcome == Outcome::Terminate {
                         quit = true;
                         break;
@@ -157,7 +168,12 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
             }
         }
         scan.finish();
-        if !quit && !interactive {
+        if interactive || st.in_psqlrc {
+            st.unsupported = false;
+        }
+        if st.unsupported {
+            result = EXIT_USER;
+        } else if !quit && !interactive {
             result = stopped(st, success, die_on_error);
         }
     }

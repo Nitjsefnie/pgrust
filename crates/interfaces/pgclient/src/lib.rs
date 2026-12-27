@@ -11,7 +11,7 @@
 use std::os::fd::RawFd;
 
 use types_core::{pgsocket, Oid};
-use types_error::PgResult;
+use types_error::{PgError, PgResult};
 use types_storage::waiteventset::{
     WL_EXIT_ON_PM_DEATH, WL_LATCH_SET, WL_SOCKET_READABLE, WL_SOCKET_WRITEABLE, WL_TIMEOUT,
 };
@@ -375,9 +375,18 @@ fn left_ms(deadline_ns: Option<u64>) -> i32 {
     })
 }
 
-// false = the deadline passed first.
+static GIVE_UP: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// A client process says here when a wait of its own is to end with an error
+/// (psql, whose user gives a connection attempt up); it is asked ten times a
+/// second.
+pub fn set_give_up(asked: fn() -> bool) {
+    let _ = GIVE_UP.set(asked);
+}
+
+// false = the deadline passed first; an error = the program gave up.
 #[cfg(not(target_family = "wasm"))]
-fn poll_socket(fd: RawFd, events: u32, deadline_ns: Option<u64>) -> bool {
+fn poll_socket(fd: RawFd, events: u32, deadline_ns: Option<u64>) -> PgResult<bool> {
     let mut want = 0;
     if events & WL_SOCKET_READABLE != 0 {
         want |= libc::POLLIN;
@@ -386,11 +395,17 @@ fn poll_socket(fd: RawFd, events: u32, deadline_ns: Option<u64>) -> bool {
         want |= libc::POLLOUT;
     }
     let mut pfd = libc::pollfd { fd, events: want, revents: 0 };
+    let give_up = GIVE_UP.get();
     loop {
+        if give_up.is_some_and(|asked| asked()) {
+            return Err(PgError::error("canceled by user").into());
+        }
+        let left = left_ms(deadline_ns);
+        let sliced = give_up.is_some() && !(0..=100).contains(&left);
         // SAFETY: pfd is a valid pollfd for the duration of the call.
-        let rc = unsafe { libc::poll(&mut pfd, 1, left_ms(deadline_ns)) };
-        if rc >= 0 || last_errno() != libc::EINTR {
-            return rc != 0;
+        let rc = unsafe { libc::poll(&mut pfd, 1, if sliced { 100 } else { left }) };
+        if rc > 0 || rc == 0 && !sliced || rc < 0 && last_errno() != libc::EINTR {
+            return Ok(rc != 0);
         }
     }
 }
@@ -410,7 +425,7 @@ fn wait_socket_until(
 ) -> PgResult<bool> {
     #[cfg(not(target_family = "wasm"))]
     if bare_client() {
-        return Ok(poll_socket(fd, events, deadline_ns));
+        return poll_socket(fd, events, deadline_ns);
     }
     let timeout = if deadline_ns.is_some() { WL_TIMEOUT } else { 0 };
     loop {
@@ -2039,6 +2054,38 @@ impl PgConn {
     /// PQescapeIdentifier.
     pub fn escape_identifier(&self, s: &[u8]) -> Result<Vec<u8>, &'static str> {
         escape_internal(s, self.client_encoding_id(), true)
+    }
+
+    /// PQchangePassword: `password` is hashed here as the server's
+    /// password_encryption says, and goes out in no other form.
+    pub fn change_password(&mut self, user: &[u8], password: &[u8]) -> Result<(), Vec<u8>> {
+        let failed = |e: Box<PgError>| format!("{e:?}").into_bytes();
+        let shown = self.exec("show password_encryption").map_err(failed)?;
+        let algorithm = match shown.rows.into_iter().next().and_then(|r| r.into_iter().next().flatten()) {
+            Some(a) => a,
+            None => return Err(self.last_error().to_vec()),
+        };
+        let hash = match &algorithm[..] {
+            b"scram-sha-256" => auth::scram_secret(password).map_err(failed)?,
+            b"md5" | b"on" | b"off" => String::from_utf8_lossy(&pg_md5::pg_md5_encrypt(password, user)).into_owned(),
+            _ => return Err([b"unrecognized password encryption algorithm \"", &algorithm[..], b"\""].concat()),
+        };
+        let literal = self.escape_literal(hash.as_bytes())?;
+        let query = [b"ALTER USER ", &self.escape_identifier(user)?[..], b" PASSWORD ", &literal].concat();
+        if !self.send_query_raw(&query) {
+            return Err(self.error_message().into());
+        }
+        match self.get_result().map_err(failed)? {
+            Some(r) if r.status == ExecStatus::CommandOk => {
+                self.drain();
+                Ok(())
+            }
+            _ => {
+                let error = self.last_error().to_vec();
+                self.drain();
+                Err(error)
+            }
+        }
     }
 
     pub fn conn_options(&self) -> &[(String, String)] {

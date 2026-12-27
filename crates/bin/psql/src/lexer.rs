@@ -64,6 +64,8 @@ pub enum OptionKind {
     Normal,
     /// The rest of the line as it is, no variables and no quotes.
     WholeLine,
+    /// An SQL identifier: folded where it has no double quotes, which go.
+    SqlId,
     /// Double quotes are taken off.
     SqlIdHack,
 }
@@ -636,10 +638,30 @@ impl Scanner {
         if let Some(nul) = out.iter().position(|&b| b == 0) {
             out.truncate(nul); // from '\0' or '\x00': C's string ends there
         }
-        if kind == OptionKind::SqlIdHack {
-            out = dequote(&out);
+        if matches!(kind, OptionKind::SqlId | OptionKind::SqlIdHack) {
+            out = dequote(&out, kind == OptionKind::SqlId);
         }
         (!out.is_empty() || quoted).then_some((out, quoted))
+    }
+
+    /// Whether a backquote stands in the arguments ahead, outside of quotes.
+    pub fn backquote_ahead(&mut self) -> bool {
+        let Some((text, _, pos)) = self.here() else { return false };
+        let mut within = None;
+        let mut rest = text[pos..].iter();
+        while let Some(&c) = rest.next() {
+            match (within, c) {
+                (None, b'`') => return true,
+                (None, b'\\') => return false,
+                (None, b'\'' | b'"') => within = Some(c),
+                (Some(b'\''), b'\\') => {
+                    rest.next();
+                }
+                (Some(q), _) if q == c => within = None,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Whether the next argument begins with a pipe.
@@ -711,14 +733,14 @@ fn escape_sequence(rest: &[u8], orig: &[u8]) -> (u8, usize) {
     }
 }
 
-/// dequote_downcase_identifier without the downcasing.
-fn dequote(s: &[u8]) -> Vec<u8> {
+/// dequote_downcase_identifier.
+fn dequote(s: &[u8], downcase: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     let mut in_quotes = false;
     let mut i = 0;
     while i < s.len() {
         if s[i] != b'"' {
-            out.push(s[i]);
+            out.push(if downcase && !in_quotes { s[i].to_ascii_lowercase() } else { s[i] });
         } else if in_quotes && s.get(i + 1) == Some(&b'"') {
             out.push(b'"');
             i += 1;

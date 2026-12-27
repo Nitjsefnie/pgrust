@@ -25,8 +25,10 @@ fn ask(prompt: &str, fd: i32, out: &mut dyn Write, input: &mut Input) -> Option<
     let mut line = without_echo(fd, || {
         let _ = out.write_all(prompt.as_bytes());
         let _ = out.flush();
-        // On a terminal the poll is for a whole line; `input` holds none yet.
-        (fd == 0 || cancel::wait_input(fd)).then(|| input.line().ok().flatten().unwrap_or_default())
+        match input.line() {
+            Err(_) if cancel::pressed() => None,
+            line => Some(line.ok().flatten().unwrap_or_default()),
+        }
     });
     let _ = out.write_all(b"\n");
     while line.as_ref().is_some_and(|l| l.last() == Some(&b'\r')) {

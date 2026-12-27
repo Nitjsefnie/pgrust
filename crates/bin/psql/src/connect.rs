@@ -5,7 +5,7 @@ use std::io::IsTerminal;
 
 use pgclient::{is_connection_string, opt, parse_conninfo, PgConn, WaitEvents};
 
-use crate::{log, sprompt, PsqlState};
+use crate::{cancel, log, sprompt, PsqlState};
 
 /// pgclient takes parameters as UTF-8; other bytes are refused, not changed.
 pub const NOT_UTF8: &str = "connection parameters must be valid UTF-8";
@@ -70,8 +70,13 @@ fn terminal_encoding(st: &PsqlState) -> Option<String> {
 fn connect(st: &PsqlState, opts: Options) -> Result<PgConn, String> {
     let conn = match st.fd_transport {
         Some((rfd, wfd)) => pgclient::connect_pipe(rfd, wfd, opts),
-        None => pgclient::connect_resolved(opts, None, WaitEvents { connect: 0, receive: 0 }),
+        None => cancel::connecting(|| {
+            pgclient::connect_resolved(opts, None, WaitEvents { connect: 0, receive: 0 })
+        }),
     };
+    if cancel::pressed() {
+        return Err(String::new()); // given up without a word
+    }
     let mut conn = conn.map_err(|e| format!("{e:?}"))??;
     conn.set_notice_processor(|notice| log::info(notice));
     Ok(conn)
@@ -80,6 +85,34 @@ fn connect(st: &PsqlState, opts: Options) -> Result<PgConn, String> {
 fn open_with(st: &PsqlState, opts: &Options, user: Option<&str>) -> Result<PgConn, String> {
     let params: Vec<_> = opts.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))).collect();
     open(st, &params, false, user)
+}
+
+/// exec_command_password: the new password is typed twice without echo and
+/// leaves this process as its hash only. false = it was not changed.
+pub fn change_password(st: &mut PsqlState, user: Option<Vec<u8>>) -> bool {
+    let Some(user) = user.or_else(|| {
+        let r = st.conn.as_mut()?.exec("SELECT CURRENT_USER").ok()?;
+        r.rows.into_iter().next()?.into_iter().next()?
+    }) else {
+        log::error("could not find out the current user");
+        return false;
+    };
+    let prompt = format!("Enter new password for user \"{}\": ", String::from_utf8_lossy(&user));
+    let Some(first) = sprompt::password(&prompt, &st.stdin) else { return false };
+    let Some(second) = sprompt::password("Enter it again: ", &st.stdin) else { return false };
+    if first != second {
+        log::error("Passwords didn't match.");
+        return false;
+    }
+    let Some(conn) = st.conn.as_mut() else {
+        log::error("You are currently not connected to a database.");
+        return false;
+    };
+    let changed = conn.change_password(&user, &first);
+    if let Err(e) = &changed {
+        log::info(e);
+    }
+    changed.is_ok()
 }
 
 /// PQdb, PQuser and the like: an option of the last connection.
@@ -191,8 +224,34 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
 pub fn adopt(st: &mut PsqlState, conn: PgConn) {
     st.conninfo = conn.conn_options().to_vec();
     st.popt.encoding = conn.client_encoding_id();
+    sync_variables(st, &conn);
     st.conn = Some(conn);
     print_ssl_info(st);
+}
+
+/// SyncVariables.
+fn sync_variables(st: &mut PsqlState, conn: &PgConn) {
+    let version = conn.parameter_status("server_version").unwrap_or("").to_string();
+    let encoding = mbutils::pg_encoding_to_char(st.popt.encoding).to_string();
+    for (name, key) in [("DBNAME", "dbname"), ("USER", "user"), ("HOST", "host"), ("PORT", "port")] {
+        let value = param(st, key).to_string();
+        st.tell(name, value);
+    }
+    st.tell("ENCODING", encoding);
+    st.tell("SERVER_VERSION_NUM", version_num(&version).to_string());
+    st.tell("SERVER_VERSION_NAME", version);
+}
+
+/// PQserverVersion: "18.7 (Debian ..)" is 180007, "9.6.2" 90602.
+fn version_num(version: &str) -> u32 {
+    let numbers = version.split_whitespace().next().unwrap_or("").split('.');
+    let mut n = numbers.map(|n| n.split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse().ok()).unwrap_or(0));
+    let (major, minor, patch): (u32, u32, u32) = (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0));
+    if major >= 10 {
+        major * 10_000 + minor
+    } else {
+        (major * 100 + minor) * 100 + patch
+    }
 }
 
 /// printSSLInfo (command.c:4515), on a terminal only.
@@ -218,6 +277,13 @@ mod tests {
     }
 
     const NONE: [(&str, Option<&str>); 3] = [("user", None), ("host", None), ("port", None)];
+
+    #[test]
+    fn a_version_is_one_number() {
+        for (text, number) in [("18.7", 180_007), ("16.9 (Debian 16.9-1)", 160_009), ("19beta1", 190_000), ("9.6.2", 90_602), ("", 0)] {
+            assert_eq!(version_num(text), number, "{text}");
+        }
+    }
 
     #[test]
     fn the_old_password_goes_only_to_the_same_user_host_and_port() {

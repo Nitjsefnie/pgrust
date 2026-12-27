@@ -141,7 +141,7 @@ fn no_begin(query: &[u8]) -> bool {
 /// skip_white_space (common.c): blanks and comments, which may nest.
 fn skip_blank(mut s: &[u8]) -> &[u8] {
     loop {
-        s = s.trim_ascii_start();
+        s = &s[s.iter().take_while(|b| b.is_ascii_whitespace() || **b == 0x0b).count()..];
         if s.starts_with(b"--") {
             s = &s[s.iter().position(|&b| b == b'\n').unwrap_or(s.len())..];
         } else if s.starts_with(b"/*") {
@@ -164,6 +164,40 @@ fn skip_blank(mut s: &[u8]) -> &[u8] {
     }
 }
 
+/// A command of psql's own around the user's; false = it failed, which is
+/// reported here.
+fn control(conn: &mut PgConn, command: &str) -> bool {
+    let failed = match conn.exec(command) {
+        Ok(r) if r.status == ExecStatus::CommandOk => return true,
+        Ok(r) => error_text(conn, &r, ""),
+        Err(e) => format!("{e:?}").into(),
+    };
+    log::info(failed);
+    false
+}
+
+type Vars = std::collections::BTreeMap<Vec<u8>, Vec<u8>>;
+
+/// SetResultVariables of a success; ROW_COUNT is PQcmdTuples.
+fn tell_success(vars: &mut Vars, tag: &str) {
+    let counted = ["INSERT ", "SELECT ", "UPDATE ", "DELETE ", "MERGE ", "FETCH ", "MOVE ", "COPY "];
+    let count = tag.rsplit(' ').next().filter(|_| counted.iter().any(|c| tag.starts_with(c))).unwrap_or("0");
+    for (name, value) in [("ERROR", "false"), ("SQLSTATE", "00000"), ("ROW_COUNT", count)] {
+        vars.insert(name.into(), value.into());
+    }
+}
+
+/// SetResultVariables of a failure, the server's or (None) the client's.
+fn tell_failure(vars: &mut Vars, diag: Option<&pgclient::ErrorFields>) {
+    let (state, message) = diag.map_or(("", ""), |d| (&d.sqlstate, &d.primary));
+    for (name, value) in [
+        ("ERROR", "true"), ("SQLSTATE", state), ("ROW_COUNT", "0"),
+        ("LAST_ERROR_SQLSTATE", state), ("LAST_ERROR_MESSAGE", message),
+    ] {
+        vars.insert(name.into(), value.into());
+    }
+}
+
 /// Send one SQL statement (simple protocol) and render every result, as
 /// psql's SendQuery/ExecQueryAndProcessResults does. Returns success.
 /// `num_copy_from_stdin`: COPY ... FROM STDIN commands in `query`, or -1.
@@ -181,20 +215,23 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
     };
     let cancellable = cancel::Cancellable::new(conn);
     if !st.autocommit && conn.transaction_status() == TransactionStatus::Idle && !no_begin(query) {
-        let failed = match conn.exec("BEGIN") {
-            Ok(r) if r.status == ExecStatus::CommandOk => None,
-            Ok(r) => Some(error_text(conn, &r, "")),
-            Err(e) => Some(format!("{e:?}").into()),
-        };
-        if let Some(message) = failed {
-            log::info(message);
+        if !control(conn, "BEGIN") {
             check_connection(st);
             return false;
         }
     }
+    // ON_ERROR_ROLLBACK: a failed statement takes only itself back.
+    let savepoint = st.on_error_rollback.is_some_and(|always| always || st.interactive)
+        && conn.transaction_status() == TransactionStatus::InTrans;
+    if savepoint && !control(conn, "SAVEPOINT pg_psql_temporary_savepoint") {
+        check_connection(st);
+        return false;
+    }
+    let mut savepoint_gone = false;
     let start = std::time::Instant::now();
     if !conn.send_query(query) {
         log::info(conn.error_message());
+        tell_failure(&mut st.vars, None);
         check_connection(st);
         return false;
     }
@@ -223,6 +260,8 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
                 if !ok {
                     continue;
                 }
+                savepoint_gone |= ["COMMIT", "SAVEPOINT", "RELEASE", "ROLLBACK"].contains(&&r.cmd_tag[..]);
+                tell_success(&mut st.vars, &r.cmd_tag);
                 if r.status == ExecStatus::TuplesOk {
                     ok = print_table(&st.popt, &mut result_to_table(r));
                 }
@@ -234,6 +273,7 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
             ExecStatus::Empty => {}
             ExecStatus::Error => {
                 log::info(error_text(conn, &r, &told));
+                tell_failure(&mut st.vars, r.diag.as_ref());
                 told = r.err;
                 ok = false;
             }
@@ -258,6 +298,13 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
             }
         }
     }
+    if savepoint {
+        ok &= match conn.transaction_status() {
+            TransactionStatus::InError => control(conn, "ROLLBACK TO pg_psql_temporary_savepoint"),
+            TransactionStatus::InTrans if !savepoint_gone => control(conn, "RELEASE pg_psql_temporary_savepoint"),
+            _ => true,
+        };
+    }
     drop(cancellable);
     check_connection(st);
     // upstream 29921259e83b (18.6): eat the in-line data of COPY FROM STDIN
@@ -271,6 +318,7 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
     if let Some(conn) = st.conn.as_mut() {
         // SET client_encoding takes effect on what is read and shown next.
         st.popt.encoding = conn.client_encoding_id();
+        st.vars.insert(b"ENCODING".to_vec(), mbutils::pg_encoding_to_char(st.popt.encoding).into());
         if st.fd_transport.is_none() {
             conn.consume_input(); // on descriptors that block it would wait
         }
@@ -294,6 +342,7 @@ const COPYBUFSIZ: usize = 8192;
 /// server as it is, or nowhere when `conn` is None.
 fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool) -> bool {
     let mut read_ok = true;
+    let mut why = "aborted because of read failure";
     let mut sent = true;
     let mut buf = Vec::with_capacity(COPYBUFSIZ);
     let mut at_line_begin = true;
@@ -302,7 +351,10 @@ fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool
         if binary {
             match input.read_some() {
                 Ok(b) => buf = b,
-                Err(_) => read_ok = false,
+                Err(_) => {
+                    read_ok = false;
+                    buf.clear();
+                }
             }
             done = buf.is_empty() || !read_ok;
         } else {
@@ -332,8 +384,11 @@ fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool
         }
     }
     let Some(conn) = conn else { return read_ok };
+    if cancel::pressed() {
+        (read_ok, why) = (false, "canceled by user");
+    }
     // The result, good or bad, is the caller's to fetch.
-    let ended = if read_ok { conn.put_copy_end() } else { conn.put_copy_fail("aborted because of read failure") };
+    let ended = if read_ok { conn.put_copy_end() } else { conn.put_copy_fail(why) };
     read_ok && sent && ended.is_ok()
 }
 
@@ -381,7 +436,7 @@ mod tests {
         for q in [
             "begin", " /* a /* b */ */ -- c\n START transaction", "end;", "Prepare Transaction 'x'", "vacuum t", "cluster;",
             "create unique index concurrently i on t(a)", "create database d", "drop index concurrently i",
-            "reindex table concurrently t", "drop database d", "alter system set a=1", "discard all",
+            "reindex table concurrently t", "drop database d", "alter system set a=1", "discard all", "\x0bcommit",
         ] {
             assert!(no_begin(q.as_bytes()), "{q}");
         }

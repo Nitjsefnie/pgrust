@@ -2,14 +2,12 @@
 //! command.c semantics for the increment-1 command set:
 //!   \q \c[onnect] \conninfo \l \d \dt \di \dv \ds \df \dn \? \timing \x \a \t
 //!   \echo \i \set \unset \restrict \unrestrict \if \elif \else \endif \r
-//! Everything else gets psql's "invalid command" error; the deliberately
-//! unimplemented psql features (\copy, \gexec, crosstabview, \h, large
-//! objects) get a clean "not supported" message instead of a half port.
+//! A name psql does not know gets its "invalid command" error. A command psql
+//! has and this port lacks ends the script that uses it (`unsupported`).
 
 use std::io::Write;
 
 use crate::lexer::{OptionKind, Scanner};
-use crate::query::discard_copy_data;
 use crate::{conditional, connect, describe, help, log, mainloop, print, put, widen, PsqlState};
 
 /// backslashResult, as far as this port's commands go.
@@ -37,9 +35,16 @@ pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner, query: &mut Vec<u8>)
     let outcome = if st.restrict_key.is_some() && cmd != b"unrestrict" {
         log::error("backslash commands are restricted; only \\unrestrict is allowed");
         Outcome::Error
+    } else if st.evaluates(&cmd) && cmd != b"unrestrict" && scan.backquote_ahead() {
+        unsupported(st, &[b"\\", &cmd[..], b": a command in backquotes"].concat());
+        Outcome::Error
     } else {
         exec_command(st, &cmd, scan, query)
     };
+    if st.unsupported {
+        query.clear(); // C would have done something with it
+        scan.reset();
+    }
     if outcome == Outcome::Error {
         // Throw away the rest of the line: a command after the failed one
         // must not run.
@@ -58,6 +63,26 @@ pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner, query: &mut Vec<u8>)
     scan.slash_command_end();
     let _ = std::io::stdout().flush();
     outcome
+}
+
+/// A script written for C's psql uses what this port lacks. Going on without
+/// it could do damage (`\copy t to 'backup'` and then `truncate t`), so the
+/// script ends there with status 3, whatever ON_ERROR_STOP says; an
+/// interactive user is told, and a psqlrc goes on.
+pub fn unsupported(st: &mut PsqlState, what: &[u8]) {
+    log::error([what, b" is not supported by this psql"].concat());
+    st.unsupported = true;
+}
+
+/// Whether C's psql has backslash command `cmd` (command.c exec_command).
+fn known_to_c(cmd: &[u8]) -> bool {
+    const REST: &str = " ! ? C H T a bind bind_named c cd close_prepared connect conninfo copy copyright crosstabview e \
+        echo edit ef elif else encoding endif endpipeline errverbose ev f flush flushrequest g gdesc getenv \
+        getresults gexec gset gx h help html i if include include_relative ir l l+ l+x list list+ list+x listx \
+        listx+ lx lx+ o out p parse password print prompt pset q qecho quit r reset restrict s sendpipeline set \
+        setenv sf sf+ startpipeline sv sv+ syncpipeline t timing unrestrict unset w warn watch write x z zS zSx \
+        zx zxS ";
+    !cmd.contains(&b' ') && (cmd.starts_with(b"d") || cmd.starts_with(b"lo_") || REST.split_ascii_whitespace().any(|c| c.as_bytes() == cmd))
 }
 
 pub fn option(st: &PsqlState, scan: &mut Scanner, kind: OptionKind, semicolon: bool) -> Option<Vec<u8>> {
@@ -129,7 +154,7 @@ fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut 
     if let Some(ok) = conditional::command(st, cmd, scan, query) {
         return ok.into();
     }
-    if !st.branch_active() {
+    if !st.branch_active() && known_to_c(cmd) {
         return ignore_command(st, cmd, scan);
     }
     match cmd {
@@ -269,18 +294,12 @@ fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut 
             };
             return done.is_ok().into();
         }
-        // Deliberately-unsupported psql features (documented in README):
-        // clean message, no half implementation.
-        b"copy" | b"crosstabview" | b"gexec" | b"gx" | b"h" | b"help" | b"lo_import" | b"lo_export"
-        | b"lo_list" | b"lo_unlink" => {
-            let args = if cmd == b"copy" { option(st, scan, WholeLine, false) } else { None };
-            log::error([b"\\", cmd, b": not supported by this psql port yet"].concat());
-            // The data of \copy ... from stdin follows in the script, and is
-            // no SQL.
-            let copy = [b"copy ", &args.unwrap_or_default()[..]].concat();
-            if Scanner::count_copy_from_stdin_in(&copy, st.popt.encoding, st.standard_strings()) > 0 {
-                discard_copy_data(st);
-            }
+        b"password" => {
+            let user = option(st, scan, OptionKind::SqlId, true);
+            return connect::change_password(st, user).into();
+        }
+        _ if known_to_c(cmd) => {
+            unsupported(st, &[b"\\", cmd].concat());
             return Outcome::Error;
         }
         _ => {

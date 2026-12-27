@@ -62,6 +62,13 @@ pub struct PsqlState {
     pub on_error_stop: bool,
     /// The variable AUTOCOMMIT, which has a hook.
     pub autocommit: bool,
+    /// The variable ON_ERROR_ROLLBACK: always (Some(true)) or only for what a
+    /// user types.
+    pub on_error_rollback: Option<bool>,
+    /// The script used what this port lacks (`commands::unsupported`).
+    pub unsupported: bool,
+    /// A psqlrc is read, which an unsupported command does not end.
+    pub in_psqlrc: bool,
     /// The open \if blocks of the current source.
     pub conditions: Vec<conditional::Condition>,
     /// The key of \restrict while in restricted mode.
@@ -136,17 +143,28 @@ impl PsqlState {
             return value.is_none();
         }
         let mut value = value;
-        if name == b"ON_ERROR_STOP" || name == b"AUTOCOMMIT" {
-            // bool_substitute_hook, on_error_stop_hook, autocommit_hook (startup.c).
+        if let b"ON_ERROR_STOP" | b"AUTOCOMMIT" | b"ON_ERROR_ROLLBACK" | b"QUIET" | b"SINGLESTEP" | b"SINGLELINE" = &name[..] {
+            // bool_substitute_hook and the variables' own hooks (startup.c).
             let set = match value {
                 None => b"off".to_vec(),
                 Some(v) if v.is_empty() => b"on".to_vec(),
                 Some(v) => v,
             };
-            match commands::parse_bool(&set, &String::from_utf8_lossy(&name)) {
-                Some(b) if name == b"AUTOCOMMIT" => self.autocommit = b,
-                Some(b) => self.on_error_stop = b,
+            let only_typed = name == b"ON_ERROR_ROLLBACK" && set.eq_ignore_ascii_case(b"interactive");
+            let on = match commands::parse_bool(if only_typed { b"on" } else { &set }, &String::from_utf8_lossy(&name)) {
+                Some(on) => on,
                 None => return false,
+            };
+            match &name[..] {
+                b"AUTOCOMMIT" => self.autocommit = on,
+                b"ON_ERROR_STOP" => self.on_error_stop = on,
+                b"ON_ERROR_ROLLBACK" => self.on_error_rollback = on.then_some(!only_typed),
+                b"QUIET" => self.quiet = on,
+                _ if on => {
+                    commands::unsupported(self, &name);
+                    return false;
+                }
+                _ => {}
             }
             value = Some(set);
         }
@@ -157,6 +175,26 @@ impl PsqlState {
         true
     }
 }
+
+impl PsqlState {
+    /// SetVariable for what psql tells a script by itself.
+    pub fn tell(&mut self, name: &str, value: impl Into<Vec<u8>>) {
+        self.vars.insert(name.into(), value.into());
+    }
+}
+
+/// What C's psql sets before it reads a word (main and EstablishVariableSpace).
+const VARIABLES: [(&str, &str); 31] = [
+    ("AUTOCOMMIT", "on"), ("COMP_KEYWORD_CASE", "preserve-upper"), ("ECHO", "none"), ("ECHO_HIDDEN", "off"),
+    ("FETCH_COUNT", "0"), ("HIDE_TABLEAM", "off"), ("HIDE_TOAST_COMPRESSION", "off"), ("HISTCONTROL", "none"),
+    ("HISTSIZE", "500"), ("IGNOREEOF", "0"), ("LASTOID", "0"), ("LAST_ERROR_MESSAGE", ""),
+    ("LAST_ERROR_SQLSTATE", "00000"), ("ON_ERROR_ROLLBACK", "off"), ("ON_ERROR_STOP", "off"),
+    ("PIPELINE_COMMAND_COUNT", "0"), ("PIPELINE_RESULT_COUNT", "0"), ("PIPELINE_SYNC_COUNT", "0"),
+    ("PROMPT1", "%/%R%x%# "), ("PROMPT2", "%/%R%x%# "), ("PROMPT3", ">> "), ("QUIET", "off"),
+    ("SHOW_ALL_RESULTS", "on"), ("SHOW_CONTEXT", "errors"), ("SINGLELINE", "off"), ("SINGLESTEP", "off"),
+    ("VERBOSITY", "default"), ("VERSION", concat!("PostgreSQL 18.7 (pgrust)")), ("VERSION_NAME", "18.7"),
+    ("VERSION_NUM", "180007"), ("WATCH_INTERVAL", "2"),
+];
 
 /// fputs(text, stdout) for text that need not be UTF-8.
 pub fn put(text: impl AsRef<[u8]>) {
@@ -234,6 +272,7 @@ fn main() {
     let mut dbname: Option<String> = None;
     let mut actions: Vec<Action> = Vec::new();
     let mut quiet = false;
+    let mut psqlrc = true;
     let mut ask_password: Option<bool> = None;
     let mut set_vars: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     let mut popt = PrintOptions::default();
@@ -270,7 +309,7 @@ fn main() {
                 });
             }
             "-f" | "--file" => actions.push(Action::File(Some(need()))),
-            "-X" | "--no-psqlrc" => {}
+            "-X" | "--no-psqlrc" => psqlrc = false,
             "-q" | "--quiet" => quiet = true,
             "-w" | "--no-password" => ask_password = Some(false),
             "-W" | "--password" => ask_password = Some(true),
@@ -343,9 +382,12 @@ fn main() {
         conn: None,
         conninfo: Vec::new(),
         progname,
-        vars: BTreeMap::from([(b"AUTOCOMMIT".to_vec(), b"on".to_vec())]),
+        vars: VARIABLES.iter().map(|(n, v)| (n.as_bytes().to_vec(), v.as_bytes().to_vec())).collect(),
         on_error_stop: false,
         autocommit: true,
+        on_error_rollback: None,
+        unsupported: false,
+        in_psqlrc: false,
         conditions: Vec::new(),
         restrict_key: None,
         popt,
@@ -359,6 +401,9 @@ fn main() {
         history: Vec::new(),
         fd_transport,
     };
+    if quiet {
+        st.tell("QUIET", "on");
+    }
     for (k, v) in set_vars {
         if !st.set_variable(k, v) {
             std::process::exit(EXIT_FAILURE);
@@ -399,6 +444,10 @@ fn main() {
         println!();
     }
 
+    if psqlrc {
+        process_psqlrc(&mut st, &String::from_utf8_lossy(&argv0));
+    }
+
     let mut result = 0;
     let mut cancelled = false;
     for action in &actions {
@@ -419,7 +468,10 @@ fn main() {
             Action::File(name) => mainloop::process_file(&mut st, name.as_deref()),
         };
         cancelled |= cancel::pressed();
-        if result != 0 && st.on_error_stop {
+        if st.unsupported {
+            result = EXIT_USER;
+        }
+        if result != 0 && (st.on_error_stop || st.unsupported) {
             break;
         }
     }
@@ -435,6 +487,29 @@ fn main() {
 
     st.conn = None; // process::exit runs no destructor: say goodbye here
     std::process::exit(result);
+}
+
+/// process_psqlrc: the system's file, then $PSQLRC or ~/.psqlrc, each in the
+/// form for this very version where there is one. Its failures end nothing.
+fn process_psqlrc(st: &mut PsqlState, argv0: &str) {
+    let home = pg_path::get_home_path();
+    let system = pg_path::find_my_exec(argv0, |_, _| {}).ok().map(|exec| pg_path::get_etc_path(&exec) + "/psqlrc");
+    let own = match std::env::var("PSQLRC").ok().filter(|rc| !rc.is_empty()) {
+        Some(rc) => Some(match (rc.strip_prefix("~/"), &home) {
+            (Some(rest), Some(home)) => format!("{home}/{rest}"),
+            _ => rc,
+        }),
+        None => home.map(|home| home + "/.psqlrc"),
+    };
+    st.in_psqlrc = true;
+    for rc in [system, own].into_iter().flatten() {
+        let named = [format!("{rc}-{PSQL_VERSION}"), format!("{rc}-{}", client_major()), rc];
+        if let Some(rc) = named.iter().find(|rc| std::fs::File::open(rc).is_ok()) {
+            mainloop::process_file(st, Some(rc.as_bytes()));
+        }
+    }
+    st.in_psqlrc = false;
+    st.unsupported = false;
 }
 
 fn server_major(v: &str) -> i32 {

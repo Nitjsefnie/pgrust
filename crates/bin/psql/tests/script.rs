@@ -190,13 +190,93 @@ fn orders_run_in_turn_and_the_last_one_tells_the_status() {
     assert_eq!(run(&["-v", "bad name=1", "-c", "select 1"]), (1, vec![]));
 }
 
-// Not supported, and refused with its data: that must not run as SQL.
+// A script for C's psql uses what this port lacks: nothing behind it runs,
+// whatever ON_ERROR_STOP says, nor the statement it stood in.
 #[test]
-fn the_data_of_a_refused_copy_command_is_dropped() {
+fn a_script_ends_at_what_psql_lacks() {
+    for what in [
+        "\\copy t to 'backup'", "\\copy t from stdin", "\\o backup", "\\! dump t", "\\gset", "begin \\g", "select 1 \\gexec",
+        "delete from t \\gdesc", "\\cd sub", "\\ir guard.sql", "\\encoding LATIN1", "\\dRp", "\\pset null x", "\\set v `echo a`",
+        "\\if `true`", "\\if off\n\\elif `true`", "\\set SINGLESTEP on", "\\set SINGLELINE",
+    ] {
+        let inner = File::new("lacks", format!("{what}\ntruncate t;\n").as_bytes());
+        let include = format!("\\i {}\ntruncate t;\n", inner.path());
+        for (args, script) in [(vec!["-q"], include.as_str()), (vec!["-q", "-f", inner.path(), "-c", "truncate t"], "")] {
+            let server = server();
+            let out = server.psql(&args, script.as_bytes());
+            assert_eq!((status(&out), server.queries()), (3, vec![]), "{what}");
+            assert!(stderr(&out).ends_with(" is not supported by this psql\n"), "{what}: {}", stderr(&out));
+        }
+    }
+}
+
+#[test]
+fn what_is_not_run_may_use_anything() {
+    let script = "\\if off\n\\copy t to 'f'\n\\set v `echo a`\n\\gexec\n\\endif\n\\if on\n\\elif `echo a`\n\\endif\n\\echo 'a `quoted` one' \"b`\" \\\\ select '`';\n";
+    assert_eq!(sent(script), (vec!["select '`';".into()], String::new()));
+    // C's psql does not know this one in any branch.
+    let (queries, err) = sent("\\if off\n\\nonsense\n\\endif\nselect 1;\n");
+    assert_eq!((queries, err.as_str()), (vec!["select 1;".into()], "invalid command \\nonsense\n"));
+}
+
+#[test]
+fn a_script_can_ask_how_a_statement_went() {
+    let script = "\\if :{?SERVER_VERSION_NUM}\n\\echo :SERVER_VERSION_NUM :DBNAME :LAST_ERROR_SQLSTATE\n\\endif\nshow;\n\
+                  \\echo :ERROR :ROW_COUNT\nbad;\n\\echo :ERROR :SQLSTATE :ROW_COUNT\n\\if :ERROR\n\\q\n\\endif\ntruncate t;\n";
     let server = server();
-    let out = server.psql(&["-q"], b"\\copy t from stdin\ndrop table t;\n\\.\n\\copy t from 'f'\nselect 1;\n");
-    assert_eq!(stderr(&out), "\\copy: not supported by this psql port yet\n".repeat(2));
-    assert_eq!(server.queries(), ["select 1;"]);
+    let out = server.psql(&["-qAt", "d"], script.as_bytes());
+    assert_eq!(out.stdout, b"180007 d 00000\nv\xff\xfe\nfalse 1\ntrue 42601 0\n");
+    assert_eq!(server.queries(), ["show;", "bad;"]);
+}
+
+#[test]
+fn a_psqlrc_is_read_and_ends_nothing() {
+    let rc = File::new("rc", b"\\pset null x\n\\set AUTOCOMMIT off\n\\set ON_ERROR_STOP on\n");
+    let run = |args: &[&str]| {
+        let server = server();
+        let out = server.psql_with(&[("PSQLRC", rc.path())], args, b"bad;\nselect 1;\n");
+        (status(&out), server.queries())
+    };
+    assert_eq!(run(&["-q"]), (3, vec!["BEGIN".into(), "bad;".into()]));
+    assert_eq!(run(&["-qX"]), (0, vec!["bad;".into(), "select 1;".into()]));
+}
+
+/// psql reading a pipe that stays open: `typed` arrives, then Ctrl-C with
+/// `last` and the pipe's end behind it.
+fn interrupted(typed: &[u8], last: &[u8]) -> (Option<i32>, Server) {
+    use std::io::Write;
+    use std::time::Duration;
+    let server = server();
+    let mut child = server.command(&[], &["-q"]).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(typed).unwrap();
+    for _ in 0..200 {
+        if server.queries().last().is_some_and(|q| q == "select 1;" || q == "copy t from stdin;") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(100)); // it waits for its input now
+    // SAFETY: the child has not been waited for, so the number is still its.
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    let _ = stdin.write_all(last);
+    drop(stdin);
+    (child.wait().unwrap().code(), server)
+}
+
+#[test]
+fn ctrl_c_drops_what_was_read_of_a_statement() {
+    for last in [&b""[..], b" where id = 1;\n", b";\ntruncate t;\n"] {
+        let (status, server) = interrupted(b"select 1;\ndelete from t", last);
+        assert_eq!((status, server.queries()), (Some(3), vec!["select 1;".into()]));
+    }
+}
+
+#[test]
+fn ctrl_c_fails_the_copy_it_interrupts() {
+    let (status, server) = interrupted(b"copy t from stdin;\na\nb\n", b"c\n");
+    assert_eq!((status, server.seen(b'f')), (Some(3), vec![b"canceled by user\0".to_vec()]));
+    assert!(server.seen(b'c').is_empty());
 }
 
 #[test]
@@ -245,6 +325,22 @@ fn a_branch_not_taken_is_not_run() {
         "\\endif: no matching \\if\nunrecognized value \"maybe\" for \"\\if expression\": Boolean expected\n\
          reached EOF without finding closing \\endif(s)\n"
     );
+}
+
+// libpq hashes it: the password itself leaves for nowhere.
+#[test]
+fn a_new_password_is_sent_as_its_hash() {
+    fn shown(query: &[u8]) -> Vec<u8> {
+        if query.starts_with(b"show") { one_value(b"password_encryption", b"scram-sha-256") } else { Vec::new() }
+    }
+    let server = Server::start("UTF8", shown);
+    let out = server.psql(&["-q", "-c", "\\password Bob"], b"s3cret\ns3cret\n");
+    assert_eq!(status(&out), 0, "{}", stderr(&out));
+    let queries = server.queries();
+    assert!(queries[1].starts_with("ALTER USER \"bob\" PASSWORD 'SCRAM-SHA-256$4096:"), "{queries:?}");
+    assert!(!queries.concat().contains("s3cret"));
+    let out = server.psql(&["-q", "-c", "\\password bob"], b"a\nb\n");
+    assert_eq!((status(&out), server.queries().len()), (1, 2), "{}", stderr(&out));
 }
 
 #[test]

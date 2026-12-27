@@ -29,6 +29,14 @@ impl PsqlState {
         self.conditions.last().is_none_or(|c| matches!(c.branch, Branch::True | Branch::ElseTrue))
     }
 
+    /// Whether the arguments of `cmd` are evaluated here: \\elif's are where no branch was taken yet, and nowhere else.
+    pub fn evaluates(&self, cmd: &[u8]) -> bool {
+        match self.conditions.last() {
+            Some(c) if cmd == b"elif" => c.branch == Branch::False,
+            _ => self.branch_active(),
+        }
+    }
+
     /// Runs `f` as in a branch that is not taken: no variable is read.
     pub fn ignoring<T>(&mut self, scan: &mut Scanner, f: impl FnOnce(&mut PsqlState, &mut Scanner) -> T) -> T {
         self.conditions.push(Condition { branch: Branch::Ignored, query_len: 0, lex_state: scan.lex_state() });

@@ -816,6 +816,19 @@ fn decode_server_signature(encoded: &str) -> Option<[u8; SCRAM_MAX_KEY_LEN]> {
     Some(out)
 }
 
+/// pg_fe_scram_build_secret: what ALTER ROLE stores of `password`.
+pub(crate) fn scram_secret(password: &[u8]) -> PgResult<String> {
+    let scratch = mcx::MemoryContext::new("pgclient scram secret");
+    let normal = saslprep::pg_saslprep(scratch.mcx(), password)?;
+    let mut salt = [0u8; scram_common::SCRAM_DEFAULT_SALT_LEN];
+    if !pg_strong_random::pg_strong_random(&mut salt) {
+        return Err(types_error::PgError::error("could not generate random salt").into());
+    }
+    let iterations = scram_common::SCRAM_SHA_256_DEFAULT_ITERATIONS;
+    let secret = scram_common::scram_build_secret(scratch.mcx(), &salt, iterations, normal.as_deref().unwrap_or(password))?;
+    Ok(secret.as_str().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

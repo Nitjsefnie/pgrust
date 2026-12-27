@@ -8,9 +8,12 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 
-/// A FILE * that psql reads commands and COPY data from.
+use crate::cancel;
+
+/// A FILE * that psql reads commands and COPY data from. Ctrl-C ends a read of
+/// it with ErrorKind::Interrupted, also one that met the end or a last line.
 pub struct Input {
     reader: BufReader<File>,
     pub is_stdin: bool,
@@ -30,6 +33,27 @@ impl Input {
         Ok(Input { reader: BufReader::new(File::open(path)?), is_stdin: false })
     }
 
+    /// More bytes than are buffered, or the buffered ones; none at the end.
+    fn fill(&mut self) -> std::io::Result<&[u8]> {
+        let interrupted = || Err(std::io::Error::from(ErrorKind::Interrupted));
+        if self.reader.buffer().is_empty() {
+            loop {
+                if !cancel::wait_input(self.reader.get_ref().as_raw_fd()) {
+                    return interrupted();
+                }
+                match self.reader.fill_buf() {
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) => return Err(e),
+                    Ok(_) => break,
+                }
+            }
+        }
+        if cancel::pressed() {
+            return interrupted();
+        }
+        Ok(self.reader.buffer())
+    }
+
     /// fgets(buf, size, stream), appended to `out`: at most size - 1 bytes, up
     /// to and with a newline. The caller sees them as C does, up to the first
     /// NUL, so that a NUL takes the rest of this read with it. false = EOF.
@@ -38,9 +62,8 @@ impl Input {
         let mut left = size - 1;
         let mut done = false;
         while left > 0 && !done {
-            let chunk = match self.reader.fill_buf() {
+            let chunk = match self.fill() {
                 Ok(c) => &c[..c.len().min(left)],
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => {
                     out.truncate(start);
                     return Err(e);
@@ -74,17 +97,9 @@ impl Input {
 
     /// fread: some bytes, none at EOF.
     pub fn read_some(&mut self) -> std::io::Result<Vec<u8>> {
-        loop {
-            match self.reader.fill_buf() {
-                Ok(c) => {
-                    let bytes = c.to_vec();
-                    self.reader.consume(bytes.len());
-                    return Ok(bytes);
-                }
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
+        let bytes = self.fill()?.to_vec();
+        self.reader.consume(bytes.len());
+        Ok(bytes)
     }
 
     /// gets_interactive: a line with prompt, editing and history, or a plain
@@ -166,6 +181,12 @@ fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
     let mut byte = [0u8; 1];
     let mut pending: Vec<u8> = Vec::new();
     loop {
+        // The terminal sends ^C as a character here; the signal is another's.
+        if !cancel::wait_input(stdin_fd) {
+            restore(&orig);
+            let _ = writeln!(out);
+            return Some(Typed::Interrupt);
+        }
         let n = unsafe { libc::read(stdin_fd, byte.as_mut_ptr().cast(), 1) };
         if n <= 0 {
             restore(&orig);
