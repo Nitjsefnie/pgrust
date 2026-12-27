@@ -28,10 +28,11 @@ fn a_presort_no_call_reads_is_absorbed() {
     }
 }
 
-/// A key whose equal values print apart, a call that shows its rows' order, a call PostgreSQL runs in the Sort's order.
+/// A key whose equal values print apart, a call that shows its rows' order, a call PostgreSQL runs in the Sort's order, and
+/// DISTINCT calls one pair set does not hold (two arguments, a text extremum: folded host-sorted at the group's end).
 #[test]
 fn a_presort_whose_order_shows_stays() {
-    for name in ["numeric_key", "collected", "ordered_beside", "volatile"] {
+    for name in ["numeric_key", "collected", "ordered_beside", "volatile", "two_arguments", "host_sorted"] {
         assert_eq!(sorts(name), 2, "{name}");
     }
 }

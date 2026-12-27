@@ -80,16 +80,25 @@ fn sort_dirs<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &
 
 /// The full Sort under a sorted aggregate `a` by its keys `cols` (in collations `colls`) and then its DISTINCT calls'
 /// argument, which PostgreSQL adds so that equal arguments meet: absorbed where every call folds to one result in any row
-/// order (`distinct_free`) and each DISTINCT one drops duplicates by its type's own equality, for the grouped distinct form
-/// hashes each group's set whether its rows come sorted or not, and `agg::map_agg` orders the groups after it. An
-/// Incremental Sort stays: its groups come one by one.
+/// order (`distinct_free`) and the DISTINCT ones share one pair set (agg `cell`'s rule: one argument, by its type's own
+/// equality, in a class the set folds), for the grouped distinct form hashes each group's set whether its rows come sorted
+/// or not, and `agg::map_agg` orders the groups after it. A call left host-sorted would fold after its group's per-row
+/// work, which a keyed group refuses where both may raise (lowerv4 regroup.rs). An Incremental Sort stays: its groups come
+/// one by one.
 pub fn distinct_key_sort<'p>(b: &Builder<'p, '_>, a: &'p Agg<'p>, cols: &[i16], colls: &[u32]) -> Option<KeySort> {
     use crate::ops::shared::agg::AGG_SORTED;
     if a.aggstrategy != AGG_SORTED || cols.is_empty() || a.aggsplit != 0 || !distinct_free(b, a) {
         return None;
     }
-    let mut own = true;
+    let (mut own, mut first) = (true, None::<(Node<'p>, u32)>);
     let mut judge = |r: &Aggref<'p>| {
+        if r.aggdistinct.is_nil() {
+            return;
+        }
+        let arg = r.args.nth(0);
+        let (x, coll) = *first.get_or_insert((arg, r.inputcollid));
+        own &= r.args.len() == 1 && coll == r.inputcollid && types_nodes::equal(x, arg);
+        own &= crate::ops::agg::trans::table::row(r.aggfnoid).is_some_and(|row| row.class.pair_fold());
         own &= r.aggdistinct.iter().all(|n| n.as_sort_group_clause().and_then(|c| b.facts.key(crate::catalog::KeyReq::sort(c.sortop))).is_some_and(|o| o.default_family));
     };
     let seen = [&a.plan.targetlist, &a.plan.qual].iter().all(|l| l.iter().all(|n| aggrefs_in(n, &mut judge)));

@@ -10,7 +10,7 @@ excluded kinds present in fixtures:
   PLANINVALITEM 469
 mapped kinds in served fixtures:
   SeqScan 2613
-  Sort 1128
+  Sort 1129
   Result 994
   ModifyTable 956
   NestLoop 846
