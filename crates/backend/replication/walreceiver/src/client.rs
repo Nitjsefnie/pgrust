@@ -440,6 +440,7 @@ pub fn end_streaming(conn: &mut PgConn) -> PgResult<TimeLineID> {
                     Ok(CopyData::End) => break,
                     Ok(CopyData::Msg(_)) => {}
                     Ok(CopyData::Block) => {
+                        conn.wait_readable()?;
                         if !conn.consume_input() {
                             return throw(ereport(ERROR)
                                 .errcode(ERRCODE_CONNECTION_FAILURE)
@@ -762,6 +763,14 @@ mod tests {
     const NEGOTIATE_SSL_CODE: u32 = 80877103;
 
     fn scripted_server(replies: Vec<Vec<u8>>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        slow_scripted_server(std::time::Duration::ZERO, replies)
+    }
+
+    // Each reply comes `pause` after its frame.
+    fn slow_scripted_server(
+        pause: std::time::Duration,
+        replies: Vec<Vec<u8>>,
+    ) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -793,6 +802,7 @@ mod tests {
                 if t[0] == b'Q' {
                     queries.push(String::from_utf8_lossy(&q[..q.len() - 1]).into_owned());
                 }
+                std::thread::sleep(pause);
                 s.write_all(&reply).unwrap();
             }
             queries
@@ -1061,6 +1071,27 @@ mod tests {
         assert!(conn.get_result().unwrap().is_none());
         drop(conn);
         assert_eq!(server.join().unwrap(), vec!["START_REPLICATION 0/3000000 TIMELINE 1"]);
+    }
+
+    #[test]
+    fn end_streaming_sleeps_while_the_primary_is_silent() {
+        fn cpu_time() -> std::time::Duration {
+            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // SAFETY: t is a valid out-buffer.
+            assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) }, 0);
+            std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+        }
+        let pause = std::time::Duration::from_millis(500);
+        let (port, server) =
+            slow_scripted_server(pause, vec![copy_both(), end_of_streaming_reply_client_first()]);
+        let mut conn = connect_scripted(port);
+        assert!(start_streaming(&mut conn, None, 0x3000000, 1).unwrap());
+        let before = cpu_time();
+        assert_eq!(end_streaming(&mut conn).unwrap(), 0);
+        let used = cpu_time() - before;
+        assert!(used < pause / 5, "{used:?} of processor time in a wait of {pause:?}");
+        drop(conn);
+        server.join().unwrap();
     }
 
     #[test]
