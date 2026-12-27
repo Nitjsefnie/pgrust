@@ -55,6 +55,7 @@ function isNotModified(req, etag) {
 http.createServer((req, res) => {
   let urlPath;
   try { urlPath = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400); return res.end('bad request'); }
+  if (urlPath.includes('\0')) { res.writeHead(400); return res.end('bad request'); }
   if (urlPath === '/') urlPath = '/index.html';
   let forcedEncoding = null;
   const forced = /^\/(raw|gzip|br)\//.exec(urlPath);
@@ -96,6 +97,10 @@ http.createServer((req, res) => {
     if (m) {
       let start = m[1] ? parseInt(m[1], 10) : 0;
       let end = m[2] ? parseInt(m[2], 10) : st.size - 1;
+      if (start >= st.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
+        return res.end();
+      }
       if (start > end || end >= st.size) end = st.size - 1;
       headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
       headers['Accept-Ranges'] = 'bytes';
