@@ -545,7 +545,19 @@ pub(crate) enum Io {
     Done(usize),
     WantRead,
     WantWrite,
+    // The peer said goodbye (close_notify).
+    Closed,
     Failed(String),
+}
+
+impl Io {
+    /// The error text of Closed and Failed.
+    pub(crate) fn message(self) -> String {
+        match self {
+            Io::Failed(m) => m,
+            _ => "SSL connection has been closed unexpectedly".into(),
+        }
+    }
 }
 
 // pgtls_read / pgtls_write's error classification.
@@ -570,9 +582,7 @@ fn classify(ssl: &Ssl, n: libc::c_int, save_errno: i32, op: &str) -> Io {
         openssl_sys::SSL_ERROR_SSL => {
             Io::Failed(format!("SSL error: {}", errmessage(&ErrorStack::get())))
         }
-        openssl_sys::SSL_ERROR_ZERO_RETURN => {
-            Io::Failed("SSL connection has been closed unexpectedly".into())
-        }
+        openssl_sys::SSL_ERROR_ZERO_RETURN => Io::Closed,
         code => Io::Failed(format!("unrecognized SSL error code: {code}")),
     }
 }

@@ -61,10 +61,14 @@ enum Stream {
     Unix(std::os::unix::net::UnixStream),
 }
 
+/// Where a connection went and by which rules.
 #[derive(Clone)]
-enum DialTarget {
-    Tcp(String, u16),
-    Unix(String),
+struct Route {
+    host: ConnHost,
+    port: u16,
+    // conn->raddr; None = a Unix socket.
+    addr: Option<ip::PgAddrInfo>,
+    opts: std::sync::Arc<Vec<(String, String)>>,
 }
 
 // PQfinish -> closePGconn -> sendTerminateConn (fe-connect.c): a connection
@@ -113,7 +117,8 @@ pub struct PgConn {
     // block (no socket calls, no waits).
     pipe_out: Option<RawFd>,
     external_fd: bool,
-    target: DialTarget,
+    // None over connect_pipe's descriptors.
+    route: Option<Route>,
     inbuf: Vec<u8>,
     inpos: usize,
     conn_ok: bool,
@@ -121,9 +126,6 @@ pub struct PgConn {
     in_copy: bool,
     copy_server_done: bool,
     copy_client_done: bool,
-    // conn->raddr: the address the connection was made to; a cancel request
-    // (PQcancelCreate, fe-cancel.c:170) goes there, never through a fresh
-    // name lookup.
     peer: Option<std::net::SocketAddr>,
     // ErrorResponse text already appended by is_busy's parse (PQisBusy's
     // parseInput), not to be appended again when the result is collected.
@@ -135,7 +137,7 @@ pub struct PgConn {
     // ('I' idle / 'T' in transaction / 'E' failed transaction).
     txn_status: u8,
     err: String,
-    opts: Vec<(String, String)>,
+    opts: std::sync::Arc<Vec<(String, String)>>,
     display_host: String,
     display_port: i32,
     be_pid: i32,
@@ -345,6 +347,13 @@ fn bare_client() -> bool {
     init_small::globals::MyLatch().is_none()
 }
 
+// The time left until `deadline_ns`, rounded up; -1 = no end.
+fn left_ms(deadline_ns: Option<u64>) -> i32 {
+    deadline_ns.map_or(-1, |d| {
+        i32::try_from(d.saturating_sub(pg_clock::mono_ns()).div_ceil(1_000_000)).unwrap_or(i32::MAX)
+    })
+}
+
 // false = the deadline passed first.
 #[cfg(not(target_family = "wasm"))]
 fn poll_socket(fd: RawFd, events: u32, deadline_ns: Option<u64>) -> bool {
@@ -357,11 +366,8 @@ fn poll_socket(fd: RawFd, events: u32, deadline_ns: Option<u64>) -> bool {
     }
     let mut pfd = libc::pollfd { fd, events: want, revents: 0 };
     loop {
-        let timeout_ms = deadline_ns.map_or(-1, |d| {
-            i32::try_from(d.saturating_sub(pg_clock::mono_ns()).div_ceil(1_000_000)).unwrap_or(i32::MAX)
-        });
         // SAFETY: pfd is a valid pollfd for the duration of the call.
-        let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        let rc = unsafe { libc::poll(&mut pfd, 1, left_ms(deadline_ns)) };
         if rc >= 0 || last_errno() != libc::EINTR {
             return rc != 0;
         }
@@ -374,8 +380,7 @@ pub(crate) fn wait_socket(fd: RawFd, events: u32, wait_event_info: u32) -> PgRes
 
 const TIMEOUT_EXPIRED: &str = "timeout expired";
 
-// pqWaitTimed (fe-misc.c:1181): false = connect_timeout is over. Only a client
-// without a latch has a deadline (AddrWalk::start_clock).
+// pqWaitTimed (fe-misc.c:1181): false = the deadline passed first.
 fn wait_socket_until(
     fd: RawFd,
     events: u32,
@@ -386,13 +391,13 @@ fn wait_socket_until(
     if bare_client() {
         return Ok(poll_socket(fd, events, deadline_ns));
     }
-    let _ = deadline_ns;
+    let timeout = if deadline_ns.is_some() { WL_TIMEOUT } else { 0 };
     loop {
         let rc = latch::WaitLatchOrSocket(
             init_small::globals::MyLatch(),
-            WL_LATCH_SET | WL_EXIT_ON_PM_DEATH | events,
+            WL_LATCH_SET | WL_EXIT_ON_PM_DEATH | events | timeout,
             fd,
-            -1,
+            left_ms(deadline_ns).into(),
             wait_event_info,
         )?;
         if rc & WL_LATCH_SET != 0 {
@@ -403,6 +408,9 @@ fn wait_socket_until(
         }
         if rc & events != 0 {
             return Ok(true);
+        }
+        if rc & WL_TIMEOUT != 0 {
+            return Ok(false);
         }
     }
 }
@@ -765,7 +773,7 @@ fn tcp_dial(
     walk: &mut AddrWalk,
     prng: Option<&mut pg_prng::PgPrng>,
     wait_event: u32,
-) -> PgResult<Result<(Stream, RawFd, DialTarget), (String, bool)>> {
+) -> PgResult<Result<Dialed, (String, bool)>> {
     use std::os::fd::FromRawFd;
     let numeric = !ch.hostaddr.is_empty();
     let name = if numeric { ch.hostaddr.as_str() } else { ch.host.as_str() };
@@ -794,7 +802,7 @@ fn tcp_dial(
             // SAFETY: a connected socket this function owns.
             let s = unsafe { std::net::TcpStream::from_raw_fd(fd) };
             let _ = s.set_nodelay(true);
-            Ok((Stream::Tcp(s), fd, DialTarget::Tcp(name.to_string(), port)))
+            Ok(Dialed { stream: Stream::Tcp(s), fd, identity, addr: Some(ai) })
         }
         Err(e) => Err((identity + &e, false)),
     })
@@ -1066,7 +1074,7 @@ fn parse_port(port_s: &str) -> Result<u16, String> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ConnHost {
     host: String,
     hostaddr: String,
@@ -1139,6 +1147,14 @@ fn append_conn_error(errs: &mut String, msg: &str) {
     errs.push_str(msg);
 }
 
+struct Dialed {
+    stream: Stream,
+    fd: RawFd,
+    // emitHostIdentityInfo's: every later failure of the attempt carries it.
+    identity: String,
+    addr: Option<ip::PgAddrInfo>,
+}
+
 // A socket to the walk's current address of one connhost. Err((message,
 // terminal)): a terminal failure (requirepeer, C's error_return) ends the
 // host walk.
@@ -1152,7 +1168,7 @@ fn dial(
     walk: &mut AddrWalk,
     prng: Option<&mut pg_prng::PgPrng>,
     wait_event: u32,
-) -> PgResult<Result<(Stream, RawFd, DialTarget), (String, bool)>> {
+) -> PgResult<Result<Dialed, (String, bool)>> {
     let host = if ch.host.is_empty() && ch.hostaddr.is_empty() {
         conninfo::DEFAULT_PGSOCKET_DIR
     } else {
@@ -1164,10 +1180,11 @@ fn dial(
             Ok(d) => d,
             Err(e) => return Ok(Err((e, false))),
         };
+        let identity = format!("connection to server on socket \"{path}\" failed: ");
         // shortcut: the connect() before it waits for room in the server's
         // backlog without a limit; make it nonblocking when that matters.
         if let Err(e) = walk.start_clock(opts) {
-            return Ok(Err((format!("connection to server on socket \"{path}\" failed: {e}"), true)));
+            return Ok(Err((identity + &e, true)));
         }
         // fe-connect.c PQconnectPoll: requirepeer verifies the socket peer's
         // OS identity before the startup packet (and any credential) is
@@ -1178,7 +1195,7 @@ fn dial(
                 return Ok(Err((e, true)));
             }
         }
-        return Ok(Ok((s, fd, DialTarget::Unix(path))));
+        return Ok(Ok(Dialed { stream: s, fd, identity, addr: None }));
     }
     #[cfg(not(target_family = "wasm"))]
     {
@@ -1188,70 +1205,17 @@ fn dial(
     {
         let _ = (wait_event, prng);
         let target = if !ch.hostaddr.is_empty() { ch.hostaddr.clone() } else { host.to_string() };
+        let identity = format!("connection to server at \"{target}\", port {port} failed: ");
         match std::net::TcpStream::connect((target.as_str(), port)) {
             Ok(s) => {
                 use std::os::fd::AsRawFd;
                 let _ = s.set_nodelay(true);
                 let fd = s.as_raw_fd();
-                Ok(Ok((Stream::Tcp(s), fd, DialTarget::Tcp(target, port))))
+                Ok(Ok(Dialed { stream: Stream::Tcp(s), fd, identity, addr: None }))
             }
-            Err(e) => Ok(Err((
-                format!("connection to server at \"{target}\", port {port} failed: {e}"),
-                false,
-            ))),
+            Err(e) => Ok(Err((format!("{identity}{e}"), false))),
         }
     }
-}
-
-// The cancel connection's dial under libpqsrv_cancel's endtime: each
-// resolved address gets the time left; nothing blocks past the deadline.
-#[cfg(test)]
-fn tcp_connect_deadline(
-    host: &str,
-    port: u16,
-    deadline_ns: u64,
-) -> Result<std::net::TcpStream, String> {
-    tcp_connect_addrs_deadline(host, port, cancel_addrs(host, port, None)?, deadline_ns)
-}
-
-fn cancel_addrs(
-    host: &str,
-    port: u16,
-    peer: Option<std::net::SocketAddr>,
-) -> Result<Vec<std::net::SocketAddr>, String> {
-    use std::net::ToSocketAddrs;
-    if let Some(a) = peer {
-        return Ok(vec![a]);
-    }
-    match (host, port).to_socket_addrs() {
-        Ok(a) => Ok(a.collect()),
-        Err(e) => Err(format!("could not translate host name \"{host}\" to address: {e}")),
-    }
-}
-
-fn tcp_connect_addrs_deadline(
-    host: &str,
-    port: u16,
-    addrs: Vec<std::net::SocketAddr>,
-    deadline_ns: u64,
-) -> Result<std::net::TcpStream, String> {
-    let mut last = format!("could not translate host name \"{host}\" to address: no address");
-    for addr in addrs {
-        let left = deadline_ns.saturating_sub(pg_clock::mono_ns());
-        if left == 0 {
-            return Err("cancel request timed out".into());
-        }
-        match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_nanos(left)) {
-            Ok(s) => return Ok(s),
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                return Err("cancel request timed out".into())
-            }
-            Err(e) => {
-                last = format!("connection to server at \"{host}\", port {port} failed: {e}")
-            }
-        }
-    }
-    Err(last)
 }
 
 // Dial + startup + auth, stopping at ReadyForQuery. `startup_params` is the
@@ -1503,6 +1467,77 @@ pub fn connect(
     }
 }
 
+/// What a failed attempt leaves to be tried.
+enum Next {
+    Address,
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    Method,
+    Host,
+    Nothing,
+}
+
+// PQconnectPoll from CONNECTION_NEEDED to CONNECTION_MADE: a connection to the
+// walk's current address, encrypted as `method`, one of `methods`, wants it,
+// with nothing of ours sent yet; and the prefix of its later errors.
+#[allow(clippy::too_many_arguments)]
+fn open_transport(
+    ch: &ConnHost,
+    port: u16,
+    opts: &std::sync::Arc<Vec<(String, String)>>,
+    method: Enc,
+    methods: &[Enc],
+    walk: &mut AddrWalk,
+    prng: Option<&mut pg_prng::PgPrng>,
+    we: WaitEvents,
+) -> PgResult<Result<(PgConn, String), (String, Next)>> {
+    let Dialed { stream, fd, identity, addr } = match dial(ch, port, opts, walk, prng, we.connect)? {
+        Ok(d) => d,
+        Err((e, terminal)) => return Ok(Err((e, if terminal { Next::Nothing } else { Next::Address }))),
+    };
+    match &stream {
+        Stream::Tcp(s) => s.set_nonblocking(true).expect("set_nonblocking"),
+        #[cfg(not(target_family = "wasm"))]
+        Stream::Unix(s) => s.set_nonblocking(true).expect("set_nonblocking"),
+    }
+    let mut peer = None;
+    if let Stream::Tcp(s) = &stream {
+        if let Err(e) = setup_tcp_socket(fd, opts) {
+            return Ok(Err((identity + &e, Next::Host)));
+        }
+        peer = s.peer_addr().ok();
+    }
+    let mut conn = PgConn::new(Some(stream), fd, std::sync::Arc::clone(opts), we);
+    conn.route = Some(Route { host: ch.clone(), port, addr, opts: std::sync::Arc::clone(opts) });
+    conn.peer = peer;
+    conn.deadline = walk.deadline;
+    conn.terminate_sent = true; // no goodbye before the login
+
+    #[cfg(not(target_family = "wasm"))]
+    if method == Enc::Ssl {
+        let direct = opt(opts, "sslnegotiation") == Some("direct");
+        let (e, next) = match conn.negotiate_ssl(&ch.host, opts, direct)? {
+            SslNegotiation::Ok => return Ok(Ok((conn, identity))),
+            // ENCRYPTION_NEGOTIATION_FAILED: the connection is still valid,
+            // so plaintext (when allowed next) continues on it.
+            SslNegotiation::ServerRefused if methods.get(walk.method) == Some(&Enc::Plain) => {
+                walk.method += 1;
+                return Ok(Ok((conn, identity)));
+            }
+            SslNegotiation::ServerRefused => {
+                ("server does not support SSL, but SSL was required".to_string(), Next::Nothing)
+            }
+            SslNegotiation::Failed(e) if conn.timed_out => (e, Next::Address),
+            // CONNECTION_FAILED: the next method gets a fresh connection.
+            SslNegotiation::Failed(e) if walk.method < methods.len() => (e, Next::Method),
+            SslNegotiation::Failed(e) | SslNegotiation::Fatal(e) => (e, Next::Nothing),
+        };
+        return Ok(Err((identity + &e, next)));
+    }
+    #[cfg(target_family = "wasm")]
+    let _ = (method, methods);
+    Ok(Ok((conn, identity)))
+}
+
 fn connect_unreserved(
     opts: Vec<(String, String)>,
     startup_params: &[(&str, &str)],
@@ -1583,6 +1618,7 @@ fn connect_unreserved(
         }
     }
     let passfile = if explicit_password.is_none() { conninfo::passfile_path(&opts) } else { None };
+    let opts = std::sync::Arc::new(opts);
 
     // PQconnectPoll's host walk: a failed attempt appends its message and
     // the next host is tried; a server error other than "cannot connect
@@ -1613,114 +1649,22 @@ fn connect_unreserved(
             while walk.method < methods.len() && !walk.done() {
                 let method = methods[walk.method];
                 walk.method += 1;
-                let dialed = dial(ch, port, &opts, &mut walk, prng.as_mut(), we.connect)?;
-                let (stream, fd, target) = match dialed {
-                    Ok(d) => d,
-                    Err((e, terminal)) => {
+                let opened = open_transport(ch, port, &opts, method, &methods, &mut walk, prng.as_mut(), we)?;
+                let (mut conn, host_identity) = match opened {
+                    Ok(c) => c,
+                    Err((e, next)) => {
                         append_conn_error(&mut errs, &e);
-                        if terminal {
-                            return Ok(Err(errs));
+                        match next {
+                            Next::Address => walk.next_addr(),
+                            Next::Method => {}
+                            Next::Host => continue 'hosts,
+                            Next::Nothing => return Ok(Err(errs)),
                         }
-                        walk.next_addr();
                         continue;
                     }
                 };
-
-                match &stream {
-                    Stream::Tcp(s) => s.set_nonblocking(true).expect("set_nonblocking"),
-                    #[cfg(not(target_family = "wasm"))]
-                    Stream::Unix(s) => s.set_nonblocking(true).expect("set_nonblocking"),
-                }
-
-                // libpq's emitHostIdentityInfo (fe-connect.c), emitted SPECULATIVELY
-                // into conn->errorMessage the moment the target address is
-                // identified: every later failure of this attempt — the
-                // startup-packet send, a server-sent FATAL during auth, fe_sendauth,
-                // a SCRAM failure — carries the prefix. Dial failures above already
-                // build it inline.
-                let host_identity = match &target {
-                    DialTarget::Unix(path) => {
-                        format!("connection to server on socket \"{path}\" failed: ")
-                    }
-                    DialTarget::Tcp(disp_host, disp_port) => {
-                        // C: a CHT_HOST_ADDRESS target (hostaddr=) displays bare; a
-                        // host NAME whose looked-up address differs textually
-                        // displays "name" (addr) (emitHostIdentityInfo's strcmp arm).
-                        let peer_ip = match &stream {
-                            Stream::Tcp(s) => {
-                                s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default()
-                            }
-                            #[cfg(not(target_family = "wasm"))]
-                            Stream::Unix(_) => String::new(),
-                        };
-                        if !ch.hostaddr.is_empty() || peer_ip.is_empty() || peer_ip == *disp_host {
-                            format!("connection to server at \"{disp_host}\", port {disp_port} failed: ")
-                        } else {
-                            format!(
-                                "connection to server at \"{disp_host}\" ({peer_ip}), port {disp_port} failed: "
-                            )
-                        }
-                    }
-                };
-
-                if let Stream::Tcp(_) = &stream {
-                    if let Err(e) = setup_tcp_socket(fd, &opts) {
-                        append_conn_error(&mut errs, &format!("{host_identity}{e}"));
-                        continue 'hosts;
-                    }
-                }
-
-                let peer = match &stream {
-                    Stream::Tcp(s) => s.peer_addr().ok(),
-                    #[cfg(not(target_family = "wasm"))]
-                    Stream::Unix(_) => None,
-                };
-                let mut conn = PgConn::new(Some(stream), fd, target, opts.clone(), we);
-                conn.peer = peer;
                 conn.display_host = display_host.clone();
                 conn.display_port = port as i32;
-                conn.deadline = walk.deadline;
-
-                #[cfg(not(target_family = "wasm"))]
-                if method == Enc::Ssl {
-                    let direct = opt(&opts, "sslnegotiation") == Some("direct");
-                    match conn.negotiate_ssl(&ch.host, &opts, direct)? {
-                        SslNegotiation::Ok => {}
-                        SslNegotiation::ServerRefused => {
-                            // ENCRYPTION_NEGOTIATION_FAILED: the connection is
-                            // still valid, so plaintext (when allowed next)
-                            // continues on it.
-                            if methods.get(walk.method) == Some(&Enc::Plain) {
-                                walk.method += 1;
-                            } else {
-                                append_conn_error(
-                                    &mut errs,
-                                    &format!("{host_identity}server does not support SSL, but SSL was required"),
-                                );
-                                return Ok(Err(errs));
-                            }
-                        }
-                        SslNegotiation::Failed(e) => {
-                            // CONNECTION_FAILED: the next method gets a fresh
-                            // connection; none left ends the attempt.
-                            append_conn_error(&mut errs, &format!("{host_identity}{e}"));
-                            if conn.timed_out {
-                                walk.next_addr();
-                                continue;
-                            }
-                            if walk.method < methods.len() {
-                                continue;
-                            }
-                            return Ok(Err(errs));
-                        }
-                        SslNegotiation::Fatal(e) => {
-                            append_conn_error(&mut errs, &format!("{host_identity}{e}"));
-                            return Ok(Err(errs));
-                        }
-                    }
-                }
-                #[cfg(target_family = "wasm")]
-                let _ = method;
 
                 if let Err(e) = conn.send_all(&startup_packet(startup_params)) {
                     append_conn_error(&mut errs, &format!("{host_identity}{e}"));
@@ -1741,6 +1685,7 @@ fn connect_unreserved(
                     Ok(()) => match conn.check_target(server_type, &host_identity)? {
                         TargetCheck::Ok => {
                             conn.deadline = None;
+                            conn.terminate_sent = false;
                             return Ok(Ok(conn));
                         }
                         TargetCheck::NextHost(e) => {
@@ -1834,7 +1779,7 @@ pub fn connect_pipe(rfd: RawFd, wfd: RawFd, opts: Vec<(String, String)>) -> PgRe
     let params = db_startup_params(&opts, None);
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let we = WaitEvents { connect: 0, receive: 0 };
-    let mut conn = PgConn::new(None, rfd, DialTarget::Unix(String::new()), opts, we);
+    let mut conn = PgConn::new(None, rfd, opts.into(), we);
     conn.pipe_out = Some(wfd);
     if let Err(e) = conn.send_all(&startup_packet(&params)) {
         return Ok(Err(e));
@@ -1908,8 +1853,7 @@ impl PgConn {
     fn new(
         stream: Option<Stream>,
         fd: RawFd,
-        target: DialTarget,
-        opts: Vec<(String, String)>,
+        opts: std::sync::Arc<Vec<(String, String)>>,
         we: WaitEvents,
     ) -> PgConn {
         PgConn {
@@ -1919,7 +1863,7 @@ impl PgConn {
             fd,
             pipe_out: None,
             external_fd: false,
-            target,
+            route: None,
             inbuf: Vec::new(),
             inpos: 0,
             conn_ok: true,
@@ -2256,9 +2200,9 @@ impl PgConn {
                 }
                 secure::Io::WantRead => WL_SOCKET_READABLE,
                 secure::Io::WantWrite => WL_SOCKET_WRITEABLE,
-                secure::Io::Failed(m) => {
+                failed => {
                     self.conn_ok = false;
-                    self.append_conn_error(&m);
+                    self.append_conn_error(&failed.message());
                     return Err(self.err.clone());
                 }
             };
@@ -2287,12 +2231,12 @@ impl PgConn {
                         return false;
                     }
                 }
-                secure::Io::Failed(m) => {
+                failed => {
                     if someread {
                         return true;
                     }
                     self.conn_ok = false;
-                    self.append_conn_error(&m);
+                    self.append_conn_error(&failed.message());
                     return false;
                 }
             }
@@ -3389,9 +3333,7 @@ impl PgConn {
         }
     }
 
-    // libpqsrv_cancel: dial the same endpoint, send CancelRequest with the
-    // saved BackendKeyData, wait (interruptibly, deadline-bounded) for the
-    // server to close. None = accepted; Some(msg) = failure text.
+    /// See CancelTarget::cancel.
     pub fn cancel(&self, timeout_ms: i64) -> PgResult<Option<String>> {
         self.cancel_target().cancel(timeout_ms)
     }
@@ -3400,124 +3342,120 @@ impl PgConn {
     /// its running query while the connection itself is in use.
     pub fn cancel_target(&self) -> CancelTarget {
         CancelTarget {
-            target: self.target.clone(),
-            peer: self.peer,
+            route: self.route.clone().filter(|_| self.conn_ok),
             be_pid: self.be_pid,
             be_key: self.be_key.clone(),
-            sock_open: self.conn_ok,
         }
+    }
+
+    // PQcancelPoll's end: the server closes the connection of a cancel request
+    // that it has handled, and sends nothing on it.
+    #[cfg(not(target_family = "wasm"))]
+    fn await_close(&mut self) -> PgResult<Result<(), String>> {
+        loop {
+            let mut buf = [0u8; 16];
+            let events = if let Some(tls) = &self.tls {
+                match secure::read(&tls.ssl, &mut buf) {
+                    secure::Io::Closed => return Ok(Ok(())),
+                    secure::Io::WantRead => WL_SOCKET_READABLE,
+                    secure::Io::WantWrite => WL_SOCKET_WRITEABLE,
+                    secure::Io::Done(_) => return Ok(Err("unexpected response from server".into())),
+                    secure::Io::Failed(e) => return Ok(Err(e)),
+                }
+            } else {
+                // SAFETY: buf is writable for its length.
+                match unsafe { libc::recv(self.fd, buf.as_mut_ptr().cast(), buf.len(), 0) } {
+                    0 => return Ok(Ok(())),
+                    1.. => return Ok(Err("unexpected response from server".into())),
+                    _ => match last_errno() {
+                        libc::EINTR => continue,
+                        libc::EAGAIN => WL_SOCKET_READABLE,
+                        e => return Ok(Err(format!("could not receive cancel response: {}", strerror(e)))),
+                    },
+                }
+            };
+            if let Err(e) = self.wait(events, self.we.receive)? {
+                return Ok(Err(e));
+            }
+        }
+    }
+
+    // wasm32: no recv; no connection exists either (see send_all).
+    #[cfg(target_family = "wasm")]
+    fn await_close(&mut self) -> PgResult<Result<(), String>> {
+        Ok(Err("could not receive cancel response".into()))
     }
 }
 
+/// PGcancelConn. No route = no open connection behind it.
 #[derive(Clone)]
 pub struct CancelTarget {
-    target: DialTarget,
-    peer: Option<std::net::SocketAddr>,
+    route: Option<Route>,
     be_pid: i32,
     be_key: Vec<u8>,
-    sock_open: bool,
 }
 
 impl CancelTarget {
     /// A target with no open connection behind it: cancel reports
     /// "connection not open".
     pub fn detached() -> CancelTarget {
-        CancelTarget {
-            target: DialTarget::Tcp(String::new(), 0),
-            peer: None,
-            be_pid: 0,
-            be_key: Vec::new(),
-            sock_open: false,
-        }
+        CancelTarget { route: None, be_pid: 0, be_key: Vec::new() }
     }
 
+    /// libpqsrv_cancel: sends the cancel request to the address the connection
+    /// was made to, by the connection's own rules of encryption, and waits
+    /// (interruptibly, at most `timeout_ms`) for the server to close.
+    /// None = accepted; Some(msg) = failure text.
     pub fn cancel(&self, timeout_ms: i64) -> PgResult<Option<String>> {
         // PQcancelCreate: a connection libpq already dropped (EOF, sync loss)
         // has no socket.
-        if !self.sock_open {
+        let Some(route) = &self.route else {
             return Ok(Some("connection not open".into()));
-        }
-        let deadline_ns = pg_clock::mono_ns().saturating_add(timeout_ms.max(0) as u64 * 1_000_000);
-        let sock = match &self.target {
-            DialTarget::Tcp(host, port) => {
-                let addrs = match cancel_addrs(host, *port, self.peer) {
-                    Ok(a) => a,
-                    Err(e) => return Ok(Some(e)),
-                };
-                match tcp_connect_addrs_deadline(host, *port, addrs, deadline_ns) {
-                    Ok(s) => CancelSock::Tcp(s),
-                    Err(e) => return Ok(Some(e)),
-                }
-            }
-            #[cfg(not(target_family = "wasm"))]
-            DialTarget::Unix(path) => match unix_stream_connect(path) {
-                Ok(s) => CancelSock::Unix(s),
-                Err(e) => {
-                    return Ok(Some(format!(
-                        "connection to server on socket \"{path}\" failed: {e}"
-                    )))
-                }
-            },
-            #[cfg(target_family = "wasm")]
-            DialTarget::Unix(path) => {
-                return Ok(Some(format!(
-                    "connection to server on socket \"{path}\" failed: {}",
-                    std::io::Error::from_raw_os_error(52)
-                )))
-            }
         };
-        let mut key = self.be_key.clone();
-        if key.len() != 4 {
-            key.resize(4, 0);
+        if self.be_key.is_empty() {
+            return Ok(Some("no cancellation key received".into()));
         }
-        let mut pkt = Vec::with_capacity(12 + key.len());
-        pkt.extend_from_slice(&((12 + key.len() as u32).to_be_bytes()));
-        pkt.extend_from_slice(&CANCEL_REQUEST_CODE.to_be_bytes());
-        pkt.extend_from_slice(&self.be_pid.to_be_bytes());
-        pkt.extend_from_slice(&key);
-        if let Err(e) = sock.write_all(&pkt) {
-            return Ok(Some(format!("could not send cancel request: {e}")));
-        }
-        sock.set_nonblocking();
-        // Await EOF: the server closes the cancel connection once processed.
-        let fd = sock.raw_fd();
-        loop {
-            let mut buf = [0u8; 16];
-            let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
-            if n == 0 {
-                return Ok(None);
-            }
-            if n > 0 {
-                continue;
-            }
-            let e = std::io::Error::last_os_error();
-            match e.raw_os_error() {
-                Some(libc::EINTR) => continue,
-                Some(libc::EAGAIN) => {
-                    // TimestampDifferenceMilliseconds rounds up.
-                    let left_ns = deadline_ns.saturating_sub(pg_clock::mono_ns());
-                    if left_ns == 0 {
-                        return Ok(Some("cancel request timed out".into()));
-                    }
-                    let rc = latch::WaitLatchOrSocket(
-                        init_small::globals::MyLatch(),
-                        WL_LATCH_SET | WL_EXIT_ON_PM_DEATH | WL_SOCKET_READABLE | WL_TIMEOUT,
-                        fd,
-                        left_ns.div_ceil(1_000_000).min(i64::MAX as u64) as i64,
-                        PG_WAIT_CLIENT,
-                    )?;
-                    if rc & WL_LATCH_SET != 0 {
-                        if let Some(l) = init_small::globals::MyLatch() {
-                            latch::ResetLatch(l);
-                        }
-                        postgres_seams::check_for_interrupts::call()?;
-                    }
-                }
-                _ => return Ok(Some(format!("could not receive cancel response: {e}"))),
-            }
-        }
+        let deadline = pg_clock::mono_ns().saturating_add(timeout_ms.max(0) as u64 * 1_000_000);
+        Ok(match self.request(route, deadline)? {
+            Ok(()) => None,
+            Err(_) if pg_clock::mono_ns() >= deadline => Some("cancel request timed out".into()),
+            Err(e) => Some(e),
+        })
     }
 
+    fn request(&self, route: &Route, deadline: u64) -> PgResult<Result<(), String>> {
+        let methods = encryption_methods(&route.opts, dial_is_unix(&route.host));
+        let mut walk =
+            AddrWalk { addrs: route.addr.map(|a| [a].into()), method: 0, deadline: Some(deadline) };
+        let we = WaitEvents { connect: PG_WAIT_CLIENT, receive: PG_WAIT_CLIENT };
+        let mut errs = String::new();
+        for &method in &methods {
+            walk.method += 1;
+            let opened =
+                open_transport(&route.host, route.port, &route.opts, method, &methods, &mut walk, None, we)?;
+            let mut conn = match opened {
+                Ok((conn, _)) => conn,
+                Err((e, next)) => {
+                    append_conn_error(&mut errs, &e);
+                    if matches!(next, Next::Method) {
+                        continue;
+                    }
+                    break;
+                }
+            };
+            let mut key = self.be_key.clone();
+            key.resize(4, 0);
+            let mut body = CANCEL_REQUEST_CODE.to_be_bytes().to_vec();
+            body.extend_from_slice(&self.be_pid.to_be_bytes());
+            body.extend_from_slice(&key);
+            let packet = [&(body.len() as u32 + 4).to_be_bytes()[..], &body].concat();
+            if let Err(e) = conn.send_all(&packet) {
+                return Ok(Err(format!("could not send cancel request: {e}")));
+            }
+            return conn.await_close();
+        }
+        Ok(Err(errs))
+    }
 }
 
 impl PgConn {
@@ -3659,44 +3597,6 @@ enum TargetCheck {
     Ok,
     NextHost(String),
     Fail(String),
-}
-
-enum CancelSock {
-    Tcp(std::net::TcpStream),
-    #[cfg(not(target_family = "wasm"))]
-    Unix(std::os::unix::net::UnixStream),
-}
-
-impl CancelSock {
-    fn write_all(&self, buf: &[u8]) -> std::io::Result<()> {
-        use std::io::Write;
-        match self {
-            CancelSock::Tcp(s) => (&mut &*s).write_all(buf),
-            #[cfg(not(target_family = "wasm"))]
-            CancelSock::Unix(s) => (&mut &*s).write_all(buf),
-        }
-    }
-
-    fn set_nonblocking(&self) {
-        match self {
-            CancelSock::Tcp(s) => {
-                let _ = s.set_nonblocking(true);
-            }
-            #[cfg(not(target_family = "wasm"))]
-            CancelSock::Unix(s) => {
-                let _ = s.set_nonblocking(true);
-            }
-        }
-    }
-
-    fn raw_fd(&self) -> RawFd {
-        use std::os::fd::AsRawFd;
-        match self {
-            CancelSock::Tcp(s) => s.as_raw_fd(),
-            #[cfg(not(target_family = "wasm"))]
-            CancelSock::Unix(s) => s.as_raw_fd(),
-        }
-    }
 }
 
 // PQescapeInternal (fe-exec.c:4245): the quote, and a literal's backslashes,
@@ -4236,16 +4136,6 @@ mod tests {
     }
 
     #[test]
-    fn cancel_dial_is_bounded_by_the_deadline() {
-        let start = std::time::Instant::now();
-        let deadline_ns = pg_clock::mono_ns() + 300_000_000;
-        assert!(tcp_connect_deadline("10.255.255.1", 9, deadline_ns).is_err());
-        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
-        let r = tcp_connect_deadline("127.0.0.1", 9, 0);
-        assert_eq!(r.unwrap_err(), "cancel request timed out");
-    }
-
-    #[test]
     fn msg_framing() {
         let m = msg(b'Q', b"SELECT 1\0");
         assert_eq!(m[0], b'Q');
@@ -4352,9 +4242,8 @@ mod tests {
         let (server, _) = listener.accept().unwrap();
         client.set_nonblocking(true).unwrap();
         let fd = client.as_raw_fd();
-        let target = DialTarget::Tcp("127.0.0.1".into(), addr.port());
         let we = WaitEvents { connect: 0, receive: 0 };
-        let mut conn = PgConn::new(Some(Stream::Tcp(client)), fd, target, Vec::new(), we);
+        let mut conn = PgConn::new(Some(Stream::Tcp(client)), fd, Default::default(), we);
         conn.display_host = "127.0.0.1".into();
         conn.display_port = addr.port() as i32;
         (conn, server)
@@ -4837,7 +4726,8 @@ mod tests {
         ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
         let shown = conn.display_conninfo();
         assert_eq!(
             shown,
@@ -5245,14 +5135,19 @@ mod tests {
 
     #[test]
     fn cancel_dials_the_connected_peer_not_a_fresh_lookup() {
-        let peer: std::net::SocketAddr = "10.255.255.1:9".parse().unwrap();
-        assert_eq!(cancel_addrs("localhost", 5432, Some(peer)).unwrap(), vec![peer]);
         let (mut conn, _srv) = test_conn();
-        conn.peer = Some(peer);
-        conn.target = DialTarget::Tcp("no-such-host.invalid".into(), 5432);
-        assert_eq!(conn.cancel(0).unwrap(), Some("cancel request timed out".into()));
-        conn.peer = None;
-        assert!(conn.cancel(0).unwrap().unwrap().starts_with("could not translate host name \"no-such-host.invalid\""));
+        assert_eq!(conn.cancel(0).unwrap(), Some("connection not open".into()));
+        conn.route = Some(Route {
+            host: ConnHost { host: "no-such-host.invalid".into(), hostaddr: String::new(), port: "9".into() },
+            port: 9,
+            addr: lookup_addrs("10.255.255.1", true, 9, None).unwrap().first().copied(),
+            opts: Default::default(),
+        });
+        assert_eq!(conn.cancel(0).unwrap(), Some("no cancellation key received".into()));
+        conn.be_key = vec![0, 0, 0, 1];
+        let start = std::time::Instant::now();
+        assert_eq!(conn.cancel(100).unwrap(), Some("cancel request timed out".into()));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
     }
 
     #[test]
