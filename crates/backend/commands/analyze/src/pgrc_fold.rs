@@ -506,7 +506,7 @@ mod tests {
         assert!(mcv_admissible(Sem::MemcmpOrdered, Coll::OtherDeterministic));
         assert!(mcv_admissible(Sem::TextCollated, Coll::OtherDeterministic));
         assert!(!mcv_admissible(Sem::TextCollated, Coll::Nondeterministic));
-        assert!(!mcv_admissible(Sem::PackedNumeric { scale: 2 }, Coll::C));
+        assert!(!mcv_admissible(Sem::PackedNumeric { scale: 2, precision: 10 }, Coll::C));
         assert!(!mcv_admissible(Sem::IntervalCmp, Coll::C));
         assert!(!mcv_admissible(Sem::Opaque, Coll::C));
     }
@@ -588,7 +588,7 @@ mod tests {
         assert!(matches!(hist_mode(Sem::SignedInt, Coll::C), HistMode::Resort));
         assert!(matches!(hist_mode(Sem::Float, Coll::C), HistMode::Resort));
         assert!(matches!(
-            hist_mode(Sem::PackedNumeric { scale: 2 }, Coll::C),
+            hist_mode(Sem::PackedNumeric { scale: 2, precision: 10 }, Coll::C),
             HistMode::Refuse
         ));
         assert!(matches!(hist_mode(Sem::EnumEqOnly, Coll::C), HistMode::Refuse));
