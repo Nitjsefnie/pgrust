@@ -607,7 +607,7 @@ impl Node {
         }
         self.settle_handed();
         // an admitted statement's G room (`hold` never borrows past G for it), an unadmitted one's pool capacity (a pull's)
-        let held = self.inner.stmt().filter(|s| !s.is_strict() && (!s.admitted() || bytes as u64 <= s.left())).and_then(|s| s.hold(bytes as u64));
+        let held = self.inner.stmt().filter(|s| !self.spill.stream(b.slot).flushed() && !s.is_strict() && (!s.admitted() || bytes as u64 <= s.left())).and_then(|s| s.hold(bytes as u64));
         let memory = held.is_some();
         let n = raw::hand_own(&mut self.spill, b.slot, ptr, bytes, memory)?;
         if let Some(h) = held {

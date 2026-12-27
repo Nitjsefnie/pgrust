@@ -127,6 +127,26 @@ fn a_refused_hand_off_goes_to_a_disk_file() {
     assert_eq!(total, bytes_a + bytes_b, "every record of both tables");
 }
 
+/// The leader's own table flushed in a serial arm, then a section's hand-off with room on the grant: its records go to
+/// disk too, never to a memory file at the flush's index (the statement ended in an error).
+#[test]
+fn a_hand_off_after_the_leaders_own_flush_goes_to_disk() {
+    gravity_driver::install_spill_factory(&common::MEM_SPILL);
+    let layout = RecordLayout::new(&[KeyKind::I64, KeyKind::I64], &[SlotKind::Count]);
+    let mut spill = SpillTable::with_slots(1);
+    spill.begin_life(0);
+    let (mut a, mut b) = (vec![0u64; REGION / 8], vec![0u64; REGION / 8]);
+    let ((pa, bytes_a), (pb, bytes_b)) = (filled(&mut a, &layout, 2000), filled(&mut b, &layout, 700));
+    // SAFETY: `pa` / `pb` are live tables of `bytes_a` / `bytes_b` record bytes (`filled`)
+    unsafe { spill.scatter_own(0, 0, pa, 0) }.unwrap();
+    assert!(spill.stream(0).flushed());
+    assert_eq!(unsafe { spill.hand_own(0, pb, bytes_b, true) }.expect("handed on"), 700);
+    let s = spill.stream(0);
+    assert!(s.spilled() && !s.handed());
+    let total: usize = s.files.iter().flatten().map(|f| (0..1u32 << PBITS).map(|p| part_bytes(f.as_ref(), p).len()).sum::<usize>()).sum();
+    assert_eq!(total, bytes_a + bytes_b, "every record of both tables");
+}
+
 /// CONVERSION WAVE 2 (R4 b, c): a memory hand-off's chunk is charged to the slot's owner as the hand-off reserves it, with
 /// its shared block and the file's chunk list; a reader shares the chunk in place (its extents list alone is charged, no
 /// copy of its partition), keeps it and its charge past the stream's life end, and its drop on another thread (a worker's

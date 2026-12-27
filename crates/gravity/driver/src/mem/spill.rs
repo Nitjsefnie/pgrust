@@ -212,7 +212,8 @@ impl RunReader for MemReader {
 /// statement's grant refused the memory), over the process (tests and the census read them).
 pub static HANDED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
-/// NEW-53: the stream index of a hand-off's memory file and of its disk file (a resident end writes no other file).
+/// NEW-53: the stream index of a hand-off's memory file and of its disk file. They are the leader's and the first worker's
+/// own as well: a kernel's flush of a full table writes there too (`Stream::flushed`).
 pub const HAND_MEMORY: usize = 0;
 pub const HAND_DISK: usize = 1;
 
@@ -673,6 +674,12 @@ impl Stream {
         self.files.iter().flatten().any(|f| f.in_memory())
     }
 
+    /// Whether the leader's own full table went to a disk file (a kernel's flush: owner 0), where a hand-off's memory file
+    /// would stand.
+    pub fn flushed(&self) -> bool {
+        matches!(self.files.get(HAND_MEMORY), Some(Some(f)) if !f.in_memory())
+    }
+
     /// The bytes the stream wrote to disk (a hand-off's memory file is no spill).
     pub fn spilled_bytes(&self) -> u64 {
         self.files.iter().flatten().filter(|f| !f.in_memory()).map(|f| f.spilled_bytes()).sum::<u64>() + self.splits.iter().flat_map(|s| s.extras.iter()).map(|e| e.file.spilled_bytes()).sum::<u64>() + self.runs.iter().map(Chain::spilled_bytes).sum::<u64>() + self.round2.iter().flatten().map(|f| f.spilled_bytes()).sum::<u64>() + self.merged.iter().flatten().map(|m| m.0.spilled_bytes()).sum::<u64>()
@@ -750,13 +757,6 @@ pub struct HeldError {
     pub payload: Option<Box<dyn core::any::Any + Send + Sync>>,
 }
 
-/// The host side of a held error's payload, registered once by the runner (exec: gravity_hosts' stash): `take` the calling
-/// thread's stashed error, `restash` a copy of one for a raise (every raising participant gets its own).
-pub struct HeldHooks {
-    pub take: fn() -> Option<Box<dyn core::any::Any + Send + Sync>>,
-    pub restash: fn(&(dyn core::any::Any + Send + Sync)),
-}
-
 impl HeldError {
     /// `err` with the calling thread's stashed host error, taken.
     pub fn take(err: Error) -> HeldError {
@@ -774,6 +774,13 @@ impl HeldError {
             (hooks.restash)(p);
         }
     }
+}
+
+/// The host side of a held error's payload, registered once by the runner (exec: gravity_hosts' stash): `take` the calling
+/// thread's stashed error, `restash` a copy of one for a raise (every raising participant gets its own).
+pub struct HeldHooks {
+    pub take: fn() -> Option<Box<dyn core::any::Any + Send + Sync>>,
+    pub restash: fn(&(dyn core::any::Any + Send + Sync)),
 }
 
 pub static HELD_HOOKS: OnceLock<HeldHooks> = OnceLock::new();
@@ -1468,11 +1475,13 @@ impl SpillTable {
     /// NEW-53 (D1443): the phase-1 table at `region` of a resident keyed end (its records keep key copies: never a spill's)
     /// handed to its run's last arm through `slot`'s stream at the table's own partition count: into the stream's memory file
     /// (`HAND_MEMORY`) when `memory` (the Node holds its `bytes` on the statement's grant), else into its disk file
-    /// (`HAND_DISK`: the grant refused them; a run-time shortfall spills, never raises). Returns the records moved.
+    /// (`HAND_DISK`: the grant refused them; a run-time shortfall spills, never raises), as it is when the leader's own
+    /// flush in an earlier serial arm made a disk file at the memory file's index (`Stream::flushed`). Returns the records moved.
     /// # Safety
     /// `region` is a live phase-1 table (`TABLE_T1`) of `bytes` record bytes; the leader thread.
     pub unsafe fn hand_own(&mut self, slot: u8, region: *mut u8, bytes: usize, memory: bool) -> Result<u64> {
         let bits = (*(region as *const T1)).pbits;
+        let memory = memory && !self.streams[slot as usize].flushed();
         let index = if memory { HAND_MEMORY } else { HAND_DISK };
         let file: &mut dyn SpillFile = if memory {
             let s = &mut self.streams[slot as usize];
@@ -1485,9 +1494,6 @@ impl SpillTable {
                 return Err(Error::host("gravity: a spill's partition count changed mid-execution"));
             }
             let f: &mut dyn SpillFile = s.files[index].as_deref_mut().expect("opened");
-            if !f.in_memory() {
-                return Err(Error::host("gravity: a resident end's hand-off found a disk file at its memory index"));
-            }
             f.reserve_hand(bytes)?;
             f
         } else {
