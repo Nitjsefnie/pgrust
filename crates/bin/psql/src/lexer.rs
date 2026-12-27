@@ -714,13 +714,18 @@ fn dollar_tag_len(s: &[u8]) -> Option<usize> {
 /// A number with whatever word sticks to it ({numeric}, {real}, the *_junk
 /// and *fail rules), which is therefore no keyword.
 fn number_len(s: &[u8]) -> usize {
+    // An underscore between digits also begins the word of a shorter number's *_junk rule, which takes a '$' too:
+    // where that word ends.
+    let word = std::cell::Cell::new(0);
     let integer = |mut i: usize| {
-        while s.get(i).is_some_and(u8::is_ascii_digit)
-            || (s.get(i) == Some(&b'_') && s.get(i + 1).is_some_and(u8::is_ascii_digit))
-        {
+        loop {
+            i += span(&s[i.min(s.len())..], |c| c.is_ascii_digit());
+            if s.get(i) != Some(&b'_') || !s.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                return i;
+            }
+            word.set(word.get().max(i + span(&s[i..], is_ident_cont)));
             i += 1;
         }
-        i
     };
     let mut i = integer(0);
     if s.get(i) == Some(&b'.') && s.get(i + 1) != Some(&b'.') {
@@ -732,14 +737,14 @@ fn number_len(s: &[u8]) -> usize {
     if matches!(s.get(i), Some(b'e' | b'E')) && matches!(s.get(i + 1), Some(b'+' | b'-')) {
         let digits = integer(i + 2);
         if digits == i + 2 {
-            return digits;
+            return digits.max(word.get());
         }
         i = digits;
     }
     if s.get(i).is_some_and(|&c| is_ident_start(c)) {
         i += span(&s[i..], is_ident_cont);
     }
-    i
+    i.max(word.get())
 }
 
 #[cfg(test)]
@@ -865,6 +870,13 @@ mod tests {
         assert!(scan.in_quote());
         assert_eq!(scan.prompt2_char(), '$');
         assert_eq!(statements(&["select $1; select 2;"]).len(), 2);
+        // {decinteger}{identifier}: the word that sticks to a number takes the '$'s.
+        for number in ["1_0$$", "1_0$x$", "1.5_0$$", "1e+5_0$$", "$1_0$$", "0x1F$$", "1a$$", "1e5$$"] {
+            assert_eq!(statements(&[&format!("select {number}; select 2;")]).len(), 2, "{number}");
+        }
+        for number in ["10$$", "1.5$$", "1e+5$$"] {
+            assert_eq!(statements(&[&format!("select {number}; select 2;")]).len(), 0, "{number}");
+        }
     }
 
     #[test]
