@@ -3283,7 +3283,8 @@ fn expression_group_image<'mcx>(run: &mut PlannerRun<'mcx>, node: Node<'mcx>) ->
     let Some(v) = var.as_var().filter(|v| v.varlevelsup == 0 && v.varattno > 0) else { return Ok(None) };
     let vid = run.intern_expr(var);
     let vardata = examine_variable(run, vid, var, 0)?;
-    if vardata.stats.is_none() {
+    // the expression is the role's own code: it may see only values the role may read (statistic_proc_security_check)
+    if vardata.stats.is_none() || !vardata.acl_ok {
         return Ok(None);
     }
     let mut sample = Vec::new();
