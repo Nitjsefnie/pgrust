@@ -721,6 +721,7 @@ pub(crate) fn install_fixtures() {
         portalmem::EnablePortalManager();
         miscinit::SetUserIdAndSecContext(types_core::BOOTSTRAP_SUPERUSERID, 0);
         guc::initialize_guc_options().unwrap();
+        miscinit::SetSessionAuthorization(types_core::BOOTSTRAP_SUPERUSERID, true).expect("session user"); // the grant pool asks for it
         pqcomm::pq_init_buffers().unwrap();
         elog::config::set_where_to_send_output(CommandDest::Remote);
         THREAD_UP.set(true);
