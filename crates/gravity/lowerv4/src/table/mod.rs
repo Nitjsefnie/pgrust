@@ -7,6 +7,7 @@ pub(crate) mod emit_runs;
 pub mod face;
 pub(crate) mod hash_open;
 pub(crate) mod key_copy;
+mod key_null;
 pub mod owner_fold;
 pub mod keyimg;
 pub(crate) mod radix;

@@ -1,6 +1,5 @@
-//! A stored row's column that is never NULL is read back without its null flag (decompose `facts/notnull.rs`, lowerv4
-//! `Gx::never_null`). Fixtures tests/never_null/*.plan (their statements in them): counts and row numbers through a sort's
-//! run, a stored WITH query and a merge of two sorts.
+//! Columns that are never NULL have no null flag in a stored row (decompose `facts/notnull.rs`, lowerv4 `Gx::never_null`)
+//! nor in a grouping's record. Fixtures: tests/never_null/*.plan.
 use gravity_decompose::{corpus, facts::{notnull, number}};
 use gravity_lowerv4_it as common;
 
@@ -9,7 +8,6 @@ fn text(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-/// The columns of the statement's rows that are never NULL.
 fn top(name: &str) -> u64 {
     let ctx = mcx::MemoryContext::new("never null");
     let t = text(name);
@@ -27,8 +25,7 @@ fn a_count_and_a_row_number_are_never_null_until_a_node_may_null_them() {
     assert_eq!(top("merge"), 0b010, "in every arm");
 }
 
-/// The null flags read in the program of `name`; `outer`: every Var named as one an outer join may have nulled, which is
-/// how the plan reads to the lowering without the rule.
+/// The null flags read in the program of `name`; `outer`: as if an outer join could null every Var.
 fn flags(name: &str, outer: bool) -> usize {
     let mut t = text(name);
     if outer {
@@ -49,7 +46,7 @@ fn a_stored_column_that_is_never_null_has_no_flag_read() {
     assert_eq!(flags("runcond", false), flags("runcond", true));
 }
 
-/// Each column's declared `(precision, scale)` where every value of it comes from a column declared so.
+/// Each column's declared `(precision, scale)`.
 fn numbers(name: &str) -> Vec<Option<(u16, i16)>> {
     let ctx = mcx::MemoryContext::new("numbers");
     let t = text(name);
@@ -74,8 +71,7 @@ fn widths(name: &str) -> Vec<u32> {
     l.descs.pipelines.iter().map(|p| p.store_row_bytes).filter(|&n| n > 0).collect()
 }
 
-/// A sort alone holds a number as its mantissa and its keys in one pair; a merge join looks into both sorts' pairs and a
-/// union's reader plans by one arm, so those keep a pair a key and a copy of each number.
+/// A merge join and a union read both sorts' rows by one form: those keep a pair a key.
 #[test]
 fn only_a_sort_read_by_its_columns_alone_packs_its_row() {
     assert_eq!(widths("number-sort"), [88]);
@@ -92,4 +88,22 @@ fn a_later_arm_runs_after_rows_have_left() {
     let arms = &sort.lefttree.and_then(|n| n.as_append()).expect("an append").appendplans;
     let before = |n: types_nodes::Node<'_>| number::before_rows(fx.stmt, &n.as_plan().expect("a plan").targetlist);
     assert_eq!(arms.iter().map(before).collect::<Vec<_>>(), [true, false]);
+}
+
+fn length(name: &str, outer: bool) -> usize {
+    let mut t = text(name);
+    if outer {
+        t = t.replace(":varnullingrels (b)", ":varnullingrels (b 1)");
+    }
+    let l = common::lower_fixture(&t).expect("the fixture decomposes").unwrap_or_else(|e| panic!("{name} refused: {e:?}"));
+    gravity_ir::text::print_program(&l.ir).lines().count()
+}
+
+#[test]
+fn a_grouping_by_never_null_columns_of_a_join_keeps_no_null_flags() {
+    let (with, without) = (length("group_join", false), length("group_join", true));
+    println!("group_join: {with} lines, {without} without the rule");
+    assert!(with < without, "{with} lines, {without} without the rule");
+    assert_eq!(length("group_left", false), length("group_left", true), "a key of an outer join's far side may be NULL");
+    assert_eq!(length("group_nullable", false), length("group_nullable", true), "a nullable key read from a place where the join's own row has a NOT NULL column");
 }

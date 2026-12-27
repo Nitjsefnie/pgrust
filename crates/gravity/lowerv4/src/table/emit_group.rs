@@ -37,6 +37,7 @@ use crate::frame::open::{Base, OpenWord, OpenWords};
 use crate::frame::px::{ExId, Px, WordKey, DRAFT_SITE};
 use crate::frame::row::{Carry, RowVals};
 use crate::graph::Gx;
+pub(crate) use super::key_null::key_nullable;
 use crate::admit::refusal::{Reason, ShapeWhy};
 
 use crate::ops::agg::hashagg::GroupRec;
@@ -140,46 +141,6 @@ pub(crate) struct RepSrc {
     pub imaged: bool,
     /// A jsonb path key's code, or where no lane row reached the group, its text (keyed/emit_group_nocode.rs).
     pub nocode: bool,
-}
-
-/// Whether key `k` can be NULL: only a NOT NULL column of the producer's scanned relation (or dense.range's x % c, x / c, x + c of one, `projected`) cannot,
-/// read by the producer itself or through the Sort breaker it drains (STEP-19: its pass-through columns; a sort never changes a value).
-pub(crate) fn key_nullable(gx: &Gx<'_, '_>, producer: usize, k: &KeyDecl<'_>) -> bool {
-    let e = crate::props::code::projected(gx, producer, k.expr.node()).unwrap_or(k.expr.node());
-    let Some(v) = crate::table::face::range_x(gx.catalog, e).unwrap_or(e).as_var() else { return true };
-    !not_null_col(gx, producer, v)
-}
-
-/// Whether `v`, read on pipeline `p`, is a NOT NULL scan column: the pipeline's own scan's, or (an outer Var over a Sort breaker,
-/// followed down through `p`'s earlier projections) the sorted pipeline's column at its sort, followed through that pipeline's
-/// last projection; only filters and projections may stand on either pipeline (a join's row may carry its nullable side's NULL).
-/// Anything else is nullable.
-fn not_null_col(gx: &Gx<'_, '_>, p: usize, v: &Var<'_>) -> bool {
-    let pl = &gx.pipelines()[p];
-    if let Some((scanrelid, relid, _)) = pl.source.relation() {
-        return v.varno == scanrelid as i32 && v.varlevelsup == 0 && gx.facts.att(relid, v.varattno).is_some_and(|a| a.notnull);
-    }
-    let gravity_decompose::Source::Breaker { slot } = pl.source else { return false };
-    if v.varno != OUTER_VAR || v.varlevelsup != 0 || !pl.ops.iter().all(|op| matches!(op, Op::Filter(_) | Op::Project(_))) {
-        return false;
-    }
-    // the key is p's last projection's entry: its column is one level down, through p's earlier projections to the drained row
-    let mut a = v.varattno;
-    for l in pl.ops.iter().rev().filter_map(|op| if let Op::Project(l) = op { Some(*l) } else { None }).skip(1) {
-        let Some(w) = crate::props::code::entry(l, a).and_then(|e| e.as_var()).filter(|w| w.varno == OUTER_VAR && w.varlevelsup == 0) else { return false };
-        a = w.varattno;
-    }
-    let Some(u) = gx.life_of(p, slot).map(|l| &gx.pipelines()[l.0 as usize]) else { return false };
-    let Some((s, Op::Sort(d))) = u.ops.iter().enumerate().find(|(_, op)| matches!(op, Op::Sort(_))) else { return false };
-    if !u.ops[..s].iter().all(|op| matches!(op, Op::Filter(_) | Op::Project(_))) {
-        return false;
-    }
-    let Some((scanrelid, relid, _)) = u.source.relation() else { return false };
-    let mut e = crate::props::code::entry(d.tlist, a);
-    if let Some(w) = e.and_then(|e| e.as_var()).filter(|w| w.varno == OUTER_VAR && w.varlevelsup == 0) {
-        e = u.ops[..s].iter().rev().find_map(|op| if let Op::Project(l) = op { Some(*l) } else { None }).and_then(|l| crate::props::code::entry(l, w.varattno));
-    }
-    e.and_then(|e| e.as_var()).is_some_and(|w| w.varno == scanrelid as i32 && w.varlevelsup == 0 && gx.facts.att(relid, w.varattno).is_some_and(|a| a.notnull))
 }
 
 /// D3855 (c-random rnd-3532 over pgrc copies: `count(DISTINCT left(i_cmt, -2))` under a `date_trunc` group key): the
@@ -326,7 +287,7 @@ pub(crate) fn bare(mut x: Node<'_>) -> Node<'_> {
 
 /// D1071: the ops of pipeline `producer` that make the row group key `k` is read over: all of them for a group the
 /// pipeline ends in; for a streamed group (`Op::GroupRun`), those before its marker (past it, the row is the group's).
-fn feed<'g, 'p>(gx: &Gx<'g, 'p>, producer: usize, k: &KeyDecl<'_>) -> &'g [Op<'p>] {
+pub(super) fn feed<'g, 'p>(gx: &Gx<'g, 'p>, producer: usize, k: &KeyDecl<'_>) -> &'g [Op<'p>] {
     let ops: &'g [Op<'p>] = &gx.pipelines()[producer].ops;
     let owns = |gd: &GroupDecl<'_>| gd.keys.iter().any(|x| core::ptr::eq(x as *const _ as *const u8, k as *const _ as *const u8));
     let Some(s) = gx.streams().position(owns) else { return ops };
