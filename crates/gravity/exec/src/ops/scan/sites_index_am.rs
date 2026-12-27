@@ -76,7 +76,7 @@ pub(crate) fn am_recipe(cx: &AdmitCx<'_>) -> types_error::PgResult<Result<SiteRe
 /// Why the host's recheck or distance would not be the plan's own expression, or `None` (`cols(n)`: index column `n`'s
 /// table column, 0 for an expression column, and its collation; `same(n, e)`: `e` is expression column `n`'s expression):
 /// each clause of `qual` is a null test, or an operator whose left side is an index column in the index column's
-/// collation, and its `orig` clause is the same operator (or its commutator, arguments swapped) over that table column or
+/// collation (any, if the column has none), and its `orig` clause is the same operator (or its commutator, arguments swapped) over that table column or
 /// that expression in the same collation; each ORDER BY key is an index column and its `oborig` expression the same
 /// operator over that column or expression.
 fn plain(cols: &dyn Fn(i16) -> Option<(i16, Oid)>, same: &dyn Fn(i16, Node<'_>) -> bool, qual: &NodeList<'_>, orig: Option<&NodeList<'_>>, orderby: &NodeList<'_>, oborig: Option<&NodeList<'_>>) -> Option<&'static str> {
@@ -93,7 +93,8 @@ fn plain(cols: &dyn Fn(i16) -> Option<(i16, Oid)>, same: &dyn Fn(i16, Node<'_>) 
         let Some(op) = q.as_op_expr().filter(|o| o.args.len() == 2) else { return Some("an any-AM index qual that is not an operator") };
         let Some((types_nodes::primnodes::INDEX_VAR, attno)) = col(op.args.nth(0)) else { return Some("an any-AM index qual whose key side is not an index column") };
         let Some((h, icoll)) = cols(attno) else { return Some("an any-AM index qual on an index column that is neither a table column nor an expression") };
-        if op.inputcollid != 0 && op.inputcollid != icoll {
+        // an index column without a collation (hstore's) takes an operator whose other side has one (`?` and a text)
+        if op.inputcollid != 0 && icoll != 0 && op.inputcollid != icoll {
             return Some("an any-AM index qual whose collation is not its index column's");
         }
         let Some(o) = orig.map(|l| l.nth(i).as_op_expr()) else { continue };
@@ -206,6 +207,7 @@ mod tests {
         let c_coll = |_: i16| Some((2i16, 100));
         let (qc, origc) = (list(mcx, op(mcx, RANGE_OVERLAPS, 950, ivar, arg)), list(mcx, op(mcx, RANGE_OVERLAPS, 950, hvar, arg)));
         assert!(plain(&c_coll, &no, &qc, Some(&origc), &nil, None).is_some(), "a lossy recheck in a collation that is not the index column's declines");
+        assert_eq!(plain(&plain_col, &no, &qc, Some(&origc), &nil, None), None, "a column without a collation (hstore) under an operator that has its argument's");
         assert!(plain(&plain_col, &no, &q, Some(&list(mcx, op(mcx, RANGE_OVERLAPS, 0, other, arg))), &nil, None).is_some(), "an original clause on another column declines");
         assert!(plain(&plain_col, &no, &nil, None, &ob, Some(&list(mcx, op(mcx, POINT_DISTANCE, 0, other, arg)))).is_some(), "a distance over another column declines");
         let nt = Node::mk(mcx, NullTest { arg: Some(ivar), nulltesttype: NullTestType::IS_NULL, argisrow: false, location: -1 }).unwrap();
