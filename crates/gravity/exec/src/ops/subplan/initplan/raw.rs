@@ -34,6 +34,17 @@ unsafe fn parts<'a>(c: *mut abi::InitCell) -> (&'a AtomicU32, *mut u64, usize, &
     (state, c.cast::<u8>().add(abi::init_pair(0)).cast::<u64>(), 2 * n, rt)
 }
 
+/// D1262: the Init cell `w` names re-armed (`init::rearm`) by a rerun set, its next run the copy the set holds, of pipeline
+/// `pipeline`; the cell's pairs in number, an error for a word that names no cell.
+pub(crate) fn rearm_cell(w: u64, pipeline: u16) -> PgResult<usize> {
+    let c = cell(w).ok_or_else(|| bad("m8_rerun: an InitPlan's handle word is not its Init cell (D1262)"))?;
+    // SAFETY: a live cell (`cell`)
+    let (state, _, n, rt) = unsafe { parts(c) };
+    super::init::rearm(state)?;
+    rt.take_copy(pipeline);
+    Ok(n / 2)
+}
+
 /// D2647: the pairs and the by-reference copies of the done Init cell `w` names, the copies moved out whole (the pairs keep
 /// pointing into them); `None` for a word that names no cell or a cell that has not run (or is stale or failed). The run
 /// that owns the cell is closing: no member runs.
@@ -285,7 +296,7 @@ unsafe fn ensure(cell: *mut abi::InitCell, rt: &InitRt, paramid: i32) -> PgResul
     // whose guard takes it back on every exit, an unwind included); this read is inside one of that runner's calls or
     // late steps, and nothing else uses the frame while the members run. D1262: a stale run's members ran before, each
     // kept slot reset in place first (`rerun_members`).
-    let ran = if again { f.as_mut().rerun_members(&rt.members) } else { f.as_mut().run_members(&rt.members) };
+    let ran = if again { f.as_mut().rerun_members(rt.running()) } else { f.as_mut().run_members(rt.running()) };
     match ran {
         Ok(()) => {
             state.store(DONE, Ordering::Release);

@@ -51,7 +51,7 @@ struct RerunRt {
     /// The set's members in program order.
     members: ChargedVec<u16>,
     /// D1262: the members a run runs, in program order: every member but an InitPlan's, which the run re-arms (`inits`:
-    /// its handle word and first param) and its next read runs, as PG's ExecReScanSetParamPlan re-decides an InitPlan lazily.
+    /// its handle word, first param and the pipeline of the copy the set holds) and its next read runs, as PG's ExecReScanSetParamPlan re-decides an InitPlan lazily.
     run: ChargedVec<u16>,
     /// D1018 item 9 (b): the members a run after the first runs, `run` without those PG keeps at a rescan that changes no
     /// param (the program's lifetimes: `RunLife::FirstRun`, a nest inner's root Sort, top-k or hashed group, filled at the
@@ -65,7 +65,7 @@ struct RerunRt {
     stale: Cell<bool>,
     /// D4120: the handle words of the nested sets this set's run marks stale (the program's `SetRearms::refills`).
     refills: ChargedVec<usize>,
-    inits: ChargedVec<(usize, i32)>,
+    inits: ChargedVec<(usize, i32, u16)>,
     /// The LAZY hashed sets whose build is a member (their handle words): each run re-arms them (`rearm_sets`) and runs
     /// none of their members, so the next probe builds the set again over the new params (PG's ExecHashSubPlan after a
     /// rescan that changed them).
@@ -289,8 +289,10 @@ fn lay_owned<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto],
         c.with_vec(|v| v.extend(w.iter().map(|&x| x as usize))); // alloc: Exec charged o
         c
     };
-    let mut inits: ChargedVec<(usize, i32)> = ChargedVec::new(o, k); // alloc: Exec charged o
-    inits.with_vec(|v| v.extend(re.inits.iter().map(|&(w, first)| (w as usize, first)))); // alloc: Exec charged o
+    // the InitPlan's copy among the members (the last, as the cell's own is, when the set holds several)
+    let copy = |w: u16| protos.iter().rev().find(|q| q.kind == ProtoKind::Init && q.words.base == w && members.binary_search(&q.pipeline).is_ok()).map_or(NONE, |q| q.pipeline);
+    let mut inits: ChargedVec<(usize, i32, u16)> = ChargedVec::new(o, k); // alloc: Exec charged o
+    inits.with_vec(|v| v.extend(re.inits.iter().map(|&(w, first)| (w as usize, first, copy(w))))); // alloc: Exec charged o
     let rt = Box::new(RerunRt { members, run, again, filled: Cell::new(false), stale: Cell::new(false), refills: words_of(&re.refills), inits, sets: words_of(&re.subhash), ctes: words_of(&re.ctes), spools: words_of(&re.spools), windows: words_of(&re.windows), owner, frame: Cell::new(None), running: Cell::new(false), armed: Cell::new(false), runs: Cell::new(0), prunes, words_site }); // alloc: Exec
     let cell = raw::object(&rt);
     words[base] = cell.as_ptr() as u64;

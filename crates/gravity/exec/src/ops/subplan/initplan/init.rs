@@ -63,6 +63,11 @@ pub(super) struct InitRt {
     pub(super) first: i32,
     /// The members in program order: `p` and its exclusive producers, less what a rerun set inside runs (`run_members`).
     pub(super) members: Box<[u16]>,
+    /// The InitPlan's other copies (a subplan copied under several arms of an Append), each its pipeline and members: all
+    /// share the handle word, so this cell, the last laid, is every copy's. `copy`: the one a run runs, `None` its own; the
+    /// rerun set that re-arms the cell names the copy it holds (`take_copy`), whose stores that set's run empties.
+    others: Vec<(u16, Box<[u16]>)>,
+    copy: Cell<Option<usize>>,
     /// The runner's frame while it runs this execution's program (`Live::frame`).
     pub(super) frame: Cell<Option<Frame>>,
     /// D1035 step 2 (V4R-444): the eager Init's one reader (the proto's `peer`, lowerv4 frame/program.rs): at its start the
@@ -81,6 +86,18 @@ impl InitRt {
     /// D2673: the runner's frame is published (`Live::frame`): a read can run the members now (`ensure`).
     pub(super) fn has_frame(&self) -> bool {
         self.frame.get().is_some()
+    }
+
+    /// The next run runs the copy whose pipeline is `pipeline`.
+    pub(super) fn take_copy(&self, pipeline: u16) {
+        if !self.others.is_empty() {
+            self.copy.set(self.others.iter().position(|o| o.0 == pipeline));
+        }
+    }
+
+    /// The members a run runs: the copy's `take_copy` named.
+    pub(super) fn running(&self) -> &[u16] {
+        self.copy.get().map_or(&self.members, |i| &self.others[i].1)
     }
 }
 
@@ -236,11 +253,13 @@ impl Protocol for Init {
     fn prepare(&self, p: &Proto, cx: &mut Prepare<'_>) -> PgResult<Option<Box<dyn Live>>> {
         // D3865: the members once per admission (a nested statement's Init is laid at every call)
         let program = cx.program;
-        let members = match core::ptr::eq(program, &*cx.admitted.program) {
-            true => cx.admitted.memo.members(program.pipelines.len(), p.pipeline as usize, || members_of(p, program))?,
-            false => members_of(p, program)?,
+        let own = core::ptr::eq(program, &*cx.admitted.program);
+        let members = |p: &Proto| match own {
+            true => cx.admitted.memo.members(program.pipelines.len(), p.pipeline as usize, || members_of(p, program)),
+            false => members_of(p, program),
         };
-        lay(p, program, Some(members), cx.owner, cx.words, cx.nulls, cx.nparams).map(Some)
+        let all = (members(p)?, others_of(p, program, members)?);
+        lay(p, program, Some(all), cx.owner, cx.words, cx.nulls, cx.nparams).map(Some)
     }
 }
 
@@ -283,6 +302,16 @@ fn members_of(p: &Proto, program: &gravity_program::Program) -> PgResult<Box<[u1
     Ok(program.run_members(p.pipeline as usize).into_boxed_slice()) // alloc: Exec
 }
 
+/// `InitRt::others` of Init proto `p`, for the last laid cell of its handle word alone: no other is read.
+fn others_of(p: &Proto, program: &gravity_program::Program, members: impl Fn(&Proto) -> PgResult<Box<[u16]>>) -> PgResult<Vec<(u16, Box<[u16]>)>> {
+    let protos = program.v4.as_deref().map_or(&[][..], |d| &d.protos[..]);
+    let same = |q: &&Proto| q.kind == ProtoKind::Init && q.words.base == p.words.base;
+    match protos.iter().rev().find(same).is_some_and(|q| q.pipeline == p.pipeline) {
+        true => protos.iter().filter(same).filter(|q| q.pipeline != p.pipeline).map(|q| Ok((q.pipeline, members(q)?))).collect(), // alloc: Exec
+        false => Ok(Vec::new()), // alloc: Exec
+    }
+}
+
 /// An empty list on `owner` (`None`: uncharged), for the state's lists kept for the execution.
 fn charged<T>(owner: Option<(memledger::Owner, memledger::Kind)>) -> ChargedVec<T> {
     match owner {
@@ -291,21 +320,21 @@ fn charged<T>(owner: Option<(memledger::Owner, memledger::Kind)>) -> ChargedVec<
     }
 }
 
-/// One Init proto's cell and state, its handle laid in its word; its `members` when the caller kept them. The state's
+/// One Init proto's cell and state, its handle laid in its word; its members and `InitRt::others` (`all`) when the caller kept them. The state's
 /// lists kept for the execution are charged to `owner` (the execution's prepare owner, `Prepare::owner`; `None`: uncharged).
 #[allow(clippy::too_many_arguments)]
-fn lay(p: &Proto, program: &gravity_program::Program, members: Option<Box<[u16]>>, owner: Option<(memledger::Owner, memledger::Kind)>, words: &mut [u64], nulls: &mut [u8], nparams: &mut usize) -> PgResult<Box<dyn Live>> {
+fn lay(p: &Proto, program: &gravity_program::Program, all: Option<(Box<[u16]>, Vec<(u16, Box<[u16]>)>)>, owner: Option<(memledger::Owner, memledger::Kind)>, words: &mut [u64], nulls: &mut [u8], nparams: &mut usize) -> PgResult<Box<dyn Live>> {
     let (n, first) = (abi::init_pairs(p.arg) as usize, abi::init_first(p.arg));
     let base = p.words.base as usize;
     if n == 0 || n > MAX_PAIRS || p.words.n != 1 || base >= words.len() || base >= nulls.len() || p.pipeline as usize >= program.pipelines.len() {
         return Err(glue::internal("gravity: nest.initplan's declaration is not its Init cell's (1 to INIT_MAX_PAIRS pairs, one handle word)"));
     }
-    let members = match members {
-        Some(m) => m,
-        None => members_of(p, program)?,
+    let (members, others) = match all {
+        Some(a) => a,
+        None => (members_of(p, program)?, others_of(p, program, |q| members_of(q, program))?),
     };
     let reader = (p.peer != gravity_program::protos::NONE && p.arg & abi::INIT_EAGER != 0).then_some(p.peer as usize);
-    let rt = Box::new(InitRt { first, members, frame: Cell::new(None), copies: RefCell::new(Copies::new(owner)), reader, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(charged(owner)), ran: RefCell::new(charged(owner)), exists: p.arg & abi::INIT_EXISTS != 0 }); // alloc: Exec
+    let rt = Box::new(InitRt { first, members, others, copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(owner)), reader, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(charged(owner)), ran: RefCell::new(charged(owner)), exists: p.arg & abi::INIT_EXISTS != 0 }); // alloc: Exec
     let nwords = abi::init_pair(n) / 8 + 1;
     let mut cell = vec![0u64; nwords].into_boxed_slice(); // alloc: Exec
     super::raw::lay_cell(&mut cell, n, &rt);
@@ -561,7 +590,7 @@ mod tests {
     }
 
     fn live(paramid: i32, members: &[u16]) -> InitLive {
-        let rt = Box::new(InitRt { first: paramid, members: members.into(), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false }); // alloc: Cold
+        let rt = Box::new(InitRt { first: paramid, members: members.into(), others: vec![(9, [8u16, 9].into())], copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false }); // alloc: Cold
         let words = abi::init_pair(1) / 8 + 1;
         let mut cell = vec![0u64; words].into_boxed_slice(); // alloc: Cold
         unsafe {
@@ -640,6 +669,20 @@ mod tests {
         assert_eq!((r.runs.clone(), r.reruns.clone(), state(&l)), (vec![vec![2u16, 3]], vec![vec![2u16, 3]], DONE)); // alloc: Cold
         cell_state(&l).store(RUNNING, Ordering::Relaxed);
         assert!(rearm(cell_state(&l)).is_err(), "a re-arm inside the run errors by name");
+    }
+
+    /// Two arms of an Append hold a copy each of one subplan's InitPlan, and one cell: each arm's rerun set runs its own copy,
+    /// whose stores it emptied, never the last laid one's.
+    #[test]
+    fn a_re_armed_cell_runs_the_copy_its_rerun_set_holds() {
+        let l = live(7, &[2, 3]);
+        let mut r = Rec::new(None);
+        l.frame(Some(frame(&mut r)));
+        for pipeline in [9, 9, 3, 9] {
+            super::super::raw::rearm_cell(h(&l), pipeline).expect("a cell at rest");
+            assert!(unsafe { abi::m8_init_run(core::ptr::null_mut(), h(&l), 7) } > 0);
+        }
+        assert_eq!((r.runs, r.reruns), (vec![vec![8u16, 9]], vec![vec![8u16, 9], vec![2, 3], vec![8, 9]])); // alloc: Cold
     }
 
     /// D4442: a cell a rerun set re-arms frees its previous run's by-reference copies at its run again, as PostgreSQL's
@@ -788,7 +831,7 @@ mod tests {
 
     #[test]
     fn a_multiexpr_cells_param_k_reads_pair_k_and_read_param_runs_the_members_first() {
-        let rt = Box::new(InitRt { first: 10, members: [4u16].into(), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false }); // alloc: Cold
+        let rt = Box::new(InitRt { first: 10, members: [4u16].into(), others: Vec::new(), copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false }); // alloc: Cold
         let words = abi::init_pair(2) / 8 + 1;
         let mut cell = vec![0u64; words].into_boxed_slice(); // alloc: Cold
         unsafe {

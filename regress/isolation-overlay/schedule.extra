@@ -493,3 +493,4 @@ test: pgrc-dropped-column-cursor
 test: pgrc-drop-through-parent
 test: gate-outer-column
 test: kept-fill-nested-rerun
+test: initplan-arm-stores

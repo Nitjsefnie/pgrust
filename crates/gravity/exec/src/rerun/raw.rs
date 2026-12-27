@@ -27,7 +27,7 @@ pub(super) fn object(rt: &RerunRt) -> Box<[u64]> {
 /// D1262 (`decide`): each InitPlan the set holds re-armed (`init::rearm`) and its params' frame-word pairs cleared, so its
 /// next read runs it again, as PG's ExecReScanSetParamPlan re-decides an InitPlan lazily. `ctx` is null or the caller's
 /// context, bound for this call; `words_site` is that program's words site.
-pub(super) fn rearm_inits(ctx: *mut Ctx, words_site: usize, inits: &[(usize, i32)]) -> PgResult<()> {
+pub(super) fn rearm_inits(ctx: *mut Ctx, words_site: usize, inits: &[(usize, i32, u16)]) -> PgResult<()> {
     if ctx.is_null() || words_site == usize::MAX {
         return Err(bad("m8_rerun: an InitPlan to re-arm with no frame words (D1262)"));
     }
@@ -38,13 +38,9 @@ pub(super) fn rearm_inits(ctx: *mut Ctx, words_site: usize, inits: &[(usize, i32
         let at = ctx as *const u8;
         let params = *at.add(gravity_abi::ctx::hdr::PARAMS).cast::<*const u64>();
         let keys = *at.add(gravity_abi::ctx::site_off(words_site) + gravity_abi::site::site::KEYS).cast::<*mut u64>();
-        for &(h, first) in inits.iter() {
-            let c = *params.add(h) as *mut abi::InitCell;
-            if c.is_null() || (*c).head.magic != abi::INIT_MAGIC {
-                return Err(bad("m8_rerun: an InitPlan's handle word is not its Init cell (D1262)"));
-            }
-            crate::ops::subplan::initplan::init::rearm(&*core::ptr::addr_of_mut!((*c).state).cast::<core::sync::atomic::AtomicU32>())?;
-            for id in (first..).take((*c).n as usize) {
+        for &(h, first, copy) in inits.iter() {
+            let n = crate::ops::subplan::initplan::raw::rearm_cell(*params.add(h), copy)?;
+            for id in (first..).take(n) {
                 *keys.add(2 * id as usize + 1) = 0;
             }
         }
