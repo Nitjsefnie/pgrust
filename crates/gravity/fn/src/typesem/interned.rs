@@ -14,6 +14,8 @@ use std::sync::{Arc, Weak};
 
 use memledger::charge::{release_of, Charge, Door};
 
+use super::keysem::user::{Asked, UserKey};
+
 const PROGRAM_CACHES: memledger::Owner = memledger::Owner::Cache(memledger::Holder::Of(memledger::Consumer::ProgramCaches));
 
 /// The live values by id.
@@ -105,17 +107,24 @@ pub struct Kept {
     pub bytes: usize,
 }
 
+/// A lowering that runs: what it interned, and its answers to the user keys it asked for (`user_key_once`).
+#[derive(Default)]
+struct Running {
+    kept: Kept,
+    keys: Vec<(Asked, Arc<Interned<UserKey>>)>,
+}
+
 leader_tls::leader_tls! {
     thread_local! {
-        /// The running lowering's values; `None` outside one.
-        static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
+        /// The running lowering; `None` outside one.
+        static KEPT: RefCell<Option<Running>> = const { RefCell::new(None) };
     }
 }
 
 fn keep<T: Send + Sync>(held: &Arc<Interned<T>>, bytes: usize) {
     KEPT.with(|k| {
         let mut k = k.borrow_mut();
-        let Some(k) = k.as_mut() else { return };
+        let Some(Running { kept: k, .. }) = k.as_mut() else { return };
         if !k.values.iter().any(|v| core::ptr::addr_eq(Arc::as_ptr(v), Arc::as_ptr(held))) {
             k.values.push(held.clone()); // alloc: Program
             k.bytes += bytes;
@@ -123,17 +132,31 @@ fn keep<T: Send + Sync>(held: &Arc<Interned<T>>, bytes: usize) {
     });
 }
 
+/// The running lowering's one answer to request `asked`: its first, `made` when it is this one (always, outside a lowering).
+pub(super) fn user_key_once(asked: Asked, made: impl FnOnce() -> Arc<Interned<UserKey>>) -> Arc<Interned<UserKey>> {
+    let first = KEPT.with(|k| k.borrow().as_ref()?.keys.iter().find(|(a, _)| *a == asked).map(|(_, key)| key.clone()));
+    first.unwrap_or_else(|| {
+        let key = made();
+        KEPT.with(|k| {
+            if let Some(k) = k.borrow_mut().as_mut() {
+                k.keys.push((asked, key.clone())); // alloc: Cold
+            }
+        });
+        key
+    })
+}
+
 /// One lowering's collection. A lowering inside another (a function its constants fold runs) has its own; one that ends
 /// early lets its values go.
-pub struct Keeping(Option<Kept>);
+pub struct Keeping(Option<Running>);
 
 impl Keeping {
     pub fn start() -> Keeping {
-        Keeping(KEPT.with(|k| k.borrow_mut().replace(Kept::default())))
+        Keeping(KEPT.with(|k| k.borrow_mut().replace(Running::default())))
     }
 
     pub fn finish(self) -> Kept {
-        KEPT.with(|k| k.borrow_mut().take()).unwrap_or_default()
+        KEPT.with(|k| k.borrow_mut().take()).unwrap_or_default().kept
     }
 }
 

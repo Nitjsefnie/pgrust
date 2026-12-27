@@ -79,18 +79,37 @@ pub fn per_row(id: u64) -> bool {
 static SPECS: Table<UserKey> = Table::new();
 
 /// The even stamps (`UserKey::stamp`) of resolutions whose reads may not be the committed catalog (a lagged view, this
-/// backend's own uncommitted DDL): each its own spec, never met again.
+/// backend's own uncommitted DDL): each its own spec, met again by its own lowering alone.
 static OWN_STAMPS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(2);
 
+/// What a lowering asks a user key for (`stamped`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum Asked {
+    /// `user_key_for`.
+    Type(Oid, Road),
+    /// `record_user_key`, its columns as `UserKey::row`.
+    Record(super::KeyReq, Oid, u64),
+    /// `op_user_key`.
+    Op(super::KeyReq, Oid),
+    /// `subplan_user_key`, with its site.
+    SubPlan(super::KeyReq, Oid, u64),
+}
+
 /// `read`'s user key, recorded (gravity_deps: the reads join the lowering's recording too), stamped by what it read
-/// (`UserKey::stamp`) and interned.
-fn stamped(read: impl FnOnce() -> R<Result<UserKey, &'static str>>) -> R<Result<Arc<Interned<UserKey>>, &'static str>> {
+/// (`UserKey::stamp`) and interned. One lowering has one answer to a request (`interned::user_key_once`): the pipelines
+/// that build a table and those that probe it ask apart, and their images agree under one id only, whether the reads have
+/// no stamp or something committed between the two.
+fn stamped(asked: Asked, read: impl FnOnce() -> R<Result<UserKey, &'static str>>) -> R<Result<Arc<Interned<UserKey>>, &'static str>> {
     let (k, deps) = gravity_deps::recording(read);
-    let stamp = match deps.committed_stamp() {
-        Some(s) => (s as u64 ^ (s >> 64) as u64) | 1,
-        None => OWN_STAMPS.fetch_add(2, core::sync::atomic::Ordering::Relaxed),
-    };
-    Ok(k?.map(|k| intern(UserKey { stamp, ..k })))
+    Ok(k?.map(|k| {
+        super::super::interned::user_key_once(asked, || {
+            let stamp = match deps.committed_stamp() {
+                Some(s) => (s as u64 ^ (s >> 64) as u64) | 1,
+                None => OWN_STAMPS.fetch_add(2, core::sync::atomic::Ordering::Relaxed),
+            };
+            intern(UserKey { stamp, ..k })
+        })
+    }))
 }
 
 fn id_of(k: &UserKey) -> u64 {
@@ -142,7 +161,7 @@ pub(crate) fn user_key(typid: Oid) -> R<Result<Arc<Interned<UserKey>>, &'static 
 /// groups adjacent sorted rows by (`cmp_agrees`); where it does not, PostgreSQL's groups depend on how its sort orders
 /// the comparison's ties, and the key keeps its refusal.
 pub(crate) fn user_key_for(typid: Oid, road: Road) -> R<Result<Arc<Interned<UserKey>>, &'static str>> {
-    stamped(|| user_key_read(typid, road))
+    stamped(Asked::Type(typid, road), || user_key_read(typid, road))
 }
 
 /// `user_key_for`'s key, unstamped.
@@ -214,7 +233,7 @@ fn user_key_read(typid: Oid, road: Road) -> R<Result<UserKey, &'static str>> {
 /// two classes (kernels userfp.rs: record_eq's 42804 there is kept, and raised only when the recursive UNION's set holds
 /// the row PostgreSQL's table compares this one with). The lowering's call (the leader: it reads the catalog).
 pub fn record_user_key(req: &super::KeyReq, typid: Oid, cols: &[(Oid, Oid)]) -> R<Result<u64, &'static str>> {
-    Ok(stamped(|| record_user_key_read(req, typid, cols))?.map(|k| k.id()))
+    Ok(stamped(Asked::Record(*req, typid, row_of(cols)), || record_user_key_read(req, typid, cols))?.map(|k| k.id()))
 }
 
 /// `record_user_key`'s key, unstamped.
@@ -258,8 +277,7 @@ fn record_user_key_read(req: &super::KeyReq, typid: Oid, cols: &[(Oid, Oid)]) ->
         (Err(shape), _) | (_, Err(shape)) => return Ok(Err(shape)),
         _ => return Ok(Err(UNKNOWN)),
     };
-    let row = if cols.is_empty() { PER_ROW } else { row_id(cols) };
-    Ok(Ok(UserKey { typid, eq, hash, cmp: 0, coll: req.coll, len: -1, byval: false, stamp: 0, row, site: 0 }))
+    Ok(Ok(UserKey { typid, eq, hash, cmp: 0, coll: req.coll, len: -1, byval: false, stamp: 0, row: row_of(cols), site: 0 }))
 }
 
 /// hj-0310 (D2640 serve; KeySem `KeyReq::hash`): the user key of a key of type `typid` hashed under user equality
@@ -273,7 +291,7 @@ fn record_user_key_read(req: &super::KeyReq, typid: Oid, cols: &[(Oid, Oid)]) ->
 /// an image (the type's own `=`: no user key needed), and a SECURITY DEFINER or otherwise unresolvable proc keep a
 /// refusal. The lowering's call (the leader: it reads the catalog).
 pub fn op_user_key(req: &super::KeyReq, typid: Oid) -> R<Result<u64, &'static str>> {
-    Ok(stamped(|| op_user_key_read(req, typid))?.map(|k| k.id()))
+    Ok(stamped(Asked::Op(*req, typid), || op_user_key_read(req, typid))?.map(|k| k.id()))
 }
 
 /// `op_user_key`'s key, unstamped.
@@ -314,7 +332,7 @@ fn op_user_key_read(req: &super::KeyReq, typid: Oid) -> R<Result<UserKey, &'stat
 /// non-zero), so no other site's representatives come first. A pseudo-type, a by-value type wider than a word, a
 /// `raise_hash` key and an unresolvable proc keep a refusal. The lowering's call (the leader: it reads the catalog).
 pub fn subplan_user_key(req: &super::KeyReq, typid: Oid, site: u64) -> R<Result<u64, &'static str>> {
-    Ok(stamped(|| subplan_user_key_read(req, typid, site))?.map(|k| k.id()))
+    Ok(stamped(Asked::SubPlan(*req, typid, site), || subplan_user_key_read(req, typid, site))?.map(|k| k.id()))
 }
 
 fn subplan_user_key_read(req: &super::KeyReq, typid: Oid, site: u64) -> R<Result<UserKey, &'static str>> {
@@ -340,6 +358,11 @@ fn subplan_user_key_read(req: &super::KeyReq, typid: Oid, site: u64) -> R<Result
     };
     let site = if k.linear { 0 } else { site };
     Ok(Ok(UserKey { typid, eq, hash, cmp: 0, coll: req.coll, len: t.typlen, byval: t.typbyval, stamp: 0, row: 0, site }))
+}
+
+/// `UserKey::row` of a record key's columns, `PER_ROW` for none.
+fn row_of(cols: &[(Oid, Oid)]) -> u64 {
+    if cols.is_empty() { PER_ROW } else { row_id(cols) }
 }
 
 /// `UserKey::row` of columns `cols`: never 0 (every other key's).
@@ -486,7 +509,7 @@ mod tests {
         const KEY: UserKey = UserKey { typid: 0xFFFF_F0F0, eq: 1, hash: 2, cmp: 0, coll: 0, len: -1, byval: false, stamp: 0, row: 0, site: 0 };
         let lowering = |typid: Oid| {
             let l = Keeping::start();
-            let id = stamped(|| Ok(Ok(UserKey { typid, ..KEY }))).unwrap().unwrap().id();
+            let id = stamped(Asked::Type(typid, Road::Either), || Ok(Ok(UserKey { typid, ..KEY }))).unwrap().unwrap().id();
             (id, l.finish())
         };
         let (kept, program) = lowering(KEY.typid);
@@ -495,5 +518,31 @@ mod tests {
         assert!(!gone.iter().any(|&id| SPECS.holds(id)) && spec(gone[0]).is_err());
         drop(program);
         assert!(!SPECS.holds(kept));
+    }
+
+    /// A build and its probe ask for one key each, and a value's class is found under the id: one lowering gives them one
+    /// id, though the reads are of no committed state (own DDL, a lagged view) or a commit came between the two; the next
+    /// lowering reads anew.
+    #[test]
+    fn one_lowering_answers_one_request_with_one_key() {
+        const KEY: UserKey = UserKey { typid: 0xFFFF_F0F1, eq: 1, hash: 2, cmp: 0, coll: 0, len: -1, byval: false, stamp: 0, row: 0, site: 0 };
+        let ask = |road: Road, eq: u32| {
+            let uncommitted = || {
+                gravity_deps::note_setting(gravity_deps::SETTING_SEARCH_PATH, 1);
+                gravity_deps::note_setting(gravity_deps::SETTING_SEARCH_PATH, 2);
+                Ok(Ok(UserKey { eq, ..KEY }))
+            };
+            stamped(Asked::Type(KEY.typid, road), uncommitted).unwrap().unwrap().id()
+        };
+        let l = Keeping::start();
+        let build = ask(Road::Hashed, 1);
+        assert_eq!(ask(Road::Hashed, 1), build, "the same reads");
+        assert_eq!(ask(Road::Hashed, 3), build, "a function replaced between the two");
+        assert_eq!(spec(build).unwrap().eq, 1);
+        assert_ne!(ask(Road::Sorted, 1), build, "another request");
+        let first = l.finish();
+        let l = Keeping::start();
+        assert_ne!(ask(Road::Hashed, 1), build, "another lowering");
+        drop((first, l));
     }
 }
