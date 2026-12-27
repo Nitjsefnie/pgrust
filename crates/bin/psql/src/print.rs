@@ -394,9 +394,9 @@ fn print_aligned_text(t: &Table, opt: &PrintOptions, out: &mut dyn Write) -> std
 }
 
 /// print_aligned_vertical_line at border 1: a rule over both columns with
-/// their divider, as far as "[ RECORD n ]" leaves them free.
+/// their divider, as far as "[ RECORD n ]" (none for 0) leaves them free.
 fn record_line(record: usize, hwidth: usize, dwidth: usize) -> Vec<u8> {
-    let mut line = format!("-[ RECORD {record} ]").into_bytes();
+    let mut line = if record == 0 { b"-".to_vec() } else { format!("-[ RECORD {record} ]").into_bytes() };
     let named = line.len();
     line.resize(named.max(hwidth + 3 + dwidth), b'-');
     if named <= hwidth + 1 {
@@ -455,7 +455,7 @@ fn print_aligned_vertical(
         if !opt.tuples_only {
             writeln_all(out, &[&record_line(i + 1, hwidth, dwidth)])?;
         } else if i > 0 {
-            writeln!(out)?;
+            writeln_all(out, &[&record_line(0, hwidth, dwidth)])?;
         }
         for j in 0..ncols {
             let names = cell_lines(&headers[j]);
@@ -579,6 +579,8 @@ mod tests {
         assert_eq!(record_line(1, 14, 3), b"-[ RECORD 1 ]--+----");
         assert_eq!(record_line(1, 12, 3), b"-[ RECORD 1 ]+----");
         assert_eq!(record_line(1, 11, 3), b"-[ RECORD 1 ]----");
+        assert_eq!(record_line(0, 4, 1), b"-----+--");
+        assert_eq!(record_line(0, 0, 1), b"-+--");
         let opt = PrintOptions { expanded: true, ..PrintOptions::default() };
         let wide = "x".repeat(70_000);
         assert_eq!(render(one_cell(&wide), &opt), format!("-[ RECORD 1 ]{}\na | {wide}\n\n", "-".repeat(70_004 - 13)));

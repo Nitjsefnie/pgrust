@@ -22,14 +22,14 @@ pub fn password(prompt: &str, stdin: &RefCell<Input>) -> Option<Vec<u8>> {
 }
 
 fn ask(prompt: &str, fd: i32, out: &mut dyn Write, input: &mut Input) -> Option<Vec<u8>> {
-    let mut line = without_echo(fd, || {
+    let mut line = cancel::fresh(|| without_echo(fd, || {
         let _ = out.write_all(prompt.as_bytes());
         let _ = out.flush();
         match input.line() {
             Err(_) if cancel::pressed() => None,
             line => Some(line.ok().flatten().unwrap_or_default()),
         }
-    });
+    }));
     let _ = out.write_all(b"\n");
     while line.as_ref().is_some_and(|l| l.last() == Some(&b'\r')) {
         line.as_mut()?.pop();

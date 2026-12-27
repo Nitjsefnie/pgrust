@@ -7,7 +7,7 @@ use pgclient::{CopyData, ExecStatus, PgConn, QueryResult, TransactionStatus};
 use crate::input::{os_error, Input};
 use crate::lexer::Scanner;
 use crate::print::{self, PrintOptions};
-use crate::{cancel, log, put, PsqlState, EXIT_BADCONN};
+use crate::{cancel, connect, log, prompt, put, PsqlState, EXIT_BADCONN};
 
 fn field_align(type_oid: u32) -> char {
     // printquery.c column alignment: numerics are right-aligned.
@@ -92,7 +92,7 @@ pub fn error_text(conn: &PgConn, r: &QueryResult, told: &str) -> Vec<u8> {
 }
 
 /// CheckConnection: a script whose connection is lost ends here; an
-/// interactive session goes on without one.
+/// interactive session gets a new one, or goes on without.
 pub fn check_connection(st: &mut PsqlState) {
     if !st.conn.as_ref().is_some_and(PgConn::connection_bad) {
         return;
@@ -101,8 +101,8 @@ pub fn check_connection(st: &mut PsqlState) {
         log::error("connection to server was lost");
         std::process::exit(EXIT_BADCONN);
     }
-    eprintln!("The connection to the server was lost. Attempting reset: Failed.");
-    st.conn = None;
+    let _ = write!(std::io::stderr(), "The connection to the server was lost. Attempting reset: ");
+    connect::reset(st);
 }
 
 /// command_no_begin (common.c): whether AUTOCOMMIT off sends no BEGIN before
@@ -188,6 +188,12 @@ fn row_count(tag: &str) -> &str {
     count.filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit())).unwrap_or("0")
 }
 
+/// PQoidValue, "0" where it has none.
+fn last_oid(tag: &str) -> &str {
+    let oid = tag.strip_prefix("INSERT ").and_then(|rest| rest.split(' ').next());
+    oid.filter(|o| o.parse::<u32>().is_ok() && !o.starts_with('+')).unwrap_or("0")
+}
+
 /// SetResultVariables of a success.
 fn tell_success(vars: &mut Vars, count: &str) {
     for (name, value) in [("ERROR", "false"), ("SQLSTATE", "00000"), ("ROW_COUNT", count)] {
@@ -211,15 +217,17 @@ fn tell_failure(vars: &mut Vars, diag: Option<&pgclient::ErrorFields>) {
 /// `num_copy_from_stdin`: COPY ... FROM STDIN commands in `query`, or -1.
 pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) -> bool {
     let std_strings = st.standard_strings();
-    let Some(conn) = st.conn.as_mut() else {
-        log::error("You are currently not connected to a database.");
-        return false;
-    };
     // upstream 29921259e83b (18.6): Teach psql to skip in-line COPY ... FROM STDIN data after a failure.
     let mut num_copy_from_stdin = if num_copy_from_stdin < 0 {
         Scanner::count_copy_from_stdin_in(query, st.popt.encoding, std_strings)
     } else {
         num_copy_from_stdin
+    };
+    let copy_prompt = (num_copy_from_stdin != 0 && st.source.borrow().is_stdin && st.stdin_is_tty)
+        .then(|| prompt::plain(&prompt::text(st, "PROMPT3", None)));
+    let Some(conn) = st.conn.as_mut() else {
+        log::error("You are currently not connected to a database.");
+        return false;
     };
     // ECHO, of which mainloop.rs and main.rs do "all".
     let echo = st.vars.get(&b"ECHO"[..]).map(|v| v.to_ascii_lowercase()).unwrap_or_default();
@@ -274,7 +282,7 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
                     savepoint_gone |= ["COMMIT", "SAVEPOINT", "RELEASE", "ROLLBACK"].contains(&&r.cmd_tag[..]);
                     tell_success(&mut st.vars, if hide_tag { "0" } else { row_count(&r.cmd_tag) });
                     if !hide_tag && (r.status == ExecStatus::CommandOk || returning) {
-                        st.vars.insert(b"LASTOID".to_vec(), b"0".to_vec()); // no server gives rows one now
+                        st.vars.insert(b"LASTOID".to_vec(), last_oid(&r.cmd_tag).into());
                     }
                     if r.status == ExecStatus::TuplesOk {
                         ok = print_table(&st.popt, &mut result_to_table(r));
@@ -311,7 +319,10 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
                 }
                 num_copy_from_stdin -= 1;
                 let binary = conn.copy_is_binary();
-                ok &= handle_copy_in(Some(conn), &mut st.source.borrow_mut(), binary);
+                if copy_prompt.is_some() && !st.quiet {
+                    println!("Enter data to be copied followed by a newline.\nEnd with a backslash and a period on a line by itself, or an EOF signal.");
+                }
+                ok &= handle_copy_in(Some(conn), &mut st.source.borrow_mut(), binary, copy_prompt.as_deref());
             }
             ExecStatus::CopyOut => {
                 ok &= handle_copy_out(conn);
@@ -360,15 +371,26 @@ pub fn send_query(st: &mut PsqlState, query: &[u8], num_copy_from_stdin: i32) ->
 pub fn discard_copy_data(st: &PsqlState) {
     let mut source = st.source.borrow_mut();
     if !(source.is_stdin && st.stdin_is_tty) {
-        handle_copy_in(None, &mut source, false);
+        handle_copy_in(None, &mut source, false, None);
     }
 }
 
 const COPYBUFSIZ: usize = 8192;
 
 /// handleCopyIn: the current command source up to "\." or its end goes to the
-/// server as it is, or nowhere when `conn` is None.
-fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool) -> bool {
+/// server as it is, or nowhere when `conn` is None. `prompt`: a user types it.
+fn handle_copy_in(conn: Option<&mut PgConn>, input: &mut Input, binary: bool, prompt: Option<&[u8]>) -> bool {
+    cancel::fresh(|| copy_in(conn, input, binary, prompt))
+}
+
+fn copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool, prompt: Option<&[u8]>) -> bool {
+    let ask = || {
+        put(prompt.unwrap_or_default());
+        let _ = std::io::stdout().flush();
+    };
+    if binary {
+        ask();
+    }
     let mut read_ok = true;
     let mut why = "aborted because of read failure";
     let mut sent = true;
@@ -387,6 +409,9 @@ fn handle_copy_in(mut conn: Option<&mut PgConn>, input: &mut Input, binary: bool
             done = buf.is_empty() || !read_ok;
         } else {
             let start = buf.len();
+            if at_line_begin {
+                ask();
+            }
             match input.fgets(COPYBUFSIZ - start, &mut buf) {
                 Ok(more) => done = !more,
                 Err(_) => (done, read_ok) = (true, false),
@@ -457,7 +482,7 @@ fn handle_copy_out(conn: &mut PgConn) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{no_begin, row_count};
+    use super::{last_oid, no_begin, row_count};
 
     #[test]
     fn a_row_count_is_a_number() {
@@ -466,6 +491,13 @@ mod tests {
             ("SELECT 1;truncate/**/pay", "0"), ("SELECT 1 truncate", "0"), ("UPDATE ", "0"), ("", "0"),
         ] {
             assert_eq!(row_count(tag), count, "{tag}");
+        }
+    }
+
+    #[test]
+    fn an_insert_tells_its_row_s_oid() {
+        for (tag, oid) in [("INSERT 16405 1", "16405"), ("INSERT 0 3", "0"), ("INSERT 4294967296 1", "0"), ("INSERT x 1", "0"), ("UPDATE 7", "0")] {
+            assert_eq!(last_oid(tag), oid, "{tag}");
         }
     }
 

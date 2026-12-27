@@ -1,5 +1,5 @@
 //! Input sources: stdin and script files, read as C reads them (fgets), and a
-//! small interactive line editor with history (arrows/backspace/Ctrl-C/Ctrl-D)
+//! small interactive line editor with history and readline's common keys
 //! — deliberately dependency-free per repo convention. Tab completion is out
 //! of scope (increment 1); tabs insert literally.
 //!
@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 
-use crate::cancel;
+use crate::{cancel, prompt};
 
 /// A FILE * that psql reads commands and COPY data from. Ctrl-C ends a read of
 /// it with ErrorKind::Interrupted, also one that met the end or a last line.
@@ -113,7 +113,7 @@ impl Input {
             }
             return Ok(typed);
         }
-        crate::put(prompt);
+        crate::put(prompt::plain(prompt));
         let _ = std::io::stdout().flush();
         Ok(self.line()?.map_or(Typed::Eof, Typed::Line))
     }
@@ -144,190 +144,273 @@ fn characters(text: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
+/// Where the cursor stands, counted from the row the prompt begins on.
+#[cfg(unix)]
+struct Screen {
+    cols: usize,
+    row: usize,
+    col: usize,
+    /// The row the terminal's cursor is on, once `redraw` went back.
+    cursor_row: usize,
+}
+
+#[cfg(unix)]
+impl Screen {
+    fn new() -> Screen {
+        // SAFETY: winsize is plain data the call fills.
+        let cols = unsafe {
+            let mut size: libc::winsize = std::mem::zeroed();
+            if libc::ioctl(1, libc::TIOCGWINSZ, &mut size) == 0 { size.ws_col } else { 0 }
+        };
+        Screen { cols: if cols == 0 { 80 } else { cols.into() }, row: 0, col: 0, cursor_row: 0 }
+    }
+
+    /// Prints one character; at the margin the terminal goes on in the next row.
+    fn put(&mut self, out: &mut Vec<u8>, c: &[u8]) {
+        if c == b"\t" {
+            for _ in 0..8 - self.col % 8 {
+                self.put(out, b" ");
+            }
+            return;
+        }
+        let width = match c {
+            [0x80..=0xff, ..] => wchar::pg_encoding_dsplen(wchar::PG_UTF8, c).max(0) as usize,
+            _ => 1,
+        };
+        if self.col + width > self.cols {
+            (self.row, self.col) = (self.row + 1, 0);
+        }
+        self.col += width;
+        out.extend_from_slice(c);
+    }
+
+    /// Behind the last character: a cursor at the margin has not moved on yet.
+    fn settle(&mut self, out: &mut Vec<u8>) {
+        if self.col >= self.cols {
+            (self.row, self.col) = (self.row + 1, 0);
+            out.push(b'\n');
+        }
+        self.cursor_row = self.row;
+    }
+
+    fn prompt(&mut self, out: &mut Vec<u8>, prompt: &[u8]) {
+        let mut shown = true;
+        for c in characters(prompt) {
+            match c[0] {
+                prompt::HIDDEN => shown = false,
+                prompt::SHOWN => shown = true,
+                b'\n' => {
+                    (self.row, self.col) = (self.row + 1, 0);
+                    out.push(b'\n');
+                }
+                0x20.. if shown => self.put(out, &c),
+                _ => out.extend_from_slice(&c),
+            }
+        }
+    }
+
+    /// Prints prompt and line anew over the old ones, the cursor before the
+    /// character at `pos`.
+    fn redraw(&mut self, out: &mut Vec<u8>, prompt: &[u8], line: &[Vec<u8>], pos: usize) {
+        if self.cursor_row > 0 {
+            out.extend_from_slice(format!("\x1b[{}A", self.cursor_row).as_bytes());
+        }
+        out.extend_from_slice(b"\r\x1b[J");
+        *self = Screen::new();
+        self.prompt(out, prompt);
+        let mut at = None;
+        for (i, c) in line.iter().enumerate() {
+            if i == pos {
+                at = Some(if self.col >= self.cols { (self.row + 1, 0) } else { (self.row, self.col) });
+            }
+            self.put(out, c);
+        }
+        self.settle(out);
+        let Some((row, col)) = at else { return };
+        if self.row > row {
+            out.extend_from_slice(format!("\x1b[{}A", self.row - row).as_bytes());
+        }
+        out.push(b'\r');
+        if col > 0 {
+            out.extend_from_slice(format!("\x1b[{col}C").as_bytes());
+        }
+        self.cursor_row = row;
+    }
+}
+
 /// None: standard input is no terminal.
 #[cfg(unix)]
 fn read_line_edited(prompt: &[u8], history: &[Vec<u8>]) -> Option<Typed> {
-    let stdin_fd = 0;
-    // Raw mode.
+    // SAFETY: termios is plain data, and only used once tcgetattr filled it.
     let mut orig: libc::termios = unsafe { std::mem::zeroed() };
-    if unsafe { libc::tcgetattr(stdin_fd, &mut orig) } != 0 {
+    if unsafe { libc::tcgetattr(0, &mut orig) } != 0 {
         return None;
     }
     let mut raw = orig;
     raw.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ISIG);
     raw.c_iflag &= !(libc::IXON | libc::ICRNL);
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+    // SAFETY: both are terminal states tcgetattr returned.
+    unsafe { libc::tcsetattr(0, libc::TCSANOW, &raw) };
+    let typed = edit_line(prompt, history);
+    unsafe { libc::tcsetattr(0, libc::TCSANOW, &orig) };
+    Some(typed)
+}
 
-    let restore = |orig: &libc::termios| unsafe {
-        libc::tcsetattr(stdin_fd, libc::TCSANOW, orig);
-    };
+/// A byte of the terminal: Ctrl-C too where a signal said so, None at the end.
+#[cfg(unix)]
+fn typed_byte() -> Option<u8> {
+    if !cancel::wait_input(0) {
+        return Some(CTRL_C);
+    }
+    let mut b = [0u8; 1];
+    // SAFETY: one byte is read into a buffer of one.
+    (unsafe { libc::read(0, b.as_mut_ptr().cast(), 1) } > 0).then_some(b[0])
+}
 
-    let mut buf: Vec<Vec<u8>> = Vec::new();
-    let mut pos = 0usize;
-    let mut hist_idx = history.len();
-    let mut saved_line: Option<Vec<Vec<u8>>> = None;
-    let mut out = std::io::stdout();
-    let redraw = |out: &mut std::io::Stdout, buf: &[Vec<u8>], pos: usize| {
-        let _ = out.write_all(&[b"\r\x1b[K", prompt, &buf.concat()].concat());
-        let back = buf.len() - pos;
-        if back > 0 {
-            let _ = write!(out, "\x1b[{back}D");
-        }
+/// Whether more was typed, or pasted, than was read.
+#[cfg(unix)]
+fn more_typed() -> bool {
+    let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    // SAFETY: p is one valid pollfd.
+    unsafe { libc::poll(&mut p, 1, 0) > 0 }
+}
+
+#[cfg(unix)]
+const CTRL_C: u8 = 0x03;
+
+#[cfg(unix)]
+fn edit_line(prompt: &[u8], history: &[Vec<u8>]) -> Typed {
+    let show = |text: &mut Vec<u8>| {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(text);
         let _ = out.flush();
+        text.clear();
     };
-    let _ = out.write_all(prompt);
-    let _ = out.flush();
-
-    let mut byte = [0u8; 1];
+    let mut buf: Vec<Vec<u8>> = Vec::new();
+    let mut pos = 0;
+    let mut hist_idx = history.len();
+    let mut saved_line = Vec::new();
     let mut pending: Vec<u8> = Vec::new();
+    let mut out = Vec::new();
+    let mut screen = Screen::new();
+    screen.prompt(&mut out, prompt);
+    screen.settle(&mut out);
+    show(&mut out);
+    // The line on the screen is not the one held.
+    let mut stale = false;
     loop {
-        // The terminal sends ^C as a character here; the signal is another's.
-        if !cancel::wait_input(stdin_fd) {
-            restore(&orig);
-            let _ = writeln!(out);
-            return Some(Typed::Interrupt);
+        if stale && !more_typed() {
+            screen.redraw(&mut out, prompt, &buf, pos);
+            show(&mut out);
+            stale = false;
         }
-        let n = unsafe { libc::read(stdin_fd, byte.as_mut_ptr().cast(), 1) };
-        if n <= 0 {
-            restore(&orig);
-            let _ = writeln!(out);
-            return Some(if buf.is_empty() { Typed::Eof } else { Typed::Line(buf.concat()) });
+        let b = typed_byte();
+        if let Some(b @ (b'\t' | 0x20..=0x7e | 0x80..)) = b {
+            pending.push(b);
+            // An unfinished UTF-8 sequence waits for its next byte.
+            if std::str::from_utf8(&pending).is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none()) {
+                continue;
+            }
+            for c in characters(&std::mem::take(&mut pending)) {
+                if !stale && pos == buf.len() {
+                    screen.put(&mut out, &c);
+                    screen.settle(&mut out);
+                    show(&mut out);
+                } else {
+                    stale = true;
+                }
+                buf.insert(pos, c);
+                pos += 1;
+            }
+            continue;
         }
-        let b = byte[0];
-        match b {
-            b'\r' | b'\n' => {
-                restore(&orig);
-                let _ = writeln!(out);
-                let _ = out.flush();
-                buf.push(pending); // a character the line's end cut short
-                return Some(Typed::Line(buf.concat()));
+        // Keys that do the same share the letter an arrow or the like ends with.
+        let key = match b {
+            Some(0x1b) => escaped_key(&mut typed_byte).unwrap_or(0),
+            Some(0x01) => b'H',
+            Some(0x02) => b'D',
+            Some(0x04) if !buf.is_empty() => b'~',
+            Some(0x05) => b'F',
+            Some(0x06) => b'C',
+            Some(0x0e) => b'B',
+            Some(0x10) => b'A',
+            Some(b) => b,
+            None => 0x04,
+        };
+        if matches!(key, b'\r' | b'\n' | CTRL_C | 0x04) {
+            if pos < buf.len() || stale {
+                screen.redraw(&mut out, prompt, &buf, buf.len());
             }
-            0x03 => {
-                // Ctrl-C: abandon the line.
-                restore(&orig);
-                let _ = writeln!(out, "^C");
-                let _ = out.flush();
-                return Some(Typed::Interrupt);
+            out.extend_from_slice(if key == CTRL_C { b"^C\n" } else if key == 0x04 && buf.is_empty() { b"" } else { b"\n" });
+            show(&mut out);
+            buf.insert(pos, pending); // a character the line's end cut short
+            return match key {
+                CTRL_C => Typed::Interrupt,
+                0x04 if buf.concat().is_empty() => Typed::Eof,
+                _ => Typed::Line(buf.concat()),
+            };
+        }
+        let before = pos;
+        let mut changed = true;
+        match key {
+            0x7f | 0x08 if pos > 0 => {
+                buf.remove(pos - 1);
+                pos -= 1;
             }
-            0x04 => {
-                // Ctrl-D on empty line = EOF.
-                if buf.is_empty() {
-                    restore(&orig);
-                    let _ = writeln!(out);
-                    return Some(Typed::Eof);
-                }
-            }
-            0x7f | 0x08 => {
-                if pos > 0 {
-                    buf.remove(pos - 1);
-                    pos -= 1;
-                    redraw(&mut out, &buf, pos);
-                }
-            }
-            0x01 => {
-                pos = 0;
-                redraw(&mut out, &buf, pos);
-            }
-            0x05 => {
-                pos = buf.len();
-                redraw(&mut out, &buf, pos);
-            }
-            0x0b => {
-                buf.truncate(pos);
-                redraw(&mut out, &buf, pos);
-            }
+            b'~' if pos < buf.len() => drop(buf.remove(pos)),
+            0x0b => buf.truncate(pos),
             0x15 => {
                 buf.drain(..pos);
                 pos = 0;
-                redraw(&mut out, &buf, pos);
             }
-            0x1b => {
-                let mut next = || {
-                    let mut b = [0u8; 1];
-                    // SAFETY: one byte is read into a buffer of one.
-                    (unsafe { libc::read(stdin_fd, b.as_mut_ptr().cast(), 1) } > 0).then_some(b[0])
-                };
-                let Some(key) = escaped_key(&mut next) else { continue };
-                match key {
-                    b'A' => {
-                        // Up: previous history entry.
-                        if hist_idx > 0 {
-                            if hist_idx == history.len() {
-                                saved_line = Some(buf.clone());
-                            }
-                            hist_idx -= 1;
-                            buf = characters(&history[hist_idx]);
-                            pos = buf.len();
-                            redraw(&mut out, &buf, pos);
-                        }
-                    }
-                    b'B' => {
-                        if hist_idx < history.len() {
-                            hist_idx += 1;
-                            buf = if hist_idx == history.len() {
-                                saved_line.take().unwrap_or_default()
-                            } else {
-                                characters(&history[hist_idx])
-                            };
-                            pos = buf.len();
-                            redraw(&mut out, &buf, pos);
-                        }
-                    }
-                    b'C' => {
-                        if pos < buf.len() {
-                            pos += 1;
-                            redraw(&mut out, &buf, pos);
-                        }
-                    }
-                    b'D' => {
-                        if pos > 0 {
-                            pos -= 1;
-                            redraw(&mut out, &buf, pos);
-                        }
-                    }
-                    b'~' => {
-                        // Delete.
-                        if pos < buf.len() {
-                            buf.remove(pos);
-                            redraw(&mut out, &buf, pos);
-                        }
-                    }
-                    b'H' => {
-                        pos = 0;
-                        redraw(&mut out, &buf, pos);
-                    }
-                    b'F' => {
-                        pos = buf.len();
-                        redraw(&mut out, &buf, pos);
-                    }
-                    _ => {}
-                }
+            0x17 => {
+                let blank = |c: &Vec<u8>| matches!(&c[..], b" " | b"\t");
+                let word = buf[..pos].iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
+                pos = buf[..word].iter().rposition(blank).map_or(0, |i| i + 1);
+                buf.drain(pos..before);
             }
-            _ => {
-                pending.push(b);
-                // An unfinished UTF-8 sequence waits for its next byte.
-                if std::str::from_utf8(&pending).is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none()) {
-                    continue;
+            b'A' if hist_idx > 0 => {
+                if hist_idx == history.len() {
+                    saved_line = std::mem::take(&mut buf);
                 }
-                for c in characters(&std::mem::take(&mut pending)) {
-                    buf.insert(pos, c);
-                    pos += 1;
-                }
-                redraw(&mut out, &buf, pos);
+                hist_idx -= 1;
+                buf = characters(&history[hist_idx]);
+                pos = buf.len();
             }
+            b'B' if hist_idx < history.len() => {
+                hist_idx += 1;
+                buf = history.get(hist_idx).map_or_else(|| std::mem::take(&mut saved_line), |line| characters(line));
+                pos = buf.len();
+            }
+            b'C' if pos < buf.len() => pos += 1,
+            b'D' if pos > 0 => pos -= 1,
+            b'H' => pos = 0,
+            b'F' => pos = buf.len(),
+            _ => changed = false, // no other control character gets into a statement
         }
+        stale |= changed;
     }
 }
 
 /// The key behind an ESC: `[`, parameters and the byte that ends them, or `O`
 /// and one byte. All of it is taken, for the rest of a key that means nothing
-/// here would stand in the statement. `~` is Delete, `H` and `F` the line's ends.
+/// here would stand in the statement. `~` is Delete, `H` and `F` the line's
+/// ends; Ctrl-C is itself wherever it comes.
 #[cfg(unix)]
 fn escaped_key(next: &mut dyn FnMut() -> Option<u8>) -> Option<u8> {
-    let kind = next().filter(|k| matches!(k, b'[' | b'O'))?;
+    let kind = loop {
+        match next()? {
+            0x1b => {}
+            CTRL_C => return Some(CTRL_C),
+            kind @ (b'[' | b'O') => break kind,
+            _ => return None,
+        }
+    };
     let mut parameters = Vec::new();
     let last = loop {
         match next()? {
+            CTRL_C => return Some(CTRL_C),
+            0x1b => return escaped_key(next),
             c @ 0x20..=0x3f if kind == b'[' => parameters.push(c),
             c => break c,
         }
@@ -335,7 +418,7 @@ fn escaped_key(next: &mut dyn FnMut() -> Option<u8>) -> Option<u8> {
     match (&parameters[..], last) {
         (b"1" | b"7", b'~') => Some(b'H'),
         (b"4" | b"8", b'~') => Some(b'F'),
-        (b"", _) | (b"3", b'~') => Some(last),
+        (b"", b'A'..=b'D' | b'F' | b'H') | (b"3", b'~') => Some(last),
         _ => None,
     }
 }
@@ -381,11 +464,32 @@ mod tests {
     fn a_key_is_taken_whole() {
         for (typed, key) in [
             (&b"[Dx"[..], Some(b'D')), (b"OHx", Some(b'H')), (b"[1~x", Some(b'H')), (b"[3~x", Some(b'~')), (b"[1;5Dx", None), (b"[15~x", None),
+            (b"\x1b[Dx", Some(b'D')), (b"\x1b\x1b\x03x", Some(CTRL_C)), (b"[1\x03x", Some(CTRL_C)), (b"O\x03x", Some(CTRL_C)), (b"[1\x1b[Cx", Some(b'C')),
+            (b"[\rx", None), (b"[\x7fx", None),
         ] {
             let mut rest = typed.iter().copied();
             assert_eq!(escaped_key(&mut || rest.next()), key);
             assert_eq!(rest.next(), Some(b'x'), "{typed:?}");
         }
+    }
+
+    #[test]
+    fn a_long_line_is_drawn_over_itself() {
+        let line = characters("abcdefgh\u{4e2d}\t".as_bytes());
+        let mut screen = Screen { cols: 6, row: 0, col: 0, cursor_row: 0 };
+        let mut out = Vec::new();
+        screen.prompt(&mut out, b"\x01\x1b[1m\x02> ");
+        for c in &line[..8] {
+            screen.put(&mut out, c);
+        }
+        assert_eq!((screen.row, screen.col), (1, 4));
+        screen.put(&mut out, &line[8]);
+        assert_eq!((screen.row, screen.col), (1, 6));
+        screen.settle(&mut out);
+        assert_eq!((screen.row, screen.col, screen.cursor_row), (2, 0, 2));
+        assert_eq!(out, "\x1b[1m> abcdefgh\u{4e2d}\n".as_bytes());
+        screen.put(&mut out, &line[9]);
+        assert_eq!((screen.row, screen.col), (3, 2));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::io::IsTerminal;
 
 use pgclient::{is_connection_string, opt, parse_conninfo, PgConn, WaitEvents};
 
-use crate::{cancel, log, sprompt, PsqlState};
+use crate::{cancel, describe, log, sprompt, PsqlState};
 
 /// pgclient takes parameters as UTF-8; other bytes are refused, not changed.
 pub const NOT_UTF8: &str = "connection parameters must be valid UTF-8";
@@ -90,11 +90,11 @@ fn open_with(st: &PsqlState, opts: &Options, user: Option<&str>) -> Result<PgCon
 /// exec_command_password: the new password is typed twice without echo and
 /// leaves this process as its hash only. false = it was not changed.
 pub fn change_password(st: &mut PsqlState, user: Option<Vec<u8>>) -> bool {
+    // Without a name it still asks: what is typed for a password must not be read as a statement.
     let Some(user) = user.or_else(|| {
-        let r = st.conn.as_mut()?.exec("SELECT CURRENT_USER").ok()?;
-        r.rows.into_iter().next()?.into_iter().next()?
+        let r = describe::run(st, "SELECT CURRENT_USER").ok()?;
+        Some(r.rows.into_iter().next().and_then(|row| row.into_iter().next()?).unwrap_or_default())
     }) else {
-        log::error("could not find out the current user");
         return false;
     };
     let prompt = format!("Enter new password for user \"{}\": ", String::from_utf8_lossy(&user));
@@ -196,6 +196,7 @@ pub fn reconnect(st: &mut PsqlState, reuse: Option<bool>, args: [Option<String>;
             log::error(format!("\\connect: {e}"));
             st.conn = None;
             st.conninfo.clear();
+            unsync_variables(st);
             return false;
         }
     };
@@ -236,6 +237,33 @@ pub fn adopt(st: &mut PsqlState, conn: PgConn) {
     print_ssl_info(st);
 }
 
+/// UnsyncVariables: what no connection stands behind is not told.
+pub fn unsync_variables(st: &mut PsqlState) {
+    for name in ["DBNAME", "SERVICE", "USER", "HOST", "PORT", "ENCODING", "SERVER_VERSION_NAME", "SERVER_VERSION_NUM"] {
+        st.vars.remove(name.as_bytes());
+    }
+}
+
+/// PQreset and what CheckConnection does behind it: the lost connection is made
+/// again as it was, without a question. false = there is none now.
+pub fn reset(st: &mut PsqlState) -> bool {
+    st.conn = None;
+    let ask = st.ask_password.replace(false);
+    let conn = if st.fd_transport.is_some() { Err(String::new()) } else { cancel::fresh(|| open_with(st, &st.conninfo, None)) };
+    st.ask_password = ask;
+    match conn {
+        Ok(conn) => {
+            eprintln!("Succeeded.");
+            adopt(st, conn);
+        }
+        Err(_) => {
+            eprintln!("Failed.");
+            unsync_variables(st);
+        }
+    }
+    st.conn.is_some()
+}
+
 /// SyncVariables.
 fn sync_variables(st: &mut PsqlState, conn: &PgConn) {
     let version = conn.parameter_status("server_version").unwrap_or("").to_string();
@@ -244,6 +272,10 @@ fn sync_variables(st: &mut PsqlState, conn: &PgConn) {
     let (dbname, user) = (param(st, "dbname").to_string(), param(st, "user").to_string());
     for (name, value) in [("DBNAME", dbname), ("USER", user), ("HOST", host), ("PORT", port.to_string())] {
         st.tell(name, value);
+    }
+    match opt(&st.conninfo, "service").map(str::to_string) {
+        Some(service) => st.tell("SERVICE", service),
+        None => drop(st.vars.remove(&b"SERVICE"[..])),
     }
     st.tell("ENCODING", encoding);
     st.tell("SERVER_VERSION_NUM", version_num(&version).to_string());

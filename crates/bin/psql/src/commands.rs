@@ -48,6 +48,16 @@ pub fn handle_slash(st: &mut PsqlState, scan: &mut Scanner, query: &mut Vec<u8>)
             conditional::undecided(st, &cmd, scan);
         }
     }
+    if st.unsupported && st.in_psqlrc {
+        // C runs what stands behind it on the line.
+        st.unsupported = false;
+        st.ignoring(scan, |st, scan| {
+            whole_line_argument(st, &cmd, scan);
+            while option(st, scan, OptionKind::Normal, false).is_some() {}
+        });
+        scan.slash_command_end();
+        return Outcome::Skip;
+    }
     if outcome == Outcome::Error {
         // Throw away the rest of the line: a command after the failed one
         // must not run.
@@ -150,6 +160,12 @@ fn ignore_command(st: &PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
     if st.interactive {
         log::warning([b"\\", cmd, b" command ignored; use \\endif or Ctrl-C to exit current \\if block"].concat());
     }
+    whole_line_argument(st, cmd, scan);
+    Outcome::Skip
+}
+
+/// Passes over the argument of a command that takes the rest of its line.
+fn whole_line_argument(st: &PsqlState, cmd: &[u8], scan: &mut Scanner) {
     let whole_line = match cmd {
         b"!" | b"copy" | b"h" | b"help" | b"ef" | b"ev" | b"sf" | b"sf+" | b"sv" | b"sv+" | b"unrestrict" => true,
         // OT_FILEPIPE: a pipe's command is the rest of the line.
@@ -159,7 +175,6 @@ fn ignore_command(st: &PsqlState, cmd: &[u8], scan: &mut Scanner) -> Outcome {
     if whole_line {
         option(st, scan, OptionKind::WholeLine, false);
     }
-    Outcome::Skip
 }
 
 fn exec_command(st: &mut PsqlState, cmd: &[u8], scan: &mut Scanner, query: &mut Vec<u8>) -> Outcome {

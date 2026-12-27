@@ -51,6 +51,8 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
     let mut result = 0;
     let mut quit = false;
     let mut die_on_error = false;
+    let mut ends_ignored = 0;
+    st.stmt_line = 1;
     while result == 0 && !quit {
         if cancel::pressed() {
             if !interactive {
@@ -61,8 +63,13 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
         }
         let _ = std::io::stdout().flush();
         let read = if interactive {
-            let p = prompt(st, &scan, query.is_empty());
-            source.borrow_mut().line_interactive(p.as_bytes(), &mut st.history)
+            let p = if query.is_empty() {
+                let state = if !st.branch_active() { '@' } else if st.conn.is_none() { '!' } else { '=' };
+                prompt::text(st, "PROMPT1", Some(state))
+            } else {
+                prompt::text(st, "PROMPT2", Some(scan.prompt2_char()))
+            };
+            source.borrow_mut().line_interactive(&p, &mut st.history)
         } else {
             source.borrow_mut().line().map(|l| l.map_or(Typed::Eof, Typed::Line))
         };
@@ -72,6 +79,17 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
         };
         let mut line = match read {
             Ok(Typed::Line(l)) => l,
+            Ok(Typed::Eof) if interactive => {
+                ends_ignored += 1;
+                if st.vars.get(&b"IGNOREEOF"[..]).and_then(|n| crate::integer(n)).is_some_and(|n| ends_ignored < n) {
+                    if !st.quiet {
+                        println!("Use \"\\q\" to leave {}.", st.progname);
+                    }
+                    continue;
+                }
+                println!("{}", if st.quiet { "" } else { "\\q" });
+                break;
+            }
             Ok(Typed::Eof) => break,
             Ok(Typed::Interrupt) if !interactive => {
                 result = EXIT_USER; // a script stopped with Ctrl-C
@@ -80,6 +98,7 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
             Ok(Typed::Interrupt) => {
                 scan.reset();
                 query.clear();
+                (ends_ignored, st.stmt_line) = (0, 1);
                 if st.conditions.pop().is_some() {
                     log::error("\\if: escaped");
                 }
@@ -91,6 +110,7 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
                 break;
             }
         };
+        ends_ignored = 0;
         if log::next_line() == 1 {
             if st.popt.encoding == wchar::PG_UTF8 && line.starts_with(b"\xef\xbb\xbf") {
                 line.drain(..3);
@@ -111,20 +131,11 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
         if !interactive && st.is_set_to("ECHO", "all") {
             put([&line[..], b"\n"].concat());
         }
-        // Interactive convenience words (psql: only when buffer is empty).
-        if interactive && query.is_empty() {
-            match line.trim_ascii() {
-                b"quit" | b"exit" => break,
-                b"help" => {
-                    println!("You are using psql, the command-line interface to PostgreSQL.");
-                    println!("Type:  \\copyright for distribution terms");
-                    println!("       \\h for help with SQL commands");
-                    println!("       \\? for help with psql commands");
-                    println!("       \\g or terminate with semicolon to execute query");
-                    println!("       \\q to quit");
-                    continue;
-                }
-                _ => {}
+        if interactive {
+            match assisted(&line, query.is_empty(), scan.prompt2_char()) {
+                Some(true) => break,
+                Some(false) => continue,
+                None => {}
             }
         }
 
@@ -151,6 +162,7 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
                     success = send_query(st, &query, scan.count_copy_from_stdin());
                     query.clear();
                     scan.reset();
+                    st.stmt_line = 1;
                     added_newline = None;
                 }
                 Scanned::Backslash => {
@@ -158,6 +170,7 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
                         query.pop();
                     }
                     let outcome = handle_slash(st, &mut scan, &mut query);
+                    st.stmt_line = 1;
                     success = outcome != Outcome::Error;
                     if st.unsupported {
                         break;
@@ -167,11 +180,14 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
                         break;
                     }
                 }
-                Scanned::Eol { .. } => break,
+                Scanned::Eol { .. } => {
+                    st.stmt_line += 1;
+                    break;
+                }
             }
         }
         scan.finish();
-        if interactive || st.in_psqlrc {
+        if interactive {
             st.unsupported = false;
         }
         if st.unsupported {
@@ -198,6 +214,38 @@ pub fn main_loop(st: &mut PsqlState, source: Rc<RefCell<Input>>) -> i32 {
     st.interactive = outer_interactive;
     log::set_line(outer_line);
     result
+}
+
+/// What "help", "quit", "exit" and "\q" at a line's beginning come to: they
+/// may have blanks and a semicolon behind them, and with a statement begun they
+/// are its text, of which the user is told.
+fn assisted(line: &[u8], empty: bool, state: char) -> Option<bool> {
+    let word = line.get(..4).unwrap_or(line).to_ascii_lowercase();
+    let blank = |s: &[u8]| s.iter().position(|b| !b.is_ascii_whitespace() && *b != 0x0b).unwrap_or(s.len());
+    let mut rest = line.get(4..).unwrap_or_default();
+    rest = &rest[blank(rest)..];
+    rest = rest.strip_prefix(b";").unwrap_or(rest);
+    let alone = blank(rest) == rest.len();
+    // where \q is a command, not a part of a quote or comment
+    let active = matches!(state, '-' | '(');
+    match &word[..] {
+        b"help" if alone && empty => {
+            println!("You are using psql, the command-line interface to PostgreSQL.");
+            println!("Type:  \\copyright for distribution terms");
+            println!("       \\h for help with SQL commands");
+            println!("       \\? for help with psql commands");
+            println!("       \\g or terminate with semicolon to execute query");
+            println!("       \\q to quit");
+            return Some(false);
+        }
+        b"help" if alone => println!("Use \\? for help or press control-C to clear the input buffer."),
+        b"quit" | b"exit" if alone && empty => return Some(true),
+        b"quit" | b"exit" if alone && active => println!("Use \\q to quit."),
+        b"quit" | b"exit" if alone => println!("Use control-D to quit."),
+        _ if !empty && !active && line.starts_with(b"\\q") => println!("Use control-D to quit."),
+        _ => {}
+    }
+    None
 }
 
 fn stopped(st: &PsqlState, success: bool, die_on_error: bool) -> i32 {

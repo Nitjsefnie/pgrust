@@ -417,3 +417,79 @@ fn without_autocommit_a_statement_begins_a_transaction() {
     let (queries, _) = sent("\\set AUTOCOMMIT off\ndelete from t;\nvacuum t;\n\\set AUTOCOMMIT on\nselect 1;\n");
     assert_eq!(queries, ["BEGIN", "delete from t;", "vacuum t;", "select 1;"]);
 }
+
+#[test]
+fn an_empty_part_of_a_name_matches_nothing() {
+    let server = Server::start("UTF8", |_| msg(b'C', b"SELECT 0\0"));
+    server.psql(&["-q"], b"\\set t ''\n\\dt :t\n\\dt public.\n\\dt ''\n\\dt *\n");
+    let queries = server.queries();
+    assert_eq!(queries.len(), 4);
+    for q in &queries[..3] {
+        assert!(q.contains("c.relname OPERATOR(pg_catalog.~) '^()$'"), "{q}");
+    }
+    assert!(!queries[3].contains("^("), "{}", queries[3]);
+}
+
+#[test]
+fn echo_hidden_noexec_changes_no_password() {
+    let server = server();
+    let out = server.psql(&["-q", "-c", "\\set ECHO_HIDDEN noexec", "-c", "\\password"], b"s3cret\ns3cret\n");
+    assert_eq!((status(&out), server.queries()), (1, vec![]), "{}", stderr(&out));
+}
+
+#[test]
+fn service_is_a_variable_only_with_one() {
+    let file = File::new("service", b"[box]\nuser=bob\n");
+    let script = b"\\echo :SERVICE :USER\n";
+    let with = server().psql_with(&[("PGSERVICEFILE", file.path()), ("PGSERVICE", "box")], &["-q"], script);
+    assert!(with.stdout.starts_with(b"box "), "{:?}", with.stdout);
+    assert!(server().psql(&["-q"], script).stdout.starts_with(b":SERVICE "));
+}
+
+// What a psqlrc has behind such a command may keep the user from damage.
+#[test]
+fn a_line_of_a_psqlrc_goes_on_behind_what_psql_lacks() {
+    let rc = File::new("rc_line", b"\\pset null x \\\\ \\set A 1\n\\set SINGLESTEP on \\\\ \\set B 2\n\\echo `x` \\\\ \\set C 3\n\\! x \\\\ \\set D 4\n\\set ON_ERROR_STOP on\n\\pset null x \\\\ \\set E 5\n\\set F 6\n");
+    let env = [("PSQLRC", rc.path()), ("PSQL_INTERACTIVE", "1")];
+    let out = server().psql_with(&env, &["-q"], b"\\echo :A :B :C :D :E :F\n");
+    let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(shown.contains("1 2 3 :D 5 6\n"), "{shown} {}", stderr(&out));
+}
+
+/// psql with two actions, the first of them ended by Ctrl-C.
+fn interrupted_action(second: &[&str], stdin: &[u8]) -> (Option<i32>, Vec<String>, Server) {
+    use std::time::Duration;
+    fn slow(query: &[u8]) -> Vec<u8> {
+        if query.starts_with(b"select") {
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        Vec::new()
+    }
+    use std::io::Write;
+    let server = Server::start("UTF8", slow);
+    let mut child = server.command(&[], &[&["-q", "-c", "select 1"], second].concat()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    while server.queries().is_empty() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    // SAFETY: the child has not been waited for, so the number is still its.
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    let status = child.wait().unwrap().code();
+    (status, server.queries(), server)
+}
+
+#[test]
+fn ctrl_c_in_a_command_keeps_the_files_behind_it_from_running() {
+    let file = File::new("after", b"truncate t;\n");
+    let (status, queries, _) = interrupted_action(&["-c", "delete from t", "-f", file.path()], b"");
+    assert_eq!((status, queries), (Some(3), vec!["select 1".into(), "delete from t".into()]));
+}
+
+// Its data would be the next command's text.
+#[test]
+fn an_old_ctrl_c_leaves_a_copy_its_data() {
+    let (_, queries, server) = interrupted_action(&["-c", "copy t from stdin"], b"a\n\\.\n");
+    assert_eq!(queries, ["select 1", "copy t from stdin"]);
+    assert_eq!((server.copied(), server.seen(b'f').len()), (b"a\n".to_vec(), 0));
+}

@@ -31,6 +31,15 @@ pub fn clear() {
     PRESSED.store(false, Ordering::Relaxed);
 }
 
+/// Runs `read`, a wait for input that only a Ctrl-C of its own ends, not one
+/// left over from an earlier command (C's sigint_interrupt_jmp).
+pub fn fresh<T>(read: impl FnOnce() -> T) -> T {
+    let before = PRESSED.swap(false, Ordering::Relaxed);
+    let done = read();
+    PRESSED.fetch_or(before, Ordering::Relaxed);
+    done
+}
+
 /// SetCancelConn; the drop is ResetCancelConn, which waits for a request that
 /// is under way, so that it cannot meet the next query.
 pub struct Cancellable(());

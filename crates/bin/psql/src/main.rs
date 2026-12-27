@@ -29,6 +29,7 @@ mod lexer;
 mod log;
 mod mainloop;
 mod print;
+mod prompt;
 mod query;
 mod sprompt;
 
@@ -39,7 +40,7 @@ use std::rc::Rc;
 
 use input::Input;
 use lexer::{Quote, Scanner};
-use pgclient::{PgConn, ShowContext, TransactionStatus, Verbosity};
+use pgclient::{PgConn, ShowContext, Verbosity};
 use print::PrintOptions;
 
 /// The psql version whose behavior this port tracks.
@@ -88,6 +89,8 @@ pub struct PsqlState {
     /// Where commands and COPY data come from (pset.cur_cmd_source).
     pub source: Rc<RefCell<Input>>,
     pub history: Vec<Vec<u8>>,
+    /// The line of the statement being read (pset.stmt_lineno).
+    pub stmt_line: usize,
     /// wasm raw-fd transport override (fd 3 read / fd 4 write).
     pub fd_transport: Option<(i32, i32)>,
 }
@@ -184,6 +187,11 @@ impl PsqlState {
     /// Whether the variable `name`, one of a few words, is `word`.
     pub fn is_set_to(&self, name: &str, word: &str) -> bool {
         self.vars.get(name.as_bytes()).is_some_and(|v| v.eq_ignore_ascii_case(word.as_bytes()))
+    }
+
+    /// Whether the variable `name`, a boolean, is on.
+    pub fn is_on(&self, name: &str) -> bool {
+        self.vars.get(name.as_bytes()).is_some_and(|v| commands::bool_word(v) == Some(true))
     }
 
     /// VERBOSITY and SHOW_CONTEXT.
@@ -366,23 +374,6 @@ pub fn narrow(text: &str) -> Vec<u8> {
     text.chars().map(|c| c as u8).collect()
 }
 
-fn prompt(st: &PsqlState, scan: &Scanner, first: bool) -> String {
-    let db = connect::param(st, "dbname");
-    let txn = match st.conn.as_ref().map(PgConn::transaction_status) {
-        Some(TransactionStatus::InTrans) => "*",
-        Some(TransactionStatus::InError) => "!",
-        _ => "",
-    };
-    let superuser = st.conn.as_ref().and_then(|c| c.parameter_status("is_superuser")) == Some("on");
-    let mark = if superuser { "#" } else { ">" };
-    let state = match first {
-        true if !st.branch_active() => '@',
-        true => '=',
-        false => scan.prompt2_char(),
-    };
-    format!("{db}{state}{txn}{mark} ")
-}
-
 // --------------------------------------------------------------------- main
 
 /// What -c and -f ask for, in their order (SimpleActionList).
@@ -554,6 +545,7 @@ fn main() {
         source: Rc::clone(&stdin),
         stdin,
         history: Vec::new(),
+        stmt_line: 1,
         fd_transport,
     };
     if quiet {
@@ -608,7 +600,6 @@ fn main() {
     }
 
     let mut result = 0;
-    let mut cancelled = false;
     for action in &actions {
         result = match action {
             Action::Query(text) => {
@@ -616,7 +607,6 @@ fn main() {
                 if st.is_set_to("ECHO", "all") {
                     put([&text[..], b"\n"].concat());
                 }
-                cancel::clear();
                 i32::from(!query::send_query(&mut st, text, -1))
             }
             Action::Slash(command) => {
@@ -632,17 +622,12 @@ fn main() {
             }
             Action::File(name) => mainloop::process_file(&mut st, name.as_deref()),
         };
-        cancelled |= cancel::pressed();
         if st.unsupported {
             result = EXIT_USER;
         }
         if result != 0 && (st.on_error_stop || st.unsupported) {
             break;
         }
-    }
-    // As in C, where what follows a cancelled command counts as failed too.
-    if cancelled && result == 0 {
-        result = EXIT_FAILURE;
     }
     if actions.is_empty() {
         log::set_terse(true);

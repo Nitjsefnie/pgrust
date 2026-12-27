@@ -23,7 +23,7 @@ type Done = Result<(), Reported>;
 
 /// PSQLexec-alike: run one catalog query over the simple protocol; the
 /// caller renders.
-fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
+pub fn run(st: &mut PsqlState, sql: &str) -> Result<QueryResult, Reported> {
     let Some(conn) = st.conn.as_mut() else {
         log::error("You are currently not connected to a database.");
         return Err(Reported);
@@ -124,7 +124,7 @@ fn process_pattern(
     let schema = parts.pop();
     for (var, regex) in [(Some(namevar), name), (schemavar, schema.clone())] {
         let (Some(var), Some(regex)) = (var, regex) else { continue };
-        if regex != b"^(.*)$" && regex != b"^()$" {
+        if regex != b"^(.*)$" {
             let literal = st.escape_literal(&regex).ok_or(Reported)?;
             clauses.push(format!(
                 "{var} OPERATOR(pg_catalog.~) {} COLLATE pg_catalog.default",
@@ -289,6 +289,9 @@ pub fn list_relations(
     let mut relkinds: Vec<&str> = Vec::new();
     if kinds.is_empty() || kinds.contains('t') {
         relkinds.extend(["'r'", "'p'"]);
+        if pattern.is_some() {
+            relkinds.push("'t'"); // TOAST tables
+        }
     }
     if kinds.is_empty() || kinds.contains('v') {
         relkinds.extend(["'v'"]);
@@ -306,7 +309,7 @@ pub fn list_relations(
         relkinds.extend(["'f'"]);
     }
 
-    let with_table_col = kinds.contains('i') || kinds.contains('s');
+    let access_method = plus && (kinds.is_empty() || kinds.contains(['t', 'm', 'i'])) && !st.is_on("HIDE_TABLEAM");
     let mut sql = String::from(
         "SELECT n.nspname as \"Schema\",\n  c.relname as \"Name\",\n  CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' WHEN 't' THEN 'TOAST table' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' WHEN 'I' THEN 'partitioned index' END as \"Type\",\n  pg_catalog.pg_get_userbyid(c.relowner) as \"Owner\"",
     );
@@ -315,11 +318,17 @@ pub fn list_relations(
     }
     if plus {
         sql.push_str(
-            ",\n  CASE c.relpersistence WHEN 'p' THEN 'permanent' WHEN 't' THEN 'temporary' WHEN 'u' THEN 'unlogged' END as \"Persistence\",\n  am.amname as \"Access method\",\n  pg_catalog.pg_size_pretty(pg_catalog.pg_table_size(c.oid)) as \"Size\",\n  pg_catalog.obj_description(c.oid, 'pg_class') as \"Description\"",
+            ",\n  CASE c.relpersistence WHEN 'p' THEN 'permanent' WHEN 't' THEN 'temporary' WHEN 'u' THEN 'unlogged' END as \"Persistence\"",
+        );
+        if access_method {
+            sql.push_str(",\n  am.amname as \"Access method\"");
+        }
+        sql.push_str(
+            ",\n  pg_catalog.pg_size_pretty(pg_catalog.pg_table_size(c.oid)) as \"Size\",\n  pg_catalog.obj_description(c.oid, 'pg_class') as \"Description\"",
         );
     }
     sql.push_str("\nFROM pg_catalog.pg_class c\n     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace");
-    if plus {
+    if access_method {
         sql.push_str("\n     LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam");
     }
     if kinds.contains('i') {
@@ -327,7 +336,6 @@ pub fn list_relations(
             "\n     LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid\n     LEFT JOIN pg_catalog.pg_class c2 ON i.indrelid = c2.oid",
         );
     }
-    let _ = with_table_col;
 
     let mut base = format!("c.relkind IN ({})", relkinds.join(","));
     if pattern.is_none() {
@@ -430,13 +438,11 @@ pub fn d_command(st: &mut PsqlState, pattern: Option<&[u8]>, plus: bool) -> Done
         }
         return Err(Reported);
     }
-    for i in 0..r.rows.len() {
-        let oid = cell(&r, i, 0);
-        let nsp = cell(&r, i, 1);
-        let name = cell(&r, i, 2);
-        describe_one(st, &oid, &nsp, &name, plus)?;
-    }
-    Ok(())
+    // "This output looks confusing in expanded mode."
+    let expanded = (std::mem::take(&mut st.popt.expanded), std::mem::take(&mut st.popt.auto));
+    let done = (0..r.rows.len()).try_for_each(|i| describe_one(st, &cell(&r, i, 0), &cell(&r, i, 1), &cell(&r, i, 2), plus));
+    (st.popt.expanded, st.popt.auto) = expanded;
+    done
 }
 
 fn describe_one(
