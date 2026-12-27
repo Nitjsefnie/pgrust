@@ -645,7 +645,8 @@ fn wildcard_certificate_match(pattern: &str, string: &str) -> bool {
     if lenpat < 3 || !pattern.starts_with("*.") || lenpat > lenstr {
         return false;
     }
-    if !pattern[1..].eq_ignore_ascii_case(&string[lenstr - lenpat + 1..]) {
+    // bytes, as libpq: the certificate decides the offset, which may lie inside a character
+    if !pattern.as_bytes()[1..].eq_ignore_ascii_case(&string.as_bytes()[lenstr - lenpat + 1..]) {
         return false;
     }
     match string.find('.') {
@@ -779,6 +780,8 @@ mod tests {
         assert!(!wildcard_certificate_match("*example.com", "db.example.com"));
         assert!(!wildcard_certificate_match("*.", "x."));
         assert!(!wildcard_certificate_match("db.example.com", "db.example.com"));
+        // the certificate's length lands inside the host name's first character
+        assert!(!wildcard_certificate_match("*.x", "éa"));
     }
 
     #[test]
