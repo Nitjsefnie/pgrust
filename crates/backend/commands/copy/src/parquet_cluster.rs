@@ -88,7 +88,6 @@
 use pgrc_write::held::HeldCharge;
 use std::cmp::Ordering as Ord_;
 use std::collections::{BTreeMap, VecDeque};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -508,8 +507,7 @@ impl runtime::TaskSetWork for KeyPass {
                 continue;
             }
             let sh = &self.shared;
-            // unwind-ok: worker-containment
-            let out = match catch_unwind(AssertUnwindSafe(|| {
+            let bounds = || {
                 let mut bindings: memledger::ChargedVec<usize> = memledger::ChargedVec::new(sh.base.owner, memledger::Kind::Region);
                 bindings.with_vec(|v| v.extend(sh.keys.iter().map(|k| k.binding))); // alloc: Exec charged bindings.owner()
                 // CONVERT W3-2b: the row group's key lanes on the load's owner while the pre-pass scans them
@@ -538,13 +536,15 @@ impl runtime::TaskSetWork for KeyPass {
                 }
                 let bounds = (row_val(&lanes, lo), row_val(&lanes, hi));
                 drop(kc);
-                Ok::<_, Box<PgError>>(bounds)
-            })) {
-                Ok(Ok(b)) => Out::Done(b),
-                Ok(Err(e)) => Out::Failed(e.message().to_string()), // alloc: Cold
-                Err(_) => Out::Failed("key pre-pass worker panicked".to_string()), // alloc: Cold
+                Ok(bounds)
             };
-            sh.post(|b| b.bounds.insert(seq, out));
+            elog::contain_work("key pre-pass worker panicked", bounds, |r| {
+                let out = match r {
+                    Ok(b) => Out::Done(b),
+                    Err(e) => Out::Failed(e.message().to_string()), // alloc: Cold
+                };
+                sh.post(|b| b.bounds.insert(seq, out));
+            });
         }
     }
 
@@ -784,22 +784,19 @@ impl runtime::TaskSetWork for DecodePass {
             if sh.base.cancelled.load(Ordering::SeqCst) {
                 continue;
             }
-            let (fseq, r) = match &d {
-                // unwind-ok: worker-containment
-                Demand::Keys(g) => (g.fseq, catch_unwind(AssertUnwindSafe(|| decode_keys(sh, g)))),
-                Demand::Block(g, b) => (g.fseq, catch_unwind(AssertUnwindSafe(|| decode_block(sh, g, *b)))),
+            let (Demand::Keys(g) | Demand::Block(g, _)) = &d;
+            let fseq = g.fseq;
+            let decode = || match d {
+                Demand::Keys(g) => decode_keys(sh, &g),
+                Demand::Block(g, b) => decode_block(sh, &g, b),
             };
-            let fail = match r {
-                Ok(Ok(())) => None,
-                Ok(Err(e)) => Some(e.message().to_string()), // alloc: Cold
-                Err(_) => Some("decode worker panicked".to_string()), // alloc: Cold
-            };
-            drop(d);
-            sh.post(|b| {
-                b.served += 1;
-                if let Some(detail) = fail {
-                    b.fails.entry(fseq).or_insert(detail);
-                }
+            elog::contain_work("decode worker panicked", decode, |r| {
+                sh.post(|b| {
+                    b.served += 1;
+                    if let Err(e) = r {
+                        b.fails.entry(fseq).or_insert(e.message().to_string()); // alloc: Cold
+                    }
+                });
             });
         }
     }
@@ -912,17 +909,18 @@ impl runtime::TaskSetWork for BuildPass {
                 continue;
             }
             let spec = lock(&self.shared.boards).specs.remove(&id);
-            let out = match spec {
-                None => Out::Failed("build spec missing".to_string()), // alloc: Cold
-                // unwind-ok: worker-containment
-                Some(spec) => match catch_unwind(AssertUnwindSafe(|| self.build(&spec))) {
-                    Ok(Ok(c)) => Out::Done(c),
-                    Ok(Err(e)) => Out::Failed(format!("{e}")), // alloc: Cold
-                    Err(_) => Out::Failed("build worker panicked".to_string()), // alloc: Cold
-                },
+            // `spec` (its block Arcs) is dropped with the build — residency released before the post.
+            let build = || match spec {
+                None => Err(PgError::error("build spec missing").into()), // alloc: Cold
+                Some(spec) => self.build(&spec).map_err(|e| PgError::error(format!("{e}")).into()), // alloc: Cold
             };
-            // `spec` (its block Arcs) dropped here — residency released.
-            self.shared.post(|b| b.built.insert(id, out));
+            elog::contain_work("build worker panicked", build, |r| {
+                let out = match r {
+                    Ok(c) => Out::Done(c),
+                    Err(e) => Out::Failed(e.message().to_string()), // alloc: Cold
+                };
+                self.shared.post(|b| b.built.insert(id, out));
+            });
         }
     }
 

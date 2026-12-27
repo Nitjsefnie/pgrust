@@ -1457,3 +1457,38 @@ fn borrowed_frames_past_the_slots_among_boxed_frames_keep_order() {
     }
     assert!(error_stack_clean());
 }
+
+/// A pool worker's piece of work: the statement hears of every failure; a raised error and the session's own panic end
+/// there, any other panic is C's abort() and a thread's exit stays one, each after the statement was told.
+#[test]
+fn contained_work_swallows_only_the_sessions_own() {
+    let run = |file: Option<&str>, payload: fn() -> Box<dyn std::any::Any + Send>| {
+        let mut told = None;
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            contain_work(
+                "worker panicked",
+                || -> PgResult<()> {
+                    if let Some(file) = file {
+                        note_plain_panic(file, false);
+                    }
+                    std::panic::resume_unwind(payload())
+                },
+                |r| told = Some(r.unwrap_err().message().to_string()),
+            )
+        }));
+        (told.expect("told"), out.err())
+    };
+    let (told, out) = run(None, || Box::new(PgError::error("bad data")));
+    assert_eq!((told.as_str(), out.is_none()), ("bad data", true));
+    let (told, out) = run(Some("crates/backend/utils/adt/numeric/src/lib.rs"), || Box::new("boom"));
+    assert_eq!((told.as_str(), out.is_none()), ("internal error, see the server log", true));
+    let (told, out) = run(Some("crates/backend/storage/buffer/bufmgr/src/ops.rs"), || Box::new("boom"));
+    assert_eq!(told, "worker panicked");
+    assert!(out.expect("goes on").is::<::types_error::PanicExitThread>());
+    let (told, out) = run(None, || Box::new(7u32));
+    assert_eq!((told.as_str(), out.expect("goes on").is::<u32>()), ("worker panicked", true));
+
+    let mut got = None;
+    contain_work("worker panicked", || Ok(5), |r| got = r.ok());
+    assert_eq!(got, Some(5));
+}

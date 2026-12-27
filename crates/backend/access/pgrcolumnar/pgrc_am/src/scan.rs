@@ -2444,8 +2444,8 @@ struct SampleWork {
 }
 
 impl SampleWork {
-    /// One morsel = the tasks `ts`, on a pool worker, on the statement's account, sharing one [`SampleMorsel`]; a
-    /// panic is contained, the first error stops the tasks not yet started.
+    /// One morsel = the tasks `ts`, on a pool worker, on the statement's account, sharing one [`SampleMorsel`]; the
+    /// first error stops the tasks not yet started (`elog::contain_work`).
     fn run_morsel(&self, ts: core::ops::Range<usize>) {
         let _acct = memledger::charge::enter_as(self.owner);
         let now = self.in_flight.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2455,21 +2455,14 @@ impl SampleWork {
             if self.stop.load(Ordering::Relaxed) {
                 break;
             }
-            // unwind-ok: worker-containment
-            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                sample_task(&self.parts, &self.schemas, &self.needed, self.binding, t, &mut m)
-            }));
-            let e = match got {
-                Ok(Ok(col)) => {
-                    self.done.lock().unwrap_or_else(|e| e.into_inner())[t] = Some(col);
-                    continue;
+            let task = || sample_task(&self.parts, &self.schemas, &self.needed, self.binding, t, &mut m);
+            elog::contain_work("pgrcolumnar: an ANALYZE sample worker panicked", task, |r| match r {
+                Ok(col) => self.done.lock().unwrap_or_else(|e| e.into_inner())[t] = Some(col),
+                Err(e) => {
+                    self.stop.store(true, Ordering::Relaxed);
+                    self.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(e);
                 }
-                Ok(Err(e)) => e,
-                Err(_) => Box::new(PgError::error("pgrcolumnar: an ANALYZE sample worker panicked")), // alloc: Cold
-            };
-            self.stop.store(true, Ordering::Relaxed);
-            self.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(e);
-            break;
+            });
         }
         drop(m);
         self.in_flight.fetch_sub(1, Ordering::Relaxed);

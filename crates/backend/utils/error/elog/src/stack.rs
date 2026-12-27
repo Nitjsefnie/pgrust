@@ -822,6 +822,27 @@ pub fn refuse_panic(payload: Box<dyn std::any::Any + Send>) -> Box<dyn std::any:
     payload
 }
 
+/// A pool worker's containment of one piece of a statement's work: `done` takes the value or the statement's error, then
+/// an unwind that is neither a raised error nor the session's own panic (a thread's exit, C's abort()) goes on to the
+/// thread's top. `lost` is the statement's error for that one.
+pub fn contain_work<T>(lost: &str, body: impl FnOnce() -> PgResult<T>, done: impl FnOnce(PgResult<T>)) {
+    // unwind-ok: worker-containment
+    let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(r) => return done(r),
+        Err(payload) => payload,
+    };
+    match ::types_error::pg_error_from_panic(settle_panic(payload, ERROR)) {
+        Ok(e) => done(Err(Box::new(e))),
+        Err(payload) => {
+            done(Err(Box::new(PgError::error(lost))));
+            if is_plain_panic(&*payload) {
+                abort_on_plain_panic(payload);
+            }
+            std::panic::resume_unwind(payload)
+        }
+    }
+}
+
 /// An unwrap, an index, an assert: neither a raised error nor a thread's exit.
 pub fn is_plain_panic(payload: &(dyn std::any::Any + Send)) -> bool {
     payload.is::<&'static str>() || payload.is::<String>()

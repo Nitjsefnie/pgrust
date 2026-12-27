@@ -68,7 +68,6 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -618,25 +617,26 @@ impl runtime::TaskSetWork for DecodeWork {
             // The fused decoder first; any error (an unsupported shape or
             // bad data) re-decodes the row group through the batch path,
             // whose result — rows or error — is the one of record.
-            // unwind-ok: worker-containment
-            let out = match catch_unwind(AssertUnwindSafe(|| match self.shared.decode_fast(seq) {
+            let decode = || match self.shared.decode_fast(seq) {
                 Ok(d) => Ok(d),
                 Err(e) => {
                     ptrace(&format!("pgrc-parquet fastdec fallback seq={seq}: {}", e.message())); // alloc: Cold
                     self.shared.decode(seq)
                 }
-            })) {
-                Ok(Ok(d)) => RgOut::Done(d),
-                Ok(Err(e)) => RgOut::Failed(e.message().to_string()), // alloc: Cold
-                Err(_) => RgOut::Failed("decode worker panicked".to_string()), // alloc: Cold
             };
-            let mut g = lock(&self.shared.ready);
-            g.done.insert(seq, out);
-            let wakers = core::mem::take(&mut g.wakers);
-            drop(g);
-            for w in wakers {
-                let _ = waiter::unpark_word(w);
-            }
+            elog::contain_work("decode worker panicked", decode, |r| {
+                let out = match r {
+                    Ok(d) => RgOut::Done(d),
+                    Err(e) => RgOut::Failed(e.message().to_string()), // alloc: Cold
+                };
+                let mut g = lock(&self.shared.ready);
+                g.done.insert(seq, out);
+                let wakers = core::mem::take(&mut g.wakers);
+                drop(g);
+                for w in wakers {
+                    let _ = waiter::unpark_word(w);
+                }
+            });
         }
     }
 
