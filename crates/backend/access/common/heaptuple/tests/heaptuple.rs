@@ -872,6 +872,22 @@ fn row_shape_checks() {
     let dropped = desc(TYP + 2, &[int4, gone(int4)]);
     note_altered_rowtype(&desc(TYP + 2, &[int4, int4]), &dropped);
     assert!(ok(&stored, &dropped));
+    // a change behind the datum's last column leaves it readable
+    let (three, last) = (desc(TYP + 3, &[int4, int4, int4]), desc(TYP + 3, &[int4, int4, text]));
+    note_altered_rowtype(&three, &last);
+    assert!(ok(&stored, &last));
+
+    // the shapes' record is bounded: past it a datum is read by its own shape (and columns added), not by another
+    let kept = form(&ints);
+    for i in 0..3000u32 {
+        let wide: Vec<_> = (0..1600).map(|c| (if c < 12 && i >> c & 1 != 0 { 26 } else { 23 }, 4, true, false)).collect();
+        form(&desc(TYP + 4, &wide));
+    }
+    let late = desc(TYP + 5, &[int4, (26, 4, true, false), int4]);
+    let t = form(&late);
+    assert!(ok(&t, &late) && ok(&t, &desc(TYP + 5, &[int4, (26, 4, true, false), int4, text])));
+    assert!(!ok(&t, &desc(TYP + 5, &[int4, (26, 4, true, false), gone(int4)])), "its columns were kept past the bound");
+    assert!(ok(&kept, &desc(TYP, &[int4, gone(int4)])));
 }
 
 /// Columns read one after another from the place the last one left are those a deform gives, in any order of reading:

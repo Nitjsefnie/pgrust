@@ -7,7 +7,7 @@
 extern crate std;
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use std::sync::RwLock;
@@ -49,11 +49,20 @@ impl Col {
 }
 
 /// The shapes behind the stamps this process wrote (a list: two shapes can share a hash).
-static FORMED: RwLock<BTreeMap<u64, Vec<Box<[Col]>>>> = RwLock::new(BTreeMap::new());
+static FORMED: RwLock<Formed> = RwLock::new(Formed { shapes: BTreeMap::new(), bytes: 0 });
 
-/// The `(rowtype, stamp)`s an ALTER COLUMN TYPE of this process made: a datum under one of them that
-/// has no stamp we know was formed before it.
-static ALTERED: RwLock<BTreeSet<(Oid, u64)>> = RwLock::new(BTreeSet::new());
+struct Formed {
+    /// An empty list: a stamp whose columns were not kept, readable by its own shape alone.
+    shapes: BTreeMap<u64, Vec<Box<[Col]>>>,
+    bytes: usize,
+}
+
+/// The columns kept in `FORMED`: a role can make rowtypes of 1600 columns without end.
+const FORMED_BYTES: usize = 32 << 20;
+
+/// The `(rowtype, stamp of all its columns)`s an ALTER COLUMN TYPE of this process made, with the first
+/// column whose type any ALTER changed: a datum that reaches it and has no stamp we know was formed before.
+static ALTERED: RwLock<BTreeMap<(Oid, u64), u16>> = RwLock::new(BTreeMap::new());
 
 std::thread_local! {
     /// The stamps this thread has seen in `FORMED`.
@@ -103,9 +112,18 @@ pub fn stamp_row_shape(td: &mut HeapTupleHeaderData, desc: &TupleDescData<'_>) {
     if !SEEN.with(|c| c.borrow().contains(&s)) {
         let cols: Box<[Col]> = columns(desc, n).collect();
         let mut formed = FORMED.write().unwrap_or_else(|e| e.into_inner());
-        let shapes = formed.entry(s).or_default();
-        if !shapes.contains(&cols) {
-            shapes.push(cols);
+        let Formed { shapes, bytes } = &mut *formed;
+        let room = *bytes < FORMED_BYTES;
+        match shapes.entry(s) {
+            Entry::Occupied(e) if e.get().is_empty() || e.get().contains(&cols) => {}
+            Entry::Occupied(mut e) if !room => e.get_mut().clear(),
+            e => {
+                let list = e.or_default();
+                if room {
+                    *bytes += size_of_val(&*cols);
+                    list.push(cols);
+                }
+            }
         }
         drop(formed);
         SEEN.with(|c| c.borrow_mut().insert(s));
@@ -132,8 +150,8 @@ pub fn check_row_shape(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>) -> PgR
 #[inline(never)]
 fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, got: Option<u64>, want: u64) -> PgResult<()> {
     let formed = FORMED.read().unwrap_or_else(|e| e.into_inner());
-    let readable = match got.and_then(|s| formed.get(&s)) {
-        Some(shapes) => shapes.iter().all(|cols| {
+    let readable = match got.and_then(|s| formed.shapes.get(&s)) {
+        Some(shapes) => !shapes.is_empty() && shapes.iter().all(|cols| {
             columns(desc, n).zip(cols.iter()).enumerate().all(|(i, (now, then))| {
                 now == *then
                     || (now.same_storage(then) && (now.dropped || then.dropped && heap_attisnull(tup, i as i32 + 1, None)))
@@ -141,7 +159,8 @@ fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, got: 
         }),
         // from a table (stored before this process, or by another server) or never stamped
         None => {
-            !ALTERED.read().unwrap_or_else(|e| e.into_inner()).contains(&(desc.tdtypeid, want))
+            let key = (desc.tdtypeid, stamp(columns(desc, desc.natts as usize)));
+            ALTERED.read().unwrap_or_else(|e| e.into_inner()).get(&key).is_none_or(|&first| n <= first as usize)
         }
     };
     if readable {
@@ -159,19 +178,12 @@ pub fn note_altered_rowtype(old: &TupleDescData<'_>, new: &TupleDescData<'_>) {
     if !named(new) {
         return;
     }
+    let stamp_of_all = |d: &TupleDescData<'_>| (new.tdtypeid, stamp(columns(d, d.natts as usize)));
+    let changed = columns(old, old.natts as usize)
+        .zip(columns(new, new.natts as usize))
+        .position(|(then, now)| now != then && !now.dropped);
     let mut altered = ALTERED.write().unwrap_or_else(|e| e.into_inner());
-    let mut before = columns(old, old.natts as usize);
-    let (mut old_h, mut new_h, mut changed) = (0, 0, false);
-    for now in columns(new, new.natts as usize) {
-        new_h = step(new_h, now);
-        let mut marked = false;
-        if let Some(then) = before.next() {
-            old_h = step(old_h, then);
-            changed |= now != then && !now.dropped;
-            marked = altered.contains(&(new.tdtypeid, finish(old_h)));
-        }
-        if changed || marked {
-            altered.insert((new.tdtypeid, finish(new_h)));
-        }
-    }
+    let before = altered.get(&stamp_of_all(old)).copied();
+    let Some(first) = changed.map(|i| i as u16).into_iter().chain(before).min() else { return };
+    altered.entry(stamp_of_all(new)).and_modify(|f| *f = first.min(*f)).or_insert(first);
 }
