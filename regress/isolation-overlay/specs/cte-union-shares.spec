@@ -1,0 +1,26 @@
+# A CTE that is a union whose first arm reads another CTE, which the statement reads too: the shared table is made once, in program order, and
+# held until the CTE's last reader.
+
+setup
+{
+ CREATE TABLE us_i (id int PRIMARY KEY, g int);
+ INSERT INTO us_i SELECT i, i % 4 + 1 FROM generate_series(1, 400) i;
+ CREATE TABLE us_t (id int, g int);
+ INSERT INTO us_t SELECT i, i % 4 + 1 FROM generate_series(1, 20) i;
+ CREATE TABLE us_c (id int, g int) PARTITION BY RANGE (id);
+ CREATE TABLE us_c1 PARTITION OF us_c FOR VALUES FROM (1) TO (10);
+ CREATE TABLE us_c2 PARTITION OF us_c FOR VALUES FROM (10) TO (20);
+ INSERT INTO us_c VALUES (1, 3), (12, 2);
+}
+setup		{ ANALYZE us_i; ANALYZE us_t; ANALYZE us_c; }
+
+teardown	{ DROP TABLE us_i, us_t, us_c; }
+
+session s1
+step thrice	{ SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0 UNION ALL SELECT id, g FROM u1) s(id, c); }
+step twice	{ SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0) s(id, c); }
+step once	{ SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM u0) s(id, c); }
+step loop	{ DO $$ DECLARE r record; n int := 0; s bigint := 0; BEGIN FOR r IN WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0 UNION ALL SELECT id, g FROM u1 LOOP n := n + 1; s := s + r.id; END LOOP; RAISE NOTICE '% %', n, s; END $$; }
+step first	{ DO $$ DECLARE c CURSOR FOR WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0; r record; BEGIN OPEN c; FETCH c INTO r; RAISE NOTICE '%', r.count; CLOSE c; END $$; }
+
+permutation thrice twice once loop first

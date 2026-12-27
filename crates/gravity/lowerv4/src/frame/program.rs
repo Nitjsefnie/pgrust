@@ -633,7 +633,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     // exact request's window fill (PLAN-v5 §2.5; W4) only through its object's spool (m10_win_ask, exec ops/window/proto.rs)
     for (p, cte) in px.protos.iter().filter(|p| gravity_program::protos::pulled(p)).map(|p| (p.pipeline as usize, p.kind == ProtoKind::Cte)).collect_in(plan_mcx) {
         let m = gravity_program::protos::members_in(&pipelines, &px.protos, p);
-        if !(cte && Px::streamed(&pipelines, &px.protos, p, &m, node)) && !m.shared.is_empty() { // C7STREAM F1: nest/spool_stream.rs
+        if !(cte && Px::streamed(&pipelines, &px.protos, p, &m, node)) && !m.shared.is_empty() && !(cte && fed_ahead(&mut pipelines, &px.protos, &deferred, p, &m.shared)) { // C7STREAM F1: nest/spool_stream.rs
             crate::refuse!(node, Reason::Shape { why: crate::admit::refusal::ShapeWhy(if cte { "a CTE whose producer a pipeline outside it also reads" } else { crate::ops::window::lower::PULLED_SHARED }) });
         }
         // a pulled set runs leader-serial (RT-2f: it stops and resumes inside a reader's call): every member is planned so.
@@ -747,6 +747,33 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     let l = Lowered { ir, funcs, key, tagged, staged: sides, interned: Default::default(), descs: Descs { layout, sites, out: out.cols, write, pipelines, out_region: out.region, owner, no_cache, no_cache_why: if no_cache { "data" } else { "" }, instr: Vec::new(), v4, used: 0, locks: px.locks.clone(), writes, write_end } }; // alloc: Program (W5 Row A's locks)
     assembles(&l, &nodes, node);
     l
+}
+
+/// Whether what CTE `p` shares with a pipeline outside its pulled set (`shared`) is read by the feeds of a union before its last
+/// alone (`ProtoKind::Feeds`) and runs in program order: it is made before any pull then, and held here through the CTE's last
+/// reader. A slot number another pipeline fills again before that reader is not.
+fn fed_ahead(pipelines: &mut [Pipeline], protos: &[gravity_program::protos::Proto], deferred: &[bool], p: usize, shared: &[u16]) -> bool {
+    use gravity_program::protos::{arms_of, members_in, ProtoKind};
+    let last_feed: Vec<_> = protos.iter().filter(|x| x.kind != ProtoKind::Feeds).copied().collect(); // alloc: Program
+    if !members_in(pipelines, &last_feed, p).shared.is_empty() {
+        return false;
+    }
+    // the store's production: a deferred reader pulls wherever its own reader asks, so to the production's end
+    let Some(out) = pipelines[p].produces() else { return false };
+    let next = (p + 1..pipelines.len()).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(pipelines.len());
+    let readers = || (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out));
+    let last = if readers().any(|j| deferred[j]) { next - 1 } else { readers().max().unwrap_or(p) };
+    let held = |r: usize| {
+        let arms = |s: u8| arms_of(pipelines, protos, r, s);
+        !deferred[r] && pipelines[r].lazy_for < 0 && pipelines[r].produces().is_none_or(|s| !(r + 1..=last).any(|j| pipelines[j].produces() == Some(s) && !arms(s).contains(&j)))
+    };
+    if !shared.iter().all(|&r| held(r as usize)) {
+        return false;
+    }
+    for &r in shared {
+        pipelines[r as usize].live_through = pipelines[r as usize].live_through.max(last as i16);
+    }
+    true
 }
 
 /// D296: the descriptors through `gravity_lower::assemble` itself (stub codes) inside the catch. Its rules (with_pipelines'

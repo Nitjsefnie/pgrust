@@ -1,0 +1,25 @@
+Parsed test spec with 1 sessions
+
+starting permutation: thrice twice once loop first
+step thrice: SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0 UNION ALL SELECT id, g FROM u1) s(id, c);
+count|   sum| sum
+-----+------+----
+  822|160623|8845
+(1 row)
+
+step twice: SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0) s(id, c);
+count|  sum| sum
+-----+-----+----
+  420|80410|8440
+(1 row)
+
+step once: SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM u0) s(id, c);
+count|  sum|   sum
+-----+-----+------
+  400|80200|160800
+(1 row)
+
+s1: NOTICE:  822 160623
+step loop: DO $$ DECLARE r record; n int := 0; s bigint := 0; BEGIN FOR r IN WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0 UNION ALL SELECT id, g FROM u1 LOOP n := n + 1; s := s + r.id; END LOOP; RAISE NOTICE '% %', n, s; END $$;
+s1: NOTICE:  402
+step first: DO $$ DECLARE c CURSOR FOR WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS MATERIALIZED (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0; r record; BEGIN OPEN c; FETCH c INTO r; RAISE NOTICE '%', r.count; CLOSE c; END $$;
