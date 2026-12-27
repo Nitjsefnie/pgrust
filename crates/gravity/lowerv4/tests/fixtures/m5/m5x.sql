@@ -32,5 +32,3 @@ SELECT t.a FROM t JOIN upto(3) u(x) ON t.a = u.x;
 SELECT three(), a FROM t WHERE a < 3;
 -- srf.pl alone in FROM
 SELECT x FROM three() f(x) WHERE x <> 2;
--- a build that waits for the first outer row, the outer a UNION ALL: the row may come from a later arm
-SELECT x.b, count(*) FROM (SELECT a, b FROM t WHERE b = 9 UNION ALL SELECT a, b FROM t) x JOIN three() f(y) ON x.a = f.y GROUP BY x.b;

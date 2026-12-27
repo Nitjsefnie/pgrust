@@ -178,35 +178,5 @@ fn m5_rows_against_the_oracle() {
 }
 
 /// fixtures/m5's `.pg` goldens at M5-L1.
-const MIN_GOLDENS: usize = 14;
+const MIN_GOLDENS: usize = 11;
 
-
-/// A pipeline that stops at its first row until a build has run keeps its groups past the stop: no group table opened in a
-/// stack slot. The build is declared lazy for the first arm of the UNION ALL; a later arm waits as well when none before it
-/// had a row.
-#[test]
-fn a_waiting_arm_keeps_its_group_table_across_the_stop() {
-    use gravity_ir::{Op, Type};
-    let text = m5x("SELECT x.b, count(*) FROM (SELECT a, b FROM t WHERE b = 9 UNION ALL SELECT a, b FROM t) x JOIN three() f(y) ON x.a = f.y GROUP BY x.b");
-    let rig = mcx::MemoryContext::new("GravityPlanRig");
-    let (waiting, bad) = write_rig::declared(&text, |a, graph, facts| {
-        gravity_expr::nodes::func::acl_defer_begin();
-        let l = gravity_lowerv4::lower_graph(a.handle(), rig.mcx(), graph, facts, common::RigCatalog::get(), &mut gravity_lower::Sequential::new(a.handle()), gravity_lower::LowerOpts::default());
-        gravity_expr::nodes::func::acl_defer_end();
-        let l = l.unwrap_or_else(|e| panic!("refused: {e}"));
-        let (mut waiting, mut bad) = (0, Vec::new());
-        for f in l.ir.funcs.iter() {
-            let ops = || f.blocks.iter().flat_map(|b| b.insts.iter());
-            if !ops().any(|i| matches!(i.op, Op::Const { ty: Type::I64, bits } if bits as i64 == gravity_abi::status::BUILD_WAIT)) {
-                continue;
-            }
-            waiting += 1;
-            let stack: Vec<_> = ops().filter(|i| matches!(i.op, Op::StackAddr { .. })).filter_map(|i| i.result).collect();
-            bad.extend(ops().filter(|i| matches!(&i.op, Op::CallHost { callee, args } if l.ir.host_fn(*callee).name.starts_with("agg_open") && stack.contains(&args[1]))).map(|_| f.name.to_string()));
-        }
-        (waiting, bad)
-    })
-    .expect("decomposes");
-    assert_eq!(waiting, 2, "both arms wait for the build");
-    assert!(bad.is_empty(), "group tables lost at the stop: {bad:?}");
-}

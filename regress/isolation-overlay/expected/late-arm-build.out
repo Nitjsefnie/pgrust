@@ -1,0 +1,70 @@
+Parsed test spec with 1 sessions
+
+starting permutation: grouped distinct union plain
+step grouped: SELECT x.id % 5 AS k, count(*), sum(x.g) FROM la_t x JOIN la_three() f(y) ON x.g = f.y WHERE x.id + 0 > 2100 GROUP BY 1 ORDER BY 1;
+k|count|sum
+-+-----+---
+0|   49| 99
+1|   48| 96
+2|   49| 97
+3|   50| 99
+4|   50|101
+(5 rows)
+
+step distinct: SELECT DISTINCT x.g FROM la_t x JOIN la_three() f(y) ON x.g = f.y WHERE x.id + 0 > 2100 ORDER BY 1;
+g
+-
+1
+2
+3
+(3 rows)
+
+step union: SELECT x.g, count(*) FROM (SELECT id, g FROM la_t1 WHERE g < 0 UNION ALL SELECT id, g FROM la_t2 UNION ALL SELECT id, g FROM la_t3) x JOIN la_three() f(y) ON x.g = f.y GROUP BY 1 ORDER BY 1;
+g|count
+-+-----
+1|  182
+2|  182
+3|  182
+(3 rows)
+
+step plain: SELECT count(*), sum(x.g) FROM la_t x JOIN la_three() f(y) ON x.g = f.y WHERE x.id + 0 > 2100;
+count|sum
+-----+---
+  246|492
+(1 row)
+
+
+starting permutation: sorted grouped distinct union plain
+step sorted: SET LOCAL enable_hashagg = off;
+step grouped: SELECT x.id % 5 AS k, count(*), sum(x.g) FROM la_t x JOIN la_three() f(y) ON x.g = f.y WHERE x.id + 0 > 2100 GROUP BY 1 ORDER BY 1;
+k|count|sum
+-+-----+---
+0|   49| 99
+1|   48| 96
+2|   49| 97
+3|   50| 99
+4|   50|101
+(5 rows)
+
+step distinct: SELECT DISTINCT x.g FROM la_t x JOIN la_three() f(y) ON x.g = f.y WHERE x.id + 0 > 2100 ORDER BY 1;
+g
+-
+1
+2
+3
+(3 rows)
+
+step union: SELECT x.g, count(*) FROM (SELECT id, g FROM la_t1 WHERE g < 0 UNION ALL SELECT id, g FROM la_t2 UNION ALL SELECT id, g FROM la_t3) x JOIN la_three() f(y) ON x.g = f.y GROUP BY 1 ORDER BY 1;
+g|count
+-+-----
+1|  182
+2|  182
+3|  182
+(3 rows)
+
+step plain: SELECT count(*), sum(x.g) FROM la_t x JOIN la_three() f(y) ON x.g = f.y WHERE x.id + 0 > 2100;
+count|sum
+-----+---
+  246|492
+(1 row)
+
