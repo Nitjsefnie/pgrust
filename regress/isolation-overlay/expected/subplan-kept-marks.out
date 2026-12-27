@@ -1,0 +1,52 @@
+Parsed test spec with 1 sessions
+
+starting permutation: semi anti semi2 anti2 nohash semi anti semi2 anti2
+step semi: SELECT count(*), sum(a.id) FROM km_t a WHERE a.id NOT IN (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND b.id IN (SELECT id FROM km_h WHERE g = 2 AND id < 5) OFFSET 0);
+count|sum
+-----+---
+   14|150
+(1 row)
+
+step anti: SELECT count(*), sum(a.id) FROM km_t a WHERE a.id NOT IN (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND NOT EXISTS (SELECT FROM km_h h WHERE h.id = b.id AND h.id < 16) OFFSET 0);
+count|sum
+-----+---
+    5| 45
+(1 row)
+
+step semi2: SELECT count(*), sum(a.id) FROM km_t a WHERE NOT EXISTS (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND b.id IN (SELECT id FROM km_h WHERE g = 2 AND id < 5) OFFSET 0) OR a.id < 0;
+count|sum
+-----+---
+   14|150
+(1 row)
+
+step anti2: SELECT count(*), sum(a.id) FROM km_t a WHERE a.id NOT IN (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND b.id > 0 AND NOT EXISTS (SELECT FROM km_h h WHERE h.id = b.id AND h.id < 16 AND h.g < 3) OFFSET 0);
+count|sum
+-----+---
+    5| 45
+(1 row)
+
+step nohash: SET enable_hashagg = off; SET enable_hashjoin = on; SET enable_material = off;
+step semi: SELECT count(*), sum(a.id) FROM km_t a WHERE a.id NOT IN (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND b.id IN (SELECT id FROM km_h WHERE g = 2 AND id < 5) OFFSET 0);
+count|sum
+-----+---
+   14|150
+(1 row)
+
+step anti: SELECT count(*), sum(a.id) FROM km_t a WHERE a.id NOT IN (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND NOT EXISTS (SELECT FROM km_h h WHERE h.id = b.id AND h.id < 16) OFFSET 0);
+count|sum
+-----+---
+    5| 45
+(1 row)
+
+step semi2: SELECT count(*), sum(a.id) FROM km_t a WHERE NOT EXISTS (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND b.id IN (SELECT id FROM km_h WHERE g = 2 AND id < 5) OFFSET 0) OR a.id < 0;
+count|sum
+-----+---
+   14|150
+(1 row)
+
+step anti2: SELECT count(*), sum(a.id) FROM km_t a WHERE a.id NOT IN (SELECT c.id FROM km_b b LEFT JOIN km_p c ON c.x = b.x WHERE c.id = a.id AND b.id > 0 AND NOT EXISTS (SELECT FROM km_h h WHERE h.id = b.id AND h.id < 16 AND h.g < 3) OFFSET 0);
+count|sum
+-----+---
+    5| 45
+(1 row)
+

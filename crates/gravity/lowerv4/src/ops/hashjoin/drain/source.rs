@@ -71,7 +71,7 @@ struct Drain<'g> {
     /// B4c-2: phase 2 (the build may spill: a spill pair follows the probe), join/drain_part.rs.
     spill: Option<Spill>,
     /// D2625: a RIGHT SEMI / RIGHT ANTI drain over a table kept across a rerun set's calls (its build in no set): the
-    /// marks are cleared at the nest inner's re-open (`reopen`), before the set's probe runs.
+    /// marks are cleared at the nest inner's re-open (`reopen`), before the set's probe runs (`rerun_with`).
     reset: bool,
     /// The last run of wanted records `next_window` found, `[start, end)` (frame words, byte offsets; both 0 at an open):
     /// a reader that takes one record per window (the spooled form's fill, a stop) resumes inside it without scanning its
@@ -117,12 +117,24 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 'g> {
     // free again once its life ends, so an earlier producer (a lower join's build) may hold it, and phase 2 never ran.
     let probe = gx.life_of(k, *matches).map(|l| l.0 as usize);
     let spill = probe.filter(|&q| px.pass_after.contains(&q)).map(|_| crate::ops::hashjoin::drain::part::words(px, k, consumed));
-    let reset = matches!(jointype, JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI) && !gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(life.0 as u16)));
+    let reset = matches!(jointype, JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI) && !gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(life.0 as u16))) && probe.is_some_and(|q| rerun_with(gx, k, q));
     let site = if inner { None } else { wide_site(px, k, *jointype, probe) };
     // words 0-2 are phase 2's (part.rs `words`)
     let mut w = |i: u8| px.frame_word(WordKey::Open { face: Face::Join, k, j: u64::MAX, i }) as i32 * 8;
     let run = [w(3), w(4)];
     mcx::pg_box_dyn!(px.mcx(), Drain { sh, life, consumed, marked, drop, outer, hv: VCell::new(None), spill, reset, run, slot, site, wide: VCell::new(None) } => dyn SourceMech + 'g)
+}
+
+/// Whether the re-open of inner `k` runs pipeline `q` again. A probe it does not run keeps the marks it set: the drain reads
+/// the same rows at every re-open, and cleared marks would send none of them (RIGHT SEMI) or all (RIGHT ANTI).
+fn rerun_with(gx: &crate::graph::Gx<'_, '_>, k: usize, q: usize) -> bool {
+    let ps = gx.pipelines();
+    let Some((o, j)) = k.checked_sub(ps.len()).and_then(|i| ps.inners().get(i).map(|x| x.0)) else { return false };
+    let set = match ps[o].ops.get(j) {
+        Some(Op::SubPlan(d)) => crate::rerun::sets::sub_set_index(gx, o, j, d.plan_id),
+        _ => crate::rerun::sets::nest_set_index(gx, o, j),
+    };
+    set.is_some_and(|i| gx.graph.reruns[i].pipelines.contains(&(q as u16)))
 }
 
 /// D3024 (b): the nominal driving site of drain pipeline `k` when it may run wide over slices of its build's records: its
