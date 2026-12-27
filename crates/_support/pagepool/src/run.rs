@@ -362,21 +362,57 @@ pub(crate) fn shrink_run(addr: usize, k: u32, keep: u32) {
     state::free_runs_locked(&g, tail, k - keep, 0);
 }
 
-/// One batch of `bucket` blocks for `hint.class`: a run with parked blocks first, else freshly carved runs.
+/// A batch from a carved run is about this many bytes: a chain writes a link into each of its blocks, so one of the whole
+/// run faulted all of it in for a thread that wanted one block (up to 64 KiB a thread and bucket).
+const CHUNK: usize = 8 << 10;
+
+/// A key's carved run whose blocks from `next` on no batch had yet (`central::fresh`, under the class lock). They count
+/// as stranded, not in the run's `used`: the run goes free once the blocks handed out are home.
+#[derive(Clone, Copy)]
+struct Fresh {
+    run: usize,
+    next: u32,
+    zero: bool,
+}
+
+impl Fresh {
+    fn of(key: Key) -> Option<Fresh> {
+        let w = central::fresh(key).load(Relaxed);
+        (w != 0).then(|| Fresh { run: (w as u32 - 1) as usize, next: (w >> 32) as u16 as u32, zero: w >> 48 != 0 })
+    }
+
+    fn set(key: Key, f: Option<Fresh>) {
+        central::fresh(key).store(f.map_or(0, |f| (f.zero as u64) << 48 | (f.next as u64) << 32 | (f.run as u64 + 1)), Relaxed);
+    }
+}
+
+/// One batch of `bucket` blocks for `hint.class`: a run with parked blocks first, else the next of the run being carved,
+/// else of a fresh one.
 pub(crate) fn carve(bucket: u8, hint: Hint) -> Option<Batch> {
     let key = Key::new(hint.class, central::bucket_slot(bucket));
     let g = state::lock(hint.class);
     if let Some(b) = unpark_locked(key) {
         return Some(b);
     }
-    let k = carve_runs(bucket);
-    let (addr, zero) = state::take_runs_locked(&g, k, carve_align(bucket), hint.zero)?;
-    let s = bucket_bytes(bucket);
-    let n = blocks_per(bucket);
-    mark(addr, k, word(KIND_BLOCKS, bucket, k, hint.class, hint.tag, n));
-    stats::WASTE.fetch_add((k as usize * RUN - n as usize * s) as isize, Relaxed);
+    let (s, n) = (bucket_bytes(bucket), blocks_per(bucket));
+    let f = match Fresh::of(key) {
+        Some(f) => f,
+        None => {
+            let k = carve_runs(bucket);
+            let (addr, zero) = state::take_runs_locked(&g, k, carve_align(bucket), hint.zero)?;
+            mark(addr, k, word(KIND_BLOCKS, bucket, k, hint.class, hint.tag, 0));
+            stats::WASTE.fetch_add((k as usize * RUN - n as usize * s) as isize, Relaxed);
+            stats::STRANDED.fetch_add((n as usize * s) as isize, Relaxed);
+            Fresh { run: run_index(addr), next: 0, zero }
+        }
+    };
+    let m = ((CHUNK / s) as u32).clamp(1, n - f.next);
+    let next = f.next + m;
+    Fresh::set(key, (next < n).then_some(Fresh { next, ..f }));
+    rmeta(f.run).word.fetch_add((m as u64) << 32, Release);
+    stats::STRANDED.fetch_sub((m as usize * s) as isize, Relaxed);
     drop(g);
-    Some(central::chain(addr, s, n, zero))
+    Some(central::chain(run_addr(f.run) + f.next as usize * s, s, m, f.zero))
 }
 
 /// Pop a run with parked blocks off `key`'s list and take them all (class lock held).
@@ -443,13 +479,18 @@ pub(crate) fn home(key: Key, head: u32, n: u32) {
     }
 }
 
-/// A block run with every block home: give its runs back to the superpage (class lock held).
+/// A block run with every block home that a batch had: give its runs back to the superpage (class lock held).
 fn free_blocks_run_locked(g: &state::Guard, r: usize, w: u64, parked: u32) {
     let k = w_runs(w);
     let s = bucket_bytes(w_bucket(w));
     let n = blocks_per(w_bucket(w));
-    debug_assert_eq!(parked, n);
-    stats::STRANDED.fetch_sub((parked as usize * s) as isize, Relaxed);
+    let key = Key::new(w_class(w), central::bucket_slot(w_bucket(w)));
+    let fresh = Fresh::of(key).filter(|f| f.run == r);
+    debug_assert_eq!(parked + fresh.map_or(0, |f| n - f.next), n);
+    if fresh.is_some() {
+        Fresh::set(key, None);
+    }
+    stats::STRANDED.fetch_sub((n as usize * s) as isize, Relaxed);
     stats::WASTE.fetch_sub((k as usize * RUN - n as usize * s) as isize, Relaxed);
     let addr = run_addr(r);
     rmeta(r).aux.store(0, Relaxed);

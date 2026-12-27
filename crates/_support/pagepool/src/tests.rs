@@ -60,6 +60,7 @@ fn pool_kernels() {
     for _ in 0..rounds {
         shelf_spills_half_to_central();
         blocks_are_distinct_and_aligned();
+        a_run_is_carved_as_it_is_used();
         runs_grow_and_shrink_in_place();
         a_thread_frees_what_another_took();
         dead_pages_round_trip();
@@ -113,6 +114,26 @@ fn blocks_are_distinct_and_aligned() {
         }
     }
     flush_shelf();
+    balanced();
+}
+
+/// One block wanted: one chunk of its run is linked (each link faults a page), the rest is carved by later batches, and
+/// the run is freed with its tail never handed out.
+fn a_run_is_carved_as_it_is_used() {
+    let runs = |v: &[NonNull<u8>]| v.iter().map(|p| p.as_ptr() as usize / RUN).collect::<std::collections::BTreeSet<_>>();
+    flush_shelf();
+    purge_now(usize::MAX, None);
+    let held = shelf::mine();
+    let mut v = take_n(1, 2048, Class::Task);
+    assert!(shelf::mine() - held < 8 << 10, "{} B linked for one block", shelf::mine() - held);
+    v.extend(take_n(RUN / 2048 - 1, 2048, Class::Task));
+    assert_eq!(runs(&v).len(), 1, "the later batches come from the same run");
+    let mut w = take_n(1, 2048, Class::Task);
+    assert!(runs(&w).is_disjoint(&runs(&v)));
+    w.append(&mut v);
+    give_all(w, 2048);
+    flush_shelf();
+    purge_now(usize::MAX, None);
     balanced();
 }
 

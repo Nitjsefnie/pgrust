@@ -222,12 +222,14 @@ struct Head {
     bytes: AtomicUsize,
     /// Runs with parked blocks (run index + 1; 0 = none), under the class lock.
     parked: AtomicU32,
+    /// The carved run whose last blocks no batch had yet (`run::Fresh`; 0 = none), under the class lock.
+    fresh: AtomicU64,
     /// Pops so far (wrapping; a racy count is enough: the purger asks only whether it moved).
     pops: AtomicU32,
 }
 
 static HEADS: [Head; KEYS] =
-    [const { Head { stack: Stack::new(), bytes: AtomicUsize::new(0), parked: AtomicU32::new(0), pops: AtomicU32::new(0) } }; KEYS];
+    [const { Head { stack: Stack::new(), bytes: AtomicUsize::new(0), parked: AtomicU32::new(0), fresh: AtomicU64::new(0), pops: AtomicU32::new(0) } }; KEYS];
 
 pub(crate) fn chain(addr: usize, s: usize, n: u32, zero: bool) -> Batch {
     for j in 0..n as usize {
@@ -288,6 +290,11 @@ pub(crate) fn pops(k: Key) -> u32 {
 #[inline]
 pub(crate) fn parked(k: Key) -> &'static AtomicU32 {
     &HEADS[k.index()].parked
+}
+
+#[inline]
+pub(crate) fn fresh(k: Key) -> &'static AtomicU64 {
+    &HEADS[k.index()].fresh
 }
 
 pub(crate) fn keys() -> impl Iterator<Item = Key> {
