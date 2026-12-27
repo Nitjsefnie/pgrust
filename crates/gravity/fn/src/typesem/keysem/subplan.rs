@@ -14,7 +14,7 @@ use super::Procs;
 pub fn cross_forms(lt: Oid, rt: Oid) -> R<Option<(u64, u64)>> {
     let (l, r) = (super::super::form(lt)?, super::super::form(rt)?);
     Ok(match (l, r) {
-        (Ok((lform, _)), Ok((rform, _))) => Some((lform, rform)),
+        (Ok(l), Ok(r)) => Some((l.id(), r.id())),
         _ => None,
     })
 }
@@ -41,18 +41,14 @@ pub fn float_cross(lt: Oid, rt: Oid, procs: &Procs) -> Option<(bool, bool)> {
 /// the `=` at any level) under collation `coll` names the procs the operator's own hash support names (`procs`: the test's
 /// equality on both sides and its left and right hash functions). `None` for any other.
 pub fn user_set_key(t: Oid, coll: Oid, procs: &Procs) -> R<Option<u64>> {
-    let spec = match super::user::user_key(t)? {
-        Ok(spec) => spec,
-        Err(_) => return Ok(None),
-    };
-    let uk = super::user::spec(spec)?;
+    let Ok(uk) = super::user::user_key(t)? else { return Ok(None) };
     let id = |p: Oid| -> R<Option<u32>> { Ok(crate::resolved::resolve(p)?.ok()) };
     if uk.byval || uk.coll != coll || procs.eq == 0 || procs.rhs_eq != procs.eq || id(procs.eq)? != Some(uk.eq) || uk.hash == 0
         || id(procs.lhs_hash)? != Some(uk.hash) || id(procs.rhs_hash)? != Some(uk.hash)
     {
         return Ok(None);
     }
-    Ok(Some(spec))
+    Ok(Some(uk.id()))
 }
 
 /// D2849: the canonical form of array key type `t` when PostgreSQL's hashed SubPlan hashes it by `hash_array` over an
@@ -71,7 +67,7 @@ pub fn element_raise(t: Oid, coll: Oid, procs: &Procs) -> R<Option<u64>> {
     if elem == 0 || !types_core::quiet::hash_needs_collation(typcache::lookup_type_cache(elem, typcache::TYPECACHE_HASH_PROC)?.hash_proc()) {
         return Ok(None);
     }
-    Ok(super::super::form(t)?.ok().map(|(id, _)| id))
+    Ok(super::super::form(t)?.ok().map(|f| f.id()))
 }
 
 #[cfg(test)]

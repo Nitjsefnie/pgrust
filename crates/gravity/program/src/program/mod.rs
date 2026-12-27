@@ -57,6 +57,8 @@ pub struct Program {
     /// D3438: the template each backend rebuilds this program's host state from (lowerv4 `hir::rebuild`), set where the
     /// program is filed without its `owner` (the process-wide tier's): immutable, shared by every backend that runs it.
     pub hosted: Option<std::sync::Arc<dyn core::any::Any + Send + Sync>>,
+    /// What the program's IR names by content id (gravity_fn `typesem::interned`), held while the program lives, and its bytes.
+    interned: (Vec<std::sync::Arc<dyn core::any::Any + Send + Sync>>, usize),
     pub instr: ArenaVec<(i32, u8)>, // EXPLAIN ANALYZE's cells (ENTRY E1): `ProgramBlock.instr[i]` counts ctr `.1` of plan node `.0`
     /// planprod P1-b: frozen into `side.v4`, the program's own arena (`with_v4` / `set_v4`); declared before `side`, so the
     /// descriptors drop before their arena.
@@ -266,6 +268,12 @@ impl Program {
         self
     }
 
+    /// Holds the values the program's IR names by content id, `bytes` of them.
+    pub fn with_interned(mut self, values: Vec<std::sync::Arc<dyn core::any::Any + Send + Sync>>, bytes: usize) -> Program {
+        self.interned = (values, bytes);
+        self
+    }
+
     /// Re-keys `key` and `bind_key` alike with what `f` hashes.
     fn fold(&mut self, f: impl Fn(&mut Fnv128)) {
         for k in [&mut self.key, &mut self.bind_key] {
@@ -472,7 +480,7 @@ impl Program {
         let slots = Program::validate_dag(&mut ps, nslots, a, chain);
         let used = a.used();
         assert!(used <= bytes, "program arena: {used} of {bytes}");
-        Program { key, bind_key, layout, sites: s, out: o, write, pipelines: ps, slots, out_region: 0, codes, arena, owner: None, hosted: None, instr: ArenaVec::new_in(ArenaRef::EMPTY), v4: None, used: 0, v4_lowered: false, locks: ArenaVec::new_in(ArenaRef::EMPTY), writes: ArenaVec::new_in(ArenaRef::EMPTY), side: Side::default(), write_end: END_STATEMENT, front: pgsync::OnceLock::new(), ledger: Ledgered::default() }
+        Program { key, bind_key, layout, sites: s, out: o, write, pipelines: ps, slots, out_region: 0, codes, arena, owner: None, hosted: None, interned: (Vec::new(), 0), instr: ArenaVec::new_in(ArenaRef::EMPTY), v4: None, used: 0, v4_lowered: false, locks: ArenaVec::new_in(ArenaRef::EMPTY), writes: ArenaVec::new_in(ArenaRef::EMPTY), side: Side::default(), write_end: END_STATEMENT, front: pgsync::OnceLock::new(), ledger: Ledgered::default() }
     }
 
     /// The DAG rules (§2 decision 4): a pipeline never consumes what it produces; every consumed slot was produced by an earlier pipeline (the nearest producer of it: so the program order is a topological order and the graph acyclic); producing a slot again ends the earlier
@@ -544,13 +552,13 @@ impl Program {
         self.arena.handle().used()
     }
 
-    /// Every byte the program holds: its blocks and arenas, its machine code, and what its codes hold beside that
-    /// (`Code::kept`).
+    /// Every byte the program holds: its blocks and arenas, its machine code, what its codes hold beside that
+    /// (`Code::kept`), and what its IR names (`interned`).
     pub fn held_bytes(&self) -> usize {
         let v4 = self.v4.as_ref().map_or(0, |_| memledger::arc_bytes::<crate::protos::V4Descs<ArenaRef>>());
         let side = [self.side.instr.as_ref(), self.side.locks.as_ref(), self.side.writes.as_ref(), self.side.v4.as_ref()];
         let arenas: u64 = core::iter::once(&self.arena).chain(side.into_iter().flatten()).map(|a| a.ledger_bytes().0).sum();
-        (memledger::arc_bytes::<Program>() + v4 + arenas) as usize + self.code_bytes() + self.codes.iter().map(Code::kept).sum::<usize>()
+        (memledger::arc_bytes::<Program>() + v4 + arenas) as usize + self.code_bytes() + self.codes.iter().map(Code::kept).sum::<usize>() + self.interned.1
     }
 
     /// A cache files the program: `bytes`, what it and its template hold, are on the program caches' count until its last

@@ -9,5 +9,5 @@ use types_core::Oid;
 /// whose subtype opclass the exact image cannot keep, an array of such ranges, a domain over either); none for any other
 /// type, and when a catalog read fails (the key keeps its exact image, as before K4).
 pub fn bucket(typid: Oid) -> Option<u64> {
-    super::super::bucket_form(typid).ok().flatten().map(|f| f.0)
+    super::super::bucket_form(typid).ok().flatten().map(|f| f.id())
 }

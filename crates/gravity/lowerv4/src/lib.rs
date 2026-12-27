@@ -145,6 +145,7 @@ pub fn program_order<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<'p
 
 fn lower_scoped<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<'p>, facts: &dyn Facts, catalog: &dyn Catalog<'p>, plan: &mut dyn WordPlan<'p>, opts: gravity_lower::LowerOpts, diag: Option<&mut frame::diag::Report>, lazy: bool) -> Result<Lowered, Refusal> {
     memo::write(memo::key_of(&graph.pipelines), |m| m.lazy = lazy);
+    let interned = gravity_fn::typesem::interned::Keeping::start();
     let over = crate::ops::group::regroup::regroup(arena, mcx, graph, facts, catalog); // D1210: the pair groups the pair set cannot hold, re-declared
     let gx = graph::Gx { graph, facts, catalog, over: over.as_ref(), mcx };
     crate::rerun::params::supply(&gx, plan); // M8 L0-w: every executor parameter's word, in both modes
@@ -166,6 +167,7 @@ fn lower_scoped<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<'p>, fa
             l.descs.no_cache_why = if hold { "errorhold" } else { "list" };
         }
         l.descs.no_cache |= lists || hold;
+        l.interned = interned.finish();
         l
     })
 }

@@ -585,17 +585,17 @@ pub fn resolve(mcx: mcx::Mcx<'_>, req: &KeyReq) -> PgResult<Result<KeySem, TypeC
         // cache the catalog cannot read keeps the type's form, as before). A built-in operator over one type is that
         // type's own `=` (the type cache is read for a user operator only: a crate rig installs no syscache)
         match super::form(lt)? {
-            Ok((id, _)) if builtin(op) => By::Canonical(id),
-            Ok((id, _)) => match (eq_form_of(mcx, eq, lt), eq_form_of(mcx, rhs_eq, rt)) {
+            Ok(f) if builtin(op) => By::Canonical(f.id()),
+            Ok(f) => match (eq_form_of(mcx, eq, lt), eq_form_of(mcx, rhs_eq, rt)) {
                 (Ok(EqForm::Bytes), Ok(EqForm::Bytes)) => match super::form(types_core::catalog::BYTEAOID)? {
-                    Ok((b, _)) => By::Canonical(b),
+                    Ok(b) => By::Canonical(b.id()),
                     Err(_) => By::Fmgr,
                 },
                 (Ok(EqForm::Other | EqForm::Bytes | EqForm::User), _) | (_, Ok(EqForm::Other | EqForm::Bytes | EqForm::User)) => By::Fmgr,
                 // D2642: an image keys equal values as one; the table finds them only when the hash procs are the
                 // type's own (a hashvarlena wrapper over numeric's = hashes 1.0 and 1.00 apart)
                 _ if !hash_own(mcx, lhs_hash, lt)? || !hash_own(mcx, rhs_hash, rt)? => By::Fmgr,
-                _ => By::Canonical(id),
+                _ => By::Canonical(f.id()),
             },
             // equivclass#53: a type with no form of its own over one built-in type's own procs keys by its word as that
             // type does (`alias_word`)

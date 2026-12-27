@@ -26,6 +26,9 @@
 //! cache entry from before the DDL (array_eq's memo: its equality's call info is reset when the type cache sees the new
 //! operator, "cache lookup failed for function 0", K15). A run in flight across the DDL (a cursor) keeps its own spec's
 //! classes, as PostgreSQL's executor keeps the call info it bound at its start.
+use std::sync::Arc;
+
+use super::super::interned::{Interned, Table};
 use super::super::R;
 
 type Oid = u32;
@@ -72,7 +75,8 @@ pub fn per_row(id: u64) -> bool {
     spec(id).is_ok_and(|k| k.row == PER_ROW)
 }
 
-static SPECS: pgsync::RwLock<Vec<(u64, UserKey)>> = pgsync::RwLock::new(Vec::new()); // alloc: Cold
+/// The user keys of the programs that live, by id.
+static SPECS: Table<UserKey> = Table::new();
 
 /// The even stamps (`UserKey::stamp`) of resolutions whose reads may not be the committed catalog (a lagged view, this
 /// backend's own uncommitted DDL): each its own spec, never met again.
@@ -80,7 +84,7 @@ static OWN_STAMPS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64
 
 /// `read`'s user key, recorded (gravity_deps: the reads join the lowering's recording too), stamped by what it read
 /// (`UserKey::stamp`) and interned.
-fn stamped(read: impl FnOnce() -> R<Result<UserKey, &'static str>>) -> R<Result<u64, &'static str>> {
+fn stamped(read: impl FnOnce() -> R<Result<UserKey, &'static str>>) -> R<Result<Arc<Interned<UserKey>>, &'static str>> {
     let (k, deps) = gravity_deps::recording(read);
     let stamp = match deps.committed_stamp() {
         Some(s) => (s as u64 ^ (s >> 64) as u64) | 1,
@@ -120,11 +124,11 @@ pub enum Road {
     Sorted,
 }
 
-/// The user key of key type `typid`, interned: its id, or the reason it has none (`form`'s own refusal when that is not
+/// The user key of key type `typid`, interned, or the reason it has none (`form`'s own refusal when that is not
 /// a user-code one, or the support function the type lacks). A type `form` keeps has no user key. A by-value type's key
 /// is its word (D2723), a by-reference one's its value; a type with neither a hash proc nor a comparison keeps its refusal, or
 /// one whose procs run SECURITY DEFINER. The lowering's call (the leader: it reads the catalog).
-pub(crate) fn user_key(typid: Oid) -> R<Result<u64, &'static str>> {
+pub(crate) fn user_key(typid: Oid) -> R<Result<Arc<Interned<UserKey>>, &'static str>> {
     user_key_for(typid, Road::Either)
 }
 
@@ -137,7 +141,7 @@ pub(crate) fn user_key(typid: Oid) -> R<Result<u64, &'static str>> {
 /// spec's hash 0: the host binary-searches its representatives), when the comparison agrees with the `=` that PostgreSQL
 /// groups adjacent sorted rows by (`cmp_agrees`); where it does not, PostgreSQL's groups depend on how its sort orders
 /// the comparison's ties, and the key keeps its refusal.
-pub(crate) fn user_key_for(typid: Oid, road: Road) -> R<Result<u64, &'static str>> {
+pub(crate) fn user_key_for(typid: Oid, road: Road) -> R<Result<Arc<Interned<UserKey>>, &'static str>> {
     stamped(|| user_key_read(typid, road))
 }
 
@@ -210,7 +214,7 @@ fn user_key_read(typid: Oid, road: Road) -> R<Result<UserKey, &'static str>> {
 /// two classes (kernels userfp.rs: record_eq's 42804 there is kept, and raised only when the recursive UNION's set holds
 /// the row PostgreSQL's table compares this one with). The lowering's call (the leader: it reads the catalog).
 pub fn record_user_key(req: &super::KeyReq, typid: Oid, cols: &[(Oid, Oid)]) -> R<Result<u64, &'static str>> {
-    stamped(|| record_user_key_read(req, typid, cols))
+    Ok(stamped(|| record_user_key_read(req, typid, cols))?.map(|k| k.id()))
 }
 
 /// `record_user_key`'s key, unstamped.
@@ -269,7 +273,7 @@ fn record_user_key_read(req: &super::KeyReq, typid: Oid, cols: &[(Oid, Oid)]) ->
 /// an image (the type's own `=`: no user key needed), and a SECURITY DEFINER or otherwise unresolvable proc keep a
 /// refusal. The lowering's call (the leader: it reads the catalog).
 pub fn op_user_key(req: &super::KeyReq, typid: Oid) -> R<Result<u64, &'static str>> {
-    stamped(|| op_user_key_read(req, typid))
+    Ok(stamped(|| op_user_key_read(req, typid))?.map(|k| k.id()))
 }
 
 /// `op_user_key`'s key, unstamped.
@@ -310,7 +314,7 @@ fn op_user_key_read(req: &super::KeyReq, typid: Oid) -> R<Result<UserKey, &'stat
 /// non-zero), so no other site's representatives come first. A pseudo-type, a by-value type wider than a word, a
 /// `raise_hash` key and an unresolvable proc keep a refusal. The lowering's call (the leader: it reads the catalog).
 pub fn subplan_user_key(req: &super::KeyReq, typid: Oid, site: u64) -> R<Result<u64, &'static str>> {
-    stamped(|| subplan_user_key_read(req, typid, site))
+    Ok(stamped(|| subplan_user_key_read(req, typid, site))?.map(|k| k.id()))
 }
 
 fn subplan_user_key_read(req: &super::KeyReq, typid: Oid, site: u64) -> R<Result<UserKey, &'static str>> {
@@ -353,17 +357,13 @@ fn row_id(cols: &[(Oid, Oid)]) -> u64 {
 /// finds what PG's finds. The procs are user code that reaches SPI, so the pipeline that calls them runs on the leader
 /// (`resolved::leader_only`). `None`: no user key, or other procs. The lowering's call.
 pub fn hashed_user_key(typid: Oid, coll: Oid, eq_proc: Oid, hash_proc: Oid) -> R<Option<u64>> {
-    let id = match user_key(typid)? {
-        Ok(id) => id,
-        Err(_) => return Ok(None),
-    };
-    let k = spec(id)?;
+    let Ok(k) = user_key(typid)? else { return Ok(None) };
     let fmgr = |p: Oid| -> R<Option<u32>> { Ok(crate::resolved::resolve(p)?.ok().filter(|&r| r != 0)) };
     if k.hash == 0 || k.coll != coll || fmgr(eq_proc)? != Some(k.eq) || fmgr(hash_proc)? != Some(k.hash) {
         return Ok(None);
     }
     crate::resolved::leader_only();
-    Ok(Some(id))
+    Ok(Some(k.id()))
 }
 
 const F_HASH_ARRAY: Oid = 626;
@@ -465,17 +465,35 @@ fn cmp_agrees(typid: Oid, depth: u32) -> R<bool> {
     }
 }
 
-fn intern(k: UserKey) -> u64 {
-    let id = id_of(&k);
-    let mut t = SPECS.write().unwrap_or_else(|e| e.into_inner());
-    if !t.iter().any(|e| e.0 == id) {
-        t.push((id, k)); // alloc: Cold
-    }
-    id
+fn intern(k: UserKey) -> Arc<Interned<UserKey>> {
+    SPECS.intern(id_of(&k), k, 0)
 }
 
-/// The user key of id `id` (any thread, no catalog); an error when no lowering in this process interned it.
+/// The user key of id `id` (any thread, no catalog); an error when no program or running lowering holds it.
 pub fn spec(id: u64) -> R<UserKey> {
-    let t = SPECS.read().unwrap_or_else(|e| e.into_inner());
-    t.iter().find(|e| e.0 == id).map(|e| e.1).ok_or_else(|| Box::new(crate::PgError::error(format!("gravity: rep.hosted.hash: user key {id:#x} was not built in this process")))) // alloc: Cold
+    SPECS.get(id).map(|k| **k).ok_or_else(|| Box::new(crate::PgError::error(format!("gravity: rep.hosted.hash: user key {id:#x} was not built in this process")))) // alloc: Cold
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::interned::Keeping;
+    use super::*;
+
+    /// The user keys of a stream of lowerings, each a new one (another type, or one type read again under uncommitted DDL),
+    /// are the living programs' only: none stays once its program is gone.
+    #[test]
+    fn a_user_key_lives_as_long_as_the_programs_that_name_it() {
+        const KEY: UserKey = UserKey { typid: 0xFFFF_F0F0, eq: 1, hash: 2, cmp: 0, coll: 0, len: -1, byval: false, stamp: 0, row: 0, site: 0 };
+        let lowering = |typid: Oid| {
+            let l = Keeping::start();
+            let id = stamped(|| Ok(Ok(UserKey { typid, ..KEY }))).unwrap().unwrap().id();
+            (id, l.finish())
+        };
+        let (kept, program) = lowering(KEY.typid);
+        let gone: Vec<u64> = (1..1000).map(|n| lowering(KEY.typid - n).0).collect();
+        assert_eq!(spec(kept).unwrap().typid, KEY.typid);
+        assert!(!gone.iter().any(|&id| SPECS.holds(id)) && spec(gone[0]).is_err());
+        drop(program);
+        assert!(!SPECS.holds(kept));
+    }
 }

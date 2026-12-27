@@ -67,6 +67,8 @@ mod t_core_d795_rig_io;
 mod t_core_diag;
 #[path = "../../lowerv4/tests/core_emit.rs"]
 mod t_core_emit;
+#[path = "../../lowerv4/tests/core_interned_forms.rs"]
+mod t_core_interned_forms;
 #[path = "../../lowerv4/tests/core_m0_faces.rs"]
 mod t_core_m0_faces;
 #[path = "../../lowerv4/tests/core_m1_frame.rs"]

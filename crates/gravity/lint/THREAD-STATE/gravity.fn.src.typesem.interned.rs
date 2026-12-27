@@ -1,0 +1,1 @@
+gravity/fn/src/typesem/interned.rs	KEPT	keys	scope:Keeping	leader	lowering scope: the forms and user keys the running lowering interned, taken by finish for its programs; Keeping's guard restores the outer lowering's

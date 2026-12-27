@@ -210,7 +210,7 @@ fn lowered(arena: &Arena, by_ref: bool) -> Lowered {
     pipelines.push(Pipeline::serial(-1, End::Breaker(SPOOL), Reason::NoDrivingSite));
     pipelines.push(Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite).consuming_one(0));
     let layout = Layout { nsites: 0, out_natts: out.len() as u16, out_rows: 16, scratch_bytes: 0, exec_bytes: 0 };
-    Lowered { ir: pb.finish(), funcs, tagged: Vec::new(), staged: gravity_fn::arena::ChargedVec::none(), descs: Descs { layout, sites: ArenaVec::with_capacity_in(0, a), out, write: WritePlan::SELECT, pipelines, out_region: 0, owner: gravity_lower::no_owner(), no_cache: false, no_cache_why: "", instr: Vec::new(), v4: Default::default(), used: 0, locks: Vec::new(), writes: Vec::new(), write_end: gravity_program::program::END_STATEMENT }, key: None }
+    Lowered { ir: pb.finish(), funcs, tagged: Vec::new(), interned: Default::default(), staged: gravity_fn::arena::ChargedVec::none(), descs: Descs { layout, sites: ArenaVec::with_capacity_in(0, a), out, write: WritePlan::SELECT, pipelines, out_region: 0, owner: gravity_lower::no_owner(), no_cache: false, no_cache_why: "", instr: Vec::new(), v4: Default::default(), used: 0, locks: Vec::new(), writes: Vec::new(), write_end: gravity_program::program::END_STATEMENT }, key: None }
 }
 
 fn program(arena: &Arena, by_ref: bool, backend: Backend) -> Program {

@@ -65,7 +65,7 @@ crate::contract::host! {
     }
 
     /// `m6_hosted_fp` (lowerv4 rep.hosted.hash): the exact Fp128 of the key value at `datum` (a varlena of any header
-    /// form, or a fixed by-reference value's bytes) of the canonical form whose id is `form` (canon.rs `by_id`: the
+    /// form, or a fixed by-reference value's bytes) of the canonical form whose id is `form` (typesem `with_id`: the
     /// program's, from its lowering) under the process seed at `out[0..2]`, 0: the Fp128 of its canonical form
     /// (gravity_fn canon.rs: array / composite / range walked, floats, numerics, intervals, names and bpchars folded to
     /// one image per equal value), so equal values under the type's `=` have one image. ERROR (stashed) on a type with
@@ -77,7 +77,7 @@ crate::contract::host! {
         // the host ABI takes every pointer as a 64-bit word (gravity_abi::host; wasm32: the word, not an i32)
         let datum = datum as *const u8;
         let out = out as *mut u64;
-        match gravity_fn::typesem::by_id(form).and_then(|f| hosted_fp(datum, f)) {
+        match gravity_fn::typesem::with_id(form, |f| hosted_fp(datum, f)) {
             Ok(fp) => {
                 out.write_unaligned(fp[0]);
                 out.add(1).write_unaligned(fp[1]);

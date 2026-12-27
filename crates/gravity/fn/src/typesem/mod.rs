@@ -27,13 +27,17 @@
 //! syscache seams and runs at lowering only, on the leader; the program hands the host entry (kernels `m6_hosted_fp`) the
 //! content id of that exact interned form, which it resolves in any thread (a pool worker's has no catalog).
 
+use std::sync::Arc;
+
 use crate::PgError;
+use interned::{Interned, Table};
 
 /// hosts ops/agg/trans's run-time type-cache reads (its family's sibling file).
 pub mod aggtrans;
 pub mod collation;
 pub mod image;
 pub mod integral;
+pub mod interned;
 pub mod keysem;
 /// gravity_expr's catalog adapter reads (its family's sibling file).
 pub mod expr;
@@ -267,12 +271,9 @@ pub fn claims_coll_bytes(coll: Oid) -> bool {
     syscache_seams::lookup_pg_collation_shape::is_installed() && coll_bytes(coll).unwrap_or(false)
 }
 
-/// Every distinct form the lowerings built, interned by its content id (`id_of`: one leaked copy per distinct form,
-/// never mutated or freed: bounded by the distinct key types' forms). A program carries its lowering's form id, a
-/// constant that is the same in every process (IR pins stay exact); a catalog change's new form is a new id, so a later
-/// ALTER TYPE, or another session's uncommitted one, never changes what a lowered program reads. The host resolves the id
-/// here (`by_id`) in any thread, a pool worker's included, which has no catalog.
-static INTERNED: pgsync::RwLock<Vec<(u64, &'static Form)>> = pgsync::RwLock::new(Vec::new()); // alloc: Cold
+/// The distinct forms of the programs that live, by content id (`id_of`): a program carries its lowering's form id, which
+/// the host resolves here (`with_id`).
+static INTERNED: Table<Form> = Table::new();
 
 /// A form's content id: the SipHash (fixed keys) of its structure, the same in every process.
 fn id_of(f: &Form) -> u64 {
@@ -283,9 +284,9 @@ fn id_of(f: &Form) -> u64 {
     h.finish()
 }
 
-/// The canonical form of key type `typid` as this session's catalog shows it now, interned, with its id; or the reason
+/// The canonical form of key type `typid` as this session's catalog shows it now, interned; or the reason
 /// it has none. The lowering's call (the leader: a pool worker has no catalog); a catalog read that fails is the error.
-pub fn form(typid: Oid) -> R<Result<(u64, &'static Form), &'static str>> {
+pub fn form(typid: Oid) -> R<Result<Arc<Interned<Form>>, &'static str>> {
     let f = match build(typid, 0)? {
         Ok(f) => f,
         Err(why) => return Ok(Err(why)),
@@ -294,13 +295,13 @@ pub fn form(typid: Oid) -> R<Result<(u64, &'static Form), &'static str>> {
 }
 
 /// The canonical form of an anonymous record key whose columns are `cols` (each its type and collation: decompose's
-/// `facts::record::columns` of the ROW() every producer of the key agrees with), interned, with its id; or the reason it
+/// `facts::record::columns` of the ROW() every producer of the key agrees with), interned; or the reason it
 /// has none. `record_eq` compares two such records column by column, each by its type's default equality under the
 /// column's collation (a blessed ROW()'s column collation is its argument's, D1887), as it compares a named composite's,
 /// so the form is the composite form over the columns' forms in `record`'s storage (typlen -1, by reference, double
 /// aligned). A column with no form is the reason; so is one under a collation whose equal values are not its equal bytes,
 /// but a text, varchar or bpchar column (`coll_leaf`). The lowering's call, as `form`'s.
-pub fn record_form(cols: &[(Oid, Oid)]) -> R<Result<(u64, &'static Form), &'static str>> {
+pub fn record_form(cols: &[(Oid, Oid)]) -> R<Result<Arc<Interned<Form>>, &'static str>> {
     let mut forms = Vec::with_capacity(cols.len()); // alloc: Cold
     for &(typ, coll) in cols {
         if !coll_bytes(coll)? {
@@ -359,36 +360,43 @@ impl Form {
             Kind::Record(cols) => cols.iter().any(Form::holds_multirange),
         }
     }
+
+    /// The heap bytes the form's parts hold.
+    fn heap_bytes(&self) -> usize {
+        match &self.kind {
+            Kind::Leaf(_) => 0,
+            Kind::Array(f) | Kind::Range(f) | Kind::Multirange(f) => core::mem::size_of::<Form>() + f.heap_bytes(),
+            Kind::Record(cols) => cols.capacity() * core::mem::size_of::<Form>() + cols.iter().map(Form::heap_bytes).sum::<usize>(),
+        }
+    }
 }
 
-fn intern(f: Form) -> (u64, &'static Form) {
-    let id = id_of(&f);
-    let mut t = INTERNED.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(e) = t.iter().find(|e| e.0 == id) {
-        assert!(*e.1 == f, "gravity_fn canon: two forms with one id");
-        return *e;
-    }
-    let g: &'static Form = Box::leak(Box::new(f)); // alloc: Cold
-    t.push((id, g));
-    (id, g)
+fn intern(f: Form) -> Arc<Interned<Form>> {
+    let heap = f.heap_bytes();
+    INTERNED.intern(id_of(&f), f, heap)
 }
 
 thread_local! {
-    /// The last id this thread resolved (a group's rows repeat one key type): no lock per row.
-    static LAST: core::cell::Cell<(u64, usize)> = const { core::cell::Cell::new((0, 0)) };
+    /// The last form this thread resolved (a group's rows repeat one key type): no lock per row. Held until the next one's.
+    static LAST: core::cell::RefCell<Option<Arc<Interned<Form>>>> = const { core::cell::RefCell::new(None) };
 }
 
-/// The interned form of id `id` (any thread, no catalog); an error when no lowering in this process built it.
-pub fn by_id(id: u64) -> R<&'static Form> {
-    let (lid, lp) = LAST.with(core::cell::Cell::get);
-    if lid == id && lp != 0 {
-        // SAFETY: `lp` is an interned form's address: leaked, never freed or mutated
-        return Ok(unsafe { &*(lp as *const Form) });
-    }
-    let t = INTERNED.read().unwrap_or_else(|e| e.into_inner());
-    let f = t.iter().find(|e| e.0 == id).map(|e| e.1).ok_or_else(|| Box::new(PgError::error(format!("gravity: rep.hosted.hash: canonical form {id:#x} was not built in this process"))))?; // alloc: Cold
-    LAST.with(|c| c.set((id, f as *const Form as usize)));
-    Ok(f)
+/// `f` over the interned form of id `id` (any thread, no catalog); an error when no program holds one.
+pub fn with_id<T>(id: u64, f: impl FnOnce(&Form) -> R<T>) -> R<T> {
+    LAST.with(|last| {
+        if let Some(l) = last.borrow().as_ref().filter(|l| l.id() == id) {
+            return f(l);
+        }
+        let form = INTERNED.get(id).ok_or_else(|| Box::new(PgError::error(format!("gravity: rep.hosted.hash: canonical form {id:#x} was not built in this process"))))?; // alloc: Cold
+        let r = f(&form);
+        // held already: this is another form's `f`
+        if let Ok(mut l) = last.try_borrow_mut() {
+            let old = l.replace(form);
+            drop(l);
+            drop(old);
+        }
+        r
+    })
 }
 
 fn build(typid: Oid, depth: u32) -> R<Result<Form, &'static str>> {
@@ -525,7 +533,7 @@ fn subtype_equality(sub: Oid, opc: Oid) -> R<bool> {
 /// reads as its base. D2068: an array of such ranges buckets by the array of their bucket forms (array_eq runs range_eq
 /// on each element pair, so the clause on each candidate calls the opclass's comparison as PG's bucket scan does).
 /// `None` for every other type, a range `form` keeps, and one whose subtype or collation `form` refuses.
-pub fn bucket_form(typid: Oid) -> R<Option<(u64, &'static Form)>> {
+pub fn bucket_form(typid: Oid) -> R<Option<Arc<Interned<Form>>>> {
     Ok(bucket_build(typid, 0)?.map(intern))
 }
 
@@ -1377,77 +1385,66 @@ mod tests {
 
     #[test]
     fn an_interned_form_is_one_copy_per_distinct_form_and_resolves_from_any_thread() {
-        let (ia, a) = intern(Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(Leaf::Bytes, 4)]) }); // alloc: Cold
-        let (ib, b) = intern(Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(Leaf::Bytes, 4)]) }); // alloc: Cold
-        assert!(core::ptr::eq(a, b) && ia == ib, "one copy and one id per distinct form");
+        let a = intern(Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(Leaf::Bytes, 4)]) }); // alloc: Cold
+        let b = intern(Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(Leaf::Bytes, 4)]) }); // alloc: Cold
+        let ia = a.id();
+        assert!(Arc::ptr_eq(&a, &b) && ia == b.id(), "one copy and one id per distinct form");
         // ALTER TYPE .. ADD ATTRIBUTE: a new form is a new id; the old one stays live for the programs holding it
-        let (ic, _) = intern(Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(Leaf::Bytes, 4), leafform(Leaf::Varlena, -1)]) }); // alloc: Cold
-        assert_ne!(ia, ic);
-        assert_eq!(by_id(ia).unwrap().kind, Kind::Record(vec![leafform(Leaf::Bytes, 4)])); // alloc: Cold
+        let c = intern(Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(Leaf::Bytes, 4), leafform(Leaf::Varlena, -1)]) }); // alloc: Cold
+        assert_ne!(ia, c.id());
+        assert!(with_id(ia, |f| Ok(f.kind == Kind::Record(vec![leafform(Leaf::Bytes, 4)]))).unwrap()); // alloc: Cold
         // a pool worker's thread resolves it with no catalog; an id no lowering built is an error, not a catalog read
-        let got = std::thread::spawn(move || (by_id(ia).map(|f| f as *const Form as usize).ok(), by_id(0x5eed).is_err())).join().unwrap();
-        assert_eq!(got, (Some(a as *const Form as usize), true));
+        let got = std::thread::spawn(move || (with_id(ia, |f| Ok(f as *const Form as usize)).ok(), with_id(0x5eed, |_| Ok(())).is_err())).join().unwrap();
+        assert_eq!(got, (Some(&**a as *const Form as usize), true));
         // the id is content-derived: the same form, the same constant in every process (IR pins stay exact)
         assert_eq!(id_of(&leafform(Leaf::Numeric, -1)), id_of(&leafform(Leaf::Numeric, -1)));
     }
 
     /// e2e m6_hosted_canon_ddl's DDL steps as forms (M6-HOSTED hh, main 09-28): each DDL that changes what `=` means is a
     /// new content id; a type re-created with the same definition (a new OID) is the same id, the same interned copy and
-    /// no new entry; and `by_id`'s thread-local LAST, a memo of the immutable id -> form mapping, returns each id's own
+    /// no new entry; and `with_id`'s thread-local LAST, a memo of the immutable id -> form mapping, returns each id's own
     /// form however the ids alternate (never the previous one's).
     #[test]
     fn each_canon_ddl_step_is_a_new_id_and_last_never_serves_another_ids_form() {
         let rec = |a: Leaf, alen: i16| Form { len: -1, byval: false, align: 8, kind: Kind::Record(vec![leafform(a, alen), leafform(Leaf::Varlena, -1)]) }; // alloc: Cold
         // DROP + CREATE TYPE m6cd: (a int, b text) -> (a numeric, b text)
-        let (int_id, int_f) = intern(rec(Leaf::Bytes, 4));
-        let (num_id, num_f) = intern(rec(Leaf::Numeric, -1));
-        assert_ne!(int_id, num_id);
+        let int = intern(rec(Leaf::Bytes, 4));
+        let num = intern(rec(Leaf::Numeric, -1));
+        assert_ne!(int.id(), num.id());
         // DROP + CREATE DOMAIN m6cdd: over jsonb -> over text (a domain's form is its base's); the key function's
         // DROP + CREATE (RETURNS jsonb -> RETURNS text) is the same pair of forms
-        let (jb_id, jb_f) = intern(leafform(Leaf::Jsonb, -1));
-        let (tx_id, tx_f) = intern(leafform(Leaf::Varlena, -1));
-        assert_ne!(jb_id, tx_id);
-        // the same definition re-created (a new OID, the same content): the same id and copy, the table does not grow
-        let (again, again_f) = intern(rec(Leaf::Numeric, -1));
-        assert!(again == num_id && core::ptr::eq(again_f, num_f));
-        assert_eq!(INTERNED.read().unwrap().iter().filter(|e| e.0 == num_id).count(), 1, "one entry per content");
+        let jb = intern(leafform(Leaf::Jsonb, -1));
+        let tx = intern(leafform(Leaf::Varlena, -1));
+        assert_ne!(jb.id(), tx.id());
+        // the same definition re-created (a new OID, the same content): the same id and copy
+        assert!(Arc::ptr_eq(&intern(rec(Leaf::Numeric, -1)), &num));
         // LAST: alternating ids in one thread (a W8 worker's claims over two programs' keys) each resolve to their own form
-        for (id, f) in [(int_id, int_f), (num_id, num_f), (int_id, int_f), (jb_id, jb_f), (tx_id, tx_f), (jb_id, jb_f), (int_id, int_f)] {
-            assert!(core::ptr::eq(by_id(id).unwrap(), f), "{id:#x}: LAST served another id's form");
+        for f in [&int, &num, &int, &jb, &tx, &jb, &int] {
+            assert!(with_id(f.id(), |g| Ok(core::ptr::eq(g, &***f))).unwrap(), "{:#x}: LAST served another id's form", f.id());
         }
+        // one inside another's use, which keeps its own
+        assert!(with_id(int.id(), |f| Ok(with_id(num.id(), |g| Ok(*g == **num))? && *f == **int)).unwrap());
     }
 
-    /// The heap bytes an interned form holds (its box and its children's), for the interning table's growth debt.
-    fn bytes_of(f: &Form) -> usize {
-        core::mem::size_of::<Form>() + match &f.kind {
-            Kind::Leaf(_) => 0,
-            Kind::Array(e) | Kind::Range(e) | Kind::Multirange(e) => bytes_of(e),
-            Kind::Record(cols) => cols.iter().map(bytes_of).sum::<usize>() + (cols.capacity() - cols.len()) * core::mem::size_of::<Form>(),
-        } + 8 + core::mem::size_of::<(u64, &Form)>()
-    }
-
+    /// The table holds the forms of the programs that live, whatever the churn of types: a form no program holds any more
+    /// is out of it, but the one a thread resolved last, which goes at its next.
     #[test]
-    fn the_interning_tables_growth_under_type_churn() {
+    fn the_interning_table_holds_no_form_past_its_programs() {
         let rec = |n: usize| Form { len: -1, byval: false, align: 8, kind: Kind::Record((0..n).map(|i| leafform(if i % 2 == 0 { Leaf::Bytes } else { Leaf::Varlena }, if i % 2 == 0 { 4 } else { -1 })).collect()) };
-        // INTERNED is process-wide and the crate's tests run in parallel, so the count is of THIS test's ids, never the table's
-        // length (another test interning between two reads is not churn)
-        let mut ids = std::collections::BTreeSet::new(); // alloc: Cold
-        // 10k ALTER TYPE .. ADD ATTRIBUTE / DROP ATTRIBUTE cycles over one type: two structures, two entries
-        for c in 0..10_000 { ids.insert(intern(rec(2 + c % 2)).0); }
-        // 10k CREATE TEMP TYPE of one structure: content-interned, one entry
-        for _ in 0..10_000 { ids.insert(intern(rec(5)).0); }
-        let churn = ids.len();
-        assert!(churn <= 3, "{churn} entries for 20k churn cycles of three structures");
-        let table = INTERNED.read().unwrap();
-        for id in &ids {
-            assert_eq!(table.iter().filter(|e| e.0 == *id).count(), 1, "{id:#x}: one entry per content, whatever the churn");
+        // a composite widened one column per cycle up to MaxHeapAttributeNumber (1600): every width a new form
+        let kept = intern(rec(1600));
+        assert!(kept.heap_bytes() >= 1600 * core::mem::size_of::<Form>());
+        let mut ids = Vec::new(); // alloc: Cold
+        for n in 101..1600 {
+            let f = intern(rec(n));
+            with_id(f.id(), |_| Ok(())).unwrap();
+            ids.push(f.id());
         }
-        drop(table);
-        // the worst case: a composite widened one column per cycle up to MaxHeapAttributeNumber (1600): every width a new form
-        let worst: usize = (1..=1600).map(|n| bytes_of(&rec(n))).sum();
-        let one = bytes_of(&rec(2));
-        eprintln!("canon intern: {one} bytes for a 2-column composite; 20k churn cycles -> {churn} entries; a 1..1600-column widening chain -> {worst} bytes");
-        assert!(worst < 128 << 20);
+        let last = ids.pop().unwrap();
+        assert!(!ids.iter().any(|&id| INTERNED.holds(id)), "none of the replaced forms");
+        assert!(INTERNED.holds(last) && INTERNED.holds(kept.id()));
+        with_id(kept.id(), |_| Ok(())).unwrap();
+        assert!(!INTERNED.holds(last));
     }
 
     #[test]

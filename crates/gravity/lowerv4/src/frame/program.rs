@@ -741,7 +741,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     // D3769: the pinned sites, each named by its source pipeline's plan node (exec admit `registry` pairs them first)
     v4.site_pins = px.site_pins.iter().map(|&(s, q)| (s as u16, px.gx.pipelines()[q].node_id)).collect(); // alloc: Program
     gravity_lower::jit_note(key, &funcs, &nodes, jit);
-    let l = Lowered { ir, funcs, key, tagged, staged: sides, descs: Descs { layout, sites, out: out.cols, write, pipelines, out_region: out.region, owner, no_cache, no_cache_why: if no_cache { "data" } else { "" }, instr: Vec::new(), v4, used: 0, locks: px.locks.clone(), writes, write_end } }; // alloc: Program (W5 Row A's locks)
+    let l = Lowered { ir, funcs, key, tagged, staged: sides, interned: Default::default(), descs: Descs { layout, sites, out: out.cols, write, pipelines, out_region: out.region, owner, no_cache, no_cache_why: if no_cache { "data" } else { "" }, instr: Vec::new(), v4, used: 0, locks: px.locks.clone(), writes, write_end } }; // alloc: Program (W5 Row A's locks)
     assembles(&l, &nodes, node);
     l
 }
@@ -1048,7 +1048,7 @@ mod tests {
             pipelines.push(Pipeline::eligible(-1, End::Sink, 0).consuming_in(a, 0));
             let layout = Layout { nsites: 0, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
             let descs = gravity_lower::Descs { layout, sites: ArenaVec::new_in(a), out: ArenaVec::new_in(a), write: WritePlan::SELECT, pipelines, out_region: 0, owner: gravity_lower::no_owner(), no_cache: false, no_cache_why: "", instr: Vec::new(), v4: gravity_program::protos::V4Descs::new(Vec::new()), used: 0, locks: Vec::new(), writes: Vec::new(), write_end: gravity_program::program::END_STATEMENT };
-            gravity_lower::Lowered { ir: gravity_ir::builder::ProgramBuilder::new().finish(), funcs: ArenaVec::new_in(a), descs, key: None, tagged: Vec::new(), staged: gravity_fn::arena::ChargedVec::none() }
+            gravity_lower::Lowered { ir: gravity_ir::builder::ProgramBuilder::new().finish(), funcs: ArenaVec::new_in(a), descs, key: None, tagged: Vec::new(), interned: Default::default(), staged: gravity_fn::arena::ChargedVec::none() }
         };
         let (good, bad) = (lowered(false), lowered(true));
         assert!(crate::catch(1, || super::assembles(&good, &[7, 9], 1)).is_ok());

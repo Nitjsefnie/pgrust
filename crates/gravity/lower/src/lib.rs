@@ -130,6 +130,8 @@ pub struct Lowered {
     /// its lowering, gravity_program `want`), and its memo tag (0: none); charged to the running statement, as the lowering
     /// is (lowerv4 `emit`).
     pub staged: gravity_fn::arena::ChargedVec<(Func, Option<gravity_ir::Program>, u64)>,
+    /// The key forms and user keys `ir` names by id: every program of it holds them (`assemble`).
+    pub interned: gravity_fn::typesem::interned::Kept,
 }
 
 /// The code-cache key of an IR program (gravity_backend `cache::key_of`), for `Lowered::key`.
@@ -243,7 +245,7 @@ pub fn assemble(l: &Lowered, codes: Vec<Code>) -> Program {
     let p = Program::with_declared_pipelines(l.descs.layout, &l.descs.sites, &l.descs.out, l.descs.write.copy_in(*l.descs.sites.allocator()), l.descs.pipelines.iter().copied().zip(codes));
     let p = if l.descs.out_region == 0 { p } else { p.with_out_region(l.descs.out_region) };
     let p = if l.descs.instr.is_empty() { p } else { p.with_instr(&l.descs.instr) };
-    let p = p.with_v4(&l.descs.v4).with_used(l.descs.used).as_lowered().with_locks(&l.descs.locks); // alloc: Program
+    let p = p.with_v4(&l.descs.v4).with_used(l.descs.used).as_lowered().with_locks(&l.descs.locks).with_interned(l.interned.values.clone(), l.interned.bytes); // alloc: Program
     // the list `with_writes` copies into the program's own arena: built in the lowering's, beside the plans' copies
     let a = *l.descs.sites.allocator();
     let mut writes = ArenaVec::with_capacity_in(l.descs.writes.len(), a);

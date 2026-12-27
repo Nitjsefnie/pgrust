@@ -26,9 +26,9 @@ pub fn hash_key(typid: Oid, rec: u64, user: u64) -> R<Result<HashKey, &'static s
         return Ok(Ok(HashKey::User(user)));
     }
     Ok(match super::super::form(typid)? {
-        Ok((id, _)) => Ok(HashKey::Image(id)),
+        Ok(f) => Ok(HashKey::Image(f.id())),
         Err(why) => match super::user::user_key(typid) {
-            Ok(Ok(spec)) => Ok(HashKey::User(spec)),
+            Ok(Ok(k)) => Ok(HashKey::User(k.id())),
             _ => Err(why),
         },
     })
@@ -48,7 +48,7 @@ pub fn group_user_key(typid: Oid, road: super::user::Road) -> R<Option<u64>> {
     if super::user::user_key(typid)?.is_ok() {
         return Ok(None);
     }
-    Ok(super::user::user_key_for(typid, road)?.ok())
+    Ok(super::user::user_key_for(typid, road)?.ok().map(|k| k.id()))
 }
 
 /// rep.hosted.hash `record_tf`'s form: a key under a user `=` over byteaeq (`bytes_eq`, D2163) keys by bytea's form; an
@@ -58,13 +58,13 @@ pub fn group_user_key(typid: Oid, road: super::user::Road) -> R<Option<u64>> {
 pub fn record_key_form(bytes_eq: bool, cols: Option<&[(Oid, Oid)]>) -> Result<Option<u64>, Option<&'static str>> {
     if bytes_eq {
         return match super::super::form(types_core::catalog::BYTEAOID) {
-            Ok(Ok((rec, _))) => Ok(Some(rec)),
+            Ok(Ok(f)) => Ok(Some(f.id())),
             _ => Err(None),
         };
     }
     let Some(cols) = cols else { return Ok(None) };
     match super::super::record_form(cols) {
-        Ok(Ok((rec, _))) => Ok(Some(rec)),
+        Ok(Ok(f)) => Ok(Some(f.id())),
         Ok(Err(why)) => Err(Some(why)),
         Err(_) => Err(None),
     }
@@ -83,7 +83,7 @@ pub fn word_user_key(typid: Oid, byval: bool, listed: bool) -> Result<Option<u64
         _ => return Ok(None),
     };
     match super::user::user_key(typid) {
-        Ok(Ok(spec)) => Ok(Some(spec)),
+        Ok(Ok(k)) => Ok(Some(k.id())),
         _ => Err(why),
     }
 }
