@@ -625,9 +625,9 @@ pub(crate) fn emit(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &
     (value, valid)
 }
 
-/// The life of `cell`, the by-reference value expression `id` gives over `row`: at most that of each column it reads, whose
-/// bytes it may pass on. Decompose names a join column's life without its record's form: a packed numeric is rendered into
-/// the frame's slot, which the next row overwrites.
+/// The life of `cell`, the value of expression `id` over `row`: no longer than the bytes of a by-reference column it reads,
+/// which it may pass on. Decompose names a join column's life without its record's form: a packed numeric has no bytes there,
+/// it is rendered into the frame's slot, which the next row overwrites.
 pub(crate) fn life_over(env: &Env, row: &RowVals, id: ExId, cell: &Cell) -> CellLife {
     if matches!(cell.rep, Rep::Word { .. }) {
         return cell.life;
@@ -635,11 +635,12 @@ pub(crate) fn life_over(env: &Env, row: &RowVals, id: ExId, cell: &Cell) -> Cell
     env.placed(id).c.prog.nodes.iter().fold(cell.life, |life, n| {
         let ExprNode::Var(v) = n else { return life };
         let read = if v.src == VarSource::Inner { row.inner_col(env, v.attno) } else { row.col(v.attno) };
-        let of = read.map(|c| match c.cell.rep {
+        let bytes = read.map_or(life, |c| match c.cell.rep {
+            Rep::Word { .. } => life,
             Rep::PackedNum { .. } | Rep::PackedNumDyn => CellLife { until: Until::Row, home: CellHome::FrameSlot },
             _ => c.cell.life,
         });
-        of.filter(|l| l.until < life.until).unwrap_or(life)
+        if bytes.until < life.until { bytes } else { life }
     })
 }
 
