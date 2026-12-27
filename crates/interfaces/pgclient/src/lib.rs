@@ -1893,6 +1893,11 @@ fn db_startup_params(
             params.push((k, v.to_string()));
         }
     }
+    // EnvironmentOptions (fe-connect.c), an empty value too.
+    for (name, setting) in [("PGDATESTYLE", "datestyle"), ("PGTZ", "timezone"), ("PGGEQO", "geqo")] {
+        let value = std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
+        params.extend(value.filter(|v| !v.eq_ignore_ascii_case("default")).map(|v| (setting, v)));
+    }
     params
 }
 

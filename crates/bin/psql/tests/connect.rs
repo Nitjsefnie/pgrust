@@ -171,3 +171,13 @@ fn a_password_typed_at_the_terminal_is_not_shown() {
     assert_eq!(server.seen(b'p'), [b"secret\0"]);
     drop(slave);
 }
+
+// libpq's EnvironmentOptions: a date in a script means the day the user's settings say.
+#[test]
+fn the_environment_s_settings_go_along() {
+    let server = Server::start("UTF8", |_| Vec::new());
+    let env = [("PGDATESTYLE", "ISO, DMY"), ("PGTZ", "Asia/Tokyo"), ("PGGEQO", "Default")];
+    server.psql_with(&env, &["-c", "select 1"], b"");
+    let startup = String::from_utf8(server.seen(STARTUP).pop().unwrap()).unwrap();
+    assert!(startup.contains("\0datestyle\0ISO, DMY\0timezone\0Asia/Tokyo\0") && !startup.contains("geqo"), "{startup:?}");
+}
