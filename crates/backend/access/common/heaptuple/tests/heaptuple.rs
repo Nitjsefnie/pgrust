@@ -877,16 +877,39 @@ fn row_shape_checks() {
     note_altered_rowtype(&three, &last);
     assert!(ok(&stored, &last));
 
-    // the shapes' record is bounded: past it a datum is read by its own shape (and columns added), not by another
+    // the shapes' record is bounded: past it a datum is judged by what the ALTERs of this process did to its rowtype
     let kept = form(&ints);
     for i in 0..3000u32 {
         let wide: Vec<_> = (0..1600).map(|c| (if c < 12 && i >> c & 1 != 0 { 26 } else { 23 }, 4, true, false)).collect();
         form(&desc(TYP + 4, &wide));
     }
-    let late = desc(TYP + 5, &[int4, (26, 4, true, false), int4]);
-    let t = form(&late);
-    assert!(ok(&t, &late) && ok(&t, &desc(TYP + 5, &[int4, (26, 4, true, false), int4, text])));
-    assert!(!ok(&t, &desc(TYP + 5, &[int4, (26, 4, true, false), gone(int4)])), "its columns were kept past the bound");
+    let oid = (26, 4, true, false);
+    let full = desc(TYP + 5, &[int4, oid, int4]);
+    let t = form(&full);
+    let dropped = desc(TYP + 5, &[int4, gone(oid), int4]);
+    note_altered_rowtype(&full, &dropped);
+    assert!(ok(&t, &full) && ok(&t, &desc(TYP + 5, &[int4, oid, int4, text])) && ok(&t, &dropped));
+    // formed while the column was dropped, read after that DROP was rolled back: only a NULL can stand there
+    let null_there = heap_form_tuple(mcx, &dropped, &[Datum::from_i32(7); 3], &[false, true, false]).unwrap();
+    assert!(ok(&null_there, &full));
+    assert!(!ok(&form(&dropped), &full));
+    // another rowtype's datum
+    assert!(!ok(&t, &desc(TYP + 6, &[int4, int4, int4])));
+    // a column's type changed: what does not reach it stays readable
+    let changed = desc(TYP + 5, &[int4, gone(oid), text]);
+    note_altered_rowtype(&dropped, &changed);
+    assert!(!ok(&t, &changed));
+    assert!(ok(&form(&desc(TYP + 5, &[int4, oid])), &changed));
+    // a column added and rolled back, then added with another type or width
+    let added = desc(TYP + 7, &[oid, oid, int4]);
+    note_altered_rowtype(&desc(TYP + 7, &[oid, oid]), &added);
+    let t = form(&added);
+    let dropped = desc(TYP + 7, &[gone(oid), oid, int4]);
+    note_altered_rowtype(&added, &dropped);
+    assert!(ok(&t, &dropped));
+    let (as_text, as_gone) = (desc(TYP + 7, &[oid, oid, text]), desc(TYP + 7, &[oid, oid, gone(text), oid]));
+    note_altered_rowtype(&desc(TYP + 7, &[oid, oid]), &as_gone);
+    assert!(!ok(&t, &as_gone) && !ok(&t, &as_text));
     assert!(ok(&kept, &desc(TYP, &[int4, gone(int4)])));
 }
 

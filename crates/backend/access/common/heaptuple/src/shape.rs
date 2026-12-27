@@ -52,7 +52,7 @@ impl Col {
 static FORMED: RwLock<Formed> = RwLock::new(Formed { shapes: BTreeMap::new(), bytes: 0 });
 
 struct Formed {
-    /// An empty list: a stamp whose columns were not kept, readable by its own shape alone.
+    /// An empty list: a stamp whose columns were not kept, judged by its rowtype's `History`.
     shapes: BTreeMap<u64, Vec<Box<[Col]>>>,
     bytes: usize,
 }
@@ -63,6 +63,48 @@ const FORMED_BYTES: usize = 32 << 20;
 /// The `(rowtype, stamp of all its columns)`s an ALTER COLUMN TYPE of this process made, with the first
 /// column whose type any ALTER changed: a datum that reaches it and has no stamp we know was formed before.
 static ALTERED: RwLock<BTreeMap<(Oid, u64), u16>> = RwLock::new(BTreeMap::new());
+
+/// What this process's ALTERs, rolled back ones too, did to a rowtype: judges the datums whose shape was not kept.
+struct History {
+    /// The first column that had two types: a datum that reaches it is refused.
+    changed: u16,
+    /// The columns added, by their type, and those dropped.
+    cols: Vec<(u16, Col)>,
+}
+
+/// The columns a `History` keeps; the first one past them counts as changed, which costs its own rowtype alone.
+const HISTORY_COLS: usize = 64;
+
+static HISTORY: RwLock<BTreeMap<Oid, History>> = RwLock::new(BTreeMap::new());
+
+impl History {
+    fn note(&mut self, i: u16, col: Col) {
+        let mut known = false;
+        for (_, c) in self.cols.iter().filter(|(at, _)| *at == i) {
+            if !c.same_storage(&col) || !c.dropped && !col.dropped && c.typid != col.typid {
+                self.changed = self.changed.min(i);
+                return;
+            }
+            known |= c.dropped == col.dropped;
+        }
+        if known {
+            return;
+        }
+        if self.cols.len() < HISTORY_COLS {
+            self.cols.push((i, col));
+        } else {
+            self.changed = self.changed.min(i);
+        }
+    }
+
+    fn readable(&self, tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize) -> bool {
+        n <= self.changed as usize
+            && self.cols.iter().filter(|(i, c)| c.dropped && (*i as usize) < n).all(|&(i, _)| {
+                // its DROP was rolled back: a datum formed in between holds NULL there
+                desc.attrs[i as usize].attisdropped || heap_attisnull(tup, i as i32 + 1, None)
+            })
+    }
+}
 
 std::thread_local! {
     /// The stamps this thread has seen in `FORMED`.
@@ -151,7 +193,11 @@ pub fn check_row_shape(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>) -> PgR
 fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, got: Option<u64>, want: u64) -> PgResult<()> {
     let formed = FORMED.read().unwrap_or_else(|e| e.into_inner());
     let readable = match got.and_then(|s| formed.shapes.get(&s)) {
-        Some(shapes) => !shapes.is_empty() && shapes.iter().all(|cols| {
+        Some(shapes) if shapes.is_empty() => {
+            tup.t_data().type_id() == desc.tdtypeid
+                && HISTORY.read().unwrap_or_else(|e| e.into_inner()).get(&desc.tdtypeid).is_none_or(|h| h.readable(tup, desc, n))
+        }
+        Some(shapes) => shapes.iter().all(|cols| {
             columns(desc, n).zip(cols.iter()).enumerate().all(|(i, (now, then))| {
                 now == *then
                     || (now.same_storage(then) && (now.dropped || then.dropped && heap_attisnull(tup, i as i32 + 1, None)))
@@ -177,6 +223,18 @@ fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, got: 
 pub fn note_altered_rowtype(old: &TupleDescData<'_>, new: &TupleDescData<'_>) {
     if !named(new) {
         return;
+    }
+    {
+        let mut history = HISTORY.write().unwrap_or_else(|e| e.into_inner());
+        let h = history.entry(new.tdtypeid).or_insert(History { changed: u16::MAX, cols: Vec::new() });
+        let mut was = columns(old, old.natts as usize);
+        for (i, now) in columns(new, new.natts as usize).enumerate() {
+            match was.next() {
+                Some(then) if then == now => {}
+                Some(then) if !now.dropped || !then.same_storage(&now) => h.changed = h.changed.min(i as u16),
+                _ => h.note(i as u16, now),
+            }
+        }
     }
     let stamp_of_all = |d: &TupleDescData<'_>| (new.tdtypeid, stamp(columns(d, d.natts as usize)));
     let changed = columns(old, old.natts as usize)
