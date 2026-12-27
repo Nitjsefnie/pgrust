@@ -1464,8 +1464,8 @@ fn permission_storage_has_no_drop_glue_and_a_dropped_image_frees_its_tables() {
 
 /// The mapping arena (docs/design/gravity-simple/compile-latency.md §2,
 /// lever 2b): a released image's range is reused by the next mapping,
-/// zeroed outside the image's own bytes, and two live images never share
-/// a range.
+/// zeroed outside the image's own bytes, two live images never share
+/// a range, and an image released beside a live one gives its pages back.
 #[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[test]
 fn arena_reuses_a_released_range_zeroed_and_keeps_live_images_apart() {
@@ -1496,7 +1496,18 @@ fn arena_reuses_a_released_range_zeroed_and_keeps_live_images_apart() {
     let m2 = map(&mut a2);
     let addr2 = m2.get_mapped_range().unwrap().address();
     assert_ne!(addr1, addr2);
+    #[cfg(target_os = "linux")]
+    let resident = |addr: usize| {
+        let mut page = 0u8;
+        // SAFETY: the page is the arena's own mapping while `m2` lives.
+        assert_eq!(unsafe { libc::mincore(addr as *mut _, 1, &mut page) }, 0);
+        page & 1 == 1
+    };
+    #[cfg(target_os = "linux")]
+    assert!(resident(addr1));
     drop(m1);
+    #[cfg(target_os = "linux")]
+    assert!(!resident(addr1) && resident(addr2), "the released image's pages went back, the live one's stay");
     drop(m2);
     // Both released: the chunk is empty and reused from its start — the
     // first image's range comes back, without the first image's bytes.

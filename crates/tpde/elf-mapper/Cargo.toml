@@ -14,6 +14,7 @@ mcx = { path = "../../_support/mcx" }
 # G1-A: the code arena's chunks are door 2 of the memory ledger (ProgramCaches account).
 memledger = { path = "../../_support/memledger" }
 mempolicy = { path = "../../_support/mempolicy" }
+pagegive = { path = "../../_support/pagegive" }
 types_error = { path = "../../_support/types/types_error" }
 libc = "0.2.189"
 

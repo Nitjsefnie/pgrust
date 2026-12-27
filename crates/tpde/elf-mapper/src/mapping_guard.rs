@@ -233,7 +233,8 @@ impl Drop for MappingGuard<'_> {
 /// live images; an empty chunk is reused from its start (its pages may
 /// be executable from the previous image: the reused range is flipped
 /// back to read-write here) and an empty chunk that is not the only one
-/// is unmapped. Each image keeps its own permission flips, its icache
+/// is unmapped; an image dropped beside live ones gives its pages
+/// back. Each image keeps its own permission flips, its icache
 /// maintenance and its unwind registration, exactly as before. One
 /// process-wide arena behind a spin lock (a backend is single-threaded;
 /// the harness's test threads contend only for the bookkeeping).
@@ -254,8 +255,25 @@ mod arena {
         /// Bytes ever handed out: pages below it may be executable.
         high: usize,
         live: usize,
+        /// Bytes of dropped images whose pages went back beside the live ones (`release`), off `charge`.
+        dead: usize,
         /// G1-A door 2 + C8 move 7: the chunk's pages on the program caches' charge while it is mapped.
         charge: memledger::Charge,
+    }
+
+    impl Chunk {
+        /// A dropped image's pages back to the kernel: they read zero until the emptied chunk hands the range out again.
+        #[cfg(target_os = "linux")]
+        fn give_back(&mut self, at: usize, size: usize) {
+            // SAFETY: whole pages of the chunk's own private mapping; the image in them was dropped, no live one shares them.
+            if unsafe { pagegive::give_back(at, size, pagegive::Mapping::Accounted { huge: false }) } == 0 {
+                self.charge.uncommit(size as u64);
+                self.dead += size;
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        fn give_back(&mut self, _at: usize, _size: usize) {}
     }
 
     struct State {
@@ -301,7 +319,7 @@ mod arena {
                 // G1-A door 2: the process-wide code arena is the program caches' memory (touched whole just above)
                 let owner = memledger::Owner::Cache(memledger::Holder::Of(memledger::Consumer::ProgramCaches));
                 let charge = memledger::Charge::open(owner, memledger::Release::Evict, memledger::Kind::Mapped, memledger::charge::Door::Mapped, csize as u64);
-                st.chunks.push(Chunk { base: base.as_ptr() as usize, size: csize, used: 0, high: 0, live: 0, charge });
+                st.chunks.push(Chunk { base: base.as_ptr() as usize, size: csize, used: 0, high: 0, live: 0, dead: 0, charge });
                 idx = Some(st.chunks.len() - 1);
             }
             let c = &mut st.chunks[idx?];
@@ -331,14 +349,18 @@ mod arena {
         })
     }
 
-    pub fn release(pointer: NonNull<u8>, _size: usize) {
+    pub fn release(pointer: NonNull<u8>, size: usize) {
         let p = pointer.as_ptr() as usize;
         with(|st| {
             let Some(i) = st.chunks.iter().position(|c| p >= c.base && p < c.base + c.size) else { return };
             let c = &mut st.chunks[i];
             c.live -= 1;
-            if c.live == 0 {
+            if c.live != 0 {
+                // one image that stays would keep every dropped one of its chunk in memory
+                c.give_back(p, size.next_multiple_of(platform::page_size().max(1)));
+            } else {
                 c.used = 0;
+                c.charge.commit(core::mem::take(&mut c.dead) as u64);
                 if st.chunks.len() > 1 {
                     let c = st.chunks.remove(i);
                     let (at, size) = (c.base, c.size);
