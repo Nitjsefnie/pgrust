@@ -765,7 +765,8 @@ pub fn abort_on_plain_panic(payload: Box<dyn std::any::Any + Send>) -> ! {
 }
 
 /// Where a plain panic can have left nothing but its own session half done: the parser, the planner, the executors, the
-/// functions, the client protocol. Everything else (storage, WAL, the pools, the shared caches) is C's abort().
+/// functions, the client protocol. Everything else (storage, WAL, the pools, the shared caches) is C's abort(), as is
+/// `SHARED_CODE` among them: the scheduler of the process's pools, whose counts no unwind puts back.
 const SESSION_CODE: &[&str] = &[
     "backend/catalog/", "backend/commands/", "backend/executor/", "backend/lib/", "backend/libpq/", "backend/nodes/",
     "backend/optimizer/", "backend/parser/", "backend/partitioning/", "backend/regex/", "backend/rewrite/",
@@ -775,15 +776,43 @@ const SESSION_CODE: &[&str] = &[
     "gravity/lowerv4/", "gravity/program/", "pl/",
 ];
 
+const SHARED_CODE: &str = "backend/executor/runtime/";
+
 thread_local! {
-    static SESSION_PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SESSION_PANIC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// The panic hook's note, before anything unwinds: `file` raised a plain panic, `locked` says the thread holds a lock on
-/// shared memory. `settle_panic` reads it.
+/// shared memory. `settle_panic` takes it; until then a panic that is not the session's own stays noted, whatever a
+/// cleanup raises (and has caught) while the first one unwinds.
 pub fn note_plain_panic(file: &str, locked: bool) {
-    let own = file.rsplit_once("crates/").is_some_and(|(_, f)| SESSION_CODE.iter().any(|d| f.starts_with(d)));
-    SESSION_PANIC.with(|c| c.set(own && !locked && config::crit_section_count() == 0));
+    let own = file.rsplit_once("crates/").is_some_and(|(_, f)| SESSION_CODE.iter().any(|d| f.starts_with(d)) && !f.starts_with(SHARED_CODE));
+    SESSION_PANIC.with(|c| c.set(Some(c.get() != Some(false) && own && !locked && config::crit_section_count() == 0)));
+}
+
+/// An unwrap, an index, an assert: neither a raised error nor a thread's exit.
+pub fn is_plain_panic(payload: &(dyn std::any::Any + Send)) -> bool {
+    payload.is::<&'static str>() || payload.is::<String>()
+}
+
+/// C's PG_ENSURE_ERROR_CLEANUP: `cleanup` runs when `body` fails, by a returned error, a raised one, or a panic of the
+/// session's own code; a panic that takes the server down is left to the crash restart.
+pub fn ensure_error_cleanup<T>(body: impl FnOnce() -> PgResult<T>, cleanup: impl FnOnce()) -> PgResult<T> {
+    // unwind-ok: cleanup, then the unwind goes on
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => {
+            cleanup();
+            Err(e)
+        }
+        Err(payload) => {
+            let own = is_plain_panic(&*payload) && SESSION_PANIC.with(|c| c.get()) == Some(true);
+            if own || payload.is::<PgError>() || payload.is::<Box<PgError>>() {
+                cleanup();
+            }
+            std::panic::resume_unwind(payload)
+        }
+    }
 }
 
 /// A caught unwind: a plain panic that `note_plain_panic` found to be the session's own is an error of `level` (a session
@@ -791,8 +820,7 @@ pub fn note_plain_panic(file: &str, locked: bool) {
 /// other payload comes back as it is, and a plain panic among them is C's abort() (`abort_on_plain_panic`).
 #[cold]
 pub fn settle_panic(payload: Box<dyn std::any::Any + Send>, level: ErrorLevel) -> Box<dyn std::any::Any + Send> {
-    let plain = payload.is::<&'static str>() || payload.is::<String>();
-    if plain && SESSION_PANIC.with(|c| c.replace(false)) {
+    if is_plain_panic(&*payload) && SESSION_PANIC.with(|c| c.take()) == Some(true) {
         return Box::new(Box::new(PgError::new(level, "internal error, see the server log")));
     }
     payload

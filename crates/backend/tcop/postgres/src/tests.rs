@@ -791,8 +791,26 @@ fn d2933_plain_panic_takes_the_crash_path_not_xx000() {
         std::panic::catch_unwind(|| main_loop::pg_error_from_panic(Box::new("boom")).level())
     };
     assert_eq!(after(own, false, 0).unwrap(), types_error::FATAL);
-    for crash in [after(own, true, 0), after(own, false, 1), after("crates/backend/storage/buffer/bufmgr/src/ops.rs", false, 0), after("/rustc/library/core/src/slice/sort.rs", false, 0)] {
+    for crash in [after(own, true, 0), after(own, false, 1), after("crates/backend/storage/buffer/bufmgr/src/ops.rs", false, 0), after("/rustc/library/core/src/slice/sort.rs", false, 0), after("crates/backend/executor/runtime/src/sched.rs", false, 0)] {
         assert!(crash.unwrap_err().is::<types_error::PanicExitThread>());
+    }
+    // a cleanup's panic, caught while a storage panic unwinds, does not make that one the session's own
+    elog::note_plain_panic("crates/backend/storage/buffer/bufmgr/src/ops.rs", false);
+    assert!(after(own, false, 0).unwrap_err().is::<types_error::PanicExitThread>());
+    // PG_ENSURE_ERROR_CLEANUP: run for an error and for the session's own panic, not for one that ends the server
+    let cleaned = |fail: &dyn Fn() -> types_error::PgResult<()>| {
+        let mut ran = false;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| elog::ensure_error_cleanup(fail, || ran = true)));
+        let _ = elog::settle_panic(Box::new("taken"), types_error::ERROR);
+        ran
+    };
+    assert!(!cleaned(&|| Ok(())));
+    assert!(cleaned(&|| Err(Box::new(types_error::PgError::error("e")))));
+    for (file, runs) in [(own, true), ("crates/backend/storage/buffer/bufmgr/src/ops.rs", false)] {
+        assert_eq!(runs, cleaned(&|| {
+            elog::note_plain_panic(file, false);
+            std::panic::resume_unwind(Box::new("boom"))
+        }));
     }
 
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -1056,7 +1056,7 @@ fn createdb_guts<'mcx>(
         lmgr::LockSharedObject(DATABASE_RELATION_ID, dboid, 0, AccessShareLock)?;
     }
 
-    let copy = match (dbstrategy, copy_mode) {
+    let copy = || match (dbstrategy, copy_mode) {
         (CreateDBStrategy::WalLog, _) => crate::walcopy::CreateDatabaseUsingWalLog(
             mcx,
             src_dboid,
@@ -1083,13 +1083,9 @@ fn createdb_guts<'mcx>(
         )
         .map(|()| None),
     };
-    let deferred = match copy {
-        Ok(d) => d,
-        Err(e) => {
-            let _ = createdb_failure_cleanup(mcx, src_dboid, dboid, dbstrategy);
-            return Err(e);
-        }
-    };
+    let deferred = elog::ensure_error_cleanup(copy, || {
+        let _ = createdb_failure_cleanup(mcx, src_dboid, dboid, dbstrategy);
+    })?;
 
     pg_database_rel.close(types_storage::lock::NoLock)?;
 

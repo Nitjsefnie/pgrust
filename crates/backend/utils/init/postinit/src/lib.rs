@@ -1053,8 +1053,18 @@ fn process_settings(mcx: Mcx<'_>, databaseid: Oid, roleid: Oid) -> PgResult<()> 
 }
 
 pub fn ShutdownPostgres(_code: i32, _arg: datum::Datum) -> PgResult<()> {
-    xact::AbortOutOfAnyTransaction()?;
-    lock::LockReleaseAll(USER_LOCKMETHOD.into(), true)
+    // unwind-ok: an abort that broke off holds its locks still, so its panic is the crash restart and no warning of the
+    // exit callbacks' drain
+    std::panic::catch_unwind(|| {
+        xact::AbortOutOfAnyTransaction()?;
+        lock::LockReleaseAll(USER_LOCKMETHOD.into(), true)
+    })
+    .unwrap_or_else(|payload| {
+        if elog::is_plain_panic(&*payload) {
+            elog::abort_on_plain_panic(payload);
+        }
+        std::panic::resume_unwind(payload)
+    })
 }
 
 fn shutdown_postgres_cb(code: i32, arg: datum::Datum) -> PgResult<()> {

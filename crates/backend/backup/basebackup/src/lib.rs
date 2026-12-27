@@ -976,13 +976,9 @@ fn perform_base_backup<'mcx>(
     };
 
     // PG_ENSURE_ERROR_CLEANUP(do_pg_abort_backup): abort the backup on failure.
-    match body() {
-        Ok(()) => {}
-        Err(e) => {
-            let _ = transam_xlog::do_pg_abort_backup(false);
-            return Err(e);
-        }
-    }
+    elog::ensure_error_cleanup(body, || {
+        let _ = transam_xlog::do_pg_abort_backup(false);
+    })?;
 
     if opt.includewal {
         // We've left the last tar file "open", so we can now append the

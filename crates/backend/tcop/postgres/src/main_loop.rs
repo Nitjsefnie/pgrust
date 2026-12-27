@@ -1034,10 +1034,11 @@ fn postgres_main_inner(dbname: &str, username: &str) -> PgResult<()> {
                             pending = next;
                         }
                         Err(payload) => {
-                            pending = Box::new(pg_error_from_panic(payload));
-                            if pending.level() >= FATAL {
-                                return Err(pending);
+                            // an abort that broke off holds its locks still: the restart, whosever code it was
+                            if elog::is_plain_panic(&*payload) {
+                                elog::abort_on_plain_panic(payload);
                             }
+                            pending = Box::new(pg_error_from_panic(payload));
                         }
                     }
                 }

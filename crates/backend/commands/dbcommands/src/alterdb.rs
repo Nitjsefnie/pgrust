@@ -262,21 +262,13 @@ pub fn movedb(mcx: Mcx<'_>, dbname: &str, tblspcname: &str) -> PgResult<()> {
         }
     }
 
-    let moved = movedb_body(
-        mcx,
-        &pgdbrel,
-        dbname,
-        db_id,
-        src_dbpath.as_str(),
-        dst_dbpath.as_str(),
-        src_tblspcoid,
-        dst_tblspcoid,
-    );
-    if let Err(e) = moved {
-        let _ = fd::rmtree(dst_dbpath.as_str(), true);
-        pgrc_am::catalog::remove_under(dst_dbpath.as_str());
-        return Err(e);
-    }
+    elog::ensure_error_cleanup(
+        || movedb_body(mcx, &pgdbrel, dbname, db_id, src_dbpath.as_str(), dst_dbpath.as_str(), src_tblspcoid, dst_tblspcoid),
+        || {
+            let _ = fd::rmtree(dst_dbpath.as_str(), true);
+            pgrc_am::catalog::remove_under(dst_dbpath.as_str());
+        },
+    )?;
 
     pgdbrel.close(types_storage::lock::NoLock)?;
 

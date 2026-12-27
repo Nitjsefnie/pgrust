@@ -155,17 +155,12 @@ pub fn do_pg_backup_start(
     // Ensure runningBackups is decremented if the body fails. Critical: session
     // state is only updated after this block. (C: PG_ENSURE_ERROR_CLEANUP with
     // do_pg_abort_backup(during_backup_start = true).)
-    let result = do_pg_backup_start_body(
-        backup_started_in_recovery,
-        fast,
-        tablespaces,
-        state,
-        tblspcmapfile,
-    );
-    if result.is_err() {
-        let _ = do_pg_abort_backup_impl(true);
-        return result;
-    }
+    elog::ensure_error_cleanup(
+        || do_pg_backup_start_body(backup_started_in_recovery, fast, tablespaces, state, tblspcmapfile),
+        || {
+            let _ = do_pg_abort_backup_impl(true);
+        },
+    )?;
 
     state.started_in_recovery = backup_started_in_recovery;
 
