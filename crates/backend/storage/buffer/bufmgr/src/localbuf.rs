@@ -95,12 +95,16 @@ pub fn n_loc_buffer() -> i32 {
 // Fault-injection seams (test builds only). LOCAL_INIT_TEST_NBUFS replaces
 // InitLocalBuffers' descriptor count with one the allocator must refuse;
 // LOCAL_STORAGE_TEST_LIMIT ceilings a fresh LocalBufferContext so the first
-// chunk request fails the way real allocator refusal would.
+// chunk request fails the way real allocator refusal would, and
+// LOCAL_HASH_TEST_LIMIT does the same to the lookup table's context.
 #[cfg(test)]
 pub(crate) static LOCAL_INIT_TEST_NBUFS: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(0);
 #[cfg(test)]
 pub(crate) static LOCAL_STORAGE_TEST_LIMIT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static LOCAL_HASH_TEST_LIMIT: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(0);
 
 #[cold]
@@ -152,7 +156,16 @@ fn init_local_buffers(slot: &mut Option<LocalBufs>) -> PgResult<()> {
     ref_counts.resize_with(nbufs, || Cell::new(0));
     // localbuf.c:784 hash_create: a "dynahash" context labelled with the
     // table name (pg_backend_memory_contexts shows the label as the name).
-    let cx: &'static MemoryContext = ::mcx::session_root("dynahash");
+    #[allow(unused_mut)]
+    let mut cx = MemoryContext::new("dynahash");
+    #[cfg(test)]
+    {
+        let limit = LOCAL_HASH_TEST_LIMIT.load(Ordering::Relaxed);
+        if limit != 0 {
+            cx = cx.with_limit(limit);
+        }
+    }
+    let cx: &'static MemoryContext = ::mcx::session_root_from(cx);
     cx.set_ident(Some("Local Buffer Lookup Table"));
     slot.replace(LocalBufs {
         descs: Box::leak(descs.into_boxed_slice()),
@@ -295,6 +308,7 @@ pub(crate) fn LocalBufferAlloc(
 
     let victim = GetLocalVictimBuffer()?;
     with(|lb| {
+        reserve_tag(lb)?;
         let id = local_bufid(victim);
         let prev = lb.hash.insert(new_tag, id as i32);
         assert!(prev.is_none(), "local buffer hash table corrupted");
@@ -305,8 +319,19 @@ pub(crate) fn LocalBufferAlloc(
         state &= !(BUF_FLAG_MASK | BUF_USAGECOUNT_MASK);
         state |= BM_TAG_VALID | BUF_USAGECOUNT_ONE;
         set_state(desc, state);
-    });
+        PgResult::Ok(())
+    })?;
     Ok((victim, false))
+}
+
+/// Room for one more tag, before its buffer is marked: a refusal behind the mark would leave a valid tag without its
+/// entry, and the buffer's next InvalidateLocalBuffer ends the server.
+fn reserve_tag(lb: &mut LocalBufs) -> PgResult<()> {
+    if lb.hash.try_reserve(1).is_err() {
+        let entry = core::mem::size_of::<(buftag, i32)>();
+        return Err(Box::new(lb.hash.allocator().oom((lb.hash.len() + 1) * entry)));
+    }
+    Ok(())
 }
 
 /// PrefetchLocalBuffer (localbuf.c:71): a resident block is reported as
@@ -690,6 +715,7 @@ pub(crate) fn ExtendBufferedRelLocal(
             buffers[i] = existing_buf;
         } else {
             with(|lb| {
+                reserve_tag(lb)?;
                 let id = local_bufid(victim);
                 let desc = &lb.descs[id];
                 let state = state_of(desc);
@@ -700,7 +726,8 @@ pub(crate) fn ExtendBufferedRelLocal(
                 unsafe { desc.set_tag(tag) };
                 set_state(desc, state | BM_TAG_VALID | BUF_USAGECOUNT_ONE);
                 lb.hash.insert(tag, id as i32);
-            });
+                PgResult::Ok(())
+            })?;
         }
     }
 

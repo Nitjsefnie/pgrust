@@ -3072,6 +3072,55 @@ fn w2_036_local_buffer_chunk_alloc_failure_is_out_of_memory_error() {
     .expect("a backend with memory available reads the temp block");
 }
 
+// A lookup table refused memory while a temporary relation is extended: an
+// ERROR 53200, and no buffer keeps a valid tag without its entry (the DROP
+// that follows asserts on one, which ends the server).
+#[test]
+fn local_extend_refused_by_the_lookup_table_leaves_no_tag_behind() {
+    let _g = setup();
+    setup_extend_seams();
+    let rel = 9979u32;
+    // the table's first step fits, a later one does not
+    crate::localbuf::LOCAL_HASH_TEST_LIMIT.store(1024, Ordering::Relaxed);
+    let res = std::thread::spawn(move || {
+        globals::SetNBuffers(TEST_NBUFFERS);
+        globals::SetMaxBackends(test_max_backends());
+        become_backend();
+        let owner =
+            resowner::ResourceOwnerCreate(types_resowner::ResourceOwner::NULL, "local-extend").unwrap();
+        resowner::SetCurrentResourceOwner(owner);
+        let mut done = 0;
+        let err = loop {
+            let mut buffers = [types_core::InvalidBuffer; 1];
+            match crate::localbuf::ExtendBufferedRelLocal(
+                temp_smgr(rel),
+                ForkNumber::MAIN_FORKNUM,
+                1,
+                types_core::InvalidBlockNumber,
+                &mut buffers,
+            ) {
+                Ok(_) => ReleaseBuffer(buffers[0]).unwrap(),
+                Err(e) => break e,
+            }
+            done += 1;
+            assert!(done < 1000, "the limit is never met");
+        };
+        // the abort's part: the victim's pin goes with its owner
+        for b in 1..=crate::localbuf::n_loc_buffer() {
+            if crate::localbuf::local_ref_count(-b) != 0 {
+                ReleaseBuffer(-b).unwrap();
+            }
+        }
+        DropRelationAllLocalBuffers(rloc(rel)).unwrap();
+        (done, err)
+    })
+    .join();
+    crate::localbuf::LOCAL_HASH_TEST_LIMIT.store(0, Ordering::Relaxed);
+    let (done, err) = res.expect("the backend survives the refusal and the DROP");
+    assert!(done > 0, "the first pages found room");
+    assert_eq!(err.sqlstate(), types_error::ERRCODE_OUT_OF_MEMORY);
+}
+
 // localbuf.c:745-753 InitLocalBuffers: a refused descriptor-array
 // allocation (calloc) is ereport(FATAL, 53200 "out of memory") — the backend
 // ends, the cluster does not — never a panic or an abort.
