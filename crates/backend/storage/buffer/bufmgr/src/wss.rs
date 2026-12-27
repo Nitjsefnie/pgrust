@@ -3,7 +3,7 @@
 //!
 //! Every shared-buffer lookup (hit or miss) passes its tag hash to [`note`].
 //! One hash in 16 (a remix of the hash, so the choice is a fixed function of
-//! the page) feeds a HyperLogLog of 16384 registers. Each register keeps, per
+//! the page) feeds a HyperLogLog of 4096 registers (some 1.6% of standard error). Each register keeps, per
 //! rank, the coarse second it was last seen, so the sketch answers "distinct
 //! pages in the last W seconds" for any window: a register's value over W is
 //! its highest rank stamped within W. The estimate is scaled back by 16.
@@ -11,7 +11,7 @@
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const SAMPLE_BITS: u32 = 4;
-const REG_BITS: u32 = 14;
+const REG_BITS: u32 = 12;
 const RANK_BITS: u32 = 32 - SAMPLE_BITS - REG_BITS;
 const REGS: usize = 1 << REG_BITS;
 const RANKS: usize = RANK_BITS as usize + 1;
