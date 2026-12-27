@@ -450,7 +450,7 @@ fn mcelem_array_contained_selec(
         // C=-EFFORT*nmcelem).
         let b = nmcelem as f64;
         let n = ((b * b + 4.0 * EFFORT as f64 * b).sqrt() - b) as i32 / 2;
-        elem_selec.sort_unstable_by(|a, b| b.partial_cmp(a).unwrap_or(core::cmp::Ordering::Equal));
+        elem_selec.sort_unstable_by(|a, b| b.total_cmp(a));
         unique_nitems = n as usize;
     }
     let elem_selec = &elem_selec[..unique_nitems];

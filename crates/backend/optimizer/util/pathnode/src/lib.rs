@@ -3405,11 +3405,16 @@ fn sort_append_subpaths(
     subpaths.sort_by(|&a, &b| {
         let pa = run.root.path(a).base();
         let pb = run.root.path(b).base();
-        match compare_path_costs(pa, pb, selector) {
-            0 => relids_cmp(&run.root.rel(pa.parent).relids, &run.root.rel(pb.parent).relids),
-            c if c < 0 => core::cmp::Ordering::Greater,
-            _ => core::cmp::Ordering::Less,
-        }
+        // compare_path_costs in reverse, by total_cmp: std's sort panics on an order that is not total, and a cost can be NaN
+        let costs = |p: &Path<'_>| match selector {
+            CostSelector::Startup => (p.startup_cost, p.total_cost),
+            CostSelector::Total => (p.total_cost, p.startup_cost),
+        };
+        let ((a1, a2), (b1, b2)) = (costs(pa), costs(pb));
+        (pb.disabled_nodes.cmp(&pa.disabled_nodes))
+            .then(b1.total_cmp(&a1))
+            .then(b2.total_cmp(&a2))
+            .then_with(|| relids_cmp(&run.root.rel(pa.parent).relids, &run.root.rel(pb.parent).relids))
     });
 }
 

@@ -2596,12 +2596,8 @@ pub fn choose_bitmap_and<'mcx>(
     infos.sort_by(|a, b| {
         let (ac, asel) = costsize::cost_bitmap_tree_node(run, a.path);
         let (bc, bsel) = costsize::cost_bitmap_tree_node(run, b.path);
-        ac.partial_cmp(&bc)
-            .expect("bitmap path cost is not NaN")
-            .then(
-                asel.partial_cmp(&bsel)
-                    .expect("bitmap selectivity is not NaN"),
-            )
+        // total_cmp: a function's infinite COST times a cost setting of zero is NaN
+        ac.total_cmp(&bc).then(asel.total_cmp(&bsel))
     });
 
     let mut bestpaths: PgVec<'mcx, PathId> = PgVec::new_in(mcx);

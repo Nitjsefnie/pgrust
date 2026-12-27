@@ -994,7 +994,7 @@ fn pgrc_scan_cost(
     for &rid in rids.iter() {
         quals.push(pgrc_qual(run, rel, rid)?);
     }
-    quals.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.per_tuple.partial_cmp(&b.0.per_tuple).unwrap()));
+    quals.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.per_tuple.total_cmp(&b.0.per_tuple)));
     let quals: Vec<pgrc_cost::Qual> = quals.into_iter().map(|(q, _)| q).collect();
 
     let (target, all) = scan_attrs(run, rel, path_id);
