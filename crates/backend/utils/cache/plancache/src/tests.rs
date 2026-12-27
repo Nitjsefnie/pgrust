@@ -26,7 +26,15 @@ thread_local! {
     static PLAN_CACHE_MODE_VAR: Cell<i32> = const { Cell::new(0) };
     static LOCKS_TAKEN: Cell<u32> = const { Cell::new(0) };
     static PLANNER_DEPENDS_ON_ROLE: Cell<bool> = const { Cell::new(false) };
+    // Run once by the next planning or analysis, as the user's functions they call would.
+    static USER_CODE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     static USAGE_TITLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn run_user_code() {
+    if let Some(f) = USER_CODE.with(|c| c.borrow_mut().take()) {
+        f();
+    }
 }
 
 fn stub_planner<'a, 'mcx>(
@@ -37,6 +45,7 @@ fn stub_planner<'a, 'mcx>(
     _bound_params: ParamListHandle,
 ) -> PgResult<PlannedStmt<'mcx>> {
     PLANNER_CALLS.with(|c| c.set(c.get() + 1));
+    run_user_code();
     let tree = Node::mk(
         mcx,
         ResultPlan {
@@ -570,6 +579,7 @@ fn stub_parse_analyze_fixedparams<'a, 'mcx>(
     // The default arm hands over a copy of the retained tree.
     assert!(raw.stmt.is_some_and(|s| s.as_select_stmt().is_some()));
     DEFAULT_ANALYZE_CALLS.with(|c| c.set(c.get() + 1));
+    run_user_code();
     Ok(select_query(mcx, false))
 }
 
@@ -956,6 +966,80 @@ fn replan_without_pin_reclaims_old_query_arena_eagerly() {
     assert_eq!(pending(h), 0, "no pin: the old arena frees at the replan tail");
     ReleaseCachedPlan(p2);
     DropCachedPlan(h);
+}
+
+fn invalidate_and_run(h: CachedPlanSourceHandle) {
+    PlanCacheSysCallback(Datum::from_oid(InvalidOid), NAMESPACEOID, 0);
+    let p = GetCachedPlan(h, ParamListHandle::NULL, None, QueryEnvHandle::NULL).unwrap();
+    ReleaseCachedPlan(p);
+}
+
+// A function folded while the first of a rule's queries is planned runs DISCARD PLANS and the statement itself:
+// the queries still to be planned lie in the arena that this replaces.
+#[test]
+fn replan_from_within_planning_keeps_the_query_arena() {
+    install();
+    push_snapshot();
+    let scratch = test_mcx();
+    let raw = select_raw(scratch);
+    let h = CreateCachedPlan(Some(&raw), "SELECT 1", CommandTag::SELECT).unwrap();
+    let qmcx = SourceQueryMcx(h);
+    let mut qlist = PgVec::new_in(qmcx);
+    qlist.push(select_query(qmcx, false));
+    qlist.push(call_stmt_query_with_regclass_arg(qmcx));
+    CompleteCachedPlan(h, qlist, &[], types_portal::CURSOR_OPT_PARALLEL_OK, true).unwrap();
+    SaveCachedPlan(h).unwrap();
+    let pending = move || with_cache(|pc| source_mut(pc, h).pending_query_ctxs.len());
+
+    USER_CODE.with(|c| {
+        *c.borrow_mut() = Some(Box::new(move || {
+            invalidate_and_run(h);
+            assert_eq!(pending(), 1, "the outer planning still reads the arena");
+        }))
+    });
+    let p = GetCachedPlan(h, ParamListHandle::NULL, None, QueryEnvHandle::NULL).unwrap();
+    assert_eq!(pending(), 0, "freed with the planning's pin");
+    assert_eq!(CachedPlanStmtList(p).len(), 2);
+    ReleaseCachedPlan(p);
+    DropCachedPlan(h);
+}
+
+// Plans hold copies of utility statements: an arena may go while a plan made from it lives.
+#[test]
+fn a_plan_does_not_reach_into_the_query_arena() {
+    install();
+    push_snapshot();
+    let scratch = test_mcx();
+    let raw = select_raw(scratch);
+    let h = CreateCachedPlan(Some(&raw), "CALL p(...)", CommandTag::SELECT).unwrap();
+    let qmcx = SourceQueryMcx(h);
+    let mut qlist = PgVec::new_in(qmcx);
+    qlist.push(call_stmt_query_with_regclass_arg(qmcx));
+    CompleteCachedPlan(h, qlist, &[], types_portal::CURSOR_OPT_PARALLEL_OK, true).unwrap();
+    SaveCachedPlan(h).unwrap();
+    let p = GetCachedPlan(h, ParamListHandle::NULL, None, QueryEnvHandle::NULL).unwrap();
+    let own = SourceQueryList(h)[0].utilityStmt.unwrap();
+    assert!(!core::ptr::eq(own, CachedPlanStmtList(p)[0].utilityStmt.unwrap()));
+    ReleaseCachedPlan(p);
+    DropCachedPlan(h);
+}
+
+// Describe re-analyzes a statement, and re-analysis runs a domain's check, which may DEALLOCATE or run it.
+#[test]
+fn reanalysis_for_describe_survives_its_own_user_code() {
+    install();
+    push_snapshot();
+    let mcx = test_mcx();
+    let h = make_saved_source(false);
+    PlanCacheSysCallback(Datum::from_oid(InvalidOid), NAMESPACEOID, 0);
+    USER_CODE.with(|c| *c.borrow_mut() = Some(Box::new(move || invalidate_and_run(h))));
+    assert_eq!(CachedPlanGetTargetList(mcx, h, QueryEnvHandle::NULL).unwrap().len(), 1);
+    with_cache(|pc| assert!(source_mut(pc, h).pending_query_ctxs.is_empty()));
+
+    PlanCacheSysCallback(Datum::from_oid(InvalidOid), NAMESPACEOID, 0);
+    USER_CODE.with(|c| *c.borrow_mut() = Some(Box::new(move || DropCachedPlan(h))));
+    assert_eq!(CachedPlanGetTargetList(mcx, h, QueryEnvHandle::NULL).unwrap().len(), 1);
+    assert!(std::panic::catch_unwind(|| CachedPlanIsValid(h)).is_err(), "freed with the pin");
 }
 
 // A CMD_UTILITY Query wrapping a CALL whose transformed funcexpr carries a

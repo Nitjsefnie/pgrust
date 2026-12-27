@@ -314,7 +314,7 @@ fn drain_pending_arenas(
 ) -> Vec<*mut MemoryContext> {
     let (idx, generation) = decode(h.0);
     match pc.sources.get(idx).and_then(Option::as_ref) {
-        Some(src) if src.handle_gen == generation && !src.pending_query_ctxs.is_empty() => {}
+        Some(src) if src.handle_gen == generation && src.pins == 0 && !src.pending_query_ctxs.is_empty() => {}
         _ => return Vec::new(),
     }
     let min_gen =
@@ -676,8 +676,23 @@ fn take_dead_source(pc: &mut PlanCache, h: CachedPlanSourceHandle) -> Vec<*mut M
     ctxs
 }
 
-/// Keeps a source's slot and arenas while its user runs code of the session's (a parameter's expression or input
-/// function, an immutable function the planner folds), which may DEALLOCATE that very statement.
+/// Takes the source's query arena out: back to the caller to free, or parked while a plan or a use beyond the
+/// caller's own (whose pin is one of `pins`) may still read it.
+fn retire_query_arena(src: &mut CachedPlanSource) -> Option<*mut MemoryContext> {
+    let old = core::mem::replace(&mut src.query_ctx, core::ptr::null_mut());
+    if old.is_null() {
+        return None;
+    }
+    if src.live_plans > 0 || src.pins > 1 {
+        src.pending_query_ctxs.push((src.generation, old));
+        return None;
+    }
+    Some(old)
+}
+
+/// Keeps a source's slot and arenas, replaced query arenas too, while its user runs code of the session's (a
+/// parameter's expression or input function, a domain's check, an immutable function the planner folds), which may
+/// DEALLOCATE that very statement or invalidate and run it.
 pub struct SourcePin(CachedPlanSourceHandle);
 
 pub fn PinCachedPlanSource(h: CachedPlanSourceHandle) -> SourcePin {
@@ -705,7 +720,14 @@ impl Drop for SourcePin {
         });
         let ctxs = match late_plan {
             Some(plan) => return ReleaseCachedPlan(plan),
-            None => with_cache(|pc| if pc.torn_down { Vec::new() } else { take_dead_source(pc, h) }),
+            None => with_cache(|pc| {
+                if pc.torn_down {
+                    return Vec::new();
+                }
+                let mut ctxs = drain_pending_arenas(pc, h);
+                ctxs.extend(take_dead_source(pc, h));
+                ctxs
+            }),
         };
         for ctx in ctxs {
             reclaim_ctx(ctx);
@@ -974,12 +996,14 @@ pub fn GetCachedPlan(
     Ok(plan)
 }
 
+// The caller holds a pin: re-analysis runs a user's code.
 fn RevalidateCachedQuery(
     h: CachedPlanSourceHandle,
     queryEnv: QueryEnvHandle,
     release_generic: bool,
 ) -> PgResult<()> {
     let (requires_reval, is_valid, mut matcher) = with_source(h, |src| {
+        debug_assert!(src.pins > 0);
         let take = src.requires_reval && src.is_valid;
         (
             src.requires_reval,
@@ -1035,25 +1059,15 @@ fn RevalidateCachedQuery(
     }
     // plancache.c:767 frees query_context before reanalysis: a failed reanalysis leaves no obsolete arena behind.
     let (reclaim, query_string, param_types, fixed_result, source_ctx) = with_cache(|pc| {
-        let pinned = source_mut(pc, h).live_plans > 0;
         let src = source_mut(pc, h);
         src.is_valid = false;
         src.query_list = &[];
         src.relation_oids = &[];
         src.inval_items = &[];
         src.search_path = None;
-        let old_qctx = core::mem::replace(&mut src.query_ctx, core::ptr::null_mut());
-        let mut ctxs = Vec::new();
-        if !old_qctx.is_null() {
-            if pinned {
-                src.pending_query_ctxs.push((src.generation, old_qctx));
-            } else {
-                ctxs.push(old_qctx);
-            }
-        }
-        (ctxs, src.query_string, src.param_types, src.fixed_result, src.source_ctx)
+        (retire_query_arena(src), src.query_string, src.param_types, src.fixed_result, src.source_ctx)
     });
-    for ctx in reclaim {
+    if let Some(ctx) = reclaim {
         reclaim_ctx(ctx);
     }
 
@@ -1129,8 +1143,10 @@ fn RevalidateCachedQuery(
     let depends_on_rls = query_list.iter().any(|q| q.hasRowSecurity);
     let rewrite_role_id = miscinit::GetUserId();
     let rewrite_row_security = guc_tables::backing::row_security();
-    with_cache(|pc| {
+    let nested = with_cache(|pc| {
         let src = source_mut(pc, h);
+        // re-analysis may itself have run this statement, which left an arena of its own
+        let nested = retire_query_arena(src);
         src.query_ctx = new_qctx;
         src.query_list = query_list;
         src.relation_oids = relation_oids;
@@ -1143,9 +1159,9 @@ fn RevalidateCachedQuery(
         src.rewrite_role_id = rewrite_role_id;
         src.rewrite_row_security = rewrite_row_security;
         src.is_valid = true;
+        nested
     });
-    let reclaim = with_cache(|pc| drain_pending_arenas(pc, h));
-    for ctx in reclaim {
+    if let Some(ctx) = nested {
         reclaim_ctx(ctx);
     }
     Ok(())
@@ -1439,7 +1455,8 @@ fn build_stmt_list(
                 stmts.push(PlannedStmt {
                     commandType: CmdType::CMD_UTILITY,
                     canSetTag: q.canSetTag,
-                    utilityStmt: q.utilityStmt,
+                    // a copy, as in C: the plan must not reach into the query arena, which another plan's making may replace
+                    utilityStmt: q.utilityStmt.map(|u| copyfuncs::copy_object(mcx, u)).transpose()?,
                     stmt_location: q.stmt_location,
                     stmt_len: q.stmt_len,
                     queryId: ::types_nodes::SyncCell::new(q.queryId),
@@ -1867,6 +1884,7 @@ pub fn CachedPlanGetTargetList<'mcx>(
         return Ok(out);
     }
 
+    let _pin = PinCachedPlanSource(h);
     RevalidateCachedQuery(h, queryEnv, true)?;
 
     let query_list = with_source(h, |src| src.query_list);

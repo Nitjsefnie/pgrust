@@ -1310,6 +1310,8 @@ pub fn exec_describe_statement_message<'mcx>(mcx: Mcx<'mcx>, stmt_name: &str) ->
 
     debug_assert!(plancache::CachedPlanFixedResult(psrc));
 
+    // the descriptor lives in the source, and re-analysis runs a user's code
+    let _pin = plancache::PinCachedPlanSource(psrc);
     let result_desc = plancache::CachedPlanResultDesc(psrc);
 
     if xact::IsAbortedTransactionBlockState() && result_desc.is_some() {
