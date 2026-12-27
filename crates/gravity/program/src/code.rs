@@ -221,6 +221,9 @@ pub struct Code {
     /// D3615: the mapping this code's bytes belong to (its address; 0: the code's own), which every code one compile
     /// mapped shares (`of_mapping`): `Program::code_bytes` counts a mapping's bytes once, not once per pipeline.
     mapping: usize,
+    /// Heap and mapped bytes this code holds beside `bytes` (`with_kept`: a tier-0 code's IR, a module's tables), named on
+    /// one of the codes that share them: what `Program::held_bytes` adds up.
+    kept: usize,
     /// D3168 S0: the pipeline's staged function, run where this code returns `status::STAGED`; `None` for every other code.
     staged: Option<StagedTo>,
 }
@@ -230,23 +233,23 @@ const _: () = assert!(core::mem::align_of::<Code>() <= 8);
 
 impl Code {
     pub fn hand(entry: Entry) -> Code {
-        Code { entry, bytes: 0, owner: Owner::Hand, id: None, mapping: 0, staged: None }
+        Code { entry, bytes: 0, owner: Owner::Hand, id: None, mapping: 0, kept: 0, staged: None }
     }
 
     pub fn mapped(entry: Entry, bytes: usize, owner: Box<dyn Any + Send + Sync>) -> Code {
-        Code { entry, bytes, owner: Owner::Mapped(owner), id: None, mapping: 0, staged: None }
+        Code { entry, bytes, owner: Owner::Mapped(owner), id: None, mapping: 0, kept: 0, staged: None }
     }
 
     /// Tier-0 code: `run(state, ctx)` interprets the program held in `state` (the data pointer of the box).
     pub fn interp(run: InterpRun, state: Box<dyn Any + Send + Sync>) -> Code {
-        Code { entry: interp_identity, bytes: 0, owner: Owner::Interp { state, run }, id: None, mapping: 0, staged: None }
+        Code { entry: interp_identity, bytes: 0, owner: Owner::Interp { state, run }, id: None, mapping: 0, kept: 0, staged: None }
     }
 
     /// Tier-0 code over `interp`; `up` compiles (the process code cache) at the promotion; `cap` is the gate's row cap.
     pub fn tiered(interp: Code, cap: u64, up: Box<dyn Fn() -> Result<Code, String> + Send + Sync>) -> Code {
         TIER0_LIVE.store(true, Ordering::Relaxed);
         let t = Tiered { interp, compiled: OnceLock::new(), failure: OnceLock::new(), runs: AtomicU64::new(0), cap, bound: u64::MAX, module: 0, up };
-        Code { entry: interp_identity, bytes: 0, owner: Owner::Tiered(Box::new(t)), id: None, mapping: 0, staged: None } // alloc: Program
+        Code { entry: interp_identity, bytes: 0, owner: Owner::Tiered(Box::new(t)), id: None, mapping: 0, kept: 0, staged: None } // alloc: Program
     }
 
     /// D3867: a tier-0 code's bound on the rows the statement's plan nodes emit (`Tiered::bound`); other code unchanged.
@@ -284,6 +287,16 @@ impl Code {
     pub fn with_want(mut self, tag: u64) -> Code {
         self.staged = Some(StagedTo::Want(tag));
         self
+    }
+
+    /// Names the bytes this code holds beside its machine code (`kept`).
+    pub fn with_kept(mut self, bytes: usize) -> Code {
+        self.kept = bytes;
+        self
+    }
+
+    pub fn kept(&self) -> usize {
+        self.kept
     }
 
     /// D303: the content key of the program this code runs (interpreted code: its entry names no program). The maker of

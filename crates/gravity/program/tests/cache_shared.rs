@@ -28,12 +28,6 @@ fn program(rel: u32) -> Arc<Program> {
     program_with(rel, Code::hand(fake_entry))
 }
 
-/// Keys that land in one shard (the shard is the top 4 bits of the folded key times the golden ratio).
-fn same_shard_keys(n: usize) -> Vec<u128> {
-    let shard = |k: u128| (((k as u64) ^ ((k >> 64) as u64)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 60) as usize % SHARDS;
-    (1u128..).filter(|&k| shard(k) == shard(1)).take(n).collect()
-}
-
 #[test]
 fn hit_miss_and_first_insert_wins() {
     let c: SharedCache<Arc<Program>> = SharedCache::new(64, 1 << 20);
@@ -50,44 +44,85 @@ fn hit_miss_and_first_insert_wins() {
     assert_eq!((st.hits, st.misses, st.inserts, st.entries, st.bytes), (1, 1, 1, 1, 100));
 }
 
+/// The bounds are the whole tier's: whatever shards the keys fall in, the least recently used entry of all goes.
 #[test]
 fn eviction_holds_the_entry_bound_lru() {
-    // 16 entries over 16 shards = 1 per shard: a second key of a shard evicts the first
-    let c: SharedCache<Arc<Program>> = SharedCache::new(SHARDS * 2, 1 << 30);
-    let ks = same_shard_keys(3);
-    c.insert(ks[0], program(1), 1);
-    c.insert(ks[1], program(2), 1);
-    assert!(c.get(ks[0]).is_some(), "a hit refreshes ks[0]");
-    c.insert(ks[2], program(3), 1);
-    assert!(c.contains(ks[0]) && !c.contains(ks[1]) && c.contains(ks[2]), "the least recently used goes");
-    assert_eq!(c.stats().evictions, 1);
+    let c: SharedCache<Arc<Program>> = SharedCache::new(40, 1 << 30);
+    for k in 1..=40 {
+        c.insert(k, program(k as u32), 1);
+    }
+    assert!(c.get(1).is_some(), "a hit refreshes key 1");
+    c.insert(41, program(41), 1);
+    assert_eq!((c.stats().entries, c.stats().evictions), (40, 1));
+    assert!(c.contains(1) && !c.contains(2), "the least recently used goes");
 }
 
 #[test]
 fn eviction_holds_the_byte_bound() {
-    let c: SharedCache<Arc<Program>> = SharedCache::new(1 << 20, SHARDS * 1000);
-    let ks = same_shard_keys(4);
-    for (i, k) in ks.iter().enumerate() {
-        c.insert(*k, program(i as u32 + 1), 400);
+    let c: SharedCache<Arc<Program>> = SharedCache::new(1 << 20, 1600);
+    for k in 1..=6 {
+        c.insert(k, program(k as u32), 400);
     }
-    let st = c.stats();
-    assert!(st.bytes <= 1000, "one shard's budget: {} bytes", st.bytes);
-    assert_eq!(st.entries, 2);
-    assert!(c.contains(ks[2]) && c.contains(ks[3]));
-    // over the shard's whole budget: returned, never filed
+    assert_eq!((c.used(), c.stats().entries, c.stats().bytes), (1600, 4, 1600));
+    assert!((3..=6).all(|k| c.contains(k)));
+    // over a quarter of the budget: returned, never filed, nothing evicted for it
     let big = program(9);
-    let k = same_shard_keys(5)[4];
-    assert!(Arc::ptr_eq(&c.insert(k, big.clone(), 5000), &big));
-    assert!(!c.contains(k));
+    assert!(Arc::ptr_eq(&c.insert(7, big.clone(), 401), &big));
+    assert!(!c.contains(7));
+    assert_eq!(c.used(), 1600);
+    // a smaller budget holds from the next filing
+    c.set_budget(800);
+    c.insert(8, program(8), 200);
+    assert_eq!((c.used(), c.contains(6), c.contains(8)), (600, true, true));
+}
+
+/// `trim` frees the least recently used entries until the bytes asked went, and every way out of the tier takes an
+/// entry's bytes off the count.
+#[test]
+fn trim_frees_the_least_recently_used_first() {
+    let c: SharedCache<Arc<Program>> = SharedCache::new(64, 1 << 20);
+    for k in 1..=10 {
+        c.insert(k, program(k as u32), 100);
+    }
+    assert!(c.get(1).is_some());
+    assert_eq!(c.trim(250), 300);
+    assert!(c.contains(1) && !(2..=4).any(|k| c.contains(k)) && (5..=10).all(|k| c.contains(k)));
+    assert_eq!(c.used(), 700);
+    let five = c.get(5).expect("filed");
+    assert_eq!(c.remove_where::<4>(|p| Arc::ptr_eq(p, &five), |_| ()), 1);
+    assert_eq!(c.used(), 600);
+    assert_eq!(c.trim(usize::MAX), 600);
+    assert_eq!((c.used(), c.stats().entries), (0, 0));
+}
+
+/// What a program holds is on the caches' count once, however many caches file it, until its last holder drops it. No other test here
+/// counts anything.
+#[test]
+fn a_filed_program_is_counted_until_its_last_drop() {
+    use gravity_program::cache::{held_bytes, Held};
+    let h = Held::default();
+    assert_eq!(h.bytes(), 0);
+    let p0 = held_bytes();
+    h.hold(1000);
+    h.hold(1000);
+    assert_eq!((h.bytes(), held_bytes() - p0), (1000, 1000), "once");
+    let (a, c) = (program(1), SharedCache::new(64, 1 << 20));
+    a.held().hold(500);
+    c.insert(1, a.clone(), 500);
+    c.reset();
+    assert_eq!(held_bytes() - p0, 1500, "out of the tier, still held");
+    drop(a);
+    assert_eq!(held_bytes() - p0, 1000);
+    drop(h);
+    assert_eq!(held_bytes(), p0);
 }
 
 #[test]
 fn evicted_values_stay_alive_with_their_holders() {
-    let c: SharedCache<Arc<Program>> = SharedCache::new(SHARDS, 1 << 30);
-    let ks = same_shard_keys(2);
-    let held = c.insert(ks[0], program(1), 1);
-    c.insert(ks[1], program(2), 1);
-    assert!(!c.contains(ks[0]));
+    let c: SharedCache<Arc<Program>> = SharedCache::new(1, 1 << 30);
+    let held = c.insert(1, program(1), 1);
+    c.insert(2, program(2), 1);
+    assert!(!c.contains(1));
     assert_eq!(held.sites.len(), 1, "a backend's Arc outlives the tier's");
 }
 

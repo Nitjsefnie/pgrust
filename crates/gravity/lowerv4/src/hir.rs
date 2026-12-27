@@ -503,25 +503,17 @@ pub fn private_why(owner: &dyn Any) -> &'static str {
 /// there; no template program has an island (`shared_descs`).
 fn make_template(programs: Vec<Compiled<'static>>, cells: &mut [EmitState<'_>], descs: Vec<std::sync::Arc<crate::step::raw::saop_host::Desc>>, stamps: Vec<(Oid, [u32; 3])>, any: bool, lazy: bool, catalog: &gravity_fn::pool_catalog::Reach<'_>) -> Progs {
     let (mut progs, mut states, mut calls) = (Vec::with_capacity(programs.len()), Vec::with_capacity(programs.len()), Vec::with_capacity(programs.len())); // alloc: Program
-    let mut bytes = core::mem::size_of::<HostTpl>();
     for c in programs {
         let Compiled { prog, state, .. } = c;
-        bytes += prog_bytes(&prog) + state.calls.len() * core::mem::size_of::<TplCall>();
         calls.push(state.calls.iter().zip(state.call_facts.iter()).map(|(k, f)| TplCall { funcid: k.oid(), nargs: k.nargs(), collation: k.collation(), facts: f.clone(), tracked: k.tracked() }).collect()); // alloc: Program
         progs.push(prog);
         states.push(state);
     }
-    let tpl = HostTpl::new(progs, calls, stamps, any, lazy, catalog, descs, bytes);
+    let tpl = HostTpl::new(progs, calls, stamps, any, lazy, catalog, descs);
     for ((s, p), st) in cells.iter_mut().zip(tpl.progs.iter()).zip(states.iter_mut()) {
         s.rebind_to(p, st);
     }
     Progs::Tpl(std::sync::Arc::new(tpl), states, true) // alloc: Program
-}
-
-/// A compiled program's heap bytes (a template's share of the process-wide tier's bound).
-fn prog_bytes(p: &gravity_expr::Program<'_>) -> usize {
-    use core::mem::size_of;
-    p.nodes.capacity() * size_of::<gravity_expr::ExprNode<'_>>() + p.kids.capacity() * size_of::<gravity_expr::NodeId>() + p.sites.capacity() * size_of::<gravity_expr::nodes::func::Call>() + p.convs.capacity() * size_of::<gravity_expr::nodes::func::ArgConv>() + p.names.iter().map(|n| n.len() + 16).sum::<usize>() + p.oids.capacity() * 4 + p.owned.iter().map(|o| o.capacity() + 24).sum::<usize>()
 }
 
 /// The owner over `states` (their cells), lane 0 armed on `region`. D3620: `lazy` (no site writes into the region, and
@@ -573,9 +565,14 @@ pub fn template(owner: &dyn Any) -> Option<std::sync::Arc<dyn Any + Send + Sync>
     }
 }
 
-/// D3438: `template`'s heap bytes, for the process-wide tier's bound.
+/// D3438: the bytes `template` holds, for the program caches' bounds.
 pub fn template_bytes(t: &(dyn Any + Send + Sync)) -> usize {
-    t.downcast_ref::<HostTpl>().map_or(0, |t| t.bytes)
+    t.downcast_ref::<HostTpl>().map_or(0, HostTpl::held_bytes)
+}
+
+/// The bytes a hosted owner holds (`Program::owner`'s, `rebuild`'s) beside its template, for the same bounds.
+pub fn owner_bytes(owner: &dyn Any) -> usize {
+    owner.downcast_ref::<Owner>().map_or(0, |o| core::mem::size_of::<Owner>() + o.root.subtree_allocated())
 }
 
 /// `catalog_reach` of a program filed without its owner, from its template (D3438).

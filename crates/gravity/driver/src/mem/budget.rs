@@ -19,6 +19,22 @@ pub fn free_now() -> u64 {
 #[cfg(test)]
 pub(crate) static TEST_MODE: pgsync::Mutex<()> = pgsync::Mutex::new(());
 
+/// The memory watchdog's limit (its setting, else the cgroup's), else the machine's memory at the pool's arming; 0 unread.
+fn published_limit() -> u64 {
+    match mcx::governor::limit() as u64 {
+        0 => fallback_limit(),
+        l => l,
+    }
+}
+
+/// The memory the server may use now, for a cache's share of it.
+pub fn memory_limit() -> u64 {
+    match published_limit() {
+        0 => crate::machine::profile().ram_bytes,
+        l => l,
+    }
+}
+
 /// B and every registered consumer now; None under off (nothing is read). Refreshes `fits`'s free bytes.
 pub fn snapshot() -> Option<Snapshot> {
     let cfg = cfg();
@@ -32,10 +48,7 @@ pub fn snapshot() -> Option<Snapshot> {
             rows[c as usize] = Row { registered: true, current: (h.current)(), floor: (h.floor)(), cap: (h.cap)(), target: target(c) };
         }
     }
-    let limit = match mcx::governor::limit() as u64 {
-        0 => fallback_limit(),
-        l => l,
-    };
+    let limit = published_limit();
     let bar = mcx::governor::bar() as u64;
     let resident = match mempolicy::snapshot::resident_from(bar, cfg.mode) {
         mempolicy::snapshot::ResidentFrom::Probe => mcx::governor::probe_resident().unwrap_or(0) as u64,
@@ -69,10 +82,7 @@ pub fn pool_now(resident: u64, pinned: &[u64; CONSUMERS]) -> Option<u64> {
             rows[c as usize] = Row { registered: true, current: (h.current)(), floor: (h.floor)(), cap: (h.cap)(), target: target(c) };
         }
     }
-    let limit = match mcx::governor::limit() as u64 {
-        0 => fallback_limit(),
-        l => l,
-    };
+    let limit = published_limit();
     let bar = mcx::governor::bar() as u64;
     let resident = if bar != 0 { mcx::governor::projected() as u64 } else { resident };
     let s = compose_retained(cfg, limit, bar, resident, rows, managed_mask(), accounts_total(), memledger::arena::retained());

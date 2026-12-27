@@ -126,6 +126,7 @@ pub type Bind = fn(&RecipeTpl, &mut HostRegistry, &BindCx<'_>, &mut KeyExprs) ->
 /// Each rung's source admission and recipe bind tables (§7.4): empty since lowerv3 was removed (its R1 / R1b / R7 arms are
 /// `exec/src/admit/v3_r{1,1b,7}.rs` at tag `lowerv3-final`); lowerv4 appends one `(ADMIT, BIND)` line per rung.
 const RUNGS: &[(&[Admit], &[Bind])] = crate::ops::RUNGS;
+pub mod bound;
 pub mod entry;
 pub mod explain;
 mod gates;
@@ -405,6 +406,8 @@ pub struct RecipeSet {
     /// The shared block that holds the set (`SHARED_BLOCK` bytes, beside the root's): charged to the root's owner, moved
     /// with it (`adopt`), off it at the drop.
     block: core::cell::RefCell<memledger::charge::Charge>,
+    /// Its bytes and its program's host state's here, on the program caches' count (`bound::note`).
+    held: gravity_program::cache::Held,
 }
 
 /// The bytes of a `RecipeSet`'s shared block: its two counts and the set.
@@ -423,7 +426,7 @@ impl RecipeSet {
     fn shared(list: TplVec<RecipeTpl>, root: mcx::SendRoot, o: memledger::Owner) -> Arc<RecipeSet> {
         use memledger::charge::{release_of, Charge, Door};
         let block = core::cell::RefCell::new(Charge::open(o, release_of(o), memledger::Kind::Region, Door::Heap, 0));
-        let set = Arc::new(RecipeSet { list, root: core::cell::RefCell::new(root), block }); // alloc: Program charged o
+        let set = Arc::new(RecipeSet { list, root: core::cell::RefCell::new(root), block, held: Default::default() }); // alloc: Program charged o
         // the block the allocator just counted on this thread moves to the owner
         set.block.borrow_mut().commit(SHARED_BLOCK);
         set
@@ -471,10 +474,13 @@ impl GraphTpl {
         memledger::arc_bytes::<GraphTpl>() + mcx::SendRoot::HEADER_BYTES + memledger::arc_bytes::<crate::runner::held::HeldPlan>() + self.held.heap_bytes() + self.deps.heap_bytes()
     }
 
-    /// The bytes its root holds now (the witnesses').
-    #[cfg(test)]
+    /// The bytes its root holds now.
     fn root_bytes(&self) -> usize {
         pgsync::lock(&self.root).allocated()
+    }
+
+    fn held_bytes(&self) -> usize {
+        (self.own_bytes() + pgsync::lock(&self.names).committed()) as usize + self.root_bytes()
     }
 }
 
@@ -1969,7 +1975,9 @@ fn install(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, graph: &
     if let Some(sk) = shared.filter(|_| shareable(&h) && gravity_hosts::ops::scan::pgrc::residency::shared_tier(true) && h.1.deps.current()) {
         t.tier = if t.salted { "published:list" } else { "published" };
         sweep_superseded();
-        let bytes = h.0.code_bytes() + h.0.arena_used() + h.0.hosted.as_deref().map_or(0, gravity_lowerv4::hir::template_bytes);
+        // all it holds, as its filing here counted it (`bound::note`)
+        let bytes = h.0.held().bytes();
+        shared_cache().set_budget(bound::tier_budget());
         // KEY-PREDICTED-ROWS road (b): a guarded program is published under its variant key (`shared_find`), and under `sk`
         // while that holds none (the guards a later admission decides again; the first filed stays)
         let at = gravity_lower::inputs::key::variant(sk, &h.1.guards, None);
@@ -2029,6 +2037,7 @@ fn file_local(b: &mut Backend, key: ContentKey, h: &Filed) {
     if at != key {
         file_at(b, at, h);
     }
+    bound::note(h);
 }
 
 fn file_at(b: &mut Backend, key: ContentKey, h: &Filed) {
@@ -2174,7 +2183,7 @@ pub(crate) fn level_drop() {
 }
 
 /// The process-wide program tier (PROGCACHE, V4R-35): programs, templates and recipes by a catalog-stamped
-/// graph key, shared read-only by every backend behind its own cache. `SHARED_ENTRIES` / `SHARED_BYTES` bound it (LRU).
+/// graph key, shared read-only by every backend behind its own cache. `SHARED_ENTRIES` and `bound::tier_budget` bound it (LRU).
 /// The recipes are not in it: a `SiteRecipe` holds this backend's scan keys and function-manager frames (`fn_extra`).
 pub type SharedProgram = (Arc<Program>, SharedTpl);
 
@@ -2200,14 +2209,13 @@ const _TPL_PARTS: () = {
     ok::<gravity_deps::Deps>();
     ok::<pgsync::Mutex<mcx::SendRoot>>();
 };
-/// The process-wide program tier's bounds (entries and code + arena bytes), split over its shards; past either, the least
-/// recently used entry is evicted and a later admission compiles again. Capacity bounds, not thresholds.
+/// The process-wide program tier's bound in entries (its bytes: `bound::tier_budget`); past either, the least recently
+/// used entry is evicted and a later admission compiles again. Capacity bounds, not thresholds.
 pub const SHARED_ENTRIES: usize = 4096;
-pub const SHARED_BYTES: usize = 256 << 20;
 static SHARED: pgsync::OnceLock<gravity_program::cache::SharedCache<SharedProgram>> = pgsync::OnceLock::new();
 
 pub fn shared_cache() -> &'static gravity_program::cache::SharedCache<SharedProgram> {
-    SHARED.get_or_init(|| gravity_program::cache::SharedCache::new(SHARED_ENTRIES, SHARED_BYTES))
+    SHARED.get_or_init(|| gravity_program::cache::SharedCache::new(SHARED_ENTRIES, bound::tier_budget()))
 }
 
 /// D4579: DROP DATABASE (l2cache's forget-database hook, `init_seams`): the tier lets go every program lowered in `db`.
@@ -2989,6 +2997,53 @@ mod tests {
         let (funcs, inits, arms, merge, checks, guards) = (super::raw::tpl_list(&mut root), super::raw::tpl_list(&mut root), super::raw::tpl_list(&mut root), super::raw::tpl_list(&mut root), super::raw::tpl_list(&mut root), super::raw::tpl_list(&mut root));
         let held = Arc::new(crate::runner::held::plan(&PlannedStmt::default()));
         GraphTpl { words: w, funcs, inits, arms, prune: None, exec_prune: false, merge, names: pgsync::Mutex::new(memledger::charge::Charge::NONE), own: pgsync::Mutex::new(memledger::charge::Charge::NONE), checks, held, no_proc: false, guards, deps: gravity_deps::Deps::default(), db: 0, published: core::sync::atomic::AtomicBool::new(false), root: pgsync::Mutex::new(root) }
+    }
+
+    /// A filing whose program's code holds `kept` bytes beside its machine code.
+    fn filing(kept: usize) -> Filed {
+        use gravity_program::{Arena, Code, Layout, WritePlan};
+        let arena = Arena::new(1 << 12);
+        let site = gravity_program::SiteDesc::range_source(arena.handle(), 7, &[1]);
+        let layout = Layout { nsites: 1, out_natts: 0, out_rows: 64, scratch_bytes: 0, exec_bytes: 0 };
+        let program = Arc::new(Program::new(layout, &[site], &[], WritePlan::SELECT, Code::hand(crate::ops::ctescan::raw::test_noop).with_kept(kept)));
+        let mut root = mcx::SendRoot::new_owned_small("GravityRecipes", memledger::charge::statement_owner());
+        let list = super::raw::tpl_list(&mut root);
+        (program, Arc::new(graph_tpl(16)), RecipeSet::shared(list, root, memledger::charge::statement_owner()), None)
+    }
+
+    /// What the backends' own caches hold is bounded: a filing counts all its program holds, once; past the budget of all
+    /// backends together the filing one lets its caches go; and the watchdog's reclaim frees the tier and asks each backend.
+    #[test]
+    fn filed_programs_are_counted_and_let_go_past_the_budget() {
+        use gravity_program::cache::held_bytes;
+        std::thread::spawn(|| {
+            let share = (gravity_driver::mem::budget::memory_limit() / gravity_program::cost::runtime::SESSION_PROGRAMS_DIV) as usize;
+            let h = filing(100_000);
+            let (h0, gen) = (held_bytes(), reentry::flush_gen());
+            bound::note(&h);
+            let one = held_bytes() - h0;
+            assert!(one > 100_000 && one == h.0.held().bytes() + h.2.held.bytes(), "the code's IR and the blocks: {one}");
+            bound::note(&h);
+            assert_eq!((held_bytes() - h0, reentry::flush_gen()), (one, gen), "counted once, and under the budget nothing goes");
+
+            let big = filing(share);
+            bound::note(&big);
+            assert_eq!(reentry::flush_gen(), gen + 1, "over the budget: this backend's caches go at its next statement");
+            bound::note(&filing(1));
+            assert_eq!(reentry::flush_gen(), gen + 1, "not again for a backend that holds little");
+            drop(big);
+
+            shared_cache().set_budget(bound::tier_budget());
+            assert!(shared_cache().insert_over(0xb0d1, (h.0.clone(), SharedTpl(h.1.clone())), h.0.held().bytes(), |_| true).1);
+            drop(h);
+            assert!(bound::trim(0) >= 100_000, "the watchdog's reclaim");
+            assert!(!shared_cache().contains(0xb0d1));
+            assert_eq!(held_bytes(), h0, "the last holder gone, nothing is counted");
+            bound::note(&filing(1));
+            assert_eq!(reentry::flush_gen(), gen + 2, "and each backend lets its caches go at its next filing");
+        })
+        .join()
+        .unwrap();
     }
 
     /// A backend session bound on a thread of its own until the returned sender sends (the tier's stand-in: an exact count

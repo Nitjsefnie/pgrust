@@ -221,18 +221,36 @@ pub const KWAY_MERGE_RUNS: usize = 64;
 /// CHOSEN, not measured: it bounds the worker's one read buffer / a larger file is read in more chunks.
 pub const PREWARM_IMAGE_CHUNK: usize = 1 << 20;
 
-/// The share of the machine's RAM the process-shared code cache keeps compiled modules in (`gravity_backend` cache.rs
-/// `budget_bytes`, gap-optoverfit KN-07): `code_cache_bytes`. CHOSEN, not measured: 1/512 keeps the 64 MiB the cache had on
-/// the 32 GiB reference box (`gravity_driver::machine::REFERENCE_RAM`) and grows with the machine; it bounds the compiled
-/// code a process keeps / past it the least recently used module is evicted, and a later caller compiles it again (an
-/// evicted module lives on in every caller that holds it).
+/// The share of the memory the server may use that the process-shared code cache keeps compiled modules in
+/// (`gravity_backend` cache.rs `budget_bytes`, gap-optoverfit KN-07): `code_cache_bytes`. CHOSEN, not measured: 1/512 is
+/// 64 MiB on the 32 GiB reference box (`gravity_driver::machine::REFERENCE_RAM`) and grows with the machine; past it the
+/// least recently used module is evicted, and a later caller compiles it again (an evicted module lives on in every caller
+/// that holds it).
 pub const CODE_CACHE_RAM_DIV: u64 = 512;
 
-/// The code cache's budget on a machine of `ram` bytes: its `CODE_CACHE_RAM_DIV` share, never under the reference box's
-/// (`reference_ram`): a smaller machine keeps the reference's budget, so no machine compiles again what the reference keeps.
+/// The most of that memory it takes where 1/512 is under the reference box's budget. CHOSEN, not measured: 2 GiB and up
+/// keep the reference's 64 MiB, under that the cache shrinks with the limit.
+pub const CODE_CACHE_SMALL_DIV: u64 = 32;
+
+/// The code cache's budget where the server may use `ram` bytes: its `CODE_CACHE_RAM_DIV` share, or the reference box's
+/// when that is more, but never over the `CODE_CACHE_SMALL_DIV` share.
 pub const fn code_cache_bytes(ram: u64, reference_ram: u64) -> u64 {
-    (if ram > reference_ram { ram } else { reference_ram }) / CODE_CACHE_RAM_DIV
+    let (keep, most) = ((if ram > reference_ram { ram } else { reference_ram }) / CODE_CACHE_RAM_DIV, ram / CODE_CACHE_SMALL_DIV);
+    if keep < most { keep } else { most }
 }
+
+/// The process-wide program tier's part of the memory the server may use (`gravity_exec` admit/bound.rs), and its most.
+/// CHOSEN from measurement: a shape holds 35 KiB (a grouped aggregate over one table) to 190 KiB (three copies of a 14-deep
+/// expression), so 94 MiB of a 1500 MiB limit keep 500 to 2700 shapes, and 512 MiB more than the tier's entry bound.
+pub const PROGRAM_TIER_DIV: u64 = 16;
+pub const PROGRAM_TIER_MAX: u64 = 512 << 20;
+
+/// The part all backends' own program caches hold together beside the tier. CHOSEN, not measured: twice the tier's.
+pub const SESSION_PROGRAMS_DIV: u64 = 8;
+
+/// The part one backend's own caches keep whatever the others hold. CHOSEN, not measured: a hundred backends at it hold
+/// a tenth of the memory.
+pub const SESSION_PROGRAMS_FLOOR_DIV: u64 = 1024;
 
 /// D3203: the spilled bytes from which a statement's end deletes its spill files across the pool's idle workers
 /// (driver mem/spill.rs `delete_across`) instead of on the leader alone. A floor, not a tuned value: under it the leader's
@@ -261,11 +279,12 @@ mod tests {
     use super::code_cache_bytes;
 
     #[test]
-    fn the_code_cache_is_a_share_of_ram_never_under_the_reference() {
+    fn the_code_cache_is_a_share_of_the_memory_the_server_may_use() {
         const REF: u64 = 32 << 30;
         assert_eq!(code_cache_bytes(REF, REF), 64 << 20, "the reference box keeps the 64 MiB it had");
         assert_eq!(code_cache_bytes(128 << 30, REF), 256 << 20);
         assert_eq!(code_cache_bytes(4 << 30, REF), 64 << 20, "a smaller machine keeps the reference's budget");
+        assert_eq!(code_cache_bytes(1 << 30, REF), 32 << 20, "a small container does not");
     }
 
     #[test]

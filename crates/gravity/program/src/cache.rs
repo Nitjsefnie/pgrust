@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
 use crate::program::{ContentKey, Program};
@@ -170,16 +171,52 @@ impl ProgramCache {
     }
 }
 
+/// Bytes of what the server's program caches hold now, the process-wide tier's and every backend's own (`Held`).
+static HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// `HELD` now.
+pub fn held_bytes() -> usize {
+    HELD.load(Relaxed)
+}
+
+/// What one cached value holds, on `HELD` from the first cache that files it (`hold`) to its last drop, whichever cache
+/// or statement holds it last.
+#[derive(Default)]
+pub struct Held(AtomicUsize);
+
+impl Held {
+    /// Counts `bytes`, once.
+    pub fn hold(&self, bytes: usize) {
+        if self.0.compare_exchange(0, bytes, Relaxed, Relaxed).is_ok() {
+            HELD.fetch_add(bytes, Relaxed);
+        }
+    }
+
+    /// The bytes counted (0: no cache filed it).
+    pub fn bytes(&self) -> usize {
+        self.0.load(Relaxed)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        HELD.fetch_sub(*self.0.get_mut(), Relaxed);
+    }
+}
+
 /// The process-wide program tier (PROGCACHE, V4R-35): the values a
 /// backend filed under a catalog-stamped graph key (exec admit.rs `shared_key`), shared read-only by every backend
-/// thread behind its own `ProgramCache`. `SHARDS` shards, each an LRU bounded by entries and bytes; a lookup takes
+/// thread behind its own `ProgramCache`. `SHARDS` shards under one LRU bounded by entries and bytes; a lookup takes
 /// its shard's read lock and stamps the entry's use with one atomic store. Eviction drops the tier's `Arc` only: a
 /// backend that took the value keeps it. Plan-shape keyed, never results.
 pub struct SharedCache<V> {
     shards: Box<[pgsync::RwLock<HashMap<u128, SharedEntry<V>>>]>,
     clock: std::sync::atomic::AtomicU64,
     max_entries: usize,
-    budget_bytes: usize,
+    budget_bytes: AtomicUsize,
+    /// The entries and their bytes over all shards.
+    entries: AtomicUsize,
+    used: AtomicUsize,
     hits: std::sync::atomic::AtomicU64,
     misses: std::sync::atomic::AtomicU64,
     inserts: std::sync::atomic::AtomicU64,
@@ -204,13 +241,15 @@ pub struct SharedStats {
 }
 
 pub const SHARDS: usize = 16;
+/// A value over this part of the budget is not filed: it would evict the shapes everyone else runs.
+const LARGEST_PART: usize = 4;
 
 impl<V: Clone> SharedCache<V> {
-    /// `max_entries` / `budget_bytes` bound the whole tier; each shard takes its `1 / SHARDS` part (at least one entry).
+    /// `max_entries` / `budget_bytes` bound the whole tier.
     pub fn new(max_entries: usize, budget_bytes: usize) -> SharedCache<V> {
         use std::sync::atomic::AtomicU64;
         let shards = (0..SHARDS).map(|_| pgsync::RwLock::new(HashMap::new())).collect::<Vec<_>>().into_boxed_slice(); // alloc: Cold
-        SharedCache { shards, clock: AtomicU64::new(0), max_entries: (max_entries / SHARDS).max(1), budget_bytes: budget_bytes / SHARDS, hits: AtomicU64::new(0), misses: AtomicU64::new(0), inserts: AtomicU64::new(0), evictions: AtomicU64::new(0) }
+        SharedCache { shards, clock: AtomicU64::new(0), max_entries, budget_bytes: AtomicUsize::new(budget_bytes), entries: AtomicUsize::new(0), used: AtomicUsize::new(0), hits: AtomicU64::new(0), misses: AtomicU64::new(0), inserts: AtomicU64::new(0), evictions: AtomicU64::new(0) }
     }
 
     fn shard(&self, key: u128) -> &pgsync::RwLock<HashMap<u128, SharedEntry<V>>> {
@@ -223,7 +262,6 @@ impl<V: Clone> SharedCache<V> {
     }
 
     pub fn get(&self, key: u128) -> Option<V> {
-        use std::sync::atomic::Ordering::Relaxed;
         let s = self.shard(key).read().unwrap_or_else(|e| e.into_inner());
         match s.get(&key) {
             Some(e) => {
@@ -238,44 +276,98 @@ impl<V: Clone> SharedCache<V> {
         }
     }
 
+    /// The bytes the next filings keep the tier under.
+    pub fn set_budget(&self, bytes: usize) {
+        self.budget_bytes.store(bytes, Relaxed);
+    }
+
+    /// The bytes filed now.
+    pub fn used(&self) -> usize {
+        self.used.load(Relaxed)
+    }
+
     /// Files `value` (`bytes` its footprint) under `key`: a key already filed keeps the first value (two backends that
-    /// lowered one shape at once built equal programs) and returns it; else the value filed. A value over the shard's
-    /// whole budget is not filed.
+    /// lowered one shape at once built equal programs) and returns it; else the value filed. A value over a
+    /// `LARGEST_PART` of the budget is not filed.
     pub fn insert(&self, key: u128, value: V, bytes: usize) -> V {
         self.insert_filed(key, value, bytes).0
     }
 
-    /// `insert`, and whether `value` itself was filed (false: the key's earlier value came back, or `value` is over the
-    /// shard's budget and came back unfiled).
+    /// `insert`, and whether `value` itself was filed (false: the key's earlier value came back, or `value` is too large
+    /// and came back unfiled).
     pub fn insert_filed(&self, key: u128, value: V, bytes: usize) -> (V, bool) {
         self.insert_over(key, value, bytes, |_| true)
     }
 
     /// `insert_filed`, where a value already filed is kept only while `live` holds of it (a stale one is replaced).
     pub fn insert_over(&self, key: u128, value: V, bytes: usize, live: impl Fn(&V) -> bool) -> (V, bool) {
-        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-        let mut s = self.shard(key).write().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = s.get(&key) {
-            if live(&e.value) {
+        use std::sync::atomic::AtomicU64;
+        let budget = self.budget_bytes.load(Relaxed);
+        let stale = {
+            let mut s = self.shard(key).write().unwrap_or_else(|e| e.into_inner());
+            if let Some(e) = s.get(&key).filter(|e| live(&e.value)) {
                 e.last_use.store(self.tick(), Relaxed);
                 return (e.value.clone(), false);
             }
-            s.remove(&key);
-            self.evictions.fetch_add(1, Relaxed);
-        }
-        if bytes > self.budget_bytes {
-            return (value, false);
-        }
-        let mut used: usize = s.values().map(|e| e.bytes).sum();
-        while !s.is_empty() && (s.len() >= self.max_entries || used + bytes > self.budget_bytes) {
-            let victim = s.iter().min_by_key(|(_, e)| e.last_use.load(Relaxed)).map(|(k, _)| *k).expect("a non-empty shard");
-            let e = s.remove(&victim).expect("victim present");
-            used -= e.bytes;
-            self.evictions.fetch_add(1, Relaxed);
-        }
-        s.insert(key, SharedEntry { value: value.clone(), bytes, last_use: AtomicU64::new(self.tick()) }); // alloc: Program
+            let stale = self.unlink(&mut s, key);
+            if bytes > budget / LARGEST_PART {
+                return (value, false);
+            }
+            s.insert(key, SharedEntry { value: value.clone(), bytes, last_use: AtomicU64::new(self.tick()) }); // alloc: Program
+            self.entries.fetch_add(1, Relaxed);
+            self.used.fetch_add(bytes, Relaxed);
+            stale
+        };
+        drop(stale);
         self.inserts.fetch_add(1, Relaxed);
+        // bounded("the tier's entries: a pass takes one out, or finds none beside the new one")
+        while self.entries.load(Relaxed) > self.max_entries || self.used() > budget {
+            let Some(old) = self.oldest(key) else { break };
+            drop(self.take(old));
+        }
         (value, true)
+    }
+
+    /// The least recently used key over all shards but `keep`, each shard read alone.
+    fn oldest(&self, keep: u128) -> Option<u128> {
+        let mut old: Option<(u64, u128)> = None;
+        for s in self.shards.iter() {
+            let s = s.read().unwrap_or_else(|e| e.into_inner());
+            let at = s.iter().filter(|(k, _)| **k != keep).map(|(k, e)| (e.last_use.load(Relaxed), *k)).min();
+            old = old.into_iter().chain(at).min();
+        }
+        old.map(|o| o.1)
+    }
+
+    /// `key`'s entry out of its shard, for the caller to drop outside the shard's lock.
+    fn take(&self, key: u128) -> Option<SharedEntry<V>> {
+        self.unlink(&mut self.shard(key).write().unwrap_or_else(|e| e.into_inner()), key)
+    }
+
+    fn unlink(&self, shard: &mut HashMap<u128, SharedEntry<V>>, key: u128) -> Option<SharedEntry<V>> {
+        let e = shard.remove(&key)?;
+        self.entries.fetch_sub(1, Relaxed);
+        self.used.fetch_sub(e.bytes, Relaxed);
+        self.evictions.fetch_add(1, Relaxed);
+        Some(e)
+    }
+
+    /// Evicts the least recently used entries until `want` of their bytes went. The bytes that went.
+    pub fn trim(&self, want: usize) -> usize {
+        let mut all = Vec::new(); // alloc: Cold
+        for s in self.shards.iter() {
+            let s = s.read().unwrap_or_else(|e| e.into_inner());
+            all.extend(s.iter().map(|(k, e)| (e.last_use.load(Relaxed), *k))); // alloc: Cold
+        }
+        all.sort_unstable();
+        let mut gone = 0;
+        for (_, k) in all {
+            if gone >= want {
+                break;
+            }
+            gone += self.take(k).map_or(0, |e| e.bytes);
+        }
+        gone
     }
 
     pub fn contains(&self, key: u128) -> bool {
@@ -286,11 +378,10 @@ impl<V: Clone> SharedCache<V> {
     /// a relation it read superseded) and hands each to `gone` outside the shard's lock, where the tier's `Arc` drops. Per
     /// shard: ONE read pass collects up to `PASS` doomed keys, ONE write lock takes them (`doomed` asked again there),
     /// then their values drop; a shard with nothing doomed is only read. Without allocating: the pass's keys and values are
-    /// on the stack. The caller sizes `PASS` to its shards' entry bound (the program tier: SHARED_ENTRIES / SHARDS), so
-    /// each shard takes one pass, O(entries) `doomed` calls; a shard over `PASS` takes one more pass per full one. The
+    /// on the stack. The caller sizes `PASS` to a shard's share of the entry bound (the program tier: SHARED_ENTRIES /
+    /// SHARDS), so a shard takes about one pass, O(entries) `doomed` calls; one over `PASS` takes one more per full one. The
     /// entries taken.
     pub fn remove_where<const PASS: usize>(&self, doomed: impl Fn(&V) -> bool, mut gone: impl FnMut(V)) -> usize {
-        use std::sync::atomic::Ordering::Relaxed;
         let mut n = 0;
         for s in self.shards.iter() {
             // bounded("a shard's doomed entries, PASS per pass: a pass that finds fewer, or takes none, ends the shard")
@@ -320,7 +411,7 @@ impl<V: Clone> SharedCache<V> {
                     // bounded("the pass's keys, at most PASS")
                     for (k, slot) in keys[..found].iter().zip(taken.iter_mut()) {
                         if w.get(k).is_some_and(|e| doomed(&e.value)) {
-                            *slot = w.remove(k).map(|e| e.value);
+                            *slot = self.unlink(&mut w, *k).map(|e| e.value);
                             took += 1;
                         }
                     }
@@ -328,7 +419,6 @@ impl<V: Clone> SharedCache<V> {
                 // bounded("the pass's values, at most PASS")
                 for v in taken.into_iter().flatten() {
                     n += 1;
-                    self.evictions.fetch_add(1, Relaxed);
                     gone(v);
                 }
                 if found < PASS || took == 0 {
@@ -341,18 +431,14 @@ impl<V: Clone> SharedCache<V> {
 
     pub fn reset(&self) {
         for s in self.shards.iter() {
-            s.write().unwrap_or_else(|e| e.into_inner()).clear();
+            let mut s = s.write().unwrap_or_else(|e| e.into_inner());
+            self.entries.fetch_sub(s.len(), Relaxed);
+            self.used.fetch_sub(s.values().map(|e| e.bytes).sum(), Relaxed);
+            s.clear();
         }
     }
 
     pub fn stats(&self) -> SharedStats {
-        use std::sync::atomic::Ordering::Relaxed;
-        let (mut entries, mut bytes) = (0, 0);
-        for s in self.shards.iter() {
-            let s = s.read().unwrap_or_else(|e| e.into_inner());
-            entries += s.len();
-            bytes += s.values().map(|e| e.bytes).sum::<usize>();
-        }
-        SharedStats { hits: self.hits.load(Relaxed), misses: self.misses.load(Relaxed), inserts: self.inserts.load(Relaxed), evictions: self.evictions.load(Relaxed), entries, bytes }
+        SharedStats { hits: self.hits.load(Relaxed), misses: self.misses.load(Relaxed), inserts: self.inserts.load(Relaxed), evictions: self.evictions.load(Relaxed), entries: self.entries.load(Relaxed), bytes: self.used() }
     }
 }

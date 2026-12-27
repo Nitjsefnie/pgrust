@@ -194,18 +194,30 @@ fn d3615_a_program_is_charged_each_mapping_once() {
     assert_eq!(two.code_bytes(), 1000 + 300 + 50, "each mapping once, and the code of its own");
 }
 
-/// D3615: the process-wide tier still refuses a program that is genuinely over a shard's share: many pipelines of one
-/// mapping under the share are filed, two mappings whose bytes together pass it are not.
+/// D3615: the process-wide tier still refuses a program that is genuinely over the largest part of its budget one entry
+/// may take (a quarter): many pipelines of one mapping under it are filed, two mappings whose bytes together pass it are not.
 #[test]
 fn d3615_the_shared_tier_still_refuses_a_large_program() {
-    use gravity_program::cache::{SharedCache, SHARDS};
-    let tier: SharedCache<Arc<Program>> = SharedCache::new(SHARDS * 4, SHARDS * 1000);
+    use gravity_program::cache::SharedCache;
+    let tier: SharedCache<Arc<Program>> = SharedCache::new(64, 4000);
     let (m1, m2) = (Arc::new(Mapping(vec![0; 600])), Arc::new(Mapping(vec![0; 600])));
     let many = Arc::new(piped((0..20).map(|_| of_mapping(&m1)).collect()));
     tier.insert(1, many.clone(), many.code_bytes());
-    assert!(tier.contains(1), "20 pipelines of one 600-byte mapping fit a 1000-byte share");
+    assert!(tier.contains(1), "20 pipelines of one 600-byte mapping fit a quarter of 4000 bytes");
     let large = Arc::new(piped(vec![of_mapping(&m1), of_mapping(&m2)]));
     assert_eq!(large.code_bytes(), 1200);
     tier.insert(2, large.clone(), large.code_bytes());
-    assert!(!tier.contains(2), "1200 bytes of code over a 1000-byte share is not filed");
+    assert!(!tier.contains(2), "1200 bytes of code over a quarter of 4000 are not filed");
+}
+
+/// A program's held bytes are its blocks, its machine code and what each code names beside it (a tier-0 code's IR, which
+/// is no code byte).
+#[test]
+fn a_programs_held_bytes_cover_what_its_codes_keep() {
+    let ir = 200_000;
+    let bare = piped(vec![Code::hand(fake_entry), Code::hand(fake_entry)]);
+    let kept = piped(vec![Code::hand(fake_entry).with_kept(ir), Code::hand(fake_entry)]);
+    assert_eq!((bare.code_bytes(), kept.code_bytes()), (0, 0));
+    assert!(bare.held_bytes() > core::mem::size_of::<Program>(), "its blocks");
+    assert_eq!(kept.held_bytes() - bare.held_bytes(), ir);
 }

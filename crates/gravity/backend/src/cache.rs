@@ -49,7 +49,9 @@ pub struct Entry {
     /// filing; it drops before those blocks are freed, so they leave on the freeing thread wherever the entry was built.
     own: memledger::charge::Charge,
     key: CodeKey,
+    /// The machine code's bytes, and all the entry holds (`held_of`): what the budget counts.
     bytes: usize,
+    held: usize,
     timing: CompileTiming,
     last_use: AtomicU64,
     /// D4579: the program tier let go the program this module was filed for (its database dropped, a relation it read
@@ -66,6 +68,11 @@ pub struct Entry {
     homed: bool,
     /// LAST (D4552 (a)): the home's exit, armed by the drop when `homed`.
     home_exit: memledger::HomeExit,
+}
+
+/// What a module of `code` bytes holds with its tables in `root`: whole pages for its code, its root's blocks and its own.
+fn held_of(code: usize, root: &SendRoot) -> usize {
+    code.next_multiple_of(4096) + root.allocated() + own_bytes() as usize
 }
 
 /// D4762: a filed entry's blocks outside its root context: its `Arc` block and the root's header.
@@ -223,14 +230,19 @@ struct State {
     /// D3168: the staged functions' IR (`file_side`), in `bytes` beside the modules.
     sides: HashMap<u64, Arc<SideIr>>,
     bytes: usize,
-    budget: usize,
+    /// `set_budget_bytes`' budget in place of `budget_bytes`.
+    set: Option<usize>,
     /// The keys a compile is running for now (`claim`): a miss of one waits for it instead of compiling the module again.
     inflight: HashMap<CodeKey, Arc<Flight>>,
 }
 
 impl State {
-    fn new(budget: usize) -> State {
-        State { map: HashMap::new(), sides: HashMap::new(), bytes: 0, budget, inflight: HashMap::new() }
+    fn new(set: Option<usize>) -> State {
+        State { map: HashMap::new(), sides: HashMap::new(), bytes: 0, set, inflight: HashMap::new() }
+    }
+
+    fn budget(&self) -> usize {
+        self.set.unwrap_or_else(budget_bytes)
     }
 
     /// The least recently used module or staged IR out of the cache, its bytes off `bytes`: never `keep` (the module just
@@ -259,7 +271,7 @@ enum Gone {
 impl Gone {
     fn bytes(&self) -> usize {
         match self {
-            Gone::Module(e) => e.bytes,
+            Gone::Module(e) => e.held,
             Gone::Side(x) => x.bytes,
         }
     }
@@ -328,15 +340,15 @@ pub fn file_side(ir: Program) -> SideRef {
     let bytes = ir.bytes() + side_own_bytes() as usize;
     let x = Arc::new(SideIr { _own: own, ir, bytes, last_use: AtomicU64::new(CLOCK.fetch_add(1, Ordering::Relaxed)) }); // alloc: Program charged PROGRAM_CACHES (SideIr::own)
     let mut g = CACHE.write().unwrap_or_else(|e| e.into_inner());
-    let s = g.get_or_insert_with(|| State::new(budget_bytes())); // alloc: Cold
-    if s.budget == 0 {
+    let s = g.get_or_insert_with(|| State::new(None)); // alloc: Cold
+    if s.budget() == 0 {
         return SideRef::Kept(x);
     }
     let id = SIDE_IDS.fetch_add(1, Ordering::Relaxed);
     let weak = Arc::downgrade(&x);
     s.bytes += bytes;
     file_in_home(&mut s.sides, id, x);
-    while s.bytes > s.budget {
+    while s.bytes > s.budget() {
         if s.evict(None, Some(id), false).is_none() {
             break;
         }
@@ -391,8 +403,8 @@ enum Claim {
 /// Under the write lock: the key's flight to wait on, or a new one this caller compiles under.
 fn claim(key: CodeKey) -> Claim {
     let mut g = CACHE.write().unwrap_or_else(|e| e.into_inner());
-    let s = g.get_or_insert_with(|| State::new(budget_bytes())); // alloc: Cold
-    if s.budget == 0 {
+    let s = g.get_or_insert_with(|| State::new(None)); // alloc: Cold
+    if s.budget() == 0 {
         return Claim::Compile(None);
     }
     if s.map.contains_key(&key) {
@@ -424,27 +436,24 @@ static MISSES: AtomicU64 = AtomicU64::new(0);
 static LOST: AtomicU64 = AtomicU64::new(0);
 static WAITED: AtomicU64 = AtomicU64::new(0);
 static EVICTIONS: AtomicU64 = AtomicU64::new(0);
-static BUDGET: OnceLock<usize> = OnceLock::new();
+static BUDGET: OnceLock<Option<u64>> = OnceLock::new();
 
 /// The budget in bytes: `pgrust.gravity_code_cache_mb` read once per process through the GUC seam
-/// when it is installed (the fp cache's precedent), else the cost home's share of the machine's RAM, never under the
-/// reference box's (`code_cache_bytes`); 0 = the cache is off (every call compiles, nothing is kept: the uncached arm of a measurement).
+/// when it is installed (the fp cache's precedent), else the cost home's share of the memory the server may use now
+/// (`code_cache_bytes`); 0 = the cache is off (every call compiles, nothing is kept: the uncached arm of a measurement).
 pub fn budget_bytes() -> usize {
-    *BUDGET.get_or_init(|| match gravity_driver::env::guc_num::<u64>(CODE_CACHE_GUC) {
+    match *BUDGET.get_or_init(|| gravity_driver::env::guc_num::<u64>(CODE_CACHE_GUC)) {
         Some(mb) => (mb as usize) << 20,
-        None => {
-            use gravity_driver::machine::{profile, REFERENCE_RAM};
-            gravity_program::cost::runtime::code_cache_bytes(profile().ram_bytes, REFERENCE_RAM) as usize
-        }
-    })
+        None => gravity_program::cost::runtime::code_cache_bytes(gravity_driver::mem::budget::memory_limit(), gravity_driver::machine::REFERENCE_RAM) as usize,
+    }
 }
 
 /// Set the budget for this process (tests; before or after entries exist — the next insert evicts to it).
 pub fn set_budget_bytes(bytes: usize) {
     let mut g = CACHE.write().unwrap_or_else(|e| e.into_inner());
     match g.as_mut() {
-        Some(s) => s.budget = bytes,
-        None => *g = Some(State::new(bytes)), // alloc: Cold
+        Some(s) => s.set = Some(bytes),
+        None => *g = Some(State::new(Some(bytes))), // alloc: Cold
     }
 }
 
@@ -532,10 +541,10 @@ fn compile_and_file(program: &Program, entries: &[Func], key: CodeKey, compile: 
     crate::dump::on_compile(program, key.0, &compiled);
     let timing = compiled.timing();
     let bytes = compiled.code_bytes();
-    let mut entry = Entry { own: memledger::charge::Charge::NONE, key, bytes, timing, last_use: AtomicU64::new(0), doomed: AtomicBool::new(false), compiled, root, homed, home_exit: memledger::HomeExit::new() };
+    let mut entry = Entry { own: memledger::charge::Charge::NONE, key, bytes, held: held_of(bytes, &root), timing, last_use: AtomicU64::new(0), doomed: AtomicBool::new(false), compiled, root, homed, home_exit: memledger::HomeExit::new() };
     let mut g = CACHE.write().unwrap_or_else(|e| e.into_inner());
-    let s = g.get_or_insert_with(|| State::new(budget_bytes())); // alloc: Cold
-    let file = s.budget != 0;
+    let s = g.get_or_insert_with(|| State::new(None)); // alloc: Cold
+    let file = s.budget() != 0;
     if file {
         if let Some(e) = s.map.get(&key) {
             touch(e);
@@ -563,9 +572,9 @@ fn compile_and_file(program: &Program, entries: &[Func], key: CodeKey, compile: 
         return Ok((codes_of(&fresh, entries), Outcome { lookup: Lookup::Miss, key, bytes, timing, ns: 0 }));
     }
     touch(&fresh);
-    s.bytes += bytes;
+    s.bytes += fresh.held;
     file_in_home(&mut s.map, key, fresh.clone());
-    while s.bytes > s.budget {
+    while s.bytes > s.budget() {
         if s.evict(Some(key), None, false).is_none() {
             break;
         }
@@ -577,7 +586,7 @@ fn compile_and_file(program: &Program, entries: &[Func], key: CodeKey, compile: 
 
 pub fn stats() -> CodeCacheStats {
     let g = CACHE.read().unwrap_or_else(|e| e.into_inner());
-    let (entries, bytes, budget) = g.as_ref().map_or((0, 0, budget_bytes()), |s| (s.map.len(), s.bytes, s.budget));
+    let (entries, bytes, budget) = g.as_ref().map_or((0, 0, budget_bytes()), |s| (s.map.len(), s.bytes, s.budget()));
     CodeCacheStats { hits: HITS.load(Ordering::Relaxed), misses: MISSES.load(Ordering::Relaxed), lost: LOST.load(Ordering::Relaxed), waited: WAITED.load(Ordering::Relaxed), evictions: EVICTIONS.load(Ordering::Relaxed), entries, bytes, budget }
 }
 
@@ -602,7 +611,7 @@ pub fn trim_to(target: usize) -> usize {
 /// ladder's floor for the cache); a held lock reads as all of the cache in use.
 pub fn in_use_bytes() -> usize {
     let Ok(g) = CACHE.try_read() else { return usize::MAX };
-    g.as_ref().map_or(0, |s| s.map.values().filter(|e| Arc::strong_count(e) > 1).map(|e| e.bytes).sum::<usize>() + s.sides.values().filter(|x| Arc::strong_count(x) > 1).map(|x| x.bytes).sum::<usize>())
+    g.as_ref().map_or(0, |s| s.map.values().filter(|e| Arc::strong_count(e) > 1).map(|e| e.held).sum::<usize>() + s.sides.values().filter(|x| Arc::strong_count(x) > 1).map(|x| x.bytes).sum::<usize>())
 }
 
 /// D4579: marks the modules at `mappings` (`gravity_program::Code::mapping`: a module's address) doomed: the program tier
@@ -669,11 +678,11 @@ pub fn evict_doomed() -> usize {
                 break;
             };
             let e = s.map.remove(&k).expect("doomed entry present");
-            s.bytes -= e.bytes;
+            s.bytes -= e.held;
             EVICTIONS.fetch_add(1, Ordering::Relaxed);
             e
         };
-        freed += gone.bytes;
+        freed += gone.held;
     }
     freed
 }
@@ -765,7 +774,8 @@ mod tests {
         set_budget_bytes(64 << 20);
         let (p, fs) = program2(4);
         let (held, o) = crate::mapped_cached_all(&p, &fs).unwrap();
-        set_budget_bytes(o.bytes + o.bytes / 2);
+        assert!(stats().bytes >= o.bytes.next_multiple_of(4096), "whole pages and the module's tables");
+        set_budget_bytes(stats().bytes * 3 / 2);
         let (_c1, _) = get(201);
         let (_c2, _) = get(202);
         assert_eq!(crate::mapped_cached(&p, fs[0]).unwrap().1.lookup, Lookup::Miss, "evicted");
@@ -929,7 +939,8 @@ mod tests {
         let _l = TEST_LOCK.lock().unwrap();
         reset();
         set_budget_bytes(64 << 20);
-        let one = get(300).1.bytes;
+        let _ = get(300);
+        let one = stats().bytes;
         let (held, _) = get(301);
         let _ = get(302);
         assert_eq!((stats().entries, in_use_bytes()), (3, one), "one module held by running code");
@@ -951,10 +962,10 @@ mod tests {
         let _l = TEST_LOCK.lock().unwrap();
         reset();
         set_budget_bytes(64 << 20);
-        let (a, oa) = get(400);
+        let (a, _) = get(400);
+        let one = stats().bytes;
         let (b, _) = get(401);
         let (c, _) = get(402);
-        let one = oa.bytes;
         let (ma, mb, mc) = (a.mapping(), b.mapping(), c.mapping());
         assert!(ma != 0 && mb != 0 && mc != 0 && ma != mb);
         assert_eq!(doom_mappings([ma, mb, mc].into_iter()), 3);
@@ -976,8 +987,8 @@ mod tests {
     fn eviction_by_bytes_keeps_entries_in_use_alive() {
         let _l = TEST_LOCK.lock().unwrap();
         reset();
-        let (c0, o0) = get(100);
-        let one = o0.bytes;
+        let (c0, _) = get(100);
+        let one = stats().bytes;
         set_budget_bytes(2 * one + one / 2);
         let before = stats().evictions;
         let (_c1, _) = get(101);

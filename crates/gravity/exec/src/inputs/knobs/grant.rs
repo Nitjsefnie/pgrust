@@ -216,9 +216,7 @@ fn register_budget_consumers(shared: u64) {
     fn pool_cap() -> u64 {
         gravity_driver::POOL.capacity()
     }
-    fn program_cache_bytes() -> u64 {
-        gravity_backend::cache::stats().bytes as u64
-    }
+    use crate::admit::bound::bytes as program_cache_bytes;
     fn kept_bytes() -> u64 {
         gravity_driver::POOL.held().saturating_sub(gravity_driver::POOL.held_by_statements())
     }
@@ -233,15 +231,12 @@ fn register_budget_consumers(shared: u64) {
     register(Consumer::SharedBuffers, Hooks { current: shared_live, floor: shared_bytes, cap: shared_bytes, reclaim: None });
     register(Consumer::WorkPool, Hooks { current: pool_held, floor: pool_floor, cap: pool_cap, reclaim: None });
     register(Consumer::ProgramCaches, Hooks { current: program_cache_bytes, floor: program_cache_bytes, cap: program_cache_bytes, reclaim: None });
-    // D4298 (T4 E2): the memory ladder alone trims the code cache (R2a's tail, after the catalog L2) down to the modules
-    // running code holds; the hook above stays as it was, so the broker and the watchdog's backstop read it as before
+    // D4298 (T4 E2): the memory ladder and the watchdog's backstop trim the program tier and the code cache (the tail, after
+    // the catalog L2) down to the modules running code holds; the broker reads the hook above, which has no reclaim
     fn program_cache_in_use() -> u64 {
         gravity_backend::cache::in_use_bytes() as u64
     }
-    fn program_cache_trim(to: u64) -> u64 {
-        gravity_backend::cache::trim_to(usize::try_from(to).unwrap_or(usize::MAX)) as u64
-    }
-    gravity_driver::mem::budget::register_ladder_reclaim(Consumer::ProgramCaches, program_cache_in_use, program_cache_trim);
+    gravity_driver::mem::budget::register_ladder_reclaim(Consumer::ProgramCaches, program_cache_in_use, crate::admit::bound::trim);
     register(Consumer::PerBackend, Hooks { current: kept_bytes, floor: kept_bytes, cap: kept_bytes, reclaim: None });
     // the hosts' caches (part cache, fp tables, build pool, zone store, condition cache)
     gravity_hosts::memory_budget::register_all();

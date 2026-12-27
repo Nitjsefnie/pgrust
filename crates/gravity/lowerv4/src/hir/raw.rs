@@ -29,7 +29,6 @@ pub(super) struct HostTpl {
     pub(super) lazy: bool,
     pub(super) catalog: gravity_fn::pool_catalog::Reach<'static>,
     pub(super) descs: Vec<std::sync::Arc<crate::step::raw::saop_host::Desc>>,
-    pub(super) bytes: usize,
     /// The program caches took the root's bytes (`publish`): no owner moves them after.
     published: AtomicBool,
     root: pgsync::Mutex<mcx::SendRoot>,
@@ -46,13 +45,13 @@ unsafe impl Sync for HostTpl {}
 impl HostTpl {
     /// The template over `programs` (`make_template`): their lists compacted into a new root owned by the running
     /// statement (memsig E-prog: from the lowering's lists root, which drops after, `hir::finish_keeping`).
-    pub(super) fn new(programs: Vec<gravity_expr::Program<'static>>, calls: Vec<Vec<super::TplCall>>, stamps: Vec<(Oid, [u32; 3])>, any: bool, lazy: bool, catalog: &gravity_fn::pool_catalog::Reach<'_>, descs: Vec<std::sync::Arc<crate::step::raw::saop_host::Desc>>, bytes: usize) -> HostTpl {
+    pub(super) fn new(programs: Vec<gravity_expr::Program<'static>>, calls: Vec<Vec<super::TplCall>>, stamps: Vec<(Oid, [u32; 3])>, any: bool, lazy: bool, catalog: &gravity_fn::pool_catalog::Reach<'_>, descs: Vec<std::sync::Arc<crate::step::raw::saop_host::Desc>>) -> HostTpl {
         let (root, m) = owned_root("GravityHostedTpl", memledger::charge::statement_owner());
         let mut progs = mcx::reserved_in(programs.len(), m);
         // SAFETY: the plan arena outlives the programs (`nodes::func::set_fn_expr`'s contract), and their lists are held in
         // `progs`, which drops before `root` (field order)
         mcx::GrowIn::extend_in(&mut progs, programs.into_iter().map(|p| unsafe { p.into_hosted(m) }));
-        HostTpl { own: pgsync::Mutex::new(memledger::charge::Charge::NONE), progs, calls, stamps, any, lazy, catalog: catalog.clone_in(m), descs, bytes, published: AtomicBool::new(false), root: pgsync::Mutex::new(root) }
+        HostTpl { own: pgsync::Mutex::new(memledger::charge::Charge::NONE), progs, calls, stamps, any, lazy, catalog: catalog.clone_in(m), descs, published: AtomicBool::new(false), root: pgsync::Mutex::new(root) }
     }
 
     /// The building backend's cache filed the program (`adopt`): the root is `o`'s, unless the program caches hold it.
@@ -78,10 +77,13 @@ impl HostTpl {
         memledger::arc_bytes::<HostTpl>() + mcx::SendRoot::HEADER_BYTES + lists as u64
     }
 
-    /// The bytes the root holds now (the witnesses').
-    #[cfg(test)]
+    /// The bytes the root holds now.
     pub(super) fn root_bytes(&self) -> usize {
         pgsync::lock(&self.root).allocated()
+    }
+
+    pub(super) fn held_bytes(&self) -> usize {
+        self.own_bytes() as usize + self.root_bytes()
     }
 }
 

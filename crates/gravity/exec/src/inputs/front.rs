@@ -1500,9 +1500,11 @@ pub fn needs(f: &Front<'_>, stmt: &PlannedStmt<'_>, facts: &dyn Facts) -> (bool,
 /// (V4R-18: a hit needs this statement's images equal at those positions; the other words bind per execution).
 struct Entry {
     /// The entry's heap bytes (the boxed slices below), on the filing backend's session: this memo is that thread's
-    /// (`leader_tls`), bounded by `FRONT_ENTRIES` x `FRONT_VARIANTS`, not evictable. Declared FIRST (D4627): a drop on
+    /// (`leader_tls`), bounded by `FRONT_ENTRIES` x `FRONT_VARIANTS`. Declared FIRST (D4627): a drop on
     /// another lone thread takes the bytes back before the slices free.
     _charge: memledger::Charge,
+    /// The entry on the program caches' count (`crate::admit::bound`), which empties the memo past its budget.
+    _held: gravity_program::cache::Held,
     key: ContentKey,
     pos: Box<[u32]>, // alloc: Cold charged the session (Entry::_charge)
     tl: Option<u128>,
@@ -1952,7 +1954,9 @@ fn file(f: &Front<'_>, key: ContentKey, nodes: &[Node<'_>], needs: (bool, bool),
         + f.morsel.len() * core::mem::size_of::<(i32, u64)>()
         + sites.as_ref().map_or(0, |t| t.pipes.len() * core::mem::size_of::<u16>() + t.rates.iter().map(|(_, r)| core::mem::size_of::<(u16, Box<[i32]>)>() + r.len() * core::mem::size_of::<i32>()).sum::<usize>());
     let charge = memledger::Charge::open(memledger::Owner::Session(memledger::current()), memledger::Release::Session, memledger::Kind::Region, memledger::charge::Door::Heap, heap as u64);
-    let e = Entry { _charge: charge, key, pos: pos.into_boxed_slice(), tl: needs.0.then_some(f.tl), zone: needs.1.then_some(f.zone), baked: images.into_boxed_slice(), synth: synth.into_boxed_slice(), built: built.into_boxed_slice(), ir, est: est.map(Box::from), morsel: Box::from(&f.morsel[..]), sites, held: gravity_deps::Held::of(deps.clone()) }; // alloc: Cold charged the session (Entry::_charge)
+    let counted = gravity_program::cache::Held::default();
+    counted.hold(core::mem::size_of::<Entry>() + heap + deps.heap_bytes() as usize);
+    let e = Entry { _charge: charge, _held: counted, key, pos: pos.into_boxed_slice(), tl: needs.0.then_some(f.tl), zone: needs.1.then_some(f.zone), baked: images.into_boxed_slice(), synth: synth.into_boxed_slice(), built: built.into_boxed_slice(), ir, est: est.map(Box::from), morsel: Box::from(&f.morsel[..]), sites, held: gravity_deps::Held::of(deps.clone()) }; // alloc: Cold charged the session (Entry::_charge)
     MEMO.with(|m| {
         let mut m = m.borrow_mut();
         if m.len() >= FRONT_ENTRIES && !m.contains_key(&f.main) {

@@ -117,6 +117,8 @@ struct Ledgered {
     filed: core::sync::atomic::AtomicBool,
     heap: pgsync::Mutex<Option<memledger::Charge>>,
     mapped: core::sync::atomic::AtomicU64,
+    /// The program's bytes on the program caches' count (`Program::hold`).
+    held: crate::cache::Held,
 }
 
 unsafe impl Send for Program {}
@@ -540,6 +542,21 @@ impl Program {
 
     pub fn arena_used(&self) -> usize {
         self.arena.handle().used()
+    }
+
+    /// Every byte the program holds: its blocks and arenas, its machine code, and what its codes hold beside that
+    /// (`Code::kept`).
+    pub fn held_bytes(&self) -> usize {
+        let v4 = self.v4.as_ref().map_or(0, |_| memledger::arc_bytes::<crate::protos::V4Descs<ArenaRef>>());
+        let side = [self.side.instr.as_ref(), self.side.locks.as_ref(), self.side.writes.as_ref(), self.side.v4.as_ref()];
+        let arenas: u64 = core::iter::once(&self.arena).chain(side.into_iter().flatten()).map(|a| a.ledger_bytes().0).sum();
+        (memledger::arc_bytes::<Program>() + v4 + arenas) as usize + self.code_bytes() + self.codes.iter().map(Code::kept).sum::<usize>()
+    }
+
+    /// A cache files the program: `bytes`, what it and its template hold, are on the program caches' count until its last
+    /// drop (`cache::held_bytes`).
+    pub fn held(&self) -> &crate::cache::Held {
+        &self.ledger.held
     }
 
     /// C2: this program, filed in a process-wide cache (exec admit's shared tier), moves its arenas' bytes (the build's and

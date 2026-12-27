@@ -119,3 +119,15 @@ fn one_ir_keys_one_program_across_its_promotion_and_a_recompile() {
     assert_eq!((recompiled.kind(), o.lookup, call(&recompiled)), ("mapped", Lookup::Hit, 4301));
     assert_eq!(key(recompiled), k_tier, "recompiled after an eviction: the same program key");
 }
+
+/// A tier-0 code is no machine code, but it holds its module's IR: one of the codes names those bytes (`Code::kept`), for the
+/// program caches' bounds.
+#[test]
+fn a_tier_zero_code_names_the_ir_it_holds() {
+    let _cache = cache_lock();
+    force_tier0_inline();
+    let (p, f) = konst(4401, false);
+    let (codes, _) = mapped_cached_all(&p, &[f]).unwrap();
+    assert_eq!((codes[0].kind(), codes[0].bytes()), ("tier0", 0));
+    assert!(codes[0].kept() >= p.bytes(), "{} of {}", codes[0].kept(), p.bytes());
+}

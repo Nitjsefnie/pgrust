@@ -272,6 +272,10 @@ fn tier0_ok(program: &Program) -> Result<(), String> {
     Ok(())
 }
 
+/// The part of its IR a compiled module is counted to hold (`cache::held_of`). CHOSEN from measurement: over 279 recorded
+/// plans of the lowerv4 fixtures the median module holds an eighth of its IR's bytes, nine of ten at most a quarter.
+const COMPILED_PART: usize = 4;
+
 /// One tier-0 code per entry: the interpreter over a copy of the IR now, the whole module compiled through the cache at
 /// the promotion (every entry's `up` compiles it once; the later ones hit). Each code's identity is the IR's content key
 /// and its entry (D303): the program key tells two tier-0 programs of one descriptor shape apart.
@@ -286,12 +290,15 @@ fn tiered_codes(program: &Program, entries: &[Func], cap: u64, bound: u64, key: 
     if tier0_env() != Tier0Env::Fail && cache::budget_bytes() != 0 {
         promote::submit(shared.clone(), all.clone(), tier0_hold_ms(), key);
     }
+    // the IR's bytes on one of its codes, with those of the module a promotion adds to the program (`COMPILED_PART`)
+    let ir = shared.bytes() + shared.bytes() / COMPILED_PART;
     let mut out = Vec::with_capacity(entries.len()); // alloc: Program
     for (i, &f) in entries.iter().enumerate() {
         let t0 = interp_shared(shared.clone(), f, id).map_err(|e| Box::new(PgError::error(e)))?;
         let (p, es) = (shared.clone(), all.clone());
         let up = move || promoted(&p, &es, i, key);
-        out.push(Code::tiered(t0, cap, Box::new(up)).tier0_bound(bound).tier0_module(id).with_identity(id ^ f.0 as u128)); // alloc: Program
+        let kept = core::mem::size_of::<gravity_program::code::Tiered>() + core::mem::size_of::<InterpState>() + core::mem::size_of_val(&up) + if i == 0 { ir } else { 0 };
+        out.push(Code::tiered(t0, cap, Box::new(up)).with_kept(kept).tier0_bound(bound).tier0_module(id).with_identity(id ^ f.0 as u128)); // alloc: Program
     }
     Ok((out, Outcome { lookup: Lookup::Miss, key, bytes: 0, timing: Default::default(), ns: 0 }))
 }
@@ -443,8 +450,8 @@ struct InterpState {
 /// `Code::interp` over `program`'s `entry`: tier 0, the reference semantics; every call walks the IR. Its identity is the
 /// IR's content key and the entry (D303: every interpreted entry is one function, so the program key must see the IR).
 pub fn interp(program: Program, entry: Func) -> Result<Code, String> {
-    let id = cache::key_of(&program).0;
-    interp_shared(std::sync::Arc::new(program), entry, id) // alloc: Program
+    let (id, bytes) = (cache::key_of(&program).0, program.bytes());
+    interp_shared(std::sync::Arc::new(program), entry, id).map(|c| c.with_kept(bytes)) // alloc: Program
 }
 
 /// `interp` over a program shared with its other entries (tier 0's codes of one module: one copy of the IR, one content
