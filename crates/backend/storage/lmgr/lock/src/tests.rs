@@ -492,6 +492,7 @@ fn a_lock_granted_after_its_wait_failed_is_released_at_exit() {
         failed.send(()).unwrap();
         wait_granted.recv().unwrap();
         LockReleaseAll(2, true).unwrap();
+        assert!(crate::locallock::awaited_lock().is_none(), "the exit's own cleanup would look for a forgotten entry");
         LockReleaseAll(1, true).unwrap();
         lmgr_proc::ProcKill(0, 0);
     });
