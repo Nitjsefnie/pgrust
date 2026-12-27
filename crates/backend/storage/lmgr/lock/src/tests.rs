@@ -27,7 +27,8 @@ const CFG: lmgr_proc::ProcGlobalConfig = lmgr_proc::ProcGlobalConfig {
 static NEXT_PID: AtomicI32 = AtomicI32::new(9100);
 
 thread_local! {
-    static INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How the next look for interrupts ends: an error, a panic, or not at all.
+    static INTERRUPTED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 fn logged() -> &'static Mutex<Vec<(ErrorLevel, String, Option<String>)>> {
@@ -93,9 +94,10 @@ fn setup() {
             cv.notify_all();
         });
 
-        postgres_seams::check_for_interrupts::set(|| match INTERRUPTED.get() {
-            true => Err(Box::new(PgError::error("interrupted"))),
-            false => Ok(()),
+        postgres_seams::check_for_interrupts::set(|| match INTERRUPTED.take() {
+            Some("panic") => std::panic::resume_unwind(Box::new("interrupted")),
+            Some(why) => Err(Box::new(PgError::error(why))),
+            None => Ok(()),
         });
         s_lock_seams::perform_spin_delay::set(|_| std::thread::yield_now());
         s_lock_seams::finish_spin_delay::set(|_| {});
@@ -453,7 +455,44 @@ fn wakeup_clears_the_woken_procs_wait_start() {
     waker.waitStart.write(0);
 }
 
-// No transaction, so no abort takes the waiter off the queue: its exit does, before its slot goes to the free list.
+/// A session lock's wait on `tag` that ends by an error, or a panic, at its first look for interrupts.
+fn fail_waiting(tag: &LOCKTAG, how: &'static str) {
+    INTERRUPTED.set(Some(how));
+    // the wait looks for interrupts once it is woken
+    lmgr_proc::GetPGProcByNumber(lmgr_proc::MyProc().unwrap()).procLatch.is_set.store(1, SeqCst);
+    let ended = std::panic::catch_unwind(|| LockAcquire(tag, ShareLock, true, false).is_err());
+    assert!(if how == "panic" { ended.is_err() } else { ended.unwrap() });
+}
+
+// No transaction, so no abort takes the waiter off the queue: a second wait would link it into another one as well, and the
+// first lock's next release wake a process that asks for nothing.
+#[test]
+fn a_wait_that_an_error_ended_leaves_the_queue_before_the_next_wait() {
+    become_backend();
+    let (first, second) = (LOCKTAG::transaction(4263), LOCKTAG::transaction(4264));
+    for tag in [&first, &second] {
+        assert_eq!(LockAcquire(tag, ExclusiveLock, true, false).unwrap(), LOCKACQUIRE_OK);
+    }
+    let (failed, wait_failed) = std::sync::mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        become_backend();
+        fail_waiting(&first, "error");
+        failed.send(LockWaiterCount(&first).unwrap()).unwrap();
+        assert_eq!(LockAcquire(&second, ShareLock, true, false).unwrap(), LOCKACQUIRE_OK);
+        assert!(LockRelease(&second, ShareLock, true).unwrap());
+        lmgr_proc::ProcKill(0, 0);
+    });
+    assert_eq!(wait_failed.recv().unwrap(), 1, "the holder alone");
+    while LockWaiterCount(&second).unwrap() < 2 {
+        std::thread::yield_now();
+    }
+    assert!(LockRelease(&first, ExclusiveLock, true).unwrap());
+    assert!(LockRelease(&second, ExclusiveLock, true).unwrap());
+    waiter.join().unwrap();
+    assert_eq!((LockWaiterCount(&first).unwrap(), LockWaiterCount(&second).unwrap()), (0, 0));
+}
+
+// A panic goes past that: the exit takes the waiter off the queue, before its slot goes to the free list.
 #[test]
 fn a_process_that_ends_in_a_lock_wait_leaves_the_queue() {
     become_backend();
@@ -461,11 +500,7 @@ fn a_process_that_ends_in_a_lock_wait_leaves_the_queue() {
     assert_eq!(LockAcquire(&tag, ExclusiveLock, true, false).unwrap(), LOCKACQUIRE_OK);
     std::thread::spawn(move || {
         become_backend();
-        INTERRUPTED.set(true);
-        // the wait looks for interrupts once it is woken
-        lmgr_proc::GetPGProcByNumber(lmgr_proc::MyProc().unwrap()).procLatch.is_set.store(1, SeqCst);
-        assert!(LockAcquire(&tag, ShareLock, true, false).is_err());
-        INTERRUPTED.set(false);
+        fail_waiting(&tag, "panic");
         assert_eq!(LockWaiterCount(&tag).unwrap(), 2);
         lmgr_proc::ProcKill(0, 0);
     })
@@ -475,7 +510,7 @@ fn a_process_that_ends_in_a_lock_wait_leaves_the_queue() {
     assert!(LockRelease(&tag, ExclusiveLock, true).unwrap());
 }
 
-// The exit releases the user locks first: the lock granted between the error and the exit is released all the same.
+// The exit releases the user locks first: the lock granted between a panic and the exit is released all the same.
 #[test]
 fn a_lock_granted_after_its_wait_failed_is_released_at_exit() {
     become_backend();
@@ -485,10 +520,7 @@ fn a_lock_granted_after_its_wait_failed_is_released_at_exit() {
     let (granted, wait_granted) = std::sync::mpsc::channel();
     let waiter = std::thread::spawn(move || {
         become_backend();
-        INTERRUPTED.set(true);
-        lmgr_proc::GetPGProcByNumber(lmgr_proc::MyProc().unwrap()).procLatch.is_set.store(1, SeqCst);
-        assert!(LockAcquire(&tag, ShareLock, true, false).is_err());
-        INTERRUPTED.set(false);
+        fail_waiting(&tag, "panic");
         failed.send(()).unwrap();
         wait_granted.recv().unwrap();
         LockReleaseAll(2, true).unwrap();

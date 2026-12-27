@@ -255,6 +255,9 @@ pub(crate) fn WaitOnLock(
         }
         Err(e) => {
             ps_status_seams::set_ps_display_remove_suffix::call();
+            // Off the queue here: no abort does it for an error outside of a transaction (a session lock's, as an apply worker
+            // takes), and the next wait would link this process into a second queue, its waiters then woken by no request.
+            lmgr_proc::LockErrorCleanup()?;
             Err(e)
         }
     }
