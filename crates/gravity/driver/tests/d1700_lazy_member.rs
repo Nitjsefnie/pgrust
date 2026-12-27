@@ -146,3 +146,57 @@ fn an_init_sets_lazy_build_runs_once_at_its_probes_first_row() {
     assert_eq!(entry.run_pipeline(&mut exec, &mut b, Call::batch(4)).unwrap(), Step::Done);
     entry.end(exec, true);
 }
+
+/// The fed build: reads what its feeder made.
+unsafe extern "C-unwind" fn k_fed_build(ctx: *mut Ctx) -> i64 {
+    FED.store(count_sum(consumed(ctx, 0)).count(0), Relaxed);
+    k_noop(ctx)
+}
+
+/// The feeder's count the build read.
+static FED: AtomicI64 = AtomicI64::new(-1);
+
+/// A lazy build that is a set's member, fed by a pipeline that is none (its rows read no outer row: `(a join b) EXCEPT c`
+/// under a hash join of a correlated subquery): the feeder runs in the first wait alone, but for one an empty product
+/// left out, which runs in the first wait after it.
+#[test]
+fn a_feeder_outside_the_set_runs_in_one_wait_and_after_an_empty_one() {
+    let _g = serial();
+    let st = Arena::new(1 << 14);
+    let sites = [SiteDesc::range_source(st.handle(), 2001, &[1, 2])];
+    let agg = |slot: u8| End::Breaker(Breaker::sized(BreakerKind::PlainAgg, COUNT_SUM_BYTES).in_slot(slot));
+    let none = |end: End| Pipeline::serial(-1, end, Reason::NoDrivingSite);
+    let mut feeder = Pipeline::serial(0, agg(1), Reason::Host);
+    let mut build = none(agg(2)).consuming(&[1]);
+    (feeder.lazy_for, build.lazy_for) = (3, 3);
+    feeder.live_through = 4; // as the lowering has it from the set's Rerun protos
+    let probe = none(agg(3)).consuming(&[2]);
+    let pipes = [(none(agg(0)), Code::hand(k_noop)), (feeder, Code::hand(k_build)), (build, Code::hand(k_fed_build)), (probe, Code::hand(k_probe)), (none(End::Sink).consuming(&[0, 3]), Code::hand(k_noop))];
+    let cols: [OutCol; 1] = [OutCol::new("c0", 20, -1, 8, true)];
+    let program = Arc::new(rerun_set(Program::with_pipelines(Layout { nsites: 1, out_natts: 1, out_rows: 4, scratch_bytes: 0, exec_bytes: 0 }, &sites, &cols, WritePlan::SELECT, pipes), &[0, 2, 3]));
+    let mut derive = FakeDerive::ranges(RangeTable::new(24, 10));
+    let mut entry = Entry::new(2);
+    let flag = AtomicU8::new(0);
+    let mut sink = LegSink::new();
+    let mut b = binding(&THR, &[0], &mut sink, &flag);
+    let mut exec = entry.start(Some(PlanKey { handle: Handle(38), generation: Generation(1) }), &program, &mut derive, &mut b, lease(Grant::of(8 << 20))).unwrap();
+    entry.skip_rerun(&mut exec, 4).unwrap();
+    assert!(entry.skip_lazy(&mut exec).unwrap() && entry.skip_lazy(&mut exec).unwrap(), "the build and its feeder step past in order");
+    entry.skip_rerun(&mut exec, 4).unwrap();
+    PROBE_ROW.store(true, Relaxed);
+    for (i, (empty, runs)) in [(true, 0), (true, 0), (false, 1), (false, 0), (true, 0), (false, 0)].into_iter().enumerate() {
+        let builds = BUILDS.load(Relaxed);
+        FED.store(-1, Relaxed);
+        entry.rerun_nested(&mut exec, &mut b, &[0, 2, 3], &mut |e, x, b, p| {
+            run_member(e, x, b, p)?;
+            if p == 0 && empty {
+                x.run_empty_after(0, &[1 << 1]);
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(BUILDS.load(Relaxed) - builds, runs, "run {i}: the feeder's calls");
+        assert!(empty || FED.load(Relaxed) > 0, "run {i}: the build reads the feeder's rows ({})", FED.load(Relaxed));
+    }
+    assert_eq!(entry.run_pipeline(&mut exec, &mut b, Call::batch(4)).unwrap(), Step::Done);
+    entry.end(exec, true);
+}

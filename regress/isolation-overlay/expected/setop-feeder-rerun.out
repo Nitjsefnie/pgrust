@@ -1,0 +1,100 @@
+Parsed test spec with 1 sessions
+
+starting permutation: exall inall full empty
+step exall: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id) EXCEPT ALL (SELECT id, t.n FROM sf_o WHERE id = 1)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|n
+--+-
+ 1|2
+ 2|2
+ 3|2
+(3 rows)
+
+step inall: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT id, t.n FROM sf_o) INTERSECT ALL (SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|n
+--+-
+ 1|3
+ 2|3
+ 3|3
+(3 rows)
+
+step full: SELECT t.id, (SELECT max(b.x) FROM sf_t b LEFT JOIN ((SELECT a.id, c.x, t.n FROM sf_o a FULL JOIN sf_o c ON a.id = c.id) EXCEPT ALL (SELECT id, x, t.n FROM sf_o WHERE id > 5)) q ON b.id = q.id WHERE q.n IS NOT NULL) AS x FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|x 
+--+--
+ 1|x3
+ 2|x3
+ 3|x3
+(3 rows)
+
+step empty: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT id, t.n FROM sf_o WHERE t.id > 2) INTERSECT ALL (SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 5 ORDER BY 1;
+id|n
+--+-
+ 1|0
+ 2|0
+ 3|3
+ 4|3
+(4 rows)
+
+
+starting permutation: nohash exall inall full empty
+step nohash: SET enable_hashjoin = off;
+step exall: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id) EXCEPT ALL (SELECT id, t.n FROM sf_o WHERE id = 1)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|n
+--+-
+ 1|2
+ 2|2
+ 3|2
+(3 rows)
+
+step inall: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT id, t.n FROM sf_o) INTERSECT ALL (SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|n
+--+-
+ 1|3
+ 2|3
+ 3|3
+(3 rows)
+
+step full: SELECT t.id, (SELECT max(b.x) FROM sf_t b LEFT JOIN ((SELECT a.id, c.x, t.n FROM sf_o a FULL JOIN sf_o c ON a.id = c.id) EXCEPT ALL (SELECT id, x, t.n FROM sf_o WHERE id > 5)) q ON b.id = q.id WHERE q.n IS NOT NULL) AS x FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|x 
+--+--
+ 1|x3
+ 2|x3
+ 3|x3
+(3 rows)
+
+step empty: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT id, t.n FROM sf_o WHERE t.id > 2) INTERSECT ALL (SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 5 ORDER BY 1;
+id|n
+--+-
+ 1|0
+ 2|0
+ 3|3
+ 4|3
+(4 rows)
+
+
+starting permutation: nomerge exall inall empty
+step nomerge: SET enable_hashjoin = on; SET enable_mergejoin = off;
+step exall: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id) EXCEPT ALL (SELECT id, t.n FROM sf_o WHERE id = 1)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|n
+--+-
+ 1|2
+ 2|2
+ 3|2
+(3 rows)
+
+step inall: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT id, t.n FROM sf_o) INTERSECT ALL (SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 4 ORDER BY 1;
+id|n
+--+-
+ 1|3
+ 2|3
+ 3|3
+(3 rows)
+
+step empty: SELECT t.id, (SELECT count(q.n) FROM sf_t b LEFT JOIN ((SELECT id, t.n FROM sf_o WHERE t.id > 2) INTERSECT ALL (SELECT a.id, t.n FROM sf_o a JOIN sf_o c ON a.id = c.id)) q ON b.id = q.id) AS n FROM sf_t t WHERE t.id < 5 ORDER BY 1;
+id|n
+--+-
+ 1|0
+ 2|0
+ 3|3
+ 4|3
+(4 rows)
+

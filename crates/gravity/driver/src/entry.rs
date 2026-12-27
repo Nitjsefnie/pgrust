@@ -127,6 +127,8 @@ pub struct Exec {
     /// The pipelines among them an empty product named, each with the pipeline that made it (`run_empty_after`): what
     /// `unfilled` reads.
     empty_by: Vec<(u16, u16)>,
+    /// The pipelines fed into a lazy build that ran in its wait as if no claim reached them: what `fed_before` reads.
+    fed_empty: Vec<u16>,
     /// D824: the next `run_pipeline` re-enters the call a `BuildWait` stopped (a producer's too: its calls are batches otherwise).
     resume_next: bool,
     /// D4101 (op 14 in a nested run): the pipeline whose call an out-of-order run holds (`out_of_order`'s `q`, the owner of
@@ -267,6 +269,31 @@ impl Exec {
                 self.unmask(p as usize);
             }
         }
+    }
+
+    /// Pipeline `p`, fed into a lazy build, ran in an earlier wait of it and nothing reset it since: its probe is a rerun
+    /// set's member and `p` is not, or a kept one, so its product stands for every run as PostgreSQL's rescan finds a Sort
+    /// or a Hash no changed param reaches. Run again, it would fill the region its reader has laid out (or fold its rows
+    /// in twice). One that ran empty for that run's outer row alone (`run_empty_after`) runs now, its slot reset, and with
+    /// it the other arms of its slot.
+    fn fed_before(&mut self, p: usize) -> bool {
+        if self.node.is_opened(p) {
+            let program = self.node.program().clone();
+            let slot = program.pipelines[p].produces();
+            let mate = |m: u16| program.pipelines[m as usize].produces() == slot;
+            match slot {
+                Some(s) if self.fed_empty.iter().any(|&m| mate(m) && !self.runs_empty(m as usize)) => {
+                    self.fed_empty.retain(|&m| !mate(m));
+                    self.node.keep_member(s);
+                    self.node.reset_in_place(s);
+                }
+                _ => return true,
+            }
+        }
+        if self.runs_empty(p) {
+            self.fed_empty.push(p as u16); // alloc: Exec
+        }
+        false
     }
 
     /// Op 14: the statement's held (deferred) pipeline error, if any, without a raise.
@@ -758,7 +785,7 @@ impl Entry {
             return Err(e);
         }
         let empty_past = past_words(program.pipelines.len());
-        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER })
+        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER })
     }
 
     pub fn run(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, call: Call) -> Result<Step> {
@@ -948,7 +975,8 @@ impl Entry {
     /// (`Node::hold`: the resume word, the claim, the arena, the sources' pins), `b` run out of order by the caller's own
     /// producer arm (`run`, with `b` as the next pipeline), then `q` re-attached (`Node::reattach`, the build's region read
     /// after its grows) as the next pipeline again, for the caller's resume. D1005: a fed build's producers (`fed_lazy`) run
-    /// first, in program order, `b` last; a lazy build of theirs waits in turn (nested, `Node::hold` stacks). A failed or
+    /// first, in program order, `b` last, each but once unless it was reset since (`Exec::fed_before`); a lazy build of
+    /// theirs waits in turn (nested, `Node::hold` stacks). A failed or
     /// cancelled build releases `q`'s sources' holds and fails the execution.
     pub fn build_wait(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, b: usize, run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<()> {
         let q = exec.next_pipeline;
@@ -957,7 +985,7 @@ impl Entry {
         debug_assert!(q0 <= q, "a build wait for a later pipeline's lazy build");
         let program = exec.node.program().clone();
         let _demand = crate::ahead_trace::demand(crate::ahead_trace::Origin::BuildWait, &program, b);
-        let r = self.out_of_order(exec, binding, &mut (0..q).filter(|&p| fed_lazy(&program, p, b, q0)), run);
+        let r = self.out_of_order(exec, binding, &mut (0..q).filter(|&p| fed_lazy(&program, p, b, q0)), &mut |e, x, bd, p| if p != b && x.fed_before(p) { Ok(()) } else { run(e, x, bd, p) });
         match r {
             Ok(()) => {
                 exec.node.built_pending(b);
@@ -1822,7 +1850,7 @@ impl Entry {
         // D732: a COPY mark's scan emits the stopped row's stored datum alone
         node.set_copies(Some(r.positions));
         let empty_past = past_words(node.program().pipelines.len());
-        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER };
+        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER };
         let mut ran = Ok(());
         while exec.next_pipeline < stopped && ran.is_ok() {
             let q = exec.next_pipeline;
