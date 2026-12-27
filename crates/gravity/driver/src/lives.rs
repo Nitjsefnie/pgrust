@@ -29,6 +29,7 @@ pub fn life_of(program: &Program, p: usize) -> Option<Life> {
 /// m4_l20's LIMIT over 4100 Materialize arms (warm 28 s at W0).
 pub struct Schedule<A: Allocator + Clone> {
     pub arms: ArmRuns<A>,
+    pub feeds: FeedRuns<A>,
     pub frees: FreeSchedule<A>,
     /// `node::program_images` (every `grant::share` reads it; it walks every pipeline's owner).
     pub images: bool,
@@ -37,18 +38,20 @@ pub struct Schedule<A: Allocator + Clone> {
 impl<A: Allocator + Clone> Schedule<A> {
     pub fn of_in(program: &Program, a: A) -> Schedule<A> {
         let arms = ArmRuns::of_in(program, a.clone());
+        let feeds = FeedRuns::of_in(program, a.clone());
         let frees = FreeSchedule::of_in(program, &arms, a);
-        Schedule { arms, frees, images: crate::node::program_images(program) }
+        Schedule { arms, feeds, frees, images: crate::node::program_images(program) }
     }
 
-    /// The most `of_in` takes from an arena: the arms runs (a word per pipeline, when an Arms proto is declared), the free
-    /// schedule's offsets and at most two entries per producer.
+    /// The most `of_in` takes from an arena: the arms runs (a word per pipeline, when an Arms proto is declared), the settled
+    /// unions' feeds (half a word per pipeline, when a Feeds proto is), the free schedule's offsets and at most two entries per producer.
     pub fn arena_bytes(program: &Program) -> usize {
         let n = program.pipelines.len();
         let producers = program.pipelines.iter().filter(|p| p.produces().is_some()).count();
-        let arms = program.v4.as_deref().is_some_and(|d| d.protos.iter().any(|x| x.kind == ProtoKind::Arms));
+        let declares = |k: ProtoKind| program.v4.as_deref().is_some_and(|d| d.protos.iter().any(|x| x.kind == k));
+        let feeds = if declares(ProtoKind::Feeds) { n } else { 0 };
         let words = |bytes: usize| bytes.div_ceil(8) * 8;
-        words((n + 1) * size_of::<u32>()) + words(2 * producers * size_of::<(u32, u8)>()) + if arms { words(n * size_of::<(u32, u32)>()) } else { 0 }
+        words((n + 1) * size_of::<u32>()) + words(2 * producers * size_of::<(u32, u8)>()) + words(feeds * size_of::<u32>()) + if declares(ProtoKind::Arms) { words(n * size_of::<(u32, u32)>()) } else { 0 }
     }
 }
 
@@ -91,6 +94,42 @@ impl<A: Allocator + Clone> ArmRuns<A> {
     /// D393b: `q` is an arm of a run other than its last (it folds only).
     pub fn continues(&self, q: usize) -> bool {
         self.run_of(q).is_some_and(|r| q + 1 < r.end)
+    }
+}
+
+/// Per pipeline, the first feed of the settled union it feeds (`ProtoKind::Feeds` names each later feed's feed before it),
+/// `u32::MAX` for any other. The feeds share one slot number, and their rows lie in the union's record, never in the slot.
+/// Empty when the program has no such union.
+pub struct FeedRuns<A: Allocator = Global>(Vec<u32, A>);
+
+impl<A: Allocator + Clone> FeedRuns<A> {
+    pub fn of_in(program: &Program, a: A) -> FeedRuns<A> {
+        let mut first = Vec::new_in(a);
+        let Some(v4) = program.v4.as_deref() else { return FeedRuns(first) };
+        for x in v4.protos.iter().filter(|x| x.kind == ProtoKind::Feeds) {
+            if first.is_empty() {
+                first.reserve_exact(program.pipelines.len());
+                first.resize(program.pipelines.len(), u32::MAX);
+            }
+            first[x.pipeline as usize] = x.peer as u32;
+        }
+        // a feed runs after the one before it (exec's Feeds checks it), so an ascending walk finds that one's first known
+        for p in 0..first.len() {
+            let before = first[p] as usize;
+            if before >= p {
+                continue;
+            }
+            if first[before] == u32::MAX {
+                first[before] = before as u32;
+            }
+            first[p] = first[before];
+        }
+        FeedRuns(first)
+    }
+
+    /// Whether pipelines `p` and `q` feed one union.
+    pub fn same(&self, p: usize, q: usize) -> bool {
+        self.0.get(p).is_some_and(|&f| f != u32::MAX && self.0.get(q) == Some(&f))
     }
 }
 

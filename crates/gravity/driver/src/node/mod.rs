@@ -1198,6 +1198,10 @@ impl Node {
             if self.arms_of(slot, p).is_some() && self.holds_life(p, slot) {
                 return Ok(());
             }
+            // a settled union's later feed in a set that runs again, whose slots stay open between its members
+            if self.sched.feeds.same(p, self.slot_life.opener(slot) as usize) {
+                return Ok(());
+            }
             if self.life_over(slot, p) {
                 if self.spill.stream(slot).life != 0 {
                     self.spill.end_life(slot);

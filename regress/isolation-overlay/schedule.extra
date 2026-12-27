@@ -509,3 +509,4 @@ test: setop-distinct-volatile
 test: initplan-copies
 test: slot-number-reuse
 test: kept-member-in-initplan
+test: correlated-union-sort

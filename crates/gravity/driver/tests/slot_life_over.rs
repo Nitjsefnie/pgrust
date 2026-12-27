@@ -90,3 +90,38 @@ fn a_slot_an_on_demand_pipeline_has_yet_to_read_is_never_opened_again() {
         assert!(format!("{e:?}").contains("produced again"), "{e:?}");
     }
 }
+
+/// A settled union's feeds (0 and 1) in a set that runs again for its owner (3): both open the union's one slot, which stays
+/// open between them, at every run. Two pipelines that feed no union together may not.
+#[test]
+fn a_unions_feeds_share_their_slot_in_a_set_that_runs_again() {
+    let run = |union: bool| -> gravity_driver::Result<()> {
+        let st = Arena::new(1 << 14);
+        let sites = [SiteDesc::range_source(st.handle(), 2001, &[1, 2])];
+        let agg = |slot: u8| End::Breaker(Breaker::sized(BreakerKind::PlainAgg, COUNT_SUM_BYTES).in_slot(slot));
+        let none = |end: End| Pipeline::serial(-1, end, Reason::NoDrivingSite);
+        let pipes = [(none(agg(0)), Code::hand(k_noop)), (none(agg(0)), Code::hand(k_noop)), (none(agg(1)).consuming(&[0]), Code::hand(k_noop)), (none(End::Sink).consuming(&[1]), Code::hand(k_noop))];
+        let cols: [OutCol; 1] = [OutCol::new("c0", 20, -1, 8, true)];
+        let p = Program::with_pipelines(Layout { nsites: 1, out_natts: 1, out_rows: 4, scratch_bytes: 0, exec_bytes: 0 }, &sites, &cols, WritePlan::SELECT, pipes);
+        let mut p = rerun_set(p, &[0, 1, 2]);
+        if union {
+            let mut d = p.v4.as_deref().expect("the set's protos").thaw();
+            d.protos.push(Proto::new(ProtoKind::Feeds, 1).peer(0)); // alloc: Cold
+            p.set_v4(&d);
+        }
+        let program = Arc::new(p);
+        let mut derive = FakeDerive::ranges(RangeTable::new(24, 10));
+        let mut entry = Entry::new(2);
+        let flag = AtomicU8::new(0);
+        let mut sink = LegSink::new();
+        let mut b = binding(&[7], &[0], &mut sink, &flag);
+        let mut exec = entry.start(Some(KEY), &program, &mut derive, &mut b, lease(Grant::of(8 << 20))).unwrap();
+        (0..3).try_for_each(|_| entry.skip_rerun(&mut exec, 3)).unwrap();
+        let r = (0..3).try_for_each(|_| entry.rerun_nested(&mut exec, &mut b, &[0, 1, 2], &mut run_whole)).and_then(|()| run_whole(&mut entry, &mut exec, &mut b, 3));
+        let ok = r.is_ok();
+        entry.end(exec, ok);
+        r
+    };
+    run(true).expect("one union's feeds");
+    assert!(format!("{:?}", run(false).expect_err("two producers of one slot")).contains("produced again"));
+}
