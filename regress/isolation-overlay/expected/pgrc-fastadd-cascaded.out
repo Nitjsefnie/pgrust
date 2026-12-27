@@ -1,0 +1,83 @@
+Parsed test spec with 2 sessions
+
+starting permutation: rb rsnap aadd ains rs rc rs az
+step rb: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step rsnap: SELECT count(*) FROM pgrc_cc_other;
+count
+-----
+    0
+(1 row)
+
+step aadd: ALTER TABLE pgrc_cc ADD COLUMN z int DEFAULT 4;
+step ains: INSERT INTO pgrc_cc (id, v) VALUES (9001, 'new');
+step rs: SELECT count(*), sum(id), max(v) FROM pgrc_cc;
+count|   sum|max
+-----+------+---
+  628|201220|p99
+(1 row)
+
+step rc: COMMIT;
+step rs: SELECT count(*), sum(id), max(v) FROM pgrc_cc;
+count|   sum|max
+-----+------+---
+  629|210221|p99
+(1 row)
+
+step az: SELECT count(*), sum(z), sum(id) FROM pgrc_cc;
+count| sum|   sum
+-----+----+------
+  629|2516|210221
+(1 row)
+
+
+starting permutation: rb rsnap adrop rs rc rs
+step rb: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step rsnap: SELECT count(*) FROM pgrc_cc_other;
+count
+-----
+    0
+(1 row)
+
+step adrop: ALTER TABLE pgrc_cc DROP COLUMN l;
+step rs: SELECT count(*), sum(id), max(v) FROM pgrc_cc;
+count|   sum|max
+-----+------+---
+  628|201220|p99
+(1 row)
+
+step rc: COMMIT;
+step rs: SELECT count(*), sum(id), max(v) FROM pgrc_cc;
+count|   sum|max
+-----+------+---
+  628|201220|p99
+(1 row)
+
+
+starting permutation: rb rsnap apart rp rc rp ap
+step rb: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step rsnap: SELECT count(*) FROM pgrc_cc_other;
+count
+-----
+    0
+(1 row)
+
+step apart: ALTER TABLE pgrc_cp ADD COLUMN z int DEFAULT 4;
+step rp: SELECT count(*), sum(id), max(v) FROM pgrc_cp;
+count|   sum|max
+-----+------+---
+  600|180300|p99
+(1 row)
+
+step rc: COMMIT;
+step rp: SELECT count(*), sum(id), max(v) FROM pgrc_cp;
+count|   sum|max
+-----+------+---
+  600|180300|p99
+(1 row)
+
+step ap: SELECT count(*), sum(z), sum(id) FROM pgrc_cp;
+count| sum|   sum
+-----+----+------
+  600|2400|180300
+(1 row)
+

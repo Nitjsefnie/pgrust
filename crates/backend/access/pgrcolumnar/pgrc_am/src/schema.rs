@@ -337,15 +337,17 @@ pub enum ColumnsVerdict {
     /// No stored column changed.
     Same,
     /// Columns were only added and/or dropped: metadata-only (the parts keep their columns, readers fill the added
-    /// ones from `attmissingval`). Carries the old schema, which the ALTER's publish describes.
+    /// ones from `attmissingval`). Carries the schema the newest parts were written under, which the ALTER's publish
+    /// describes: the old descriptor's, or the one before a column dropped with no publish ([`book_dropped_stamp`]).
     Fast(Vec<ColSchema>),
     /// A column present before and after changed (ALTER TYPE): the rewrite.
     Rewrite,
 }
 
 /// [`ColumnsVerdict`] of `rel` against `old`. A column both have must be unchanged (its storage and its semantics,
-/// today's rule) for `Fast`; and the generation the ALTER's publish chains on must be of the old schema (a belt:
-/// anything else takes the rewrite, which needs no description of the parts). That generation is the newest one whose
+/// today's rule) for `Fast`; and the generation the ALTER's publish chains on must be of the old schema, or of one that
+/// holds the old columns at the same storage beside dropped ones (a belt: anything else takes the rewrite, which needs no
+/// description of the parts and shows an older snapshot no row). That generation is the newest one whose
 /// publisher committed or is this transaction, as the writer's effective walk finds it: an aborted ADD COLUMN's
 /// generation at the head (its schema is the aborted one's) is walked past, as the publish walks past it.
 pub fn columns_verdict(rel: &Relation<'_>, old: &[FormData_pg_attribute]) -> PgResult<ColumnsVerdict> {
@@ -360,18 +362,29 @@ pub fn columns_verdict(rel: &Relation<'_>, old: &[FormData_pg_attribute]) -> PgR
     let check = crate::probe::SnapshotCommitCheck::new(None);
     let base = crate::catalog::visible(slot, &check);
     check.take_error()?;
+    let mut stamp = None;
     if let crate::catalog::Lookup::Gen(g) = base? {
         if g.schema_fp != fp {
             // a column dropped with no publish (D2189): the rewrite's scan reads under `rel`, whose added columns are
             // no part of the stamp, so it is rebuilt here, from the old columns
             book_dropped_stamp_of(Some(rel.name()), old, g.schema_fp)?;
-            return Ok(ColumnsVerdict::Rewrite);
+            stamp = Some(crate::fastadd::schema_of(g.schema_fp));
         }
     }
-    if now.iter().any(|c| was.iter().any(|o| o.attno == c.attno && o != c)) {
-        return Ok(ColumnsVerdict::Rewrite);
-    }
-    Ok(ColumnsVerdict::Fast(was))
+    let changed = now.iter().any(|c| was.iter().any(|o| o.attno == c.attno && o != c));
+    let base = match stamp {
+        None => Some(was),
+        Some(stored) => stored.and_then(|s| stored_with(&s, &was)),
+    };
+    Ok(base.filter(|_| !changed).map_or(ColumnsVerdict::Rewrite, ColumnsVerdict::Fast))
+}
+
+/// The schema `stored` (its fingerprint a generation's) with the live columns `was` as their types derive them: the
+/// fingerprint holds no type semantics, so the book's entry may carry another table's. `None` unless `stored` holds every
+/// one of them at its storage.
+fn stored_with(stored: &[ColSchema], was: &[ColSchema]) -> Option<Vec<ColSchema>> {
+    let held = was.iter().all(|c| stored.iter().any(|s| s.attno == c.attno && s.same_storage(c)));
+    held.then(|| stored.iter().map(|s| *was.iter().find(|c| c.attno == s.attno).unwrap_or(s)).collect()) // alloc: Cold
 }
 
 /// [`col_schemas`] of a descriptor (ALTER's rewrite reads the old one). A dropped attribute has no stream, so attnos
@@ -751,6 +764,23 @@ mod dropped_tests {
 
     fn derive_all(atts: &[FormData_pg_attribute]) -> Vec<ColSchema> {
         atts.iter().map(|a| derive_one(a).ok().expect("derives")).collect()
+    }
+
+    /// A column dropped with no publish: the ALTER after it describes the parts as written, the live columns by their types.
+    #[test]
+    fn an_alter_after_an_unpublished_drop_describes_the_stored_schema() {
+        let mut atts = [att(1, types_core::catalog::INT4OID, 4, true, b'i', false), att(2, types_core::catalog::INT8OID, 8, true, b'd', false), att(3, types_core::catalog::TEXTOID, -1, false, b'i', false)];
+        let written = derive_all(&atts);
+        drop_att(&mut atts[1]);
+        let stamp = stamped_of(&atts, schema_fingerprint(&written)).expect("rebuilt");
+        let was = col_schemas_of("t", &atts).expect("derives");
+        let base = stored_with(&stamp, &was).expect("the live columns are in it");
+        assert_eq!(schema_fingerprint(&base), schema_fingerprint(&written));
+        assert_eq!((base.len(), &base[0], &base[2]), (3, &was[0], &was[1]));
+        // another book entry of the same fingerprint: its semantics never pass for this table's
+        let foreign: Vec<ColSchema> = stamp.iter().map(|c| ColSchema { semantics: TypeSemantics::Opaque, ..*c }).collect();
+        assert_eq!(stored_with(&foreign, &was).expect("the same storage")[0], was[0]);
+        assert!(stored_with(&stamp[1..], &was).is_none(), "a live column the stamp lacks");
     }
 
     /// RemoveAttributeById's change: the type goes, the shape and attcollation stay.
