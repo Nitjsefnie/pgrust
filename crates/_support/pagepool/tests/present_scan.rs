@@ -133,6 +133,8 @@ fn present_leaves_out_zero_pages() {
 
     // the pool: blocks a splitter takes, writes one page of every 64 KiB of, and gives back half of (mode 2 splits the
     // superpage first), while sweeps read it
+    // root's witness finds the pool's mappings by name, which a kernel built without CONFIG_ANON_VMA_NAME gives none
+    let named = || std::fs::read_to_string("/proc/self/maps").unwrap().contains("pgrust:pool");
     let zp = zero_pfn();
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
@@ -177,7 +179,7 @@ fn present_leaves_out_zero_pages() {
         }
         let (a1, z1, s1, ns) = present_sweep_by(false).unwrap();
         let (m, mz, ms, mns) = present_sweep_by(true).unwrap();
-        let root = (zp != 0).then(|| root_count(zp));
+        let root = (zp != 0 && named()).then(|| root_count(zp));
         let (a2, z2, ..) = present_sweep_by(false).unwrap();
         if (a1, z1) != (a2, z2) {
             continue;
@@ -194,5 +196,5 @@ fn present_leaves_out_zero_pages() {
     }
     stop.store(true, Relaxed);
     let taken = splitter.join().unwrap();
-    println!("{ok} reads in {tries} tries, {taken} blocks, {} split asks, root witness {}", seen - first, zp != 0);
+    println!("{ok} reads in {tries} tries, {taken} blocks, {} split asks, root witness {}", seen - first, zp != 0 && named());
 }

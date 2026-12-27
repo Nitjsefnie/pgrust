@@ -13,7 +13,8 @@
 //! endpoint (get_actual_variable_range), which needs storage these fixtures do not have. That endpoint path is
 //! deliberately NOT pinned here; the e2e and regress suites cover it.
 //!
-//! On a mismatch the panic prints the actual lines as Rust literals; GOLDEN was captured that way from e59aa10685f.
+//! On a mismatch the panic prints the actual lines as Rust literals; GOLDEN was captured that way from e59aa10685f on
+//! aarch64; the other one, which differs in last digits only, on x86-64.
 use super::*;
 use types_nodes::primnodes::{BoolExpr, BoolExprType, OpExpr, ScalarArrayOpExpr};
 use types_pathnodes::PathNode;
@@ -389,6 +390,8 @@ fn case_lines(case: &str, relid: u32, qual: impl for<'m> FnOnce(Mcx<'m>) -> Node
 }
 
 /// Captured from e59aa10685f (planner tests built with the check-test profile on aarch64).
+// aarch64's: PostgreSQL's build there fuses its multiply-adds, and so do the planner's (fma_sites.rs)
+#[cfg(target_arch = "aarch64")]
 const GOLDEN: &[&str] = &[
     "a = 42: index 16431 rows 1.0 startup 0.2925 total 8.31 indextotal 4.300000000000001 indexsel 1e-5 pathtype 341; am(1.0) 0.2925 4.300000000000001 1e-5 0.9700000286102295 1.0; am(25.0) 0.2925 4.14 1e-5 0.9700000286102295 1.0",
     "a > 42000 AND a < 44500: index 16431 rows 2499.0 startup 0.2925 total 341.0174795387236 indextotal 53.2825 indexsel 0.024989999999999846 pathtype 341; am(1.0) 0.2925 53.2825 0.024989999999999846 0.9700000286102295 7.0; am(25.0) 0.2925 46.5625 0.024989999999999846 0.9700000286102295 7.0",
@@ -398,6 +401,17 @@ const GOLDEN: &[&str] = &[
     "b < 20 AND c > 0 on (b) WHERE c > 0: bitmap index 16435 rows 23615.0 startup 0.29 total 4339.152473106384 indextotal 441.40250000000003 indexsel 0.23614583402716866 pathtype 341; am(1.0) 0.29 441.40250000000003 0.23614583402716866 0.30000001192092896 66.0; am(25.0) 0.29 199.64249999999998 0.23614583402716866 0.30000001192092896 66.0",
     "(a + b) = 10 on ((a + b)): index 16437 rows 2.0 startup 0.2925 total 11.3275 indextotal 4.3075 indexsel 2e-5 pathtype 341; am(1.0) 0.2925 4.3075 2e-5 0.5 1.0; am(25.0) 0.2925 4.1475 2e-5 0.5 1.0",
     "(a + b) > 50000 AND (a + b) < 52000 on ((a + b)): bitmap index 16437 rows 1816.0 startup 0.2925 total 2922.1124999999997 indextotal 42.4525 indexsel 0.01816181818181839 pathtype 341; am(1.0) 0.2925 42.4525 0.01816181818181839 0.5 6.0; am(25.0) 0.2925 37.332499999999996 0.01816181818181839 0.5 6.0",
+];
+#[cfg(not(target_arch = "aarch64"))]
+const GOLDEN: &[&str] = &[
+    "a = 42: index 16431 rows 1.0 startup 0.2925 total 8.31 indextotal 4.300000000000001 indexsel 1e-5 pathtype 341; am(1.0) 0.2925 4.300000000000001 1e-5 0.9700000286102295 1.0; am(25.0) 0.2925 4.14 1e-5 0.9700000286102295 1.0",
+    "a > 42000 AND a < 44500: index 16431 rows 2499.0 startup 0.2925 total 341.0174795387238 indextotal 53.2825 indexsel 0.024989999999999846 pathtype 341; am(1.0) 0.2925 53.2825 0.024989999999999846 0.9700000286102295 7.0; am(25.0) 0.2925 46.5625 0.024989999999999846 0.9700000286102295 7.0",
+    "a = ANY ({1,500,70000}): index 16431 rows 3.0 startup 0.2925 total 17.402799555969235 indextotal 12.9 indexsel 3.0000000000000004e-5 pathtype 341; am(1.0) 0.2925 12.9 3.0000000000000004e-5 0.9700000286102295 1.0; am(25.0) 0.2925 11.620000000000001 3.0000000000000004e-5 0.9700000286102295 1.0",
+    "a = 5 AND c = 7 on (a, b, c): index 16433 rows 1.0 startup 0.4175 total 217.81249999999997 indextotal 213.80249999999998 indexsel 1e-8 pathtype 342; am(1.0) 0.4175 213.80249999999998 1e-8 0.7275000214576721 1.0; am(25.0) 0.4175 83.5625 1e-8 0.7275000214576721 1.0",
+    "a < 44500 AND b = 2 on (a, b, c): bitmap index 16433 rows 2225.0 startup 0.4175 total 3052.3930384280898 indextotal 1133.4075 indexsel 0.022249500331543385 pathtype 342; am(1.0) 0.4175 1133.4075 0.022249500331543385 0.7275000214576721 172.0; am(25.0) 0.4175 507.1675 0.022249500331543385 0.7275000214576721 172.0",
+    "b < 20 AND c > 0 on (b) WHERE c > 0: bitmap index 16435 rows 23615.0 startup 0.29 total 4339.152473106384 indextotal 441.4025 indexsel 0.23614583402716866 pathtype 341; am(1.0) 0.29 441.4025 0.23614583402716866 0.30000001192092896 66.0; am(25.0) 0.29 199.64249999999998 0.23614583402716866 0.30000001192092896 66.0",
+    "(a + b) = 10 on ((a + b)): index 16437 rows 2.0 startup 0.2925 total 11.3275 indextotal 4.3075 indexsel 2e-5 pathtype 341; am(1.0) 0.2925 4.3075 2e-5 0.5 1.0; am(25.0) 0.2925 4.1475 2e-5 0.5 1.0",
+    "(a + b) > 50000 AND (a + b) < 52000 on ((a + b)): bitmap index 16437 rows 1816.0 startup 0.2925 total 2922.1124999999997 indextotal 42.45249999999999 indexsel 0.01816181818181839 pathtype 341; am(1.0) 0.2925 42.45249999999999 0.01816181818181839 0.5 6.0; am(25.0) 0.2925 37.332499999999996 0.01816181818181839 0.5 6.0",
 ];
 
 #[test]
