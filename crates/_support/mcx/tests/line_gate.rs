@@ -66,13 +66,15 @@ fn block(ctx: &MemoryContext, n: usize) -> bool {
     }
 }
 
-/// The stand-in watchdog: while past the line it cancels the largest statement, once waked.
+/// The stand-in watchdog: once waked it cancels the largest statement, sample after sample while past the line.
 fn watchdog<R>(f: impl FnOnce() -> R) -> R {
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
         s.spawn(|| {
+            let mut awake = false;
             while !stop.load(SeqCst) {
-                if memledger::arena::take_ladder_due() && resident().unwrap() >= LINE {
+                awake = (awake || memledger::arena::take_ladder_due()) && resident().unwrap() >= LINE;
+                if awake {
                     let _ = governor::try_cancel_largest_victim(90, 32 * MIB);
                 }
                 std::thread::sleep(Duration::from_millis(1));
@@ -94,6 +96,42 @@ fn a_statement_that_crosses_the_line_between_two_samples_is_canceled_under_the_l
     assert!((790..900).contains(&grown), "canceled after {grown} MiB beside 100 of a 1000 MiB limit");
 }
 
+/// Eight statements fill memory at once in blocks just under the large size: those the others took and have not counted yet
+/// find their room between the line and the limit, however late the watchdog answers.
+#[test]
+fn statements_that_grow_together_wait_at_the_line() {
+    let _g = start(100 * MIB);
+    let (peak, together) = (AtomicUsize::new(0), std::sync::Barrier::new(8));
+    watchdog(|| {
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let (peak, together) = (&peak, &together);
+                s.spawn(move || {
+                    governor::register(50 + i, 7050 + i as i32);
+                    governor::statement_start(0, true);
+                    governor::arm(true);
+                    let ctx = MemoryContext::new("one of eight");
+                    // none is a small session any more
+                    assert!((0..3).all(|_| block(&ctx, 12 * MIB)));
+                    together.wait();
+                    for _ in 0..100 {
+                        if !block(&ctx, 12 * MIB) {
+                            break;
+                        }
+                        peak.fetch_max(resident().unwrap(), SeqCst);
+                    }
+                    governor::arm(false);
+                    drop(ctx);
+                    governor::statement_end();
+                });
+            }
+        })
+    });
+    end();
+    let peak = peak.load(SeqCst) / MIB;
+    assert!((900..1000).contains(&peak), "{peak} of 1000 MiB");
+}
+
 #[test]
 fn a_large_block_that_does_not_fit_is_refused_and_one_that_fits_is_not() {
     let _g = start(300 * MIB);
@@ -101,6 +139,8 @@ fn a_large_block_that_does_not_fit_is_refused_and_one_that_fits_is_not() {
     assert!(block(&ctx, 400 * MIB), "700 of 1000 MiB");
     assert!(!block(&ctx, 400 * MIB), "1100 of 1000 MiB");
     assert_eq!(governor::take_asked(), 400 * MIB, "the watchdog was asked to make room");
+    governor::arm(true);
+    assert!(!governor::large_fits(400 * MIB) && governor::large_fits(200 * MIB), "a take of the global allocator is weighed alike");
     end();
 }
 
