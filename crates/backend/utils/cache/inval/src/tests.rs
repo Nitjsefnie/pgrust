@@ -147,10 +147,10 @@ fn abort_locally_processes_prior_and_sends_nothing() {
     install();
     CacheInvalidateCatalog(1259).unwrap();
     CommandEndInvalidationMessages().unwrap();
-
+    CacheInvalidateRelcacheByRelid(200).unwrap(); // a command whose end raised
     clear_events();
     AtEOXact_Inval(false).unwrap();
-    assert_eq!(events(), vec!["snapshot".to_string(), "flush_catalog(1259)".to_string()]);
+    assert_eq!(events(), ["snapshot", "flush_catalog(1259)", "relcache_entry(200)"]);
     assert!(sent().is_empty());
     assert!(with_state(|s| s.trans_stack.is_empty() && s.msg_arrays[0].is_empty()));
 }
@@ -200,13 +200,13 @@ fn subxact_abort_discards_messages() {
     install();
     CacheInvalidateRelcacheByRelid(100).unwrap();
     CommandEndInvalidationMessages().unwrap();
-
     NEST_LEVEL.set(2);
     CacheInvalidateRelcacheByRelid(200).unwrap();
     CommandEndInvalidationMessages().unwrap();
+    CacheInvalidateRelcacheByRelid(300).unwrap();
     AtEOSubXact_Inval(false).unwrap();
+    assert!(events().ends_with(&["relcache_entry(200)".into(), "relcache_entry(300)".into()]));
     NEST_LEVEL.set(1);
-
     AtEOXact_Inval(true).unwrap();
     let rel_ids: Vec<Oid> = sent_flat()
         .iter()

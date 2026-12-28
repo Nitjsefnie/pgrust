@@ -14,8 +14,7 @@ pub(crate) const XLOG_XACT_INVALIDATIONS: u8 = 0x60;
 
 pub(crate) const REPLAY_CHUNK: usize = 32;
 
-// Borrow released around each execute (it re-enters inval): one short borrow
-// + one memcpy per 32-message chunk into stack scratch, dispatch borrow-free.
+// Borrow released around each execute (it re-enters inval): one memcpy per 32-message chunk into stack scratch.
 // The walk bound is fixed at entry (C's ProcessMessageSubGroup `_endmsg`) and
 // executes never mutate registered messages (they only append), so the chunk
 // image cannot go stale: mid-walk registrations land behind the fixed bound
@@ -91,14 +90,9 @@ pub(crate) fn l2_bump_debug() -> bool {
     *ON.get_or_init(|| std::env::var("PGRUST_L2_DEBUG").is_ok_and(|v| v.trim() == "1"))
 }
 
-// D3.2: bump the L2 generation of every domain a message batch touches,
-// STRICTLY BEFORE the batch enters the shared sinval queue. Any backend that
-// later processes one of these messages re-syncs its view from the global
-// counters, so the bump must already be visible then — otherwise an L1 drop
-// could be undone by an L2 hit at the stale generation. The bump also adopts
-// the new generation as the sender's own view (its caches reflect the new
-// state; atomics only, safe under the live state borrow).
-//
+// D3.2: bump the L2 generation of every domain a message batch touches, STRICTLY BEFORE the batch enters the shared
+// sinval queue: a backend that processes a message re-syncs from the global counters, or an L2 hit at the stale
+// generation could undo its L1 drop. The sender's own view adopts the new generation too.
 // D3866: a row-stamped cache's program stamp (l2cache ROW_STAMPED_CAT_IDS) moves
 // after its generation when `touched` (this transaction's own batch: the
 // caches a committed row of which it changed, `InvalState::stamp_touched`)
@@ -227,11 +221,17 @@ pub fn PreCommit_Inval() -> PgResult<()> {
     Ok(())
 }
 
+/// What an abort runs again: unlike C the current command's messages too, as a refused memory request ends
+/// `CommandEndInvalidationMessages` half way and leaves rebuilt caches behind.
+fn uncommitted(info: &crate::registration::TransInvalidationInfo) -> [InvalidationMsgsGroup; 2] {
+    [info.prior_cmd_invalid_msgs, info.ii.current_cmd_invalid_msgs]
+}
+
 pub fn AtEOXact_Inval(isCommit: bool) -> PgResult<()> {
     enum Eox {
         Empty,
         Commit(bool),
-        Abort(InvalidationMsgsGroup),
+        Abort([InvalidationMsgsGroup; 2]),
     }
 
     let action = with_state(|state| {
@@ -253,7 +253,7 @@ pub fn AtEOXact_Inval(isCommit: bool) -> PgResult<()> {
                 if isCommit {
                     Eox::Commit(info.ii.relcache_init_file_inval)
                 } else {
-                    Eox::Abort(info.prior_cmd_invalid_msgs)
+                    Eox::Abort(uncommitted(info))
                 }
             }
         }
@@ -280,9 +280,7 @@ pub fn AtEOXact_Inval(isCommit: bool) -> PgResult<()> {
                 relcache_seams::relation_cache_init_file_post_invalidate::call()?;
             }
         }
-        Eox::Abort(group) => {
-            process_group_with(&group, LocalExecuteInvalidationMessage)?;
-        }
+        Eox::Abort(groups) => groups.iter().try_for_each(|g| process_group_with(g, LocalExecuteInvalidationMessage))?,
     }
     // C3 S4b: what this thread read under its own uncommitted messages holds no longer, committed (their generations
     // moved as they were sent) or rolled back (no generation records them)
@@ -366,7 +364,9 @@ pub fn AtEOSubXact_Inval(isCommit: bool) -> PgResult<()> {
             state.trans_stack.pop();
         });
     } else {
-        process_group_locally(|state| Some(state.trans_stack.last()?.prior_cmd_invalid_msgs))?;
+        for i in 0..2 {
+            process_group_locally(|state| Some(uncommitted(state.trans_stack.last()?)[i]))?;
+        }
         // C3 S4b: a rolled-back subtransaction's catalog changes: what was read under them holds no longer
         l2cache::note_own_invals();
 

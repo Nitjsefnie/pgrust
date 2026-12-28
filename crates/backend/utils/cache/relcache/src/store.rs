@@ -239,12 +239,12 @@ pub(crate) fn insert(
 ) -> PgResult<()> {
     let relid = rel.rd_id;
     let leaked = with_state(|st| {
+        crate::note_stale(st, relid);
         st.lru_clock += 1;
         let last_used = core::cell::Cell::new(st.lru_clock);
         match st.id_cache.insert(relid, RelCacheEnt { rel, nailed, last_used }) {
         Some(old) => {
             debug_assert!(replace_allowed);
-            crate::note_stale(st, &old.rel);
             (!refcount_zero(&old.rel, 0)).then(|| String::from(old.rel.name()))
         }
         None => None,

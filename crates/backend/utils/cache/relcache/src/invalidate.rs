@@ -56,18 +56,15 @@ fn copy_preserved(from: &RelationData<'static>, to: &RelationData<'static>) {
 
 fn replace_entry(relid: Oid, newrel: &Rc<RelationData<'static>>) {
     with_state(|st| {
-        let old = match st.id_cache.get_mut(&relid) {
-            Some(ent) => Some(core::mem::replace(&mut ent.rel, Rc::clone(newrel))),
+        crate::note_stale(st, relid);
+        match st.id_cache.get_mut(&relid) {
+            Some(ent) => ent.rel = Rc::clone(newrel),
             None => {
                 st.lru_clock += 1;
                 let last_used = core::cell::Cell::new(st.lru_clock);
                 st.id_cache
                     .insert(relid, RelCacheEnt { rel: Rc::clone(newrel), nailed: false, last_used });
-                None
             }
-        };
-        if let Some(old) = old {
-            crate::note_stale(st, &old);
         }
     });
 }

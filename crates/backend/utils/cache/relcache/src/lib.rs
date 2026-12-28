@@ -161,15 +161,14 @@ pub(crate) fn cache_mcx() -> Mcx<'static> {
     with_state(|st| st.mcx)
 }
 
-// Record a replaced entry allocation that still has holders. A Weak keeps
-// the RcBox allocated after the last holder drops, so dead ones must be
-// pruned (here per relid, and wholesale at end of transaction).
-pub(crate) fn note_stale(st: &mut RelcacheState, old: &Rc<RelationData<'static>>) {
-    if Rc::strong_count(old) <= 1 {
+// Record an entry about to be replaced (the note may raise) that still has holders. A Weak keeps the RcBox after the
+// last one drops: dead ones are pruned here and at end of transaction.
+pub(crate) fn note_stale(st: &mut RelcacheState, relid: Oid) {
+    let Some(old) = st.id_cache.get(&relid).map(|ent| &ent.rel).filter(|r| Rc::strong_count(r) > 1) else {
         return;
-    }
+    };
     let mcx = st.mcx;
-    let v = st.stale_refs.entry(old.rd_id).or_insert_with(|| PgVec::new_in(mcx));
+    let v = st.stale_refs.entry(relid).or_insert_with(|| PgVec::new_in(mcx));
     v.retain(|w| w.strong_count() > 0);
     v.push(Rc::downgrade(old));
 }
