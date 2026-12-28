@@ -1482,6 +1482,7 @@ gravity/hosts/tests/modifytable_trigger.rs	DESC	non-session
 gravity/hosts/tests/scan_index_source.rs	TOKEN	non-session
 gravity/hosts/tests/scan_pgrc_granule_source.rs	TOKEN	non-session
 gravity/hosts/tests/scan_pgrc_residency.rs	TOKEN	non-session
+gravity/hosts/tests/scan_v4_m2_bitmap.rs	CUT	non-session
 gravity/kernels/src/dict/strategies/percode.rs	PINS	non-session
 gravity/kernels/src/ops/agg/trans/entries/raw.rs	CANON	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	CMP_ERR	non-session
