@@ -49,6 +49,9 @@ jobs:
   actionlint:
     uses: $/.github/workflows/actionlint.yml
 
+  secrets:
+    uses: $/.github/workflows/secrets.yml
+
   size:
     uses: $/.github/workflows/size-baseline.yml
 
@@ -60,7 +63,7 @@ jobs:
     uses: $/.github/workflows/instruction-budget.yml
 
   aggregate:
-    needs: [image, tests, rust, python, types, audit, codeql, actionlint, size, comments, instructions]
+    needs: [image, tests, rust, python, types, audit, codeql, actionlint, secrets, size, comments, instructions]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
