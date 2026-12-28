@@ -16,9 +16,13 @@ pub fn execute(portal: &Portal<'static>, max_rows: i64, receiver: &mut DestRecei
     }
     // active while it runs, as PortalRun marks it: a function of the statement cannot close its own portal
     portalmem::MarkPortalActive(portal)?;
-    let r = pquery::with_portal_owner(portal, || step(portal, max_rows, receiver)).inspect_err(|_| {
+    // a refused allocation unwinds: the portal fails then too (pquery `run_protected`), or no later statement could drop it
+    // unwind-ok: c-callback
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pquery::with_portal_owner(portal, || step(portal, max_rows, receiver))));
+    if !matches!(ran, Ok(Ok(_))) {
         let _ = portalmem::MarkPortalFailed(portal);
-    })?;
+    }
+    let r = ran.unwrap_or_else(|payload| std::panic::resume_unwind(payload))?;
     portal.borrow_mut().status = types_portal::PORTAL_READY;
     if let Some(done) = &r {
         // D2085: the portal's position, kept as PortalRunSelect keeps it, so a later SQL FETCH of the portal moves on from here
