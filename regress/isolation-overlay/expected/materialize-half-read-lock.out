@@ -1,0 +1,131 @@
+Parsed test spec with 3 sessions
+
+starting permutation: b1 wait c1
+step b1: begin; update many set v = 'n' where id = 296;
+step wait: select f.k, m.id, m.v from few f join many m on m.id between f.g - 5 and f.g for update of m; <waiting ...>
+step c1: commit;
+step wait: <... completed>
+k| id|v   
+-+---+----
+1|295|v295
+1|296|n   
+1|297|v297
+1|298|v298
+1|299|v299
+1|300|v300
+2|  1|v1  
+2|  2|v2  
+2|  3|v3  
+2|  4|v4  
+2|  5|v5  
+3|305|v305
+3|306|v306
+3|307|v307
+3|308|v308
+3|309|v309
+3|310|v310
+4|315|v315
+4|316|v316
+4|317|v317
+4|318|v318
+4|319|v319
+4|320|v320
+5|  2|v2  
+5|  3|v3  
+5|  4|v4  
+5|  5|v5  
+5|  6|v6  
+5|  7|v7  
+6|325|v325
+6|326|v326
+6|327|v327
+6|328|v328
+6|329|v329
+6|330|v330
+(35 rows)
+
+
+starting permutation: begin lock held end
+step begin: begin;
+step lock: select f.k, m.id, m.v from few f join many m on m.id = f.g for update of m;
+k| id|v   
+-+---+----
+1|300|v300
+2|  5|v5  
+3|310|v310
+4|320|v320
+5|  7|v7  
+6|330|v330
+(6 rows)
+
+step held: select id from many where id < 400 except select id from (select id from many where id < 400 for update skip locked) m order by id;
+ id
+---
+  5
+  7
+300
+310
+320
+330
+(6 rows)
+
+step end: commit;
+
+starting permutation: begin lockparts heldparts end
+step begin: begin;
+step lockparts: select f.k, p.id, p.v from few f join parts p on p.id = f.g for update of p;
+k| id|v   
+-+---+----
+1|300|v300
+2|  5|v5  
+3|310|v310
+4|320|v320
+5|  7|v7  
+6|330|v330
+(6 rows)
+
+step heldparts: select id from parts where id < 400 except select id from (select id from parts where id < 400 for update skip locked) p order by id;
+ id
+---
+  5
+  7
+300
+310
+320
+330
+(6 rows)
+
+step end: commit;
+
+starting permutation: few1 other c1
+step few1: begin; update few set v = 'n' where k in (3, 4);
+step other: select f.k, m.id, m.v from few f join many m on m.id = f.g for update of f; <waiting ...>
+step c1: commit;
+step other: <... completed>
+k| id|v   
+-+---+----
+1|300|v300
+2|  5|v5  
+3|310|v310
+4|320|v320
+5|  7|v7  
+6|330|v330
+(6 rows)
+
+
+starting permutation: few1 write c1 rows
+step few1: begin; update few set v = 'n' where k in (3, 4);
+step write: update few f set v = m.v from many m where m.id = f.g; <waiting ...>
+step c1: commit;
+step write: <... completed>
+step rows: select * from few where k < 7 order by k;
+k|  g|v   
+-+---+----
+1|300|v300
+2|  5|v5  
+3|310|v310
+4|320|v320
+5|  7|v7  
+6|330|v330
+(6 rows)
+

@@ -5,7 +5,7 @@
 //! and each marked relation's row refetched by that ctid under SnapshotAny, the exact version the join read
 //! (EvalPlanQualFetchRowMark), never its newest one.
 //!
-//! Here: per row, before the host call, each marked relation's junk ctid is stored as the position of the site that scans
+//! Here: per row, before the host call, each marked relation's junk ctid is stored in a RowOf site of the site that scans
 //! it (`store`). The stopped node's positions then hold them; the leader's recheck (exec epq.rs, driver `Entry::recheck`)
 //! substitutes every site (the target's newest version, the others at these positions), reruns the producer pipelines
 //! (the builds, now of that one row each) and then the stopped pipeline.
@@ -83,7 +83,7 @@ pub struct MarkPos {
     /// V4R-495, D2048: a REFERENCE mark (its row may be null-extended by an outer join in any pipeline; D1933B: an ANTI
     /// probe's inner, whose ctid is always NULL): `store`.
     pub null_empty: bool,
-    /// lockrows NEST: the nest inner's scan site `site` (a RowOf site) is of; a lock's stop names it (its newest version).
+    /// The scan site `site` (a RowOf site) is of, a producer's or a nest inner's; a lock's stop names it (its newest version).
     pub of: Option<usize>,
 }
 
@@ -310,14 +310,10 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
         if sample_of(&pq.source, m) {
             fires::fire("epq.sample_ref"); // shapecheck fire signal (D3278 SAMPLE): a recheck substitutes a mark's row in a TABLESAMPLE scan
         }
-        let Some(s) = px.pipeline_site(q) else { crate::refuse!(node, Reason::Bug { payload: "a marked relation's producer made after the rechecking pipeline" }) };
-        if px.sites.get(s).is_none_or(|d| d.relation != m.relid) {
-            shape(node, SWAPPED);
-        }
         made.push_in(q);
         // D2048: a NULL ctid gives no row whichever pipeline's outer join null-extended it (EvalPlanQualFetchRowMark's
         // "non-locked rels could be on the inside of outer joins"): a producer's LEFT join too, not only the stopped one's
-        out.push_in(MarkPos { site: Rc::new(Cell::new(s)), relid: m.relid, col: m.ctid_col, copy: None, own: false, null_empty: true, of: None }); // alloc: Program
+        out.push_in(inner_pos(px, node, m, q));
         kin.push_in(child(m) || kin_col(m) > 0);
     }
     // D776: with a mark on the pipeline's own scan, the target is scanned by a producer (the build side of the join the
@@ -1135,10 +1131,10 @@ pub(crate) fn only_through(gx: &Gx<'_, '_>, k: usize, q: usize, set: &[usize]) -
     mine && !others && ps[k].desc.consumes.iter().all(|&s| !product(k, s) || !src(k, s) && !op(s) && !sibling(s))
 }
 
-/// lockrows NEST (module doc): mark `m`'s row stored in a late RowOf site of nest inner `ik`'s scan site (`nest_scan`'s),
-/// numbered by now: its nest step is made before a later step of its pipeline, a producer before its readers.
+/// Mark `m`'s row stored in a late RowOf site of the scan site of nest inner or producer `ik`, numbered by now, never in
+/// that site: a pulled Material still reads the scan, and takes each later row's block from its position.
 fn inner_pos(px: &mut Px<'_, '_>, node: i32, m: &RowMark, ik: usize) -> MarkPos {
-    let Some(s) = px.pipeline_site(ik) else { crate::refuse!(node, Reason::Bug { payload: "a marked nest inner whose scan site is not numbered before the lock" }) };
+    let Some(s) = px.pipeline_site(ik) else { crate::refuse!(node, Reason::Bug { payload: "a marked relation whose scan site is not numbered before the recheck's pipeline" }) };
     if px.sites.get(s).is_none_or(|d| d.relation != m.relid) {
         shape(node, SWAPPED);
     }

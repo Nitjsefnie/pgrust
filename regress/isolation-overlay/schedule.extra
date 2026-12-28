@@ -572,3 +572,4 @@ test: scans-of-one-table
 test: recheck-lateral-aggregate
 test: pgrc-moved-while-waiting
 test: row-value-held
+test: materialize-half-read-lock
