@@ -552,11 +552,14 @@ impl Writer for RouteHost {
 
     /// updatable_views#978: the parked leaf's row op resumed (the row converted to the leaf's layout as `write_pg` hands it).
     fn resume(&mut self, op: WriteOp, pos: ScanPos, values: &[Word], isnull: &[u8]) -> Result<Outcome> {
-        let RouteHost { last_leaf, hosts, routing, conv_values, conv_nulls, .. } = self;
+        let RouteHost { last_leaf, conflict_leaf, hosts, routing, conv_values, conv_nulls, .. } = self;
         let (Some(idx), Some(r)) = (*last_leaf, routing.as_ref()) else { return Err(gravity_driver::Error::host("gravity: a SubPlan resume with no routed leaf")) };
         let Some(h) = hosts.get_mut(idx).and_then(|h| h.as_mut()) else { return Err(gravity_driver::Error::host("gravity: a SubPlan resume with no routed leaf")) };
         let (values, isnull) = to_leaf(r.router.leaf_attrmap(idx), values, isnull, conv_values, conv_nulls);
-        h.resume(op, pos, values, isnull)
+        let o = h.resume(op, pos, values, isnull)?;
+        // an insert parked at a check's SubPlan meets its conflict here, not in `write_pg`
+        *conflict_leaf = (o == Outcome::Conflict).then_some(idx);
+        Ok(o)
     }
 
     /// The conflicting row's leaf checks it against its own policies.
