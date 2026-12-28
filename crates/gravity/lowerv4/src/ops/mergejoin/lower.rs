@@ -530,6 +530,10 @@ impl StepMech for Merge<'_> {
         self.n.set(Some(n));
     }
 
+    fn gives_back(&self) -> bool {
+        true
+    }
+
     fn expand(&self) -> Option<Expand> {
         Some(Expand { kind: ExpandKind::Chain, offset: self.offset, held: self.held })
     }

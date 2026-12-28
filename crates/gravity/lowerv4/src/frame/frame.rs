@@ -23,7 +23,7 @@ use crate::frame::open::OpenWords;
 use crate::frame::px::Px;
 use crate::frame::row::{Carry, RowVals};
 use crate::frame::stop::{self, Exits, WriteBack};
-use crate::hir::{Ex, Ir};
+use crate::hir::{Ex, Floor, Ir};
 
 pub use crate::frame::row::{BlockVals, Mask, WordWin};
 pub use crate::frame::mechs::resolve;
@@ -102,12 +102,31 @@ fn chain<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, steps: &[mcx::P
         Some((s, rest)) => {
             env.step = Some(j);
             let t = super::jit::tag(b, env.jit_body, format_args!("s{j}"), s.mech_name());
+            // a step that hands several rows on reads its input row again after each: a push by the end gives the region back
+            // down to the row it met, no further (`Env::floor`), and the first such step pays the rest once it is through
+            let many = env.hir.hosted() && (s.expand().is_some() || s.flushes());
+            let outermost = many && env.rewinds && env.floor.is_none();
             let c = s.lower(b, env, row, &mut |b, env, r| {
                 let masked = core::mem::replace(&mut env.masked, false);
+                let (was, sites) = (env.floor, env.hir.sites_lowered());
+                if many {
+                    env.floor = Some(Floor { mark: if env.rewinds { env.hir.mark(b) } else { None }, seen: env.hir.seen() });
+                }
+                let back = env.floor.and_then(|f| f.mark).filter(|_| many && !s.gives_back()).map(|m| (m, env.memo.fork()));
                 let c = chain(b, env, rest, j + 1, r, w, &mut *last);
+                if let Some((m, memo)) = back {
+                    env.memo.restore(memo);
+                    if env.hir.sites_lowered() != sites {
+                        env.hir.give_back(b, m);
+                    }
+                }
+                env.floor = was;
                 (env.masked, env.step) = (masked, Some(j));
                 c
             });
+            if outermost {
+                env.hir.settle(b);
+            }
             b.restore_tag(t);
             env.step = None;
             c
@@ -265,6 +284,7 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
     let x = stop::exits(&mut b);
     let mut env = Env::new_in(&mut b, core, hir, exs, x, mcx);
     env.unstaged = plain.is_some();
+    env.rewinds = m.end.rewinds();
     if let Some(j) = plain.flatten() {
         let (l_staged, l_plain, l_past) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[]));
         m.steps[j].stage_entry(&mut b, &mut env, (l_past, l_plain));

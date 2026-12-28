@@ -522,6 +522,9 @@ impl EndMech for RetEnd<'_> {
     fn sink(&self) -> SinkKind {
         SinkKind::RowOp
     }
+    fn rewinds(&self) -> bool {
+        self.sink.rewinds()
+    }
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize, d: Pipeline) -> Pipeline {
         self.sink.pipeline_desc(px, k, d)
     }

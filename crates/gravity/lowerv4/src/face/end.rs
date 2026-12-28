@@ -289,6 +289,11 @@ pub trait EndMech {
     fn copies_row(&self) -> bool {
         false
     }
+    /// The end rewinds the result region after a push (the out-block sink): the frame then tells it where the row of an
+    /// expanding step begins (`Env::floor`).
+    fn rewinds(&self) -> bool {
+        false
+    }
     /// H02 f / H01 c: the window taken whole before its rows, emitted at its start with the carry the row loop starts from.
     /// The end may branch to `l_wend` (the row loop's exit, params = `c.params()`) with the window's carry (an answered
     /// window from the site's answer records, a count-only fold's `end - cursor` over a window no step can drop rows from)

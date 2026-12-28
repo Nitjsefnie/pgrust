@@ -197,12 +197,14 @@ struct Lane {
     /// The lane's `nfm` cells that hold a function-manager call (`fmgr_cells`): what an entry's window reset walks.
     fm: Word<*mut Word<*mut Cell>>,
     nfm: u64,
+    /// Set by a push that gave back only down to the row it met (`Ir::push_back`): the full rewind still owed.
+    owed: u64,
 }
 
 impl Lane {
     /// A lane no worker has entered: `h_enter` arms it at its first entry (`arm_lane`).
     fn idle() -> Lane {
-        Lane { cells: word(core::ptr::null_mut()), region: word(core::ptr::null_mut()), region_end: word(core::ptr::null_mut()), states: word(core::ptr::null_mut()), n: 0, hold: None, ctx: word(core::ptr::null_mut()), spills: NO_SPILLS, gen: 0, cat: gravity_deps::Opaque::NONE, track: NO_TRACK, big_slot: 0, big_cur: 0, big_end: 0, fm: word(core::ptr::null_mut()), nfm: 0 }
+        Lane { cells: word(core::ptr::null_mut()), region: word(core::ptr::null_mut()), region_end: word(core::ptr::null_mut()), states: word(core::ptr::null_mut()), n: 0, hold: None, ctx: word(core::ptr::null_mut()), spills: NO_SPILLS, gen: 0, cat: gravity_deps::Opaque::NONE, track: NO_TRACK, big_slot: 0, big_cur: 0, big_end: 0, fm: word(core::ptr::null_mut()), nfm: 0, owed: 0 }
     }
 }
 
@@ -247,6 +249,7 @@ const _: () = assert!(gravity_driver::MAX_WIDTH < gravity_driver::NESTED_LANE_FI
 const L_CELLS: i32 = core::mem::offset_of!(Lane, cells) as i32;
 const L_REGION: i32 = core::mem::offset_of!(Lane, region) as i32;
 const L_REGION_END: i32 = core::mem::offset_of!(Lane, region_end) as i32;
+const L_OWED: i32 = core::mem::offset_of!(Lane, owed) as i32;
 const L_BIG_SLOT: i32 = core::mem::offset_of!(Lane, big_slot) as i32;
 const L_BIG_CUR: i32 = core::mem::offset_of!(Lane, big_cur) as i32;
 const L_BIG_END: i32 = core::mem::offset_of!(Lane, big_end) as i32;
@@ -537,7 +540,7 @@ fn owner_of(states: Vec<EmitState<'_>>, programs: Progs, base: bool, argtypes: V
     let region = raw::region_in(if base { BASE_BYTES } else { 0 }, m);
     let mut hold = Hold { states: st, programs, region, argtypes: types, cells, fm, keep, catalog };
     let (rb, re) = (hold.region.as_mut_ptr().cast::<u8>(), hold.region.as_mut_ptr_range().end.cast::<u8>());
-    let first = Lane { cells: word(hold.cells.as_ptr() as *mut Word<*mut Cell>), region: word(rb), region_end: word(re), states: word(hold.states.as_mut_ptr()), n: hold.states.len() as u64, hold: None, ctx: word(core::ptr::null_mut()), spills: NO_SPILLS, gen: 0, cat: gravity_deps::Opaque::NONE, track: NO_TRACK, big_slot: 0, big_cur: 0, big_end: 0, fm: word(hold.fm.as_ptr() as *mut Word<*mut Cell>), nfm: hold.fm.len() as u64 };
+    let first = Lane { cells: word(hold.cells.as_ptr() as *mut Word<*mut Cell>), region: word(rb), region_end: word(re), states: word(hold.states.as_mut_ptr()), n: hold.states.len() as u64, hold: None, ctx: word(core::ptr::null_mut()), spills: NO_SPILLS, gen: 0, cat: gravity_deps::Opaque::NONE, track: NO_TRACK, big_slot: 0, big_cur: 0, big_end: 0, fm: word(hold.fm.as_ptr() as *mut Word<*mut Cell>), nfm: hold.fm.len() as u64, owed: 0 };
     // the owner `hosted_root` gave the root: the running statement's, on this (the lowering's) thread
     let holder = core::cell::Cell::new(memledger::charge::statement_owner());
     let mut owner = Owner { cells: word(hold.cells.as_ptr() as *mut Word<*mut Cell>), region: word(rb), region_end: word(re), states: word(hold.states.as_mut_ptr()), n: hold.states.len() as u64, hold, lanes: Lanes::new(first, m), holder, root };
@@ -733,6 +736,14 @@ pub struct RowMark {
     cleared: bool,
 }
 
+/// Where a row an expanding step handed on begins: the region's top (`Ir::mark`) and the expressions lowered before it
+/// (`Ir::seen`). What lies below is read again by the step's next row.
+#[derive(Clone, Copy)]
+pub struct Floor {
+    pub mark: Option<(Value, Value)>,
+    pub seen: usize,
+}
+
 impl Ir {
     /// A function of a program with no hosted state.
     pub fn none() -> Ir {
@@ -785,6 +796,38 @@ impl Ir {
         if let Some(h) = self.reset_h {
             b.call_host(h, &[lane], Some(Type::I64));
         }
+    }
+
+    /// `rewind` after a push that met a row handed on by an expanding step: only what came after `floor`, since the step's
+    /// input row has more rows to come and its values lie below. The rest is owed (`settle`).
+    pub fn push_back(&self, b: &mut FunctionBuilder<'_>, floor: Floor, mcx: mcx::Mcx<'_>) {
+        let (Some(m), Some(lane)) = (floor.mark, self.lane) else { return };
+        self.give_back(b, m);
+        self.reset_seen(b, floor.seen, mcx);
+        let one = b.iconst(Type::I64, 1);
+        b.store(lane, L_OWED, one);
+    }
+
+    /// The rewind a push inside an expanding step's rows left owed, once that step (the chain's first) is through with its
+    /// input row. A word left set by an earlier call only rewinds once more.
+    pub fn settle(&self, b: &mut FunctionBuilder<'_>) {
+        let Some(lane) = self.lane else { return };
+        let zero = b.iconst(Type::I64, 0);
+        let owed = b.load(Type::I64, lane, L_OWED);
+        let owes = b.icmp(IntCond::Ne, owed, zero);
+        let (l_pay, l_on) = (b.create_block(&[]), b.create_block(&[]));
+        b.mark_cold(l_pay);
+        b.cond_br(owes, (l_pay, &[]), (l_on, &[]));
+        b.switch_to(l_pay);
+        b.store(lane, L_OWED, zero);
+        self.rewind(b);
+        b.br(l_on, &[]);
+        b.switch_to(l_on);
+    }
+
+    /// How many host sites were lowered so far (`refs`).
+    pub fn sites_lowered(&self) -> u32 {
+        self.refd.get()
     }
 
     /// The reset at the unit `mem::reset_unit` names (the window, or the row).
@@ -971,7 +1014,7 @@ unsafe fn arm_lane(o: &Owner, l: &mut Lane, nested: bool) {
     let mut region = raw::region_in(BASE_BYTES, m);
     let (rb, re) = (region.as_mut_ptr().cast::<u8>(), region.as_mut_ptr_range().end.cast::<u8>());
     let mut hold = Box::new(LaneHold { states, cells, fm, region, calls, root }); // alloc: Program
-    *l = Lane { cells: word(hold.cells.as_ptr() as *mut Word<*mut Cell>), region: word(rb), region_end: word(re), states: word(hold.states.as_mut_ptr()), n: hold.states.len() as u64, ctx: word(core::ptr::null_mut()), spills: NO_SPILLS, gen: 0, cat: gravity_deps::Opaque::NONE, track: NO_TRACK, big_slot: 0, big_cur: 0, big_end: 0, fm: word(hold.fm.as_ptr() as *mut Word<*mut Cell>), nfm: hold.fm.len() as u64, hold: Some(hold) };
+    *l = Lane { cells: word(hold.cells.as_ptr() as *mut Word<*mut Cell>), region: word(rb), region_end: word(re), states: word(hold.states.as_mut_ptr()), n: hold.states.len() as u64, ctx: word(core::ptr::null_mut()), spills: NO_SPILLS, gen: 0, cat: gravity_deps::Opaque::NONE, track: NO_TRACK, big_slot: 0, big_cur: 0, big_end: 0, fm: word(hold.fm.as_ptr() as *mut Word<*mut Cell>), nfm: hold.fm.len() as u64, hold: Some(hold), owed: 0 };
     spillable(re, l);
 }
 

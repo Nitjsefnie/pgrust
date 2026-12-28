@@ -140,6 +140,10 @@ pub struct Env<'e, 'p> {
     pub l_raise: Block,
     pub l_raise_row: Option<Block>,
     pub l_cancel: Block,
+    /// The pipeline's end rewinds the region (`EndMech::rewinds`).
+    pub rewinds: bool,
+    /// The begin of the row the innermost expanding step handed on (frame.rs `chain`); `None` outside one.
+    pub floor: Option<crate::hir::Floor>,
     /// The end's per-claim state slot (`EndMech::state_bytes`).
     pub state: Option<Value>,
     /// The program's frame words (the words site's key cells): per-open words, union flags, resume words.
@@ -351,6 +355,8 @@ impl<'e, 'p> Env<'e, 'p> {
             l_raise: x.l_raise,
             l_raise_row: None,
             l_cancel: x.l_cancel,
+            rewinds: false,
+            floor: None,
             state: None,
             words: None,
             bounded: mcx::PgVec::new_in(mcx),

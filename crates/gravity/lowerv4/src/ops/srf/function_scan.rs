@@ -300,6 +300,10 @@ impl<'g> StepMech for FromStep<'g> {
         Carry::from_params(b.block_params(l_end), env.mcx)
     }
 
+    fn gives_back(&self) -> bool {
+        true
+    }
+
     fn expand(&self) -> Option<Expand> {
         Some(Expand { kind: ExpandKind::Srf, offset: self.offset, held: self.members.iter().map(|m| m.words.len() as u8).sum() })
     }

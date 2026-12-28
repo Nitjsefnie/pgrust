@@ -178,7 +178,11 @@ impl EndMech for Sink<'_> {
         b.cond_br(cont, (l_cont, &[]), (env.x.l_stop_in, &[out2, row.next, fl]));
         if l_cont != l_on {
             b.switch_to(l_cont);
-            env.hir.rewind(b);
+            match env.floor {
+                None => env.hir.rewind(b),
+                Some(f) if env.rewinds => env.hir.push_back(b, f, env.mcx),
+                Some(_) => crate::refuse!(self.node, crate::admit::refusal::Reason::Bug { payload: "a sink whose pipeline's end does not say it rewinds" }),
+            }
             b.br(l_on, &[]);
         }
         b.switch_to(l_on);
@@ -187,5 +191,9 @@ impl EndMech for Sink<'_> {
 
     fn sink(&self) -> SinkKind {
         self.form
+    }
+
+    fn rewinds(&self) -> bool {
+        true
     }
 }

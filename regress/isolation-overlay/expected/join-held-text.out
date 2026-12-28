@@ -1,0 +1,45 @@
+Parsed test spec with 1 sessions
+
+starting permutation: hash held
+step hash: create table got as select q.x, q.y, 'p' || b.id p from (select id, g, 'c' || id x, id * 1.5 y from few offset 0) q join many b on b.g = q.g;
+step held: select x, y, count(*), count(distinct p) from got group by x, y having count(*) > 1 order by x; drop table got;
+x |  y|count|count
+--+---+-----+-----
+c1|1.5|  200|  200
+c2|3.0|  200|  200
+(2 rows)
+
+
+starting permutation: left held
+step left: create table got as select q.x, q.y, 'p' || b.id p from (select id, g, 'c' || id x, id * 1.5 y from few offset 0) q left join many b on b.g = q.g;
+step held: select x, y, count(*), count(distinct p) from got group by x, y having count(*) > 1 order by x; drop table got;
+x |  y|count|count
+--+---+-----+-----
+c1|1.5|  200|  200
+c2|3.0|  200|  200
+(2 rows)
+
+
+starting permutation: full held
+step full: create table got as select q.x, q.y, 'p' || b.id p from (select id, g, 'c' || id x, id * 1.5 y from few offset 0) q full join many b on b.g = q.g;
+step held: select x, y, count(*), count(distinct p) from got group by x, y having count(*) > 1 order by x; drop table got;
+x |  y|count|count
+--+---+-----+-----
+c1|1.5|  200|  200
+c2|3.0|  200|  200
+  |   | 2000| 2000
+(3 rows)
+
+
+starting permutation: lock
+step lock: select m.id, q.x, 'p' || q.id p from many m join (select id, g, 'c' || id x from few offset 0) q on q.g = m.g where m.id < 3004 for update of m;
+  id|x |p 
+----+--+--
+3003|c1|p1
+3002|c1|p1
+3001|c1|p1
+3003|c2|p2
+3002|c2|p2
+3001|c2|p2
+(6 rows)
+

@@ -1070,6 +1070,7 @@ impl EndMech for Fused<'_> {
     fn window_end(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, c: &Carry) { self.inner.window_end(b, env, c) }
     fn finish(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, x: &Exits) { self.inner.finish(b, env, x) }
     fn sink(&self) -> SinkKind { self.form }
+    fn rewinds(&self) -> bool { self.inner.rewinds() }
     fn wants_locator(&self) -> bool { self.inner.wants_locator() }
     fn whole(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, win: &Win, c: &Carry, l_wend: Block) -> bool { self.inner.whole(b, env, win, c, l_wend) }
     fn block<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, w: &WordWin, base: Value, m: Mask, c: &Carry) -> Option<Carry<'e>> { self.inner.block(b, env, w, base, m, c) }

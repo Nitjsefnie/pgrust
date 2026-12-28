@@ -575,6 +575,10 @@ impl StepMech for Loop<'_> {
         self.inner.epilogue(b, env, x);
     }
 
+    fn gives_back(&self) -> bool {
+        true
+    }
+
     fn expand(&self) -> Option<Expand> {
         Some(Expand { kind: ExpandKind::Nest, offset: self.offset, held: self.held })
     }

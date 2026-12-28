@@ -559,3 +559,4 @@ test: cte-union-arms-lazy-build
 test: epq-grouped-lazy-build
 test: cte-late-readers
 test: epq-build-constant
+test: join-held-text

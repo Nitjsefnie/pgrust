@@ -617,6 +617,10 @@ impl<'g> StepMech for PSet<'g> {
         ce
     }
 
+    fn gives_back(&self) -> bool {
+        true
+    }
+
     fn expand(&self) -> Option<Expand> {
         Some(Expand { kind: ExpandKind::Srf, offset: self.offset, held: self.held.len() as u8 })
     }

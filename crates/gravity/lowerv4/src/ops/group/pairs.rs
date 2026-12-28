@@ -248,6 +248,9 @@ impl EndMech for PairEnd<'_, '_> {
     fn sink(&self) -> SinkKind {
         self.end().sink()
     }
+    fn rewinds(&self) -> bool {
+        self.end().rewinds()
+    }
     fn whole(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, win: &Win, c: &Carry, l_wend: Block) -> bool {
         self.end().whole(b, env, win, c, l_wend)
     }

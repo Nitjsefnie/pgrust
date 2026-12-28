@@ -69,6 +69,7 @@ impl EndMech for Raise<'_> {
     fn window_end(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, c: &Carry) { self.end.window_end(b, env, c) }
     fn finish(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, x: &Exits) { self.end.finish(b, env, x) }
     fn sink(&self) -> SinkKind { self.end.sink() }
+    fn rewinds(&self) -> bool { self.end.rewinds() }
     fn wants_locator(&self) -> bool { self.end.wants_locator() }
     fn whole(&self, _b: &mut FunctionBuilder<'_>, _env: &mut Env, _win: &Win, _c: &Carry, _l_wend: Block) -> bool { false }
     fn block<'e>(&self, _b: &mut FunctionBuilder<'_>, _env: &mut Env<'e, '_>, _w: &WordWin, _base: Value, _m: Mask, _c: &Carry) -> Option<Carry<'e>> { None }
