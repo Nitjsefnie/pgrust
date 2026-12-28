@@ -198,14 +198,13 @@ fn with_rel_candidates<R>(
     relfilenumber: u64,
     f: impl FnOnce(&CodecCandidates) -> R,
 ) -> PgResult<R> {
-    let have = session::with_candidates(|m| m.contains_key(&relfilenumber));
+    let columns = || rel.rd_att.attrs.iter().map(|a| (a.atttypid, a.atttypmod, a.attcollation));
+    let have = session::with_candidates(|m| m.get(&relfilenumber).is_some_and(|c| c.columns.iter().copied().eq(columns())));
     if !have {
-        let built = codec_candidates(rel)?;
+        let built = session::Candidates { cands: codec_candidates(rel)?, columns: columns().collect() }; // alloc: Cold
         session::with_candidates(|m| m.insert(relfilenumber, built));
     }
-    Ok(session::with_candidates(|m| {
-        f(m.get(&relfilenumber).expect("just inserted"))
-    }))
+    Ok(session::with_candidates(|m| f(&m.get(&relfilenumber).expect("just inserted").cands)))
 }
 
 fn current_stamp() -> PgResult<TxnStamp> {
