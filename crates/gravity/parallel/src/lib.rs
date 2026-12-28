@@ -1304,7 +1304,9 @@ unsafe fn run_arm_now<D: AsDerive + ?Sized>(entry: &mut Entry, exec: &mut Exec, 
                         break 'run Err(e);
                     }
                 }
-                if pipe.finish {
+                // no claim opened an empty run: its section end has nothing to finish, and its program would ask the
+                // pipeline's one-time gates, which PG never reaches there
+                if pipe.finish && !empty {
                     if let Err(e) = entry.run_claim(exec, binding, MorselRange::SECTION_END) {
                         break 'run Err(e);
                     }

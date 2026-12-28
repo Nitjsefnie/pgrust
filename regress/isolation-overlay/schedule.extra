@@ -529,3 +529,4 @@ test: cte-lazy-sort-subplan
 test: gate-rerun-set
 test: kept-group-subplan
 test: gate-own-fills
+test: setop-skipped-gate

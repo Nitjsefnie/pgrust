@@ -511,7 +511,9 @@ fn run_producer_now(entry: &mut gravity_driver::Entry, exec: &mut Exec, binding:
                 break 'run Err(e);
             }
         }
-        if pipe.finish {
+        // no claim opened an empty run: its section end has nothing to finish, and its program would ask the pipeline's
+        // one-time gates, which PG never reaches there (a set operation's right side after an empty left)
+        if pipe.finish && !empty {
             if let Err(e) = entry.run_claim(exec, binding, MorselRange::SECTION_END) {
                 break 'run Err(e);
             }
