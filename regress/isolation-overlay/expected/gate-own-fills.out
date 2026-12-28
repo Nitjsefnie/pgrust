@@ -1,0 +1,148 @@
+Parsed test spec with 1 sessions
+
+starting permutation: any
+step any: SELECT id, EXISTS (SELECT WHERE id >= ANY (SELECT id)) FROM gf_t ORDER BY 1;
+id|exists
+--+------
+ 1|t     
+ 2|t     
+ 3|t     
+ 4|t     
+ 5|t     
+ 6|t     
+ 7|t     
+ 8|t     
+ 9|t     
+10|t     
+11|t     
+12|t     
+(12 rows)
+
+
+starting permutation: all
+step all: SELECT id, (SELECT 1 WHERE id <> ALL (SELECT id)) FROM gf_t ORDER BY 1;
+id|?column?
+--+--------
+ 1|        
+ 2|        
+ 3|        
+ 4|        
+ 5|        
+ 6|        
+ 7|        
+ 8|        
+ 9|        
+10|        
+11|        
+12|        
+(12 rows)
+
+
+starting permutation: limited
+step limited: SELECT t.id, l.n FROM gf_t t CROSS JOIN LATERAL (SELECT 1 AS n WHERE t.id <> ALL (SELECT t.id) LIMIT 3) l ORDER BY 1;
+id|n
+--+-
+(0 rows)
+
+
+starting permutation: distinct
+step distinct: SELECT id, (SELECT 1 WHERE id < ALL (SELECT DISTINCT o.id + gf_t.g FROM gf_o o)) FROM gf_t ORDER BY 1;
+id|?column?
+--+--------
+ 1|       1
+ 2|       1
+ 3|       1
+ 4|        
+ 5|        
+ 6|        
+ 7|        
+ 8|        
+ 9|        
+10|        
+11|        
+12|        
+(12 rows)
+
+
+starting permutation: inside
+step inside: SELECT t.id, l.id FROM gf_t t CROSS JOIN LATERAL (SELECT WHERE t.id = (SELECT t.g WHERE t.g <> ALL (SELECT t.id))) x CROSS JOIN gf_o l ORDER BY 1, 2;
+id|id
+--+--
+(0 rows)
+
+
+starting permutation: pruned
+step pruned: SELECT t.id, EXISTS (SELECT FROM gf_o WHERE 1 = (SELECT count(*) FROM gf_p p WHERE p.id = t.id)) FROM gf_t t ORDER BY 1;
+id|exists
+--+------
+ 1|t     
+ 2|t     
+ 3|t     
+ 4|t     
+ 5|t     
+ 6|t     
+ 7|t     
+ 8|t     
+ 9|t     
+10|t     
+11|t     
+12|t     
+(12 rows)
+
+
+starting permutation: prunedlimit
+step prunedlimit: SELECT t.id, (SELECT o.id FROM gf_o o WHERE (SELECT p.id FROM gf_p p WHERE p.id = t.id) > 0 ORDER BY 1 LIMIT 1) FROM gf_t t ORDER BY 1;
+id|id
+--+--
+ 1| 1
+ 2| 1
+ 3| 1
+ 4| 1
+ 5| 1
+ 6| 1
+ 7| 1
+ 8| 1
+ 9| 1
+10| 1
+11| 1
+12| 1
+(12 rows)
+
+
+starting permutation: stopped
+step stopped: SELECT t.id, (SELECT count(*) FROM (SELECT 1 FROM gf_o a JOIN gf_o b ON t.g IN (SELECT 1) LIMIT 1) z) FROM gf_t t ORDER BY 1;
+id|count
+--+-----
+ 1|    1
+ 2|    0
+ 3|    0
+ 4|    0
+ 5|    1
+ 6|    0
+ 7|    0
+ 8|    0
+ 9|    1
+10|    0
+11|    0
+12|    0
+(12 rows)
+
+
+starting permutation: stoppedexists
+step stoppedexists: SELECT t.id, (SELECT EXISTS (SELECT FROM gf_t a JOIN gf_t b ON a.g = t.g AND t.id IN (SELECT t.id WHERE t.id = 6))) FROM gf_t t ORDER BY 1;
+id|exists
+--+------
+ 1|f     
+ 2|f     
+ 3|f     
+ 4|f     
+ 5|f     
+ 6|t     
+ 7|f     
+ 8|f     
+ 9|f     
+10|f     
+11|f     
+12|f     
+(12 rows)
+

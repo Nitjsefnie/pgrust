@@ -696,8 +696,17 @@ fn map_subplan_held<'p>(b: &mut Builder<'p, '_>, f: Found1<'p>, k: Kind, id: i32
         // D1920: the store is mapped at the first calling node, before this caller's own pipelines (`p0`)
         let read = if store { Some(store_reader(b, s, root, id)?) } else { None };
         let p0 = b.graph.pipelines.len();
+        // a one-time gate asks for it before anything else of its node runs, at a rescan too: the SubPlan then runs its own
+        // fills for the parameters it reads from outside, as PG fills them when the gate reaches it, where the set of the
+        // node's rescan would run them only after the gate
+        let mut params: ArenaVec<i32> = ArenaVec::new_in(b.arena); // alloc: Cold
+        params.extend(s.parParam.iter());
+        if open.ops.iter().any(|o| matches!(o, Op::Gate(g) if refers(*g, s.plan_id))) {
+            let fixed = crate::rerun::fixed_params(b.stmt, b.arena);
+            params.extend(root.as_plan().into_iter().flat_map(|p| p.extParam.iter()).filter(|x| !fixed.contains(x) && !s.parParam.iter().any(|y| y == *x)));
+        }
         // D3646: a correlated plan's slots stay held while it is mapped (`breakers::hold_range`)
-        let held = (!s.parParam.is_nil()).then(|| crate::breakers::hold_range(&mut b.graph, p0));
+        let held = (!params.is_empty()).then(|| crate::breakers::hold_range(&mut b.graph, p0));
         let inner = match read {
             Some(r) => Ok(r),
             None => b.plan(root),
@@ -708,8 +717,6 @@ fn map_subplan_held<'p>(b: &mut Builder<'p, '_>, f: Found1<'p>, k: Kind, id: i32
         }
         let inner = inner?;
         b.closed_by(root); // a settled union's arms: the root closed them (declare_rerun reads its allParam)
-        let mut params: ArenaVec<i32> = ArenaVec::new_in(b.arena); // alloc: Cold
-        params.extend(s.parParam.iter());
         crate::rerun::declare_rerun(b, p0, id, s.plan_id, &params)?;
         // D2117: a fill the inner reads that may raise, run at the SubPlan's first evaluation as PG's first scan runs it
         crate::rerun::declare_sub_kept(b, p0, id, s.plan_id, &inner);

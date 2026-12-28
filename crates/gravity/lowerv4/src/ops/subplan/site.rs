@@ -8,10 +8,11 @@
 //! Refused by name: a join-qual SubPlan read past its join. Owner subplan.
 use core::cell::Cell;
 
+use gravity_abi::ctx::{hdr, RESUME_NONE};
 use gravity_decompose::ops::shared::subplan::{SubPlanDesc, SubSite};
 use gravity_decompose::{Op, PipelineNode};
 use gravity_ir::builder::FunctionBuilder;
-use gravity_ir::{IntBinOp, IntCond, Value};
+use gravity_ir::{IntBinOp, IntCond, Type, Value};
 use mcx::{CollectIn, GrowIn, PgVec};
 
 use crate::admit::refusal::{Reason, ShapeWhy};
@@ -145,14 +146,21 @@ fn unless_again(e: &dyn Eval, b: &mut FunctionBuilder<'_>, env: &mut Env, row: &
 }
 
 /// D688: a later expanding step's offset word is set (a stop inside it re-enters this row; `all`: the source's row, any
-/// step's); `None` without one.
+/// step's, and only in a resumed call: a gate asks in the prologue, ahead of the open that clears what an execution
+/// stopped inside a row, by a LIMIT, left set); `None` without one.
 fn later_set(b: &mut FunctionBuilder<'_>, env: &Env, all: bool) -> Option<Value> {
     let mut set = None;
     for &(_, o) in env.expands.iter().filter(|e| all || env.step.is_some_and(|j| e.0 > j)) {
         let w = env.load_word(b, o);
         set = Some(set.map_or(w, |a| b.int_bin(IntBinOp::Or, a, w)));
     }
-    Some(b.icmp(IntCond::Ne, set?, env.zero))
+    let set = b.icmp(IntCond::Ne, set?, env.zero);
+    if !all {
+        return Some(set);
+    }
+    let (at, none) = (b.load(Type::I64, env.ctx, hdr::RESUME as i32), b.iconst(Type::I64, RESUME_NONE));
+    let resumed = b.icmp(IntCond::Ne, at, none);
+    Some(b.int_bin(IntBinOp::And, resumed, set))
 }
 
 /// Whether the SubPlan at op `j` is read where PG's reader reaches it (a join qual, a VALUES row), so D1911's `order`

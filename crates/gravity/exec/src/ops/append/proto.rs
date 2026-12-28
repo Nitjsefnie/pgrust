@@ -76,6 +76,10 @@ impl SkipWords {
         let mut w = self.0.borrow_mut();
         skip_words(valid, a, &mut w);
     }
+    /// No arm skipped.
+    pub(crate) fn none(&self) {
+        self.0.borrow_mut().iter_mut().for_each(|w| *w = 0);
+    }
     /// Whether arm `i` is skipped.
     pub(crate) fn skipped(&self, i: usize) -> bool {
         self.0.borrow().get(i / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)

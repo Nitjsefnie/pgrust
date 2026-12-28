@@ -383,23 +383,26 @@ fn rearm(rt: &RerunRt, ctx: *mut Ctx) -> PgResult<()> {
 /// The re-open's `rearm`, then (L0-h) every prune of the set decided over the params as the owner wrote them in `ctx`'s
 /// frame words (lowerv4 params.rs `word`: pair `2 * id`, value then flags; `SET` 1, `NULL` 2). D2611 (`ahead`,
 /// `OP_RERUN_REARM`): a gated nest inner's re-open, before its one-time gates, which may read an InitPlan, a hashed set or
-/// a CTE of the set (PG's Result asks them at its first call after the rescan): only the re-arm, marked `armed`, so a gate
+/// a CTE of the set (PG's Result asks them at its first call after the rescan): the re-arm, marked `armed`, so a gate
 /// reads this re-open's values also when the one before failed and its run never came; the run after a passing gate then
-/// re-arms nothing, and what the gate read is what the members read.
+/// re-arms nothing, and what the gate read is what the members read. The prunes are decided there too, since what a gate
+/// asks may read their arms; one that reads an InitPlan, which PG may never run where the gate fails, skips no arm until
+/// the run decides it.
 ///
 /// `ctx` is the caller's context, bound for this call, as `frame_param` needs it.
 fn decide(rt: &RerunRt, ctx: *mut Ctx, ahead: bool) -> PgResult<()> {
     if ahead && rt.running.get() {
         return Err(bad("m8_rerun_rearm: a rerun set re-armed inside its own run (D2611)"));
     }
-    if ahead || !rt.armed.replace(false) {
+    if ahead || !rt.armed.get() {
         rearm(rt, ctx)?;
     }
-    if ahead {
-        rt.armed.set(true);
-        return Ok(());
-    }
+    rt.armed.set(ahead);
     for p in rt.prunes.iter().filter(|p| !p.fixed) {
+        if ahead && p.params.iter().any(|&(_, src)| matches!(src, Src::Init(_))) {
+            p.skip.none();
+            continue;
+        }
         let mut words = [ExecWord { param: -1, value: 0, null: 1 }; EXEC_WORDS];
         for (k, &(param, src)) in p.params.iter().enumerate() {
             let (value, null) = match src {
