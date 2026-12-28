@@ -4676,8 +4676,8 @@
     17107
   ],
   "crates/backend/optimizer/path/costsize/src/lib.rs": [
-    26794,
-    147753
+    26735,
+    147486
   ],
   "crates/backend/optimizer/path/costsize/src/pgrc_cost.rs": [
     3798,
