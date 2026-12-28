@@ -15331,6 +15331,8 @@ dependencies = [
  "relcache_seams",
  "resowner",
  "snapmgr",
+ "snapmgr_seams",
+ "subtrans_seams",
  "superuser_seams",
  "table",
  "tableam_seams",

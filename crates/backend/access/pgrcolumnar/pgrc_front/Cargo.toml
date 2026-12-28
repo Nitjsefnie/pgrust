@@ -51,6 +51,8 @@ postgres_seams = { path = "../../../tcop/postgres_seams" }
 predicate_seams = { path = "../../../storage/lmgr/predicate_seams" }
 procarray = { path = "../../../storage/ipc/procarray" }
 snapmgr = { path = "../../../utils/time/snapmgr" }
+snapmgr_seams = { path = "../../../utils/time/snapmgr_seams" }
+subtrans_seams = { path = "../../transam/subtrans_seams" }
 superuser_seams = { path = "../../../utils/misc/superuser_seams" }
 tableam_seams = { path = "../../table/tableam_seams" }
 types_storage = { path = "../../../../_support/types/types_storage" }

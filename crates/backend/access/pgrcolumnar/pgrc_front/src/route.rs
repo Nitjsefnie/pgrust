@@ -256,6 +256,7 @@ pub fn insert_row_in<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, slot: &mut Slot
     let (pblock, poff) = tid_of(id);
     ItemPointerSet(&mut base.tts_tid, pblock, poff);
     base.tts_tableOid = rel.rd_id;
+    crate::filter::conflict_in(rel)?;
     Ok(id)
 }
 

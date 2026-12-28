@@ -1,0 +1,498 @@
+Parsed test spec with 3 sessions
+
+starting permutation: b1 b2 del ix row w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step row: SELECT id, k FROM wf_c WHERE id = 3;
+id|k
+--+-
+ 3|3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 upd ix row w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step upd: UPDATE wf_c SET k = 0 WHERE id = 3;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step row: SELECT id, k FROM wf_c WHERE id = 3;
+id|k
+--+-
+ 3|3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 del ix only w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step only: SELECT count(id) FROM wf_c WHERE id = 3;
+count
+-----
+    1
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 del bm row w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step bm: SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; SET LOCAL enable_indexonlyscan = off;
+step row: SELECT id, k FROM wf_c WHERE id = 3;
+id|k
+--+-
+ 3|3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 del bytid w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step bytid: SELECT id FROM wf_c WHERE ctid = (SELECT t FROM wf_tid);
+id
+--
+ 3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 del all w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step all: SELECT count(*), sum(k) FROM wf_c;
+count|  sum
+-----+-----
+  300|45150
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 ins ix new w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step ins: INSERT INTO wf_c VALUES (1000, 0);
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM wf_c WHERE id >= 300;
+ id|  k
+---+---
+300|300
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 ins bm new w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step ins: INSERT INTO wf_c VALUES (1000, 0);
+step bm: SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; SET LOCAL enable_indexonlyscan = off;
+step new: SELECT id, k FROM wf_c WHERE id >= 300;
+ id|  k
+---+---
+300|300
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 ins all w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step ins: INSERT INTO wf_c VALUES (1000, 0);
+step all: SELECT count(*), sum(k) FROM wf_c;
+count|  sum
+-----+-----
+  300|45150
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 bulk ix new w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: SET pgrust.pgrc_bulk_rows = 1; INSERT INTO wf_c SELECT 1000, i FROM generate_series(1, 3) i;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM wf_c WHERE id >= 300;
+ id|  k
+---+---
+300|300
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 bulk bm new w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: SET pgrust.pgrc_bulk_rows = 1; INSERT INTO wf_c SELECT 1000, i FROM generate_series(1, 3) i;
+step bm: SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; SET LOCAL enable_indexonlyscan = off;
+step new: SELECT id, k FROM wf_c WHERE id >= 300;
+ id|  k
+---+---
+300|300
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 bulk all w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: SET pgrust.pgrc_bulk_rows = 1; INSERT INTO wf_c SELECT 1000, i FROM generate_series(1, 3) i;
+step all: SELECT count(*), sum(k) FROM wf_c;
+count|  sum
+-----+-----
+  300|45150
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: vacuum b1 b2 del ix row w2 c1
+step vacuum: VACUUM wf_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step row: SELECT id, k FROM wf_c WHERE id = 3;
+id|k
+--+-
+ 3|3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: vacuum b1 b2 upd bm row w2 c1
+step vacuum: VACUUM wf_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step upd: UPDATE wf_c SET k = 0 WHERE id = 3;
+step bm: SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; SET LOCAL enable_indexonlyscan = off;
+step row: SELECT id, k FROM wf_c WHERE id = 3;
+id|k
+--+-
+ 3|3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: vacuum b1 b2 del bytid w2 c1
+step vacuum: VACUUM wf_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step bytid: SELECT id FROM wf_c WHERE ctid = (SELECT t FROM wf_tid);
+id
+--
+ 3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: vacuum b1 b2 del all w2 c1
+step vacuum: VACUUM wf_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step all: SELECT count(*), sum(k) FROM wf_c;
+count|  sum
+-----+-----
+  300|45150
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: vacuum b1 b2 bulk ix new w2 c1
+step vacuum: VACUUM wf_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: SET pgrust.pgrc_bulk_rows = 1; INSERT INTO wf_c SELECT 1000, i FROM generate_series(1, 3) i;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM wf_c WHERE id >= 300;
+ id|  k
+---+---
+300|300
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: vacuum b1 b2 bulk all w2 c1
+step vacuum: VACUUM wf_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: SET pgrust.pgrc_bulk_rows = 1; INSERT INTO wf_c SELECT 1000, i FROM generate_series(1, 3) i;
+step all: SELECT count(*), sum(k) FROM wf_c;
+count|  sum
+-----+-----
+  300|45150
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+
+starting permutation: b1 b2 del ix new w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step del: DELETE FROM wf_c WHERE id = 3;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM wf_c WHERE id >= 300;
+ id|  k
+---+---
+300|300
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;
+
+starting permutation: b1 b2 bulk ix row w2 c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM wf_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: SET pgrust.pgrc_bulk_rows = 1; INSERT INTO wf_c SELECT 1000, i FROM generate_series(1, 3) i;
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step row: SELECT id, k FROM wf_c WHERE id = 3;
+id|k
+--+-
+ 3|3
+(1 row)
+
+step w2: INSERT INTO wf_d VALUES (2); COMMIT;
+step c1: COMMIT;

@@ -206,11 +206,13 @@ mod cb2 {
     /// a switch its snapshot does not see (design §4.8).
     pub(super) fn attach_filter<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, scan: &mut ::pgrc_am::scan::PgrcScanDescData<'mcx>) -> PgResult<()> {
         let snap = scan.rs_base.rs_snapshot.clone();
+        // before the segments are listed: whoever fills one the list misses finds the lock
+        ::pgrc_front::filter::predicate_lock(rel, &snap)?;
         let gen = scan.generation().cloned();
         let newer = ::pgrc_front::ring::newer_segments(rel, gen.as_deref())?;
         scan.add_segments(newer.iter().map(|r| (r.slot, r.relid, r.part_no)));
         if gen.is_none() && newer.is_empty() {
-            return ::pgrc_front::filter::predicate_lock(rel, &snap);
+            return Ok(());
         }
         if let Some(f) = ::pgrc_front::filter::build(mcx, rel, gen.as_ref(), &newer, &snap)? {
             scan.filter = Some(Box::new(f));
@@ -3161,7 +3163,7 @@ pub fn table_finish_bulk_insert(rel: &Relation<'_>, _options: i32) -> PgResult<(
             if published > 0 {
                 ::pgrc_front::compact::bulk_published(rel);
             }
-            Ok(())
+            ::pgrc_front::filter::conflict_in(rel)
         }
     }
 }

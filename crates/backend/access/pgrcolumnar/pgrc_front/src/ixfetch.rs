@@ -251,6 +251,13 @@ impl<'mcx> PgrcIndexFetch<'mcx> {
         self.io.last_mask = None;
         Ok(())
     }
+
+    /// Whether the memo's view or segments hold row `id`.
+    fn homed(&self, id: u64) -> PgResult<bool> {
+        let m = self.memo.as_ref().expect("memo_for set it");
+        let map_of = |p: usize| -> PgResult<Arc<RowMap>> { m.gen.as_ref().expect("a part home has a generation").row_map(p, &m.path.dir) };
+        Ok(position::home_in(m.gen.as_ref(), &m.newer, &m.path.ext, id, &map_of)?.is_some())
+    }
 }
 
 const NAIVE_HEAD_POINT: &str = "pgrc-ixfetch-naive-head";
@@ -523,6 +530,21 @@ impl<'mcx> Live<'_, 'mcx> {
         Ok(heaps_empty(&slots, &blocks))
     }
 
+    /// SSI: row `id`, which the snapshot sees, has to be ordered with a deleter whose tombstone it does not see. The dirty
+    /// probe finds that one, and leaves no predicate lock on the tombstones' index, where any other row's delete would
+    /// meet it.
+    fn conflict_out(&mut self, id: u64) -> PgResult<()> {
+        let Some(snap) = self.snapshot.as_deref().filter(|_| self.kind == Kind::Mvcc && ::xact::IsolationIsSerializable()) else { return Ok(()) };
+        let (mcx, parent, rel) = (self.mcx, self.rel.rd_id, self.rel);
+        for h in self.io.tomb_heaps(mcx, parent)? {
+            let dirty: Snapshot<'mcx> = Some(Rc::new(SnapshotData::sentinel(mcx, SnapshotType::SNAPSHOT_DIRTY)));
+            if let Some(t) = pgrc_front_seams::tomb_probe::call(mcx, &h.rel, id, &dirty)?.filter(|t| !t.is_lock()) {
+                crate::filter::conflict_out_with(rel, t.xmin, snap)?;
+            }
+        }
+        Ok(())
+    }
+
     fn probe(&mut self, id: u64) -> PgResult<Tomb> {
         stats(|s| s.probes += 1);
         let mcx = self.mcx;
@@ -635,6 +657,14 @@ pub fn stats_text() -> String {
 fn fetch_id<'mcx>(mcx: Mcx<'mcx>, f: &mut PgrcIndexFetch<'mcx>, id: u64, kind: Kind, snapshot: &Snapshot<'mcx>, mut slot: Option<&mut SlotData<'mcx>>, want_dead: bool) -> PgResult<Verdict> {
     stats(|s| s.fetches += 1);
     f.memo_for(kind, snapshot)?;
+    if let (Kind::Mvcc, true, Some(s)) = (kind, ::xact::IsolationIsSerializable(), snapshot.as_deref()) {
+        if !f.homed(id)? {
+            // SSI: a row of a part the snapshot does not see, or of a segment made since the memo
+            crate::filter::conflict_out(&f.rel, s)?;
+            f.memo = None;
+            f.memo_for(kind, snapshot)?;
+        }
+    }
     let PgrcIndexFetch { rel, needed, schemas, memo, io, one_off, touches } = f;
     let m = memo.as_ref().expect("memo_for set it");
     let map_of = |p: usize| -> PgResult<Arc<RowMap>> { m.gen.as_ref().expect("a part home has a generation").row_map(p, &m.path.dir) };
@@ -646,7 +676,11 @@ fn fetch_id<'mcx>(mcx: Mcx<'mcx>, f: &mut PgrcIndexFetch<'mcx>, id: u64, kind: K
     }
     let mut v = {
         let mut facts = Live { mcx, rel, memo: m, io: &mut *io, kind, snapshot, slot: slot.as_deref_mut(), needed: needed.as_deref(), one_off: *one_off, want_dead };
-        decide(kind, at.as_ref(), &mut facts)?
+        let v = decide(kind, at.as_ref(), &mut facts)?;
+        if v.visible {
+            facts.conflict_out(id)?;
+        }
+        v
     };
     if want_dead && !v.visible && !v.all_dead {
         if let Some(Located::Segment { relid, tid, .. }) = &at {
@@ -702,7 +736,11 @@ impl<'mcx> PgrcIndexFetch<'mcx> {
         }
         let v = {
             let mut facts = Live { mcx, rel, memo: m, io: &mut *io, kind, snapshot, slot: None, needed: needed.as_deref(), one_off: *one_off, want_dead: false };
-            decide(kind, at.as_ref(), &mut facts)?
+            let v = decide(kind, at.as_ref(), &mut facts)?;
+            if v.visible {
+                facts.conflict_out(id)?;
+            }
+            v
         };
         if !v.visible {
             return Ok(None);
@@ -816,6 +854,10 @@ pub fn fetch<'mcx>(
     if kind == Kind::Dirty {
         clear_dirty(snapshot);
     }
+    // before the tombstones are read: a deleter that misses the lock has left its tombstone by then
+    if let (Kind::Mvcc, Some(s), Some(_)) = (kind, snapshot.as_deref(), id_at(tid)) {
+        crate::filter::predicate_lock_row(&f.rel, *tid, s)?;
+    }
     let want = all_dead.is_some() && !transam_xlog_seams::recovery_in_progress::call();
     let v = match id_at(tid) {
         Some(id) => fetch_id(mcx, f, id, kind, snapshot, Some(&mut *slot), want)?,
@@ -832,9 +874,6 @@ pub fn fetch<'mcx>(
     }
     if let (Some(x), Some(s)) = (v.busy, snapshot.as_deref()) {
         s.dirty_xmax.set(x);
-    }
-    if let (true, Kind::Mvcc, Some(s)) = (v.visible, kind, snapshot.as_deref()) {
-        crate::filter::predicate_lock_row(&f.rel, *tid, s)?;
     }
     Ok(v.visible)
 }

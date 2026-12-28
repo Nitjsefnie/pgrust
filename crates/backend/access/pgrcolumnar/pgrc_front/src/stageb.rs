@@ -362,7 +362,6 @@ fn run(rows: &mut dyn Rows, r: u64, cid: CommandId, wait: bool, moved: bool, tmf
             (false, true) => SUCC_MOVED,
             (false, false) => SUCC_NONE,
         };
-        rows.conflict_in(r)?;
         let t = Tombstone { rowident: r, succ };
         let out = match locked {
             None => rows.tomb_insert(t, cid)?,
@@ -371,7 +370,10 @@ fn run(rows: &mut dyn Rows, r: u64, cid: CommandId, wait: bool, moved: bool, tmf
             Some((heap, tid, _)) => rows.write_locked(heap, tid, t, cid)?,
         };
         match out {
-            TombInsert::Won(_) => return Ok(TM_Result::TM_Ok),
+            TombInsert::Won(_) => {
+                rows.conflict_in(r)?;
+                return Ok(TM_Result::TM_Ok);
+            }
             // The new version is ours alone: its tombstone cannot conflict. The next probe waits for the winner.
             TombInsert::Lost(_) | TombInsert::Retry if rows.updating() => {
                 rows.tomb_insert(Tombstone { rowident: succ, succ: SUCC_NONE }, cid)?;

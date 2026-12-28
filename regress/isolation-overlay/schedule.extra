@@ -546,3 +546,4 @@ test: pgrc-ssi-moved
 test: subplan-marks-parts
 test: right-semi-build
 test: cte-write-merge-append
+test: pgrc-ssi-write-first

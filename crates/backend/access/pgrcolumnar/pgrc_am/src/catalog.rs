@@ -1323,6 +1323,15 @@ pub fn changed_since() -> Box<PgError> {
     Box::new(PgError::error("could not serialize access due to concurrent update").with_sqlstate(types_error::ERRCODE_T_R_SERIALIZATION_FAILURE)) // alloc: Cold
 }
 
+/// Every transaction that made a generation of `slot` or parts under one, seen by the reader or not: whom a serializable
+/// read of the table has to be ordered with (SSI asks which of them ran beside it).
+pub fn writers(slot: RelSlot) -> Vec<u64> {
+    let c = pgsync::lock(&CATALOG);
+    let gens = c.rels.get(&slot).map_or(&[][..], |e| &e.gens[..]);
+    let all: BTreeSet<u64> = gens.iter().flat_map(|g| std::iter::once(g.publisher_fxid).chain(g.under.iter().map(|e| e.fxid))).collect(); // alloc: Cold
+    all.into_iter().collect() // alloc: Cold
+}
+
 /// Transaction `fxid` moved the rows of another relfilenumber into `slot`: PostgreSQL copies their blocks, so a snapshot
 /// older than the move goes on seeing them there. The parts here are the mover's, and which of their rows that snapshot
 /// saw is gone with the old file: its reads fail ([`visible_at_head`]) where they would find an empty table.

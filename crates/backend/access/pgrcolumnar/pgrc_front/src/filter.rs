@@ -127,8 +127,38 @@ impl DeletionFilter for TombFilter {
 /// companions). Every scan takes it, a table without tombstones or without a publish included: it is read all the same.
 pub fn predicate_lock(rel: &Relation<'_>, snap: &Snapshot<'_>) -> PgResult<()> {
     match snap.as_deref().filter(|s| s.snapshot_type != SnapshotType::SNAPSHOT_ANY && xact::IsolationIsSerializable()) {
-        Some(s) => predicate_seams::predicate_lock_relation::call(rel, s),
+        Some(s) => {
+            predicate_seams::predicate_lock_relation::call(rel, s)?;
+            conflict_out(rel, s)
+        }
         None => Ok(()),
+    }
+}
+
+/// `CheckForSerializableConflictOut` with the transactions that published parts of `rel`: a reader whose snapshot is
+/// older than such a part never meets its rows. The companions' rows report their own writers (heapam). The caller holds
+/// its predicate lock already, and a writer looks for one once its rows are in ([`conflict_in`]): of the two, one sees
+/// the other.
+pub(crate) fn conflict_out(rel: &Relation<'_>, snap: &SnapshotData<'_>) -> PgResult<()> {
+    if !predicate_seams::check_for_serializable_conflict_out_needed::call(rel, snap)? {
+        return Ok(());
+    }
+    for fxid in pgrc_am::catalog::writers(crate::ring::rel_slot(rel)) {
+        conflict_out_with(rel, fxid as TransactionId, snap)?;
+    }
+    Ok(())
+}
+
+/// [`conflict_out`] with the one transaction `xid`, a subtransaction's or not.
+pub(crate) fn conflict_out_with(rel: &Relation<'_>, xid: TransactionId, snap: &SnapshotData<'_>) -> PgResult<()> {
+    let xmin = snapmgr_seams::transaction_xmin::call();
+    let old = |x: TransactionId| x == InvalidTransactionId || types_core::TransactionIdPrecedes(x, xmin);
+    if old(xid) || !predicate_seams::check_for_serializable_conflict_out_needed::call(rel, snap)? {
+        return Ok(());
+    }
+    match subtrans_seams::sub_trans_get_topmost_transaction::call(xid)? {
+        top if old(top) => Ok(()),
+        top => predicate_seams::check_for_serializable_conflict_out::call(rel, top, snap),
     }
 }
 
@@ -141,8 +171,9 @@ pub(crate) fn predicate_lock_row(rel: &Relation<'_>, tid: ItemPointerData, snap:
     }
 }
 
-/// `CheckForSerializableConflictIn(parent)` at relation grain, before an INSERT's row (heap_insert's check: the segment's
-/// own heap insert checks only the segment, which a scan of a sealed table never locked).
+/// `CheckForSerializableConflictIn(parent)` at relation grain, for an INSERT's rows (heap_insert's check: the segment's
+/// own heap insert checks only the segment, which a scan of a sealed table never locked). heapam checks and writes under
+/// one buffer lock; here the check comes once the rows are in, so that a reader it misses has met them.
 pub fn conflict_in(rel: &Relation<'_>) -> PgResult<()> {
     if !xact::IsolationIsSerializable() {
         return Ok(());
@@ -150,7 +181,7 @@ pub fn conflict_in(rel: &Relation<'_>) -> PgResult<()> {
     predicate_seams::check_for_serializable_conflict_in::call(rel, None, types_core::InvalidBlockNumber)
 }
 
-/// [`conflict_in`] before the tombstone of row `id`: against the readers of the row, of its page and of the table.
+/// [`conflict_in`] after the tombstone of row `id`: against the readers of the row, of its page and of the table.
 pub(crate) fn conflict_in_row(rel: &Relation<'_>, id: u64) -> PgResult<()> {
     if !xact::IsolationIsSerializable() {
         return Ok(());
