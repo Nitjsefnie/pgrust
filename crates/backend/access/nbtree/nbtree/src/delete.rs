@@ -246,6 +246,12 @@ pub(crate) unsafe fn bt_delitems_delete_check<'mcx>(
         }
     }
 
+    // a table AM may confirm none of the items marked dead (pgrcolumnar's, whose companion heap another session holds): the
+    // page keeps them and its garbage flag for the next insertion
+    if ndeletable == 0 && updatable.is_empty() {
+        return Ok(());
+    }
+
     bt_delitems_delete(
         mcx,
         rel,
