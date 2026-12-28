@@ -62,6 +62,7 @@ pub mod admit;
 pub mod catalog;
 pub mod effects;
 pub mod facts;
+mod gate_fills;
 pub mod lifetime;
 pub mod normalize;
 pub mod removed;
@@ -69,7 +70,7 @@ pub mod rerun;
 
 /// `scratch`: the caller's context for the walk's scratch (an admission's planning context, a test's own).
 pub fn decompose<'p>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, facts: &dyn Facts, scratch: mcx::Mcx<'_>) -> Result<PipelineGraph<'p>, Refusal> {
-    walk::Builder::new(arena, stmt, facts, scratch).run().map(|g| acting(g, arena, stmt, facts))
+    gate_fills::mapped(&|| walk::Builder::new(arena, stmt, facts, scratch), &|b| b.run()).map(|g| acting(g, arena, stmt, facts))
 }
 
 /// v5 errorhold: the graph with its statement's acting set (`PipelineGraph::acts`).
@@ -90,13 +91,16 @@ pub fn decompose_in<'p>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, facts: &dyn 
 
 /// `decompose_in` with the admission's planning context for its scratch.
 pub fn decompose_planned<'p, 'f>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, facts: &'f dyn Facts, alloc: mcx::Mcx<'p>, scratch: mcx::Mcx<'f>) -> Result<PipelineGraph<'p>, Refusal> {
-    let mut b = walk::Builder::new_in(arena, stmt, facts, scratch);
-    b.alloc = Some(alloc);
-    b.run().map(|g| acting(g, arena, stmt, facts))
+    let build = || {
+        let mut b = walk::Builder::new_in(arena, stmt, facts, scratch);
+        b.alloc = Some(alloc);
+        b
+    };
+    gate_fills::mapped(&build, &|b| b.run()).map(|g| acting(g, arena, stmt, facts))
 }
 
 pub fn decompose_plan<'p>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, root: types_nodes::Node<'p>, facts: &dyn Facts, scratch: mcx::Mcx<'_>) -> Result<PipelineGraph<'p>, Refusal> {
-    walk::Builder::new(arena, stmt, facts, scratch).run_from(root).map(|g| acting(g, arena, stmt, facts))
+    gate_fills::mapped(&|| walk::Builder::new(arena, stmt, facts, scratch), &|b| b.run_from(root)).map(|g| acting(g, arena, stmt, facts))
 }
 
 /// D4554: the statement's acting answer is walked once: mapping's first asker (aggs-008's HashAggregate at the top: agg
