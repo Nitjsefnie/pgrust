@@ -1,0 +1,21 @@
+Parsed test spec with 1 sessions
+
+starting permutation: except rows join
+step except: WITH w0 AS MATERIALIZED (SELECT id, x FROM cua_t), w2 AS (SELECT a.id FROM w0 a JOIN w0 b ON a.id = b.id EXCEPT SELECT id FROM w0), w3 AS (SELECT id FROM w2 UNION ALL SELECT id FROM cua_i) SELECT count(*) FROM w3 p JOIN w2 q ON p.id = q.id;
+count
+-----
+    0
+(1 row)
+
+step rows: WITH w0 AS MATERIALIZED (SELECT id, x FROM cua_t), w2 AS (SELECT a.id FROM w0 a JOIN w0 b ON a.id = b.id EXCEPT SELECT id FROM w0 WHERE id > 3), w3 AS (SELECT id FROM w2 WHERE id > 9 UNION ALL SELECT id FROM cua_i) SELECT count(*), sum(p.id) FROM w3 p JOIN w2 q ON p.id = q.id;
+count|sum
+-----+---
+    3|  6
+(1 row)
+
+step join: WITH w0 AS MATERIALIZED (SELECT id, x FROM cua_t), w2 AS (SELECT a.id FROM w0 a JOIN w0 b ON a.id = b.id EXCEPT SELECT id FROM w0 WHERE id > 3), w3 AS (SELECT id FROM w2 WHERE id > 9 UNION ALL SELECT i.id FROM cua_i i JOIN cua_t t ON t.id = i.g) SELECT count(*), sum(p.id) FROM w3 p JOIN w2 q ON p.id = q.id;
+count|sum
+-----+---
+    3|  6
+(1 row)
+

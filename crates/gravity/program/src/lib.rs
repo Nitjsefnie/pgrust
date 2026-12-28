@@ -23,7 +23,7 @@ pub use cache::{CacheStats, Generation, Handle, PlanKey, ProgramCache};
 // NEW-72 entry B: a bound zone predicate's forms (`ZonePred::bound`), on a line of their own
 pub use program::{BOUND_FIXED_HASH, BOUND_FIXED_PREFIX, BOUND_TEXT_HASH, BOUND_TEXT_PREFIX};
 // construct C2 D1: an exact licence's proof (`LicenceStamp::Exact`), on a line of its own
-pub use program::{ProofCheck, ProofStamp};
+pub use program::{lazy_probe, ProofCheck, ProofStamp};
 pub use code::{Code, Entry, Owner};
 pub use laneset::LaneSet;
 pub use lives::{Life, LifeBytes, LifeId};

@@ -1441,13 +1441,13 @@ fn arms_at(pipelines: &[Pipeline], protos: &[gravity_program::protos::Proto], se
     gravity_program::protos::arms_of(pipelines, &merged[..], x, s)
 }
 
-/// D3907: the last runner (`lazy_for`) of a deferred pipeline reading pipeline `x`'s life of slot `s`, if any.
+/// D3907: the last runner (`lazy_probe`) of a deferred pipeline reading pipeline `x`'s life of slot `s`, if any.
 fn deferred_runner(deferred: &[bool], pipelines: &[Pipeline], x: usize, s: u8) -> Option<usize> {
     let mut runner = None;
     for (m, d) in pipelines.iter().enumerate().skip(x + 1) {
         let reads = d.consumes.iter().position(|&c| c == s).is_some_and(|i| d.consumes_from.get(i).is_none_or(|l| l.0 as usize == x));
         if reads && deferred.get(m) == Some(&true) {
-            runner = runner.max(usize::try_from(d.lazy_for).ok());
+            runner = runner.max(usize::try_from(d.lazy_for).ok().map(|_| gravity_program::lazy_probe(pipelines, m)));
         }
         if d.produces() == Some(s) {
             break;

@@ -375,6 +375,10 @@ mod wide {
         assert!(shared.slots.is_live(3, 0), "counted beside the probe");
         let alone = build(&[Pipeline::eligible(0, produce(0), 10), lazy, other, probe]);
         assert_eq!(alone.last_consumer(0), 1);
+        // the arms of a union probe the lazy build's table: an arm without a row leaves the build to the next one
+        let arms = build(&[Pipeline::eligible(0, produce(0), 10), lazy, other, probe.consuming_in(a, 0), probe, Pipeline::eligible(0, produce(2), 10), other.consuming_in(a, 2)]);
+        assert_eq!((arms.last_consumer(0), arms.last_consumer(1)), (4, 4));
+        assert!(arms.slots.is_live(4, 0) && !arms.slots.is_live(5, 0));
         // two builds, each waiting in a probe of its own: the later one frees it
         let mut second = lazy;
         second.lazy_for = 4;

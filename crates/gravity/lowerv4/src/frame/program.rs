@@ -753,8 +753,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
 fn last_pull(pipelines: &[Pipeline], deferred: &[bool], p: usize, out: u8) -> Option<usize> {
     let end = pipelines.len();
     let next = (p + 1..end).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(end);
-    let runs = |j: &usize| usize::try_from(pipelines[*j].lazy_for).ok().filter(|q| q > j && *q < end);
-    let at = |j: usize| core::iter::successors(Some(j), runs).last().filter(|&q| !deferred[j] && !deferred[q]).unwrap_or(end - 1);
+    let at = |j: usize| Some(gravity_program::lazy_probe(pipelines, j)).filter(|&q| !deferred[j] && !deferred[q]).unwrap_or(end - 1);
     (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out)).map(at).max()
 }
 
