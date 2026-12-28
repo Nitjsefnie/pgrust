@@ -184,7 +184,7 @@ impl<'g> FromStep<'g> {
         let w: PgVec<'_, Value> = self.members.iter().flat_map(|m| m.words.iter()).map(|&at| env.load_word(b, at)).collect_in(mcx);
         b.br(l_go, &w[..]);
         b.switch_to(l_go);
-        let p = mcx::to_vec_in(&b.block_params(l_go)[..], mcx);
+        let p = mcx::to_vec_in(b.block_params(l_go), mcx);
         let mut ws = p.iter().copied();
         let sets = self.members.iter().map(|m| m.iter.map(|it| it.from_words(&ws.by_ref().take(m.words.len()).collect_in(mcx)[..]))).collect_in(mcx);
         let later = env.expands.iter().any(|e| env.step.is_some_and(|j| e.0 > j));
