@@ -69,16 +69,16 @@ impl HeldRef {
     /// `v` (non-NULL where `ok`), a value of the region, copied to memory the next call finds: the copy's word.
     fn keep(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, words: Value, v: Value, ok: Value) -> Value {
         let (buf, owner) = (b.ptr_add(words, env.zero, 1, self.buf), b.ptr_add(words, env.zero, 1, self.owner));
-        self.copied(b, env, v, ok, "held_keep", raw::held_keep as *const () as usize, &[env.ctx, buf, owner])
+        self.copied(b, env, v, ok, ("held_keep", raw::held_keep as *const () as usize), &[env.ctx, buf, owner])
     }
 
     /// The kept value `v` (non-NULL where `ok`) laid in the region again, where the first evaluation put it: the rows read
     /// from it reach as far, and the next row's `keep` moves nothing they point into.
     fn back(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, region: Value, v: Value, ok: Value) -> Value {
-        self.copied(b, env, v, ok, "held_back", raw::held_back as *const () as usize, &[region])
+        self.copied(b, env, v, ok, ("held_back", raw::held_back as *const () as usize), &[region])
     }
 
-    fn copied(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, v: Value, ok: Value, name: &'static str, host: usize, to: &[Value]) -> Value {
+    fn copied(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, v: Value, ok: Value, (name, host): (&'static str, usize), to: &[Value]) -> Value {
         let (l_copy, l_on) = (b.create_block(&[]), b.create_block(&[Type::I64]));
         b.cond_br(ok, (l_copy, &[]), (l_on, &[env.zero]));
         b.switch_to(l_copy);

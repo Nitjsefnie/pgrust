@@ -151,7 +151,7 @@ pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), schemas:
 /// Row `row` of granule `granule` of `part` into `slot`, decoding the granule on a miss. The slot is materialized in
 /// `mcx` (one row copy): the cache may evict the granule before the slot dies. An absent row is `22023`. FASTADD: a
 /// column the part lacks reads its missing value under `desc` (the relation's descriptor).
-pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, granule: u32, row: u32, slot: &mut SlotData<'mcx>) -> PgResult<()> {
+pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, (granule, row): (u32, u32), slot: &mut SlotData<'mcx>) -> PgResult<()> {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         let at = match c.entries.iter().position(|e| e.holds(&part.part, granule, schemas)) {

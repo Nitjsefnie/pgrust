@@ -26,7 +26,7 @@ pub fn fetch_row_version<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemP
         Located::Segment { relid, tid: seg_tid, .. } => fetch_segment(mcx, *relid, seg_tid, snapshot, slot)?,
         Located::Part { gen, part, granule, row, .. } => {
             let schemas = pgrc_am::schema::col_schemas(rel)?;
-            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, *granule, *row, slot)?;
+            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, (*granule, *row), slot)?;
             true
         }
     };
@@ -57,7 +57,7 @@ pub fn fetch_rowident<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, r: u64, slot: 
         }
         Located::Part { gen, part, granule, row, .. } => {
             let schemas = pgrc_am::schema::col_schemas(rel)?;
-            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, *granule, *row, slot)?;
+            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, (*granule, *row), slot)?;
         }
     }
     // the row's position in this statement (a deferred RI check refetches it by position under SnapshotSelf)

@@ -2,7 +2,7 @@
 //! again.
 #![allow(unsafe_code)]
 use gravity_abi::status::ERROR;
-use gravity_abi::{Ctx, PtrWord};
+use gravity_abi::Ctx;
 use gravity_driver::mem::spill_host::v4;
 
 use crate::rerun::spool::raw::with_image;

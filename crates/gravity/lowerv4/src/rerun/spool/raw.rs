@@ -24,14 +24,24 @@ gravity_abi::host! {
 /// own, or an expanded or indirect varlena's flattened ones, charged to `ctx`'s owner (0: to none) for the call. `ERROR`
 /// with the error stashed when the flattening fails.
 /// # Safety — `datum` is a live datum of that length form; `ctx` is 0 or a bound ctx.
-pub(crate) unsafe fn with_image(ctx: u64, datum: u64, typlen: i64, f: impl FnOnce(&[u8]) -> i64) -> i64 {
+pub(crate) unsafe fn with_image(
+    ctx: u64,
+    datum: u64,
+    typlen: i64,
+    f: impl FnOnce(&[u8]) -> i64,
+) -> i64 {
     let p = datum as usize as *const u8;
     let len = match typlen {
         n if n > 0 => n as usize,
-        -2 => core::ffi::CStr::from_ptr(p.cast()).to_bytes_with_nul().len(),
+        -2 => core::ffi::CStr::from_ptr(p.cast())
+            .to_bytes_with_nul()
+            .len(),
         _ if *p == 1 && *p.add(1) != VARTAG_ONDISK => {
             let flat = gravity_fn::with_payload(p, |x| {
-                let v = crate::rep::varlena::raw::value::copy_of(ctx, &[&(((4 + x.len()) as u32) << 2).to_ne_bytes()[..], x]);
+                let v = crate::rep::varlena::raw::value::copy_of(
+                    ctx,
+                    &[&(((4 + x.len()) as u32) << 2).to_ne_bytes()[..], x],
+                );
                 f(v.as_slice())
             });
             return flat.unwrap_or_else(|e| {
