@@ -6976,8 +6976,8 @@
     891
   ],
   "crates/backend/utils/cache/inval/src/eoxact.rs": [
-    3881,
-    15998
+    3843,
+    16138
   ],
   "crates/backend/utils/cache/inval/src/invalidate.rs": [
     3090,
@@ -7056,8 +7056,8 @@
     22871
   ],
   "crates/backend/utils/cache/relcache/src/lib.rs": [
-    3342,
-    11627
+    3320,
+    11647
   ],
   "crates/backend/utils/cache/relcache/src/local.rs": [
     1022,
