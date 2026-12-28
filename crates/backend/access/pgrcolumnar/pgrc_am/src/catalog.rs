@@ -1352,7 +1352,7 @@ pub fn visible_at_head(slot: RelSlot, check: &dyn CommitCheck) -> PgResult<(Look
         };
         let mut own: Vec<Arc<Generation>> = Vec::new();
         let mut base = None;
-        let mut moved = 0;
+        let (mut moved, mut frozen) = (0, None);
         let mut g = e.head;
         while g != 0 {
             let rec = find(g)?;
@@ -1367,8 +1367,17 @@ pub fn visible_at_head(slot: RelSlot, check: &dyn CommitCheck) -> PgResult<(Look
                 break;
             } else if pgrc_format::manifest::has_tag(&rec.manifest.ext, pgrc_format::manifest::EXT_MOVED) {
                 moved = rec.publisher_fxid; // the oldest one's stands: the move itself
+            } else if pgrc_format::manifest::has_tag(&rec.manifest.ext, pgrc_format::manifest::EXT_FROZEN) {
+                frozen = Some(Arc::clone(rec)); // the oldest one's stands: the load itself
             }
             g = rec.prev_gen;
+        }
+        // rows loaded frozen are every snapshot's once their transaction committed
+        if let Some(f) = frozen.filter(|_| base.is_none() && crate::probe::clog_available()) {
+            let probe = crate::probe::ClogTxnProbe::new();
+            let loaded = probe.verdict(f.publisher_fxid) == TxnVerdict::Committed;
+            probe.take_error()?;
+            base = loaded.then_some(f);
         }
         // PostgreSQL copies a moved table's blocks, so a snapshot older than the move goes on seeing its rows there. The parts
         // here are the mover's, and which of their rows that snapshot saw is gone with the old file

@@ -743,7 +743,7 @@ pub(super) fn install_undriven(mcx: Mcx<'static>, registry: &HostRegistry, snap:
             continue;
         }
         let rel = table::table_open(mcx, r.rel, types_storage::lock::NoLock)?;
-        let list = granule_source::resolve(&rel, Some(snap));
+        let list = granule_source::resolve_run(&rel, snap);
         rel.close(types_storage::lock::NoLock)?;
         resolved.install(r.rel, list?);
         n += 1;

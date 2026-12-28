@@ -2678,6 +2678,14 @@ pub fn resolve(rel: &Relation<'_>, snapshot: Option<&SnapshotData<'_>>) -> PgRes
     Ok(list)
 }
 
+/// [`resolve`] for a statement that runs: a materialized view without data raises first, as PostgreSQL's ExecOpenScanRelation.
+pub fn resolve_run(rel: &Relation<'_>, snapshot: &SnapshotData<'_>) -> PgResult<Arc<PartList>> {
+    if !rel.is_scannable() {
+        return Err(crate::ops::scan::heap_source::unpopulated(rel.name()));
+    }
+    resolve(rel, Some(snapshot))
+}
+
 /// The zone columns the serial census reads, set on the list once; their ranges expand lazily, only for a census's
 /// predicates (the walk skips a column whose map does not cover every granule). D1135: they are the zone facts of the
 /// catalog generation whose parts ARE the list's (`list_generation`), that Generation object's own

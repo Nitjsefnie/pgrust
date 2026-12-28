@@ -120,9 +120,14 @@ impl TidSource {
     fn bind_pg(&mut self, snapshot: Rc<SnapshotData<'static>>) -> PgResult<()> {
         let mcx = self.scratch.mcx();
         let heap = open_heap(mcx, &self.parked, self.recipe.heap)?;
-        if heap.rd_att.natts != self.recipe.heap_natts || !tid_am(&heap) || !heap.is_scannable() {
+        if heap.rd_att.natts != self.recipe.heap_natts || !tid_am(&heap) {
             heap.close(NoLock)?;
             return Err(crate::pg_err("gravity: relation changed under the parked plan"));
+        }
+        if !heap.is_scannable() {
+            let e = crate::ops::scan::heap_source::unpopulated(heap.name());
+            heap.close(NoLock)?;
+            return Err(e);
         }
         self.slot = Some(match self.slot.take() {
             Some(s) => s,

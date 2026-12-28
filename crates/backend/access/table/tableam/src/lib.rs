@@ -3145,7 +3145,7 @@ pub fn table_multi_insert<'mcx>(
 
 // heapam_methods leaves the optional finish_bulk_insert slot NULL, so for the
 // only shipped AM the C inline is a no-op after the rd_tableam probe.
-pub fn table_finish_bulk_insert(rel: &Relation<'_>, _options: i32) -> PgResult<()> {
+pub fn table_finish_bulk_insert(rel: &Relation<'_>, options: i32) -> PgResult<()> {
     match am(rel) {
         TableAm::Heap => Ok(()),
         TableAm::Pgrcolumnar => {
@@ -3159,6 +3159,9 @@ pub fn table_finish_bulk_insert(rel: &Relation<'_>, _options: i32) -> PgResult<(
             // AUTOSTATS: the bulk lane's rows count as the parent's inserts once published
             let published = ::pgrc_am::ingest::finish_bulk(rel)?;
             ::pgrc_front::stats::inserted(rel, published);
+            if options & TABLE_INSERT_FROZEN != 0 {
+                ::pgrc_front::rows_frozen(rel)?;
+            }
             // COMPACTP item 1: the part-count trigger
             if published > 0 {
                 ::pgrc_front::compact::bulk_published(rel);

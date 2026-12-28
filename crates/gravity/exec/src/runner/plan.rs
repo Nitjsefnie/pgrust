@@ -977,7 +977,7 @@ fn claims_of(mcx: Mcx<'static>, registry: &HostRegistry, site: usize, desc: &gra
     }
     if let Some(r) = registry.granule_recipe(site) {
         let rel = table::table_open(mcx, r.rel, types_storage::lock::NoLock)?;
-        let list = granule_source::resolve(&rel, Some(snap));
+        let list = granule_source::resolve_run(&rel, snap);
         // the census from the resident zone columns (the group key's extrema: the dense front's bound, or the owner's
         // `t3_dense::word` for a key it names; the granules the zone predicates keep): no part walked, no record decoded
         let census = list.as_ref().ok().map(|list| -> PgResult<_> {
