@@ -232,7 +232,9 @@ fn feeder_gate<'g>(_px: &mut Px<'g, '_>, _k: usize) -> Option<PgBox<'g, dyn Step
 /// D1688: the pulled sets (the CTE's pipeline and every one feeding it) of the data-modifying CTEs that hold pipeline `k`.
 /// PG runs such a CTE's ModifyTable to its end at the statement's end whatever its readers read (ExecPostprocessPlan), so
 /// only a node inside the set (the CTE's own plan) stops `k`. A CTE is data-modifying when its own pipeline writes (the
-/// ModifyTable's, which it spools), not when it reads one: its readers gate it, as they gate any other.
+/// ModifyTable's, which it spools), not when it reads one: its readers gate it, as they gate any other. Every part of a
+/// union in it is in the set (`life_of` names the last one alone): a part left out, a partition of the written table, would
+/// not run where the reader stops.
 fn drained<'g>(gx: &crate::graph::Gx<'g, '_>, k: usize) -> PgVec<'g, PgVec<'g, usize>> {
     let ps = gx.pipelines();
     let into = |p: usize| {
@@ -246,7 +248,7 @@ fn drained<'g>(gx: &crate::graph::Gx<'g, '_>, k: usize) -> PgVec<'g, PgVec<'g, u
         while let Some(p) = todo.pop() {
             if !set.contains(&p) {
                 set.push_in(p);
-                todo.extend_in(into(p));
+                todo.extend_in(into(p).chain(gx.run_arms(p)).chain(gx.union_feeds(p)));
             }
         }
         set

@@ -536,3 +536,4 @@ test: union-arm-own-args
 test: pgrc-moved-rows
 test: pgrc-alter-old-snapshot
 test: gate-member-fills
+test: cte-write-parts

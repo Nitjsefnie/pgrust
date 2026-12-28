@@ -1,0 +1,64 @@
+Parsed test spec with 1 sessions
+
+starting permutation: delete see
+step delete: WITH d AS (DELETE FROM cw_p RETURNING id) SELECT * FROM d LIMIT 0;
+id
+--
+(0 rows)
+
+step see: SELECT 'p' AS rel, id FROM cw_p UNION ALL SELECT 't', id FROM cw_t ORDER BY 1, 2;
+rel|id
+---+--
+(0 rows)
+
+
+starting permutation: gated see
+step gated: WITH d AS (DELETE FROM cw_p RETURNING id) SELECT id FROM d WHERE (SELECT false);
+id
+--
+(0 rows)
+
+step see: SELECT 'p' AS rel, id FROM cw_p UNION ALL SELECT 't', id FROM cw_t ORDER BY 1, 2;
+rel|id
+---+--
+(0 rows)
+
+
+starting permutation: update see
+step update: WITH d AS (UPDATE cw_p SET id = id + 1 RETURNING id) SELECT count(*) FROM d WHERE (SELECT false);
+count
+-----
+    0
+(1 row)
+
+step see: SELECT 'p' AS rel, id FROM cw_p UNION ALL SELECT 't', id FROM cw_t ORDER BY 1, 2;
+rel|id
+---+--
+p  | 2
+p  | 9
+p  |16
+p  |23
+p  |30
+(5 rows)
+
+
+starting permutation: insert see
+step insert: WITH d AS (INSERT INTO cw_t SELECT id + 10 FROM cw_o UNION ALL SELECT id + 20 FROM cw_o RETURNING id) SELECT id FROM d LIMIT 0;
+id
+--
+(0 rows)
+
+step see: SELECT 'p' AS rel, id FROM cw_p UNION ALL SELECT 't', id FROM cw_t ORDER BY 1, 2;
+rel|id
+---+--
+p  | 1
+p  | 8
+p  |15
+p  |22
+p  |29
+t  |11
+t  |12
+t  |21
+t  |22
+(9 rows)
+
