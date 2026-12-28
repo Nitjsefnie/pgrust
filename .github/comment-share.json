@@ -2264,8 +2264,8 @@
     5392
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/catalog.rs": [
-    59473,
-    184578
+    58837,
+    184313
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/compact.rs": [
     6398,
@@ -2628,8 +2628,8 @@
     10582
   ],
   "crates/backend/access/pgrcolumnar/pgrc_format/src/manifest.rs": [
-    19115,
-    79327
+    18909,
+    79161
   ],
   "crates/backend/access/pgrcolumnar/pgrc_format/src/meta.rs": [
     11222,
@@ -2760,8 +2760,8 @@
     18639
   ],
   "crates/backend/access/pgrcolumnar/pgrc_front/src/lib.rs": [
-    2680,
-    7618
+    2649,
+    7872
   ],
   "crates/backend/access/pgrcolumnar/pgrc_front/src/reclaim.rs": [
     647,
@@ -3512,8 +3512,8 @@
     5258
   ],
   "crates/backend/access/table/tableam/src/lib.rs": [
-    31235,
-    111081
+    31005,
+    110914
   ],
   "crates/backend/access/table/tableam/src/write_buffer.rs": [
     2702,
@@ -10564,8 +10564,8 @@
     656
   ],
   "crates/gravity/driver/src/entry.rs": [
-    44246,
-    95787
+    42168,
+    94348
   ],
   "crates/gravity/driver/src/entry/post.rs": [
     1438,
@@ -10712,8 +10712,8 @@
     1600
   ],
   "crates/gravity/driver/src/node/mod.rs": [
-    47021,
-    98792
+    46418,
+    98461
   ],
   "crates/gravity/driver/src/node/ownspill.rs": [
     4143,
@@ -12048,8 +12048,8 @@
     36511
   ],
   "crates/gravity/exec/src/runner/producers.rs": [
-    13352,
-    30004
+    13086,
+    29794
   ],
   "crates/gravity/exec/src/runner/raw.rs": [
     3900,
@@ -13136,8 +13136,8 @@
     16809
   ],
   "crates/gravity/hosts/src/ops/scan/pgrc/granule_source.rs": [
-    148286,
-    359682
+    147659,
+    359260
   ],
   "crates/gravity/hosts/src/ops/scan/pgrc/granule_source/fastadd.rs": [
     1617,
@@ -14808,8 +14808,8 @@
     8912
   ],
   "crates/gravity/lowerv4/src/effects.rs": [
-    51723,
-    141193
+    51040,
+    140614
   ],
   "crates/gravity/lowerv4/src/effects/agreement.rs": [
     8027,
@@ -17948,8 +17948,8 @@
     13992
   ],
   "crates/gravity/parallel/src/lib.rs": [
-    27693,
-    64481
+    26546,
+    63659
   ],
   "crates/gravity/parallel/src/merge.rs": [
     18959,
