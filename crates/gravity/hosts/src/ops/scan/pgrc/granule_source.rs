@@ -7208,14 +7208,10 @@ impl GranuleRangeSource {
     }
 
     /// V4R-33, decode.unread over a whole part: the claim entering part `p` at `unit` spans the part, the part has no
-    /// delete vector, and the condition cache knows every granule of it (`Entry::part_total`): the part is ONE covered
-    /// window of its survivor total (no lane decoded, the end counts it whole), or skipped when the total is 0 (nrows 0).
-    /// - Visibility: a pgrc part is visible whole or not at all for the snapshot (the list is the snapshot's generation,
-    ///   `resolve`); the only per-row visibility is the delete vector, so a part with one stays granule by granule.
-    /// - Workers: a window never crosses a claim, and this fires only when this claim already holds the whole part (the
-    ///   rule stage_part's answered part follows); the claim grain, not this window, decides how parts spread over workers,
-    ///   so no worker-count threshold applies: one window replaces the claim's per-granule windows on the same worker.
-    /// - Never under a walk order, the runtime filter, an entries recipe, or without the unread verdict.
+    /// delete vector (the only per-row visibility), and the condition cache knows every granule of it (`Entry::part_total`):
+    /// the part is ONE covered window of its survivor total, or skipped when the total is 0 (nrows 0). It fires only when this
+    /// claim already holds the whole part, so the workers' spread is unchanged. Never under a walk order, the runtime filter,
+    /// an entries recipe, or without the unread verdict.
     fn whole_part_hit(&mut self, list: &PartList, p: usize, unit: u64) -> PgResult<bool> {
         let spec = &list.parts()[p];
         if !self.on(VERDICT_UNREAD) || self.cond_fp == [0, 0] || self.order.is_some() || self.recipe.entries.is_some() || unit != list.starts()[p] || self.hi < list.end_of(p) || spec.deletes.is_some() || spec.rows > u32::MAX as u64 || self.rt_measuring() {
@@ -7604,14 +7600,10 @@ impl GranuleRangeSource {
         Ok(self.packed)
     }
 
-    /// In-place read: lane `k`'s whole granule `lg` read in place instead of copied
-    /// into its slot — a by-value lane of width 2 / 4 / 8 whose values stream is a root VERBATIM stream stored at the
-    /// lane's width (the bytes `decode_full` / `decode_i32` / `decode_i16` copy unchanged), the body aligned to the width,
-    /// with `IN_PLACE_SLACK` bytes of the extent image after it. Never a selection (a gather writes rows at their
-    /// positions), a numeric lane (mantissas / images) or a zone lane (the host's filter reads its slot). A late lane never
-    /// comes here (`late_decode` fills the slot a published lane already points at). The pointer is published for the
-    /// staged window only (`stage` clears it): the cursor keeps the extent image until it loads another values extent,
-    /// which happens at a later `stage`. Consumers only read a lane.
+    /// In-place read: lane `k`'s whole granule `lg` read in place instead of copied into its slot: a by-value lane of width
+    /// 2 / 4 / 8 whose values stream is a root VERBATIM stream stored at the lane's width, aligned to it, with
+    /// `IN_PLACE_SLACK` bytes of the extent image after it. Never a selection, a numeric lane, a zone lane or a late one. The
+    /// pointer is published for the staged window only (`stage` clears it). Consumers only read a lane.
     fn in_place(&mut self, p: usize, k: usize, kind: u8, lg: u32, rows: usize, sel: Option<usize>) -> PgResult<Option<*const u8>> {
         let w = self.recipe.widths[k];
         if kind != lane::KIND_BYVAL || sel.is_some() || !matches!(w, 2 | 4 | 8) || self.recipe.numeric.has(k) {

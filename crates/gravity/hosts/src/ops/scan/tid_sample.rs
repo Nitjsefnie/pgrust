@@ -24,8 +24,8 @@ use types_storage::lock::NoLock;
 use types_tuple::{ItemPointerCompare, ItemPointerData, ItemPointerDec, ItemPointerInc};
 
 use crate::ops::scan::heap_source::{HeapRangeSource, RangeRecipe, SampleFilter};
-use crate::ops::scan::index_source::{heap_am, open_heap, park, pos_of, tid_of};
-use crate::ops::shared::rel::snapshot_of;
+use crate::ops::scan::index_source::{heap_am, park, pos_of, tid_of};
+use crate::ops::shared::rel::{open_scanned, snapshot_of};
 use crate::recipe::HostRecipe;
 use crate::scratch::NodeScratch;
 
@@ -119,16 +119,7 @@ impl TidSource {
     }
     fn bind_pg(&mut self, snapshot: Rc<SnapshotData<'static>>) -> PgResult<()> {
         let mcx = self.scratch.mcx();
-        let heap = open_heap(mcx, &self.parked, self.recipe.heap)?;
-        if heap.rd_att.natts != self.recipe.heap_natts || !tid_am(&heap) {
-            heap.close(NoLock)?;
-            return Err(crate::pg_err("gravity: relation changed under the parked plan"));
-        }
-        if !heap.is_scannable() {
-            let e = crate::ops::scan::heap_source::unpopulated(heap.name());
-            heap.close(NoLock)?;
-            return Err(e);
-        }
+        let heap = open_scanned(mcx, &self.parked, self.recipe.heap, |h| h.rd_att.natts == self.recipe.heap_natts && tid_am(h))?;
         self.slot = Some(match self.slot.take() {
             Some(s) => s,
             None => tableam::table_slot_create(mcx, &heap)?,

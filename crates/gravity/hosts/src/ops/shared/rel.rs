@@ -7,7 +7,7 @@ use types_rel::{Relation, RelationData};
 use types_storage::lock::NoLock;
 use types_tuple::{ItemPointerData, ItemPointerGetBlockNumber, ItemPointerGetBlockNumberNoCheck, ItemPointerGetOffsetNumber, ItemPointerGetOffsetNumberNoCheck};
 
-pub use super::raw::{open_heap, open_index, snapshot_of, snapshot_ptr};
+pub use super::raw::{open_heap, open_index, open_scanned, snapshot_of, snapshot_ptr};
 
 /// A parked relation handle (`park`) opened again for a statement, as RelationIdGetRelation's hit: `None` when the entry is
 /// gone, or no longer valid (an invalidation the relcache has not rebuilt it from yet: RelationIdGetRelation rebuilds such

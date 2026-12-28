@@ -3113,16 +3113,10 @@ pub fn table_tuple_complete_speculative<'mcx>(
     }
 }
 
-/// Caller contract for the buffering AMs (the F-1 census, M5e scout §1):
-/// on a pgrcolumnar / pgrcolumnar relation the inserted rows BUFFER in the
-/// per-statement writer and are only published by
-/// [`table_finish_bulk_insert`]; anything still buffered at transaction end
-/// is unconditionally purged (the eoxact abandonment law). Every caller
-/// MUST therefore reach `table_finish_bulk_insert` on its success path —
-/// COPY FROM does, the CTAS/matview receivers do, and the W1 write buffer
-/// never arms for these AMs (`write_buffer_begin` is heap-only, test-pinned).
-/// ModifyTable-driven trickle DML never gets here: it refuses typed at
-/// `check_valid_result_rel` (the restored M3-H gate).
+/// Caller contract for the buffering AMs: on a pgrcolumnar relation the inserted rows BUFFER in the per-statement writer
+/// and are only published by [`table_finish_bulk_insert`]; anything still buffered at transaction end is purged. Every
+/// caller MUST therefore reach it on its success path: COPY FROM and the CTAS/matview receivers do, and the write
+/// buffer never arms for these AMs (`write_buffer_begin` is heap-only, test-pinned).
 pub fn table_multi_insert<'mcx>(
     mcx: Mcx<'mcx>,
     rel: &Relation<'mcx>,

@@ -30,7 +30,7 @@ use crate::ops::scan::heap_source::SampleFilter;
 use crate::ops::scan::heap_window::{PAGE_ROWS, PAGE_VALIDITY_WORDS};
 use crate::ops::scan::tid_sample::{SampleSeed, TsmFilter};
 use crate::ops::shared::heap_fetch::{fetch_any, project_by, Proj, SELF_ITEM_POINTER};
-use crate::ops::shared::rel::{open_heap, park, snapshot_of, tid_of};
+use crate::ops::shared::rel::{open_scanned, park, snapshot_of, tid_of};
 use crate::recipe::HostRecipe;
 use crate::scratch::NodeScratch;
 
@@ -421,16 +421,7 @@ impl AmRowsSource {
 
     fn bind_pg(&mut self, snapshot: Rc<SnapshotData<'static>>) -> PgResult<()> {
         let mcx = self.scratch.mcx();
-        let heap = open_heap(mcx, &self.parked, self.recipe.heap)?;
-        if heap.rd_att.natts != self.recipe.heap_natts || tableam_vocab::TableAm::of(&heap).is_none() {
-            heap.close(NoLock)?;
-            return Err(crate::pg_err("gravity: relation changed under the parked plan"));
-        }
-        if !heap.is_scannable() {
-            let e = crate::ops::scan::heap_source::unpopulated(heap.name());
-            heap.close(NoLock)?;
-            return Err(e);
-        }
+        let heap = open_scanned(mcx, &self.parked, self.recipe.heap, |h| h.rd_att.natts == self.recipe.heap_natts && tableam_vocab::TableAm::of(h).is_some())?;
         self.slot = Some(match self.slot.take() {
             Some(s) => s,
             None => tableam::table_slot_create(mcx, &heap)?,

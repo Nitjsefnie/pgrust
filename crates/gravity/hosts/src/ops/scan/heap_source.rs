@@ -21,8 +21,8 @@ use types_storage::{ReadBufferMode, RelFileLocator};
 use types_tuple::tupdesc::CompactAttribute;
 use types_tuple::{HeapTupleData, ItemPointerData, HEAP_HASNULL};
 
-use crate::ops::scan::index_source::{open_heap, park};
-use crate::ops::shared::rel::snapshot_ptr;
+use crate::ops::scan::index_source::park;
+use crate::ops::shared::rel::{open_scanned, snapshot_ptr};
 use crate::ops::scan::heap_window::{count_hinted, deform_rows, hinted_visible, reach, Lanes, Shape, LANE_LATE, PAGE_ALL_VISIBLE};
 use crate::ops::scan::page_hints::PageHints;
 use crate::scratch::NodeScratch;
@@ -754,16 +754,7 @@ impl<S: SampleFilter> HeapRangeSource<S> {
             self.set_prune.clear();
             self.leader = b.ordinal.is_none();
         }
-        let heap = open_heap(self.scratch.mcx(), &self.parked, self.recipe.heap)?;
-        if heap.rd_att.natts != self.recipe.heap_natts || heap.rd_rel.relam != self.recipe.relam {
-            heap.close(types_storage::lock::NoLock)?;
-            return Err(err("gravity: relation changed under the parked plan"));
-        }
-        if !heap.is_scannable() {
-            let e = unpopulated(heap.name());
-            heap.close(types_storage::lock::NoLock)?;
-            return Err(e);
-        }
+        let heap = open_scanned(self.scratch.mcx(), &self.parked, self.recipe.heap, |h| h.rd_att.natts == self.recipe.heap_natts && h.rd_rel.relam == self.recipe.relam)?;
         self.locator = heap.rd_locator.get();
         self.local = heap.uses_local_buffers();
         self.permanent = match heap.rd_rel.relpersistence {

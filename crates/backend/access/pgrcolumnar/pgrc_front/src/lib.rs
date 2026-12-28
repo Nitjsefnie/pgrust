@@ -65,10 +65,8 @@ fn ensure_as<'mcx>(mcx: Mcx<'mcx>, relid: Oid, stacked: bool) -> PgResult<()> {
 }
 
 /// A pgrcolumnar table with storage: relam pgrcolumnar's and a relkind with a table AM. A partitioned table's relam
-/// only names its partitions' default (no storage, no directory, no front), and the relam probe alone cannot tell:
-/// `tableam_vocab::is_pgrcolumnar_am_oid` reads a per-backend registry the relcache fills when it builds a relation
-/// with a table AM (`RelationInitTableAccessMethod` skips the other relkinds), so for a partitioned parent it answers
-/// by what the backend opened before: no in a fresh session, yes after any pgrcolumnar table.
+/// only names its partitions' default, and the relam probe alone cannot tell: it reads a per-backend registry the
+/// relcache fills, so for a partitioned parent it answers by what the backend opened before.
 pub fn is_pgrc_table(rel: &types_rel::RelationData<'_>) -> bool {
     types_rel::RELKIND_HAS_TABLE_AM(rel.rd_rel.relkind) && tableam_vocab::is_pgrcolumnar_am_oid(rel.rd_rel.relam)
 }

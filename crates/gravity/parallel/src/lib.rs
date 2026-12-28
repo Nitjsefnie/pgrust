@@ -334,12 +334,11 @@ pub fn run_section(entry: &mut Entry, exec: &mut Exec, binding: &mut Binding<'_>
     let t_sec = t0.elapsed();
     let (mut t_2a, mut t_2b) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
     let cancelled = cancelled || gravity_abi::ctx::abort_set(abort);
-    // phase 2 (decision 5): above the gate the workers fold disjoint partition ranges of every
-    // partial into the partitioned leader table; a refusal (a slice too small) falls back to the serial fold over a re-zeroed region
-    // the owner phase reads the spilled epochs too (§3.7): no seal, no refill at the emit
-    // A leader that started small commits what the owners' counted records take before they are cut from it
-    // C10 2b (D3582): a spilled one-round group past the statement's room, read by a refilling emit, is batched: the partials
-    // go to the slot's files and the emit folds one batch of partitions at a time (driver mem/batch.rs); no owner phase here
+    // phase 2 (decision 5): above the gate the workers fold disjoint partition ranges of every partial into the partitioned
+    // leader table; a refusal (a slice too small) falls back to the serial fold over a re-zeroed region.
+    // The owner phase reads the spilled epochs too (§3.7). A leader that started small commits what the owners' counted
+    // records take before they are cut from it. C10 2b (D3582): a spilled one-round group past the statement's room, read by
+    // a refilling emit, is batched: the emit folds one batch of partitions at a time (driver mem/batch.rs); no owner phase
     let batched = ran.is_ok() && !cancelled && !cont && match open.own_batched(merge) {
         Ok(b) => b,
         Err(e) => {
@@ -475,12 +474,9 @@ pub fn run_section(entry: &mut Entry, exec: &mut Exec, binding: &mut Binding<'_>
 
 /// The owner phase (partitioned-record.md §3.2) at `pbits` over `open`'s partials and its slot's files: the pool's threads
 /// claim partitions one at a time and fold every partial's partition into their own region; no leader fold, no plan.
-/// D3004: a one-round owner region the grant's cut sized from an estimate under the result overflows; the owner phase
-/// runs once more over regions sized from the partials' real records (`own_past_grant`, KN-02 (B)) before one owner on
-/// this thread redoes it all (a generic plan's `col = $1` estimate: 8.7 s of one owner's fold at W8). `regrow` 2: the
-/// regrown owners take twice the real records' even share, then four times (a skewed group's partition), then one owner;
-/// a cut under the real records (`owners_short`) is regrown before the first owner phase. 0: an overflow goes to one owner.
-/// 1 (D4620, `Pipeline::cascade`): the even share first, then twice and four times it.
+/// D3004: where the estimate-sized regions overflow, it runs once more over regions sized from the partials' real records
+/// (`own_past_grant`). `regrow` 2: twice the real records' even share, then four times, then one owner on this thread.
+/// 1 (D4620, `Pipeline::cascade`): the even share first. 0: an overflow goes to one owner.
 fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merge, mut pbits: u8, mut regrow: usize) -> core::result::Result<(), FirstError> {
     let (pipeline, width) = (open.pipeline(), open.width());
     let first = |error: Error| FirstError { claim_lo: 0, ordinal: 0, error };
@@ -674,10 +670,8 @@ fn empty_spools(program: &gravity_program::Program, binding: &Binding<'_>, p: us
 }
 
 /// D899: pipeline `p`'s run (`f`) under its own parameter image: the binding's words with `p`'s late key words bound now
-/// (`Plan::late_words`), so a pipeline PostgreSQL never starts never evaluates them (a lazy build under an empty outer runs
-/// only from `build_wait`; a producer an empty build masks, `runs_empty`, binds none). An evaluation error is the
-/// pipeline's own: held as a failed run's when its merge defers it (op 14), else the statement's (`held` is the arm's
-/// result then). A pipeline without late words runs as before, on the binding's image.
+/// (`Plan::late_words`), so a pipeline PostgreSQL never starts never evaluates them. An evaluation error is the pipeline's
+/// own: held as a failed run's when its merge defers it (op 14), else the statement's.
 pub fn run_with_late<R>(entry: &mut Entry, exec: &mut Exec, binding: &mut Binding<'_>, plan: &dyn Plan, p: usize, f: impl FnOnce(&mut Entry, &mut Exec, &mut Binding<'_>) -> Result<R>, held: impl FnOnce() -> R) -> Result<R> {
     // G1-B: the regions the pipeline's run draws (its calls, its claims, its owner phase, a pool claim's through the session
     // carry) count under its breaker's kind in the memory ledger's per-kind split
@@ -771,17 +765,11 @@ pub fn pull_late<R>(entry: &mut Entry, exec: &mut Exec, binding: &mut Binding<'_
 }
 
 /// D2816: a lazy build's wait (`Entry::build_wait`) runs the producers fed into the build out of order, in program order.
-/// A pulled set's last member among them (`Plan::pull_readers`: a merge join's pulled inner, which feeds the build through
-/// the merge) is stepped past as the producer order steps it, its store opened zeroed for its readers (`skip_pulled`), so
-/// its reader's first pull opens and calls it (`Entry::pull_nested`). Run whole here, it stayed opened but not parked, and
-/// that pull called it on under its reader's regions (PostgreSQL fetches a merge's inner only as the merge reads it, also
-/// inside a Hash or Sort it builds at its parent's first outer row). `true`: stepped past.
-/// D3524: so is a rerun set's member whose owner is fed into the build too (not open yet: it runs later in this wait):
-/// stepped past as the producer order steps it (`skip_rerun`; `skip_rearmed` for a CTE's plan the set re-arms), its slot
-/// kept and opened zeroed for the owner, whose `m8_rerun` runs it at each outer row. Run whole here, it stayed open over a
-/// slot no rerun keeps, so the owner's rerun neither reset nor reopened it and called it over the owner's own region (a
-/// Sort member read the owner's hashed group table as its run: breaker.rs 'sort run shape'). A member whose owner is open
-/// is a member lazy build inside its set's run (D1700): it runs here.
+/// A pulled set's last member among them (`Plan::pull_readers`) is stepped past as the producer order steps it, its store
+/// opened zeroed (`skip_pulled`), so its reader's first pull opens and calls it (`Entry::pull_nested`). `true`: stepped past.
+/// D3524: so is a rerun set's member whose owner is fed into the build too and not open yet (`skip_rerun`; `skip_rearmed`
+/// for a CTE's plan the set re-arms): the owner's `m8_rerun` runs it at each outer row. A member whose owner is open is a
+/// member lazy build inside its set's run (D1700): it runs here.
 pub fn skip_in_wait(entry: &mut Entry, exec: &mut Exec, plan: &dyn Plan, p: usize) -> Result<bool> {
     if !plan.deferred(p) {
         return Ok(false);
@@ -933,11 +921,9 @@ fn record_cells(entry: &mut Entry, exec: &Exec, plan: &dyn Plan) {
 }
 
 /// M8 (RT-1): `run_body`'s frame (`publish`): an Init read inside one of the leader's calls runs the Init's members through
-/// `Entry::run_nested`, each by its width-1 arm and its `after_pipeline`, as a lazy build's pipelines run (`build_wait`).
-/// The fields are `run_body`'s own arguments as raw pointers: the nested run happens inside a call `run_body` is making
-/// (the kernel's host call), on the leader's thread (every reader of an Init param is pinned to the leader, D1035), and every field of the
-/// execution the members' runs move and the call reads after it (the next pipeline, the state, the context's attachment,
-/// flags and cap) is put back before the host returns (`Entry::run_nested`).
+/// `Entry::run_nested`, each by its width-1 arm and its `after_pipeline`. The fields are `run_body`'s own arguments as raw
+/// pointers: the nested run happens inside a call `run_body` is making, on the leader's thread (D1035), and every field of
+/// the execution it moves and the call reads after it is put back before the host returns.
 struct Leader<'r, 'b, D: AsDerive + ?Sized> {
     entry: *mut Entry,
     exec: *mut Exec,

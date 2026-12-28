@@ -656,10 +656,9 @@ impl Serve {
         // store, the last row's in `last`)
         let (strip, sidecar) = if self.ident { (crate::admit::entry::current_of::IDENTITY, dest.tuplestore_capture_sidecar()) } else { (0, None) };
         // D2044: user code's raise can leave state the statement cannot hold (runner `PlState`: PL/pgSQL returns its error
-        // before its SPI_finish, its SPI connection still pushed), while the adapter holds the program's error behind the
-        // rows it completed (pull.rs `failed`). Once that state moved, an SPI receiver takes none of those rows (spi_printtup
-        // would meet the callee's connection: improper call to spi_printtup) and the fetch ends in the held error: PG's
-        // abort frees what a failed fetch sent SPI, so no caller saw them. `pl`: the state before the open (`run_step`)
+        // before its SPI_finish), while the adapter holds the program's error behind the rows it completed (pull.rs `failed`).
+        // Once that state moved from `pl`, the one before the open, an SPI receiver takes none of those rows and the fetch
+        // ends in the held error: PG's abort frees what a failed fetch sent SPI, so no caller saw them
         let mut rows = RowSend { sent, last, cap, strip, sidecar, pl, spi: matches!(*dest, DestReceiver::SpiPrintTup), sink: self.tupdesc.clone().map(|td| DestSink::new(self.mcx(), td, dest)) };
         let mut consume = |v: &[u64], n: &[u8]| rows.row(v, n);
         let mut total = 0usize;

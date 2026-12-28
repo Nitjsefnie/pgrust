@@ -18,6 +18,19 @@ pub fn open_heap(mcx: Mcx<'static>, parked: &Option<Weak<RelationData<'static>>>
     }
 }
 
+/// [`open_heap`] for a scan: a relation that no longer `fits` the parked plan raises, and so does a materialized view
+/// without data (PostgreSQL's ExecOpenScanRelation).
+pub fn open_scanned(mcx: Mcx<'static>, parked: &Option<Weak<RelationData<'static>>>, oid: Oid, fits: impl FnOnce(&Relation<'static>) -> bool) -> PgResult<Relation<'static>> {
+    let heap = open_heap(mcx, parked, oid)?;
+    let e = match fits(&heap) {
+        true if heap.is_scannable() => return Ok(heap),
+        true => crate::ops::scan::heap_source::unpopulated(heap.name()),
+        false => crate::pg_err("gravity: relation changed under the parked plan"),
+    };
+    heap.close(NoLock)?;
+    Err(e)
+}
+
 pub fn open_index(mcx: Mcx<'static>, parked: &Option<Weak<RelationData<'static>>>, oid: Oid, lockmode: LOCKMODE) -> PgResult<Relation<'static>> {
     if lockmode != NoLock {
         lmgr_seams::lock_relation_oid::call(oid, lockmode)?;

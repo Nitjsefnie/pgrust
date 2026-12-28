@@ -783,19 +783,14 @@ impl Node {
     }
 
     /// M8 (RT-2e): rerun member `m` stepped past in the producer order (`Entry::skip_rerun`; PG re-executes the set on each
-    /// chgParam from `owner`, the pipeline that calls `m8_rerun`): the slot it produces is kept for the statement and marked
-    /// never run, and opened zeroed now when `owner` reads it (every consumed slot is live at an open, as D824's
-    /// `open_pending`). `owner` calls `m8_rerun` before it reads a row, so an owner no row reaches reads an empty region; any
-    /// other pipeline opening over a never-run kept slot is a Bug (`rerun_reader_check`).
-    /// D1430: a slot member `m` consumes that a pipeline outside the set produced and already ran (an unparameterized
-    /// HashBuild: PG keeps its hash table across the rescans) is kept for the statement too: its last consumer in program
-    /// order is a member, so `free_after` freed it after the member's first run and the next rerun read a dead slot.
-    /// D1431: with `every` (a rerun member, `skip_rerun`: `join::rerun_set` leases every slot it consumes), a slot it
-    /// consumes that is not live yet is kept too (a pulled producer's, run later by the CTE's pull: a recursive term's
-    /// once-run Hash build). A pulled set's last member (`skip_pulled`) keeps only the live ones: its others free at their
-    /// last consumer. D3520: a CTE whose producers ran ahead (`CTE_PRODUCERS_AHEAD`) keeps none the program holds through
-    /// its readers: each producer's slot lives through the CTE's last reader (`Pipeline::live_through`), where `free_after`
-    /// frees it, and the lowering may produce that number again past it.
+    /// chgParam from `owner`, the pipeline that calls `m8_rerun`): the slot it produces is kept for the statement, marked
+    /// never run, and opened zeroed now when `owner` reads it. An owner no row reaches reads an empty region; any other
+    /// pipeline opening over a never-run kept slot is a Bug (`rerun_reader_check`).
+    /// D1430: a slot `m` consumes that a pipeline outside the set produced and already ran is kept for the statement too: its
+    /// last consumer in program order is a member, so `free_after` would free it after the member's first run.
+    /// D1431: with `every` (a rerun member), a slot it consumes that is not live yet is kept too (a pulled producer's). A
+    /// pulled set's last member (`skip_pulled`) keeps only the live ones. D3520: a CTE whose producers ran ahead keeps none
+    /// the program holds through its readers (`Pipeline::live_through`).
     pub(crate) fn defer_rerun(&mut self, m: usize, owners: &[usize], every: bool, share: Share, images: u32) -> Result<()> {
         let consumes: &'static [u8] = self.program.pipelines[m].consumes;
         let ahead = !every && self.program.v4.as_deref().is_some_and(|d| d.protos.iter().any(|x| x.kind == gravity_program::protos::ProtoKind::Cte && x.pipeline as usize == m && x.arg & gravity_program::protos::CTE_PRODUCERS_AHEAD != 0));
@@ -1164,14 +1159,10 @@ impl Node {
     }
 
     /// D2242: a serial open's share, cut to what the grant has left beside the share-budgeted slots already live, split
-    /// with the on-demand members still to open (`defer`) (at least `SHARE_FLOOR`, page-aligned). The split sizes shares by
-    /// the breakers its plan counts live at once; a member run nested inside its reader's pipeline (a lazy InitPlan's sort,
-    /// a rerun set) opens beside the reader's live share uncounted: both sized to the whole grant held twice it (L2), and a
-    /// reader holding the whole grant leaves the member nothing. A slot already live, or a plan-counted open with no member
-    /// waiting, keeps `share`. D3088: a hash breaker never below the part `grant::share_with` charged producer `p` for its
-    /// kind's PostgreSQL floor (D2587 / D2894, `grant::charged_share`): cut under it, it grows in place up to its floor
-    /// anyway, doubling past the cut, and the doublings (a CTE's pulled HashAgg cut from 2.5 GiB to 1 GiB grew to its 4 GiB
-    /// floor) took a grouped join written as a MATERIALIZED CTE past the statement's cap where the same plan inlined fits.
+    /// with the on-demand members still to open (`defer`) (at least `SHARE_FLOOR`, page-aligned): a member run nested inside
+    /// its reader's pipeline opens beside the reader's live share uncounted. A slot already live, or a plan-counted open with
+    /// no member waiting, keeps `share`. D3088: a hash breaker never below the part `grant::share_with` charged producer `p`
+    /// for its kind's PostgreSQL floor (`grant::charged_share`): cut under it, it grows up to its floor anyway, by doublings.
     fn share_left(&self, slot: u8, p: usize, share: Share, images: u32) -> Share {
         let Some(g) = self.inner.stmt().map(|s| s.grant) else { return share };
         let grant = g.bytes;

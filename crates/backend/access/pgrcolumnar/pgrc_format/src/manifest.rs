@@ -44,10 +44,8 @@ pub const MANIFESTF_SCHEMAS: u32 = 4;
 /// undecodable and refuses the directory, rule (d)) instead of rewriting a table whose rows it cannot keep IDs for.
 pub const MANIFESTF_ROWIDS: u32 = 8;
 /// `ManifestHeader::flags` (ROWMAP2 M1): some part record names a [`PART_ROWMAP_GRANULES`] map. Set exactly when one
-/// does ([`Manifest::with_ext`] derives it from the parts, the parts under an in-progress run included), so a binary
-/// that predates ROWMAP2 refuses the manifest at open (an unknown flag: cleanup rule (d) then refuses the directory and
-/// changes nothing) instead of serving scans and failing at the first map it loads. A table whose parts are all bulk
-/// (implicit maps) or older forms keeps the bit clear and stays readable by such a binary.
+/// does ([`Manifest::with_ext`]), so a binary that predates ROWMAP2 refuses the manifest at open instead of failing at
+/// the first map it loads.
 pub const MANIFESTF_ROWMAP2: u32 = 16;
 /// `ManifestHeader::flags` (SORTRUNS-E0): the extension block holds an [`EXT_RUNS`] record. Set exactly when it does
 /// ([`Manifest::with_ext`]), so a binary that predates sorted runs refuses the manifest at open (an unknown flag:
@@ -536,10 +534,8 @@ pub fn with_ranges(ext: &[u8], r: &[(u32, IdRanges)]) -> FormatResult<Vec<u8>> {
 /// range end. A part retired drops its entry; a compaction output gets the union of its inputs' (the caller's `add`).
 /// Refuses an `add` entry naming no part of `parts`.
 ///
-/// IXCOPYPATH: one walk of the base's entries, no list per entry. When it keeps them all and every new entry's part
-/// number is above the last one's (a publish that only installs: a small COPY's), the new entries are appended to the
-/// stored ones as they are; otherwise the kept entries and the new ones are merged by part number. The bytes are
-/// those of a full re-read, filter, sort and re-encode either way.
+/// IXCOPYPATH: one walk of the base's entries: a publish that only installs appends to the stored ones as they are,
+/// any other merges by part number. The bytes are those of a full re-encode either way.
 pub fn rebuild_ranges(ext: &[u8], parts: &[PartRecord], add: &[(u32, IdRanges)]) -> FormatResult<Vec<u8>> {
     let present = |no: u32| parts.binary_search_by_key(&no, |p| p.part_no).is_ok();
     if add.iter().any(|(no, _)| !present(*no)) {

@@ -404,13 +404,10 @@ fn build_wait(entry: &mut gravity_driver::Entry, exec: &mut Exec, binding: &mut 
     entry.build_wait(exec, binding, b, &mut run)
 }
 
-/// One producer pipeline of `Producers::run`: the section at width ≥ 2, else `run_program`'s width-1 arm (a claim-driven or a serial
-/// source: the claims, the finish, the owner fold, the merge's finish, `end_claims`); a producer without a driving site runs its calls.
-/// D1708 (a): `derive` is the runner's registry, raw: a late step (`Plan::late_words`) may run an Init's members ahead through
-/// the frame (`Leader::prerun_members`), whose section opens derive sources from it (`HostRegistry::derive_source` writes
-/// it); a `&mut` of it held here would be a protected borrow that write is foreign to. `derive` is the runner's own
-/// registry, alive across the call and reached on this thread only; no `&mut` of it is live across it but the ones
-/// derived from this pointer (raw.rs `registry`).
+/// One producer pipeline of `Producers::run`: the section at width ≥ 2, else `run_program`'s width-1 arm; a producer without
+/// a driving site runs its calls. D1708 (a): `derive` is the runner's registry, raw: a late step (`Plan::late_words`) may
+/// run an Init's members ahead (`Leader::prerun_members`), whose section opens write it; a `&mut` held here would be a
+/// protected borrow. It is alive across the call, on this thread only, and no `&mut` of it is live but those derived here.
 #[allow(clippy::too_many_arguments)]
 fn run_producer(entry: &mut gravity_driver::Entry, exec: &mut Exec, binding: &mut Binding<'_>, derive: *mut HostRegistry, pool: &dyn Pool, plan: &dyn Plan, program: &Arc<Program>, p: usize, lazy: bool) -> gravity_driver::Result<()> {
     // D3918: a later arm of a run that ended at its first arm is stepped past unopened, as the parallel runner's arm. D4072:

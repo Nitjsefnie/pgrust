@@ -198,13 +198,9 @@ impl Exec {
 
     /// D276 (PG's build-first hash join: ExecHashJoin returns at an empty build before its outer child is ever fetched):
     /// the producers in `mask` (bit p = pipeline p) run as if no claim reached them, so their errors and effects never
-    /// happen. The runner opens no section and runs no claim for them; the finish, the owner fold and `end_claims` run as
-    /// for a relation every granule of which was pruned, so each consumer reads a well-formed empty product. A pipeline
-    /// already run (before `next_pipeline`) or one without a driving site is left alone; `mask` names pipelines 0..64
-    /// (`run_empty_words` any). A protocol calls it from its `after_pipeline`. D2584: an emit with a driving site in the
-    /// mask (an Append arm its pruning removed, which streams into the sink: the runner marks it before its first call) is
-    /// never opened nor called (`run_pipeline`): it pushes no row and its source never walks, as PostgreSQL never
-    /// initializes or runs a pruned arm.
+    /// happen: no section, no claim, the finish as for a relation every granule of which was pruned. A pipeline already run or
+    /// one without a driving site is left alone; `mask` names pipelines 0..64 (`run_empty_words` any). A protocol calls it from
+    /// its `after_pipeline`. D2584: an emit with a driving site in the mask (a pruned Append arm) is never opened nor called.
     pub fn run_empty(&mut self, mask: u64) {
         self.empty |= mask & !ran_of(self.next_pipeline, 0);
     }
@@ -1011,13 +1007,10 @@ impl Entry {
     }
 
     /// The one out-of-order run (D824 / D1005's build waits, M8's on-demand members): the next pipeline `q` held
-    /// (`Node::hold`), each of `pipelines` run by the caller's own producer arm (`run`, with it as the next pipeline), a
-    /// cancel checked after each, then `q` re-attached as the next pipeline again (`Node::reattach`), Ok or Err. A `q` not
-    /// opened yet (M8: an Init read by a late step as `q` starts, L0-k) has no attachment to hold. The run takes a hosted lane
-    /// of its own (D1036, `Node::nested_lane`), `q`'s ordinal back after it. D4101: `q` is the run's owner meanwhile
-    /// (`Exec::nest_owner`), and a pipeline a hold passed (`hold_and_pass`: op 14's fed build and its feeders, the next
-    /// pipeline left past them) is stepped past, as the top level's runner steps past it; none at `end` or later is
-    /// (`Exec::nest_end`).
+    /// (`Node::hold`; not opened yet, it has nothing to hold), each of `pipelines` run by the caller's own producer arm (`run`),
+    /// a cancel checked after each, then `q` re-attached as the next pipeline again (`Node::reattach`), Ok or Err. The run takes
+    /// a hosted lane of its own (D1036). D4101: `q` is the run's owner meanwhile (`Exec::nest_owner`), and a pipeline a hold
+    /// passed (`hold_and_pass`) is stepped past; none at `end` or later is (`Exec::nest_end`).
     fn out_of_order(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, end: usize, pipelines: &mut dyn Iterator<Item = usize>, run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<()> {
         let q = exec.next_pipeline;
         // M8 (D1036): the run's hosted calls on a lane of their own (the outer row's pending results stay whole)
@@ -1138,11 +1131,9 @@ impl Entry {
 
     /// M8 (RT-2e): `members` (program order) of one runner the program declares (gravity_program `lifetime`: a rerun set, a
     /// re-armed InitPlan's cell, a re-armed LAZY hashed set) run again, nested inside the caller's call as `run_nested`: each
-    /// member's slot, kept for the statement (`skip_rerun`), is reset in place first (its region, life and grant kept: no
-    /// region or grant drawn after the set's first run; its header zeroed; its spill life restarted), so the member's open
-    /// adopts it instead of refusing a live slot produced again (L3). A slot of a later member that is no member keeps its
-    /// rows. The first run opens a member's slot as any open does. A member the program does not declare, or members of two
-    /// runners, are a Bug by name before anything is reset or run.
+    /// member's kept slot (`skip_rerun`) is reset in place first (its region, life and grant kept), so the member's open adopts
+    /// it instead of refusing a live slot produced again (L3). A slot of a later member that is no member keeps its rows. A
+    /// member the program does not declare, or members of two runners, are a Bug by name before anything is reset or run.
     pub fn rerun_nested(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, members: &[u16], run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<()> {
         self.rerun_nested_as(exec, binding, members, false, run)
     }
@@ -1200,16 +1191,12 @@ impl Entry {
         r
     }
 
-    /// M8 (RT-2f): a pulled set's `members` run on, nested inside the reader's call as `run_nested` (the reader held, a lane
-    /// of its own, the reader's state put back after): each producer (every member but the last) not yet run runs whole by
-    /// the caller's arm (`run`), once per execution; the last member, the pulled pipeline, is called on the leader at width
-    /// 1 until it stops resumably (`Step::Suspended`: its end took its budget) or ends. A stop parks its call (resume word,
-    /// claim, live sites: `Node::park`) outside every hold, and the next pull resumes it where it stopped; its end is sticky
-    /// (`Pulled::Done` again, nothing run). An error is this pull's (raised by the reader's host), and every later pull of
-    /// the set is an error by name; a cancel drops the parked call with it. The pulled pipeline ends in a breaker (its store:
-    /// the CTE's rows), a slot its readers consume: the runner steps it past as a kept slot (`skip_rerun`, its reader the
-    /// owner), so the slot is live, zeroed, at the reader's open and adopted by the first pull; its end runs no merge
-    /// finish (a width-1 append the reader reads as it stands).
+    /// M8 (RT-2f): a pulled set's `members` run on, nested inside the reader's call as `run_nested`: each producer (every
+    /// member but the last) not yet run runs whole by the caller's arm (`run`), once per execution; the last member, the
+    /// pulled pipeline, is called on the leader at width 1 until it stops resumably (`Step::Suspended`) or ends. A stop parks
+    /// its call (`Node::park`) and the next pull resumes it there; its end is sticky (`Pulled::Done` again, nothing run). After
+    /// an error every later pull of the set is an error by name; a cancel drops the parked call. The pulled pipeline's slot is
+    /// live, zeroed, at the reader's open (`skip_rerun`) and adopted by the first pull; its end runs no merge finish.
     pub fn pull_nested(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, members: &[u16], run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<Pulled> {
         let Some((&last, producers)) = members.split_last() else { return Err(Error::Refused("gravity: Bug: a pull of no member (M8 RT-2f)".into())) };
         if exec.node.program().pipelines.get(last as usize).is_none_or(|x| crate::pull::is_emit(exec.node.program(), last as usize) || x.produces().is_none()) {
@@ -1551,14 +1538,11 @@ impl Entry {
         self.rerun_seen
     }
 
-    /// Op 14 (JOIN's deferred build error; PG's outer-first hash join never runs its build when the outer is empty):
-    /// pipeline `p` failed with `e`. When `e` is a statement's error (never a cancel, a recheck or a bad return), the
-    /// pipeline's leader region is open (an error before it opens is never deferred) and its merge takes the error
-    /// (`Merge::defer_error`: it marks the region failed), the error and the host's stashed error behind it are held on
-    /// the node's spill table for the consumer's raise (`program::raise_held`, or dropped with the statement), the pipeline
-    /// passes as done (nothing sealed: a failed region is never read past its mark) and the statement runs on: `Ok(())`.
-    /// Otherwise `Err(e)`, unchanged: so too for a deferring build that is lazy (`waited`, D4800). A held run's fill (exec
-    /// ops/sort/held.rs, D1108's plan Material) holds its error over a lazy fill too: its reader raises it at its record.
+    /// Op 14 (JOIN's deferred build error; PG's outer-first hash join never runs its build when the outer is empty): pipeline
+    /// `p` failed with `e`. A statement's error (never a cancel, a recheck or a bad return) whose merge takes it
+    /// (`Merge::defer_error`, the leader region open) is held on the node's spill table for the consumer's raise
+    /// (`program::raise_held`), the pipeline passes as done and the statement runs on: `Ok(())`. Otherwise `Err(e)`: so too for
+    /// a deferring build that is lazy (`waited`, D4800), but not for a held run's fill (exec ops/sort/held.rs).
     pub fn defer_failed(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, merge: &dyn Merge, p: usize, e: Error) -> Result<()> {
         crate::note_unsupported(Some(p), &e, false);
         crate::note_ahead(exec.node.program(), p, &e);
@@ -1576,22 +1560,16 @@ impl Entry {
         Ok(())
     }
 
-    /// Op 14, fed (V4R-89; regress subselect: a hash join's inner is a HashAgg over a scan that can raise): pipeline `p`
-    /// failed with `e` and its rows reach, through pipelines that read nothing else and are read by nothing else, only a
-    /// later build `b` whose merge defers (`Merge::defers`: the lowerer sets a build's DEFER bit over feeders only when
-    /// they run just before it, feed it alone and call no user function; lowerv4 join/hold.rs). PG's outer-first hash
-    /// join runs that build, and so its feeders, only once a row reaches the probe: the error is held as `defer_failed`
-    /// holds the build's own, pipelines `p..=b` pass unrun and `b`'s region opens failed (that region alone: `open_held`, D3230:
-    /// a feeder after `p` never opened the slot it makes for `b`), so the probe's first row raises
-    /// it and an empty outer never does. `Err(e)` unchanged when no such build takes it.
-    /// RISK (multi-row, parallel): at width >= 2 with several raising rows the error held is the first participant's to
-    /// fail, not necessarily the one PG's serial scan meets first (as for an unfed build's own error); the statement
-    /// still fails with that error class and SQLSTATE, and only a message naming the row's value can differ.
-    /// D4101 (k2): inside an out-of-order run (a nest's rerun set run per outer row) the run's owner (`Exec::nest_owner`)
-    /// lists its members' slots among those it consumes, kept for the statement (D3515), and reads none of their rows: the
-    /// walk and the read-by-nothing-past-`b` test pass it by. A top-level run has no owner, and the walk is as before.
-    /// D4800: never a lazy build `b` (`waited`): its feeders' error is the wait's, `Err(e)`. Nor one a nested run does not
-    /// run itself (`Exec::nest_end`): the error ends that run, and is held, if at all, as the error of the call it ran in.
+    /// Op 14, fed (V4R-89): pipeline `p` failed with `e` and its rows reach, through pipelines that read nothing else and are
+    /// read by nothing else, only a later build `b` whose merge defers (`Merge::defers`; lowerv4 join/hold.rs). PG's
+    /// outer-first hash join runs that build, and so its feeders, only once a row reaches the probe: the error is held as
+    /// `defer_failed` holds the build's own, pipelines `p..=b` pass unrun and `b`'s region alone opens failed (`open_held`,
+    /// D3230). `Err(e)` unchanged when no such build takes it.
+    /// RISK: at width >= 2 with several raising rows the error held is the first participant's, not necessarily the one PG's
+    /// serial scan meets first; its class and SQLSTATE are the same.
+    /// D4101 (k2): inside an out-of-order run the run's owner (`Exec::nest_owner`) lists its members' slots among those it
+    /// consumes and reads none of their rows: the walk and the read-by-nothing-past-`b` test pass it by.
+    /// D4800: never a lazy build `b` (`waited`), nor one a nested run does not run itself (`Exec::nest_end`).
     pub fn defer_fed<'m>(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, merge_for: &dyn Fn(usize) -> &'m dyn Merge, p: usize, e: Error) -> Result<()> {
         crate::note_ahead(exec.node.program(), p, &e);
         let n = exec.node.program().pipelines.len();
@@ -1640,16 +1618,11 @@ impl Entry {
         Ok(())
     }
 
-    /// D4800 (op 14 over D824's lazy build): build slot `slot`, whose merge is op 14's deferring variant (`Merge::defers`,
-    /// JOIN's DEFER bit), is a lazy build's that has not run (`Node::is_pending`), so its build runs now, in its reader's
-    /// `build_wait`, because a row reached that reader: where PG's outer-first join builds and raises. Its probe takes no
-    /// deferral over a lazy build (lowerv4 hashjoin probe.rs: `defer && !lazy`, as D2756 found for a recursive union's), so
-    /// a held error was never raised: the build read as failed-empty and the statement returned rows PG never returns (a
-    /// keyed nest's raising inner under road nest.key.eq: (0, 0) for a count over a join where PG raises). Not held: the
-    /// error is the wait's, raised there. A held run's fill (exec ops/sort/held.rs `HeldRows` / `HeldAt`, whose merge
-    /// defers no feeder) is not one: D1108's plan Material run whole at the nest's first outer row is a lazy fill too, and
-    /// its reader raises the held error at the record the fill stopped at (kernels `m11_run_held`), past the rows PG hands
-    /// on before it (a cursor's first FETCH, a LIMIT that stops short).
+    /// D4800 (op 14 over D824's lazy build): build slot `slot`, whose merge defers (`Merge::defers`), is a lazy build's that
+    /// has not run (`Node::is_pending`): its build runs now, in its reader's `build_wait`, because a row reached that reader,
+    /// where PG's outer-first join builds and raises. Its probe takes no deferral (lowerv4 hashjoin probe.rs: `defer &&
+    /// !lazy`), so a held error would never be raised: the error is the wait's. A held run's fill (exec ops/sort/held.rs) is
+    /// not one: its reader raises the held error at the record the fill stopped at, past the rows PG hands on before it.
     fn waited(exec: &Exec, merge: &dyn Merge, slot: u8) -> bool {
         merge.defers() && exec.node.is_pending(slot)
     }

@@ -1431,21 +1431,14 @@ pub(crate) fn sort_compare(gx: &Gx<'_, '_>, s: &gravity_decompose::ops::shared::
 
 /// group lane, USEROP #530 (kit K1.idxeqc / K1.idxq): the calls btree index scan `s` of a heap relation makes per row when
 /// an operator class of its index is a user's (`of_index` reads the whole index as unknown, so acting, there): with no key
-/// at all, none (a full walk of the leaf pages calls no support function; btree skip scan runs only for an omitted
-/// leading column under a later key); with keys `column op value` on a leading prefix of the index's columns (no column
-/// skipped), each key's operator function (`_bt_checkkeys`) and the btree FUNCTION 1 of the user operator's family
-/// (`_bt_first`'s descent: the catalog's `ordering_cmp_proc`), each read by its volatility (`of_call`: a user comparator
-/// declared IMMUTABLE may raise; a VOLATILE one acts), plus the key values and recheck quals. `None` (the caller's
-/// `of_index` answer stands) for any other scan: a built-in operator in a user family (its family is not the operator's
-/// only one), a non-ordering key operator, a row compare, ANY, a NULL test, an expression column.
-/// Kit K1.idxq (#530): when the scan seeks `once` (the root pipeline's source, `fold_ahead`), FUNCTION 1 is left out. nbtree calls
-/// it only in `_bt_first` (the descent's insertion scan key; `_bt_preprocess_keys` compares keys there too), at the first
-/// `index_getnext` after the seek's `index_rescan`, before any row. The source seeks with those AM calls at its first pull
-/// (hosts ops/scan/index_source.rs `seek`), where PostgreSQL's IndexScan first pulls: a raise there comes before any row in
-/// both, and never without a pull (LIMIT 0, a cursor never fetched). Any key operator of the family serves then (an index
-/// qual's operator is a member of its column's family; `=`, `<=` and `>=` keys have no `ordering_cmp_proc`). A re-seek per
-/// outer row (a rerun set), or a seek PostgreSQL may never make (a merge inner, a union arm, a pipeline under a breaker),
-/// keeps FUNCTION 1 and the ordering-operator limit.
+/// at all, none (a full walk of the leaf pages calls no support function); with keys `column op value` on a leading prefix
+/// of the index's columns (no column skipped), each key's operator function (`_bt_checkkeys`) and the btree FUNCTION 1 of
+/// the user operator's family (`_bt_first`'s descent: the catalog's `ordering_cmp_proc`), each read by its volatility
+/// (`of_call`: a user comparator declared IMMUTABLE may raise; a VOLATILE one acts), plus the key values and recheck
+/// quals. `None` (the caller's `of_index` answer stands) for any other scan: a built-in operator in a user family, a
+/// non-ordering key operator, a row compare, ANY, a NULL test, an expression column.
+/// Kit K1.idxq (#530): when the scan seeks `once` (the root pipeline's source, `fold_ahead`), FUNCTION 1 is
+/// left out: nbtree calls it at the first pull alone, before any row, as the source does (hosts index_source.rs `seek`).
 fn user_btree_scan(gx: &Gx<'_, '_>, arena: gravity_program::ArenaRef, s: &gravity_decompose::graph::Source<'_>, once: bool) -> Option<gravity_decompose::effects::Effects> {
     use gravity_decompose::effects::{of_call, of_expr, of_list, Cx, Effects, PLAIN};
     let gravity_decompose::graph::Source::Index { am: gravity_decompose::catalog::Am::Heap, iam: IndexAm::Btree, indexid, keys, recheck, .. } = s else { return None };

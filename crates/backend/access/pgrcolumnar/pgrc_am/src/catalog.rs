@@ -1714,21 +1714,16 @@ fn index_of_parts(parts: &[PartRecord], part_no: u32) -> Option<usize> {
 }
 
 /// RR-VIEW: the own view of a snapshot reader whose publishes chained over generations its snapshot does not see.
-/// `own` = its own generations, newest first; `prevs[i]` = the generation `own[i]` chained on (the last one's is the
-/// chained-over generation); `base` = the newest other generation the snapshot sees. The view has the newest own
-/// generation's number and header, and:
-/// - the base's parts, each with the newest own generation's record for it when one lists it (a DV folds only
-///   horizon-passed tombstones, visible to every live snapshot; and the reader's own compile deleted the tombstones it
-///   folded), else the base's;
-/// - the parts an own generation installed: added over the generation it chained on (CONCLOAD: another loader's
-///   parts, committed after the snapshot, sit between own generations), not a compaction output and not a segment's
-///   seal, each with the newest own generation's record for it;
-/// - the base's segments, plus each segment an own generation sealed that the base does not list live, as
-///   `Sealing`: its heap rows (the reader's own among them) are read under the snapshot, not its sealed part;
+/// `own` = its own generations, newest first; `prevs[i]` = the generation `own[i]` chained on; `base` = the newest other
+/// generation the snapshot sees. The view has the newest own generation's number and header, and:
+/// - the base's parts, each with the newest own generation's record for it when one lists it, else the base's;
+/// - the parts an own generation installed over the generation it chained on (no compaction output, no segment's seal),
+///   each with the newest own generation's record for it;
+/// - the base's segments, plus each one an own generation sealed that the base does not list live, as `Sealing`: its heap
+///   rows are read under the snapshot, not its sealed part;
 /// - each part's row-ID ranges as its generation lists them, under the highest `EXT_ROWID` floor of them all.
 ///
-/// Other transactions' parts, seals and compactions after the snapshot are not in it: their inputs stay on disk while
-/// the snapshot holds the horizon (`ingest::keep_generation`), as for any older-snapshot reader.
+/// What other transactions did after the snapshot is not in it: their inputs stay on disk while it holds the horizon.
 fn compose(own: &[Arc<Generation>], base: Option<&Generation>, prevs: &[Option<Arc<Generation>>], hide: &BTreeSet<u32>) -> PgResult<Generation> {
     use pgrc_format::manifest::{encode_segments, ext_records, put_ext_record, SegState, EXT_SEGMENTS, PART_FLAG_COMPACTED};
     let head = &own[0];
@@ -2226,16 +2221,12 @@ fn prefetch_tails(dir: &str, m: &Manifest, carry: &[Option<usize>]) {
 }
 
 /// Open every part of `m` through the registry, with its delete vector. The parts `carried` (the generation this one
-/// built on) holds are reused by `part_no`, and so is a part's delete vector when its DV triplet is unchanged; only
-/// the new parts are opened and only the changed DVs read.
+/// built on) holds are reused by `part_no`, and so is a delete vector whose DV triplet is unchanged.
 ///
 /// GENID (D1133): a part is carried only from the generation `m` names as its `prev_gen`, and only below that
-/// generation's `next_part_no`; any other match opens the part again. A part at or above the base's counter was
-/// installed after the base, whatever its record says: by this publish, or (before GENID's numbering) by a
-/// rolled-back publish whose part number and length this one repeated, whose open file would have been carried.
-/// `verify` also checks that each carried part's name still names the file held open (dev, ino and size by one
-/// `stat`; a name `stat` cannot see was unlinked, not replaced, and is no mismatch); a mismatch opens it again. That is
-/// a `stat` per carried part: the cold load checks, a publish and its redo only in debug builds ([`VERIFY_CARRIES`]).
+/// generation's `next_part_no`: one at or above it was installed after the base, whatever its record says.
+/// `verify` also checks by a `stat` that each carried part's name still names the file held open, and opens it again when
+/// not: the cold load checks, a publish and its redo only in debug builds ([`VERIFY_CARRIES`]).
 pub fn open_parts(slot: RelSlot, dir: &str, m: &Manifest, carried: Option<&Generation>, verify: bool) -> PgResult<Vec<OpenedPart>> {
     let reg = crate::inval::registry();
     // FASTADD: each part is opened against the schema it was written with (its footer's), the header's or an older one

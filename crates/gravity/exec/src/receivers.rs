@@ -14,9 +14,8 @@ mod raw;
 
 pub struct DestSink {
     dest: *mut DestReceiver<'static>,
-    /// D3620: the virtual slot the generic path sends through, made at its first row (`send_row`): the tuplestore and SQL
-    /// function receivers take values straight and never use one, and a sink lives on the stack of every nested
-    /// statement's run (`Serve::step_counted`), so it holds a word, not the slot.
+    /// D3620: the virtual slot the generic path sends through, made at its first row (`send_row`): a sink lives on the stack
+    /// of every nested statement's run, so it holds a word, not the slot.
     slot: Option<Box<SlotData<'static>>>,
     desc: Rc<TupleDescData<'static>>,
     mcx: Mcx<'static>,

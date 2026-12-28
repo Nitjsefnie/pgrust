@@ -213,11 +213,11 @@ enum Check<'g> {
 /// D2054: a check in a pipeline a mask may skip, made by a `k` that is not quiet, must not raise (PG may never reach it).
 const SKIPPED_GATE_RAISES: &str = "a one-time gate whose qual may raise in a pipeline an empty build or left skips, above a pipeline that runs anyway and is not quiet (D2054)";
 
-/// D2571: PG's Result evaluates its one-time qual once per call (ExecResult's `rs_checkqual`), before it pulls its outer, and
-/// the gate's own step does so here. A feeder's check is a second evaluation, which a qual that calls (a user function, a
-/// VOLATILE builtin, a row-reading xml builtin: `calls`) shows; such a gate makes no check in a quiet feeder, and a feeder
-/// that is not quiet (PG never runs it past a false gate) makes the one evaluation, which the gate's step reads (`fed`).
-/// Refused where that feeder may run while a mask skips the gate's pipeline, over an InitPlan's parameter, or remade.
+/// D2571: PG's Result evaluates its one-time qual once per call, before it pulls its outer, and the gate's own step does so
+/// here. A feeder's check is a second evaluation, which a qual that calls (`calls`) shows: such a gate makes no check in a
+/// quiet feeder, and one that is not quiet (PG never runs it past a false gate) makes the one evaluation, which the gate's
+/// step reads (`fed`). Refused where that feeder may run while a mask skips the gate's pipeline, over an InitPlan's
+/// parameter, or remade.
 const CALLING_GATE: &str = "a one-time gate whose qual calls a user or VOLATILE function above a pipeline that feeds it alone and is not quiet (PG evaluates the qual once per call, before that pipeline runs; a check there would evaluate it once more: D2571)";
 
 /// step.gate's feeder row: step.limit's (`limit_feeder`) makes the gates' checks with the Limits' in one step (the frame
@@ -467,7 +467,7 @@ fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_node
 }
 
 /// Whether one-time qual `n` reads, through InitPlans, a WITH query's store made past pipeline `k`: it opens as the runner
-/// steps past its filler, so a feeder at `k`'s place cannot ask yet. (What a rerun set keeps opens early: exec `step_early`.)
+/// steps past its filler, so a feeder at `k`'s place cannot ask yet. (What a rerun set keeps opens early: `step_early`.)
 fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> bool {
     let (inits, ps) = (&gx.graph.init_plans, gx.pipelines());
     let later = inits.iter().any(|i| i.slot.is_some() && i.pipeline as usize > k);
@@ -510,15 +510,13 @@ fn limit_check<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, q: usize, j: usize, masked
     bind(px, q, c).zip(bind(px, q, o)).map(|(c, o)| Check::Limit(c, o, masked))
 }
 
-/// D1753 / D1752 (main's go 2026-10-04): PG's Append starts an arm only when its reader pulls past the previous one, so
-/// under a LIMIT whose rows are already read it never runs a later arm's children (a later partition's Hash, a
-/// HashAggregate's fill). Graph pipeline `k`'s check on op `j` of pipeline `q`, the LIMIT that reads a streamed union, when
-/// rerun/union_arms.rs `full_feed` takes it (its conditions live there, one source with `full_fed`, which the fences
-/// read): `k`'s prologue reads the union's words (limit/lower.rs: words 0 and 1, the skipped and emitted counts, written
-/// under the union's flag) and stops `k` when the flag is set and the rows are read. The flag is clear until the first arm
-/// opens in this execution, so a pipeline running before every arm (decompose's numbering, or arm 0's own feeders) never
-/// stops; one running after an earlier arm (frame/mechs.rs `arm_order`) stops only where PG never starts its arm. The
-/// arm's copies then pull nothing either (their `window`).
+/// D1753 / D1752: PG's Append starts an arm only when its reader pulls past the previous one, so under a LIMIT whose rows
+/// are already read it never runs a later arm's children. Graph pipeline `k`'s check on op `j` of pipeline `q`, the LIMIT
+/// that reads a streamed union, when rerun/union_arms.rs `full_feed` takes it (its conditions live there): `k`'s prologue
+/// reads the union's words (limit/lower.rs: the skipped and emitted counts, written under the union's flag) and stops `k`
+/// when the flag is set and the rows are read. The flag is clear until the first arm opens in this execution, so a pipeline
+/// running before every arm never stops; one running after an earlier arm (frame/mechs.rs `arm_order`) stops only where PG
+/// never starts its arm. The arm's copies then pull nothing either (their `window`).
 fn full_check<'g>(px: &mut Px<'g, '_>, k: usize, q: usize, j: usize) -> Option<Check<'g>> {
     let f = crate::rerun::union_arms::full_feed(px, k, q, j)?;
     let mut word = |i: u8| px.frame_word(WordKey::Union { union: f.union as u32, after: f.after, i }) as i32 * 8;
