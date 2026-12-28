@@ -680,7 +680,7 @@ mod tests {
     fn a_step_that_asks_a_subquery_is_never_compiled() {
         use types_nodes::plannodes::{PartitionPruneStepOp, PartitionedRelPruneInfo};
         use types_nodes::{list::NodeList, primnodes::SubPlan, Node};
-        let m = Box::leak(Box::new(mcx::MemoryContext::new("prune-subplan"))).mcx();
+        let m = Box::leak(Box::new(mcx::MemoryContext::new("prune-subplan"))).mcx(); // alloc: Cold
         let info = |e| {
             let step = Node::mk(m, PartitionPruneStepOp { exprs: NodeList::make1(m, e).unwrap(), ..Default::default() }).unwrap();
             let rel = Node::mk(m, PartitionedRelPruneInfo { execparamids: Bitmapset::make_singleton(m, 3).unwrap(), exec_pruning_steps: NodeList::make1(m, step).unwrap(), ..Default::default() }).unwrap();
@@ -691,7 +691,7 @@ mod tests {
         assert!(exec_steps_ask(&ask) && !exec_steps_ask(&plain));
         // no step runs, so no param is read either: the ids hold the SubPlan's own output, set by its filter alone
         for (i, ids) in [(ask, &[][..]), (plain, &[3])] {
-            let stmt = Box::leak(Box::new(PlannedStmt { partPruneInfos: NodeList::make1(m, Node::mk(m, i).unwrap()).unwrap(), ..Default::default() }));
+            let stmt = Box::leak(Box::new(PlannedStmt { partPruneInfos: NodeList::make1(m, Node::mk(m, i).unwrap()).unwrap(), ..Default::default() })); // alloc: Cold
             assert_eq!(nest_param_ids(stmt, 0, None)[..], *ids);
         }
     }

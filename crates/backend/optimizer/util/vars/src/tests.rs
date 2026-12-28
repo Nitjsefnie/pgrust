@@ -298,7 +298,8 @@ fn aliased_join<'a>(mcx: Mcx<'a>, alias: Node<'a>) -> (NodeList<'a>, &'a FromExp
         usingClause: NodeList::nil(), join_using_alias: None, quals: None, alias: None, rtindex: 3,
     };
     let from = FromExpr { fromlist: NodeList::make1(mcx, Node::mk(mcx, join).unwrap()).unwrap(), quals: None };
-    let rtable = NodeList::make3(mcx, dummy_rte(mcx), dummy_rte(mcx), Node::mk(mcx, rte).unwrap()).unwrap();
+    let dummy = || dummy_rte(mcx);
+    let rtable = NodeList::from_slice(mcx, &[dummy(), dummy(), Node::mk(mcx, rte).unwrap(), dummy(), dummy(), dummy(), dummy()]).unwrap();
     (rtable, Node::mk_mut(mcx, from).unwrap().seal_ref())
 }
 

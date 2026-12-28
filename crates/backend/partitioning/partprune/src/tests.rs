@@ -416,15 +416,15 @@ fn range_unbounded_trailing_key_keeps_the_default() {
     // (13,0)-(19,MAXVALUE)
     let bi = pair_bounds(&[[(V, 13), (V, 0)], [(V, 19), (KIND_MAXVALUE, 0)]], &[-1, 0, -1]);
     assert_eq!(pruned_to(&bi, BTGreaterEqualStrategyNumber, &[32, -7]), [9]);
-    assert_eq!(pruned_to(&bi, BTEqualStrategyNumber, &[19]), [0], "no row of 19 lies above (19, MAXVALUE)");
+    assert_eq!(pruned_to(&bi, BTEqualStrategyNumber, &[19]), [0, 9], "a probe by a leading key alone always keeps the DEFAULT");
     assert_eq!(pruned_to(&bi, BTGreaterEqualStrategyNumber, &[19, 5]), [0, 9]);
     // (13,MINVALUE)-(19,5)
     let bi = pair_bounds(&[[(V, 13), (KIND_MINVALUE, 0)], [(V, 19), (V, 5)]], &[-1, 0, -1]);
     assert_eq!(pruned_to(&bi, BTLessEqualStrategyNumber, &[5, 7]), [9]);
-    assert_eq!(pruned_to(&bi, BTEqualStrategyNumber, &[13]), [0]);
-    // (MINVALUE,MINVALUE)-(0,0)-(MAXVALUE,MAXVALUE): the first key unbounded, the DEFAULT gets no known row
+    assert_eq!(pruned_to(&bi, BTEqualStrategyNumber, &[13]), [0, 9]);
+    // (MINVALUE,MINVALUE)-(0,0)-(MAXVALUE,MAXVALUE): the first key unbounded, the DEFAULT kept as PostgreSQL 18 does
     let (lo, hi) = ((KIND_MINVALUE, 0), (KIND_MAXVALUE, 0));
     let bi = pair_bounds(&[[lo, lo], [(V, 0), (V, 0)], [hi, hi]], &[-1, 1, 0, -1]);
-    assert_eq!(pruned_to(&bi, BTGreaterEqualStrategyNumber, &[32]), [0]);
-    assert_eq!(pruned_to(&bi, BTLessEqualStrategyNumber, &[-32]), [1]);
+    assert_eq!(pruned_to(&bi, BTGreaterEqualStrategyNumber, &[32]), [0, 9]);
+    assert_eq!(pruned_to(&bi, BTLessEqualStrategyNumber, &[-32]), [1, 9]);
 }

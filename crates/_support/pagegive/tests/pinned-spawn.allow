@@ -7,3 +7,4 @@ crates/gravity/exec/src/runner/portal.rs	1	pool.spawn(job) submits the residency
 crates/gravity/hosts/src/ops/scan/pgrc/prime.rs	1	kick_off calls its job-submit argument (pool.spawn); no thread starts
 crates/backend/lib/dshash/bench/rig/src/main.rs	1	the dshash bench rig binary, not the server
 crates/bin/fuzzgen/src/ssi.rs	1	the fuzzgen tool binary, not the server
+crates/bin/psql/src/cancel.rs	1	psql, a client process, not the server

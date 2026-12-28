@@ -661,9 +661,13 @@ pub fn statext_mcv_deserialize<'mcx>(mcx: Mcx<'mcx>, data: &[u8]) -> PgResult<MC
 mod tests {
     use super::*;
 
-    fn blob(nitems: u32, index: u16) -> Vec<u8> {
+    fn base_types() {
         static TYPTYPE: std::sync::Once = std::sync::Once::new();
         TYPTYPE.call_once(|| syscache_seams::pg_type_typtype::set(|_| Ok(Some(b'b' as i8))));
+    }
+
+    fn blob(nitems: u32, index: u16) -> Vec<u8> {
+        base_types();
         let mut b = Vec::new();
         b.extend_from_slice(&STATS_MCV_MAGIC.to_ne_bytes());
         b.extend_from_slice(&STATS_MCV_TYPE_BASIC.to_ne_bytes());
@@ -740,6 +744,7 @@ mod tests {
         // offset checks pass) and used to deserialize cleanly. It must now be
         // rejected as corruption, since such a representation would confuse
         // the column-type operator that later consumes the datum.
+        base_types();
         let cx = mcx::MemoryContext::new("test");
         let mut b = Vec::new();
         b.extend_from_slice(&STATS_MCV_MAGIC.to_ne_bytes()); // magic

@@ -225,7 +225,7 @@ fn version_string_default_is_postgres_first() {
     assert_eq!(
         crate::introspect::pg_version_str(),
         format!(
-            "PostgreSQL 18.6 (pgrust 0.4-beta) on {}, 64-bit",
+            "PostgreSQL 18.7 (pgrust 0.4-beta) on {}, 64-bit",
             env!("PGRUST_TARGET_TRIPLE")
         )
     );
@@ -237,14 +237,14 @@ fn version_string_names_the_build_id_inside_the_pgrust_identity() {
     assert_eq!(
         crate::introspect::version_str_postgres_first(id),
         format!(
-            "PostgreSQL 18.6 (pgrust 0.4-beta, build 1a2b3c4) on {}, 64-bit",
+            "PostgreSQL 18.7 (pgrust 0.4-beta, build 1a2b3c4) on {}, 64-bit",
             env!("PGRUST_TARGET_TRIPLE")
         )
     );
     assert_eq!(
         crate::introspect::version_str_pgrust_first(id),
         format!(
-            "pgrust 0.4-beta, build 1a2b3c4 (PostgreSQL 18.6 compatible) on {}, 64-bit",
+            "pgrust 0.4-beta, build 1a2b3c4 (PostgreSQL 18.7 compatible) on {}, 64-bit",
             env!("PGRUST_TARGET_TRIPLE")
         )
     );
@@ -263,7 +263,7 @@ fn version_string_pgrust_first_keeps_legacy_ordering() {
     assert_eq!(
         s,
         format!(
-            "pgrust 0.4-beta (PostgreSQL 18.6 compatible) on {}, 64-bit",
+            "pgrust 0.4-beta (PostgreSQL 18.7 compatible) on {}, 64-bit",
             env!("PGRUST_TARGET_TRIPLE")
         )
     );

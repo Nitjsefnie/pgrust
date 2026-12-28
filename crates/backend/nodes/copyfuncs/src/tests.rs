@@ -135,6 +135,7 @@ fn plan_tree_copy() {
             cb_scan_cols: None,
             cb_target_cols: None,
             pgrc_merge: mcx::slice_in(smcx, &[7i16, 2]).unwrap().leak(),
+            lone_rows: mcx::slice_in(smcx, &[3i16, 1, 2]).unwrap().leak(),
             scan: Scan {
                 plan: Plan {
                     plan_rows: 100.0,
@@ -175,6 +176,7 @@ fn plan_tree_copy() {
     assert_eq!(ss.scan.scanrelid, 1);
     assert_eq!(ss.scan.plan.plan_rows, 100.0);
     assert_eq!(ss.pgrc_merge, &[7i16, 2], "the merge mark is copied out of the dropped context");
+    assert_eq!(ss.lone_rows, &[3i16, 1, 2], "so is the mark of rows alone in their partition");
     assert_eq!(ss.scan.plan.targetlist.len(), 1);
     let v = ss.scan.plan.targetlist.first().unwrap().as_variant::<Var>().unwrap();
     assert_eq!(v.vartype, 23);

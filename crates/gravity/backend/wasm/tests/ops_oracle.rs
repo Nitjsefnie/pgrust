@@ -173,9 +173,18 @@ fn float_ops() {
     let vals64: Vec<f64> = vec![0.0, -0.0, 1.0, -1.0, 0.5, 2.5, -2.5, 3.5, 1e300, -1e300, 1e-300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MAX, f64::MIN_POSITIVE, 123456.789];
     let b64: Vec<i64> = vals64.iter().map(|v| v.to_bits() as i64).collect();
     let b32: Vec<i64> = vals64.iter().map(|&v| (v as f32).to_bits() as i64).collect();
-    for op in [FloatBinOp::Add, FloatBinOp::Sub, FloatBinOp::Mul, FloatBinOp::Div, FloatBinOp::Min, FloatBinOp::Max, FloatBinOp::Copysign] {
+    for op in [FloatBinOp::Add, FloatBinOp::Sub, FloatBinOp::Mul, FloatBinOp::Div, FloatBinOp::Copysign] {
         sweep2(&mut rig, &bin_fn(|b, x, y| b.float_bin(op, x, y), Type::F64, Type::F64), &b64, &b64);
         sweep2(&mut rig, &bin_fn(|b, x, y| b.float_bin(op, x, y), Type::F32, Type::F32), &b32, &b32);
+    }
+    // of the two zeros the interpreter's host returns either one, wasm the negative one: each zero without the other
+    for op in [FloatBinOp::Min, FloatBinOp::Max] {
+        for sign in [1.0f64, -1.0] {
+            let (z64, z32) = ((0.0 * sign).to_bits() as i64, (0.0 * sign as f32).to_bits() as i64);
+            let but = |v: &[i64], z: i64| v.iter().copied().filter(|&x| x != z).collect::<Vec<_>>();
+            sweep2(&mut rig, &bin_fn(|b, x, y| b.float_bin(op, x, y), Type::F64, Type::F64), &but(&b64, z64), &but(&b64, z64));
+            sweep2(&mut rig, &bin_fn(|b, x, y| b.float_bin(op, x, y), Type::F32, Type::F32), &but(&b32, z32), &but(&b32, z32));
+        }
     }
     for op in [FloatUnOp::Neg, FloatUnOp::Abs, FloatUnOp::Sqrt, FloatUnOp::Ceil, FloatUnOp::Floor, FloatUnOp::Trunc, FloatUnOp::Nearest] {
         sweep1(&mut rig, &un_fn(|b, x| b.float_un(op, x), Type::F64, Type::F64), &b64);

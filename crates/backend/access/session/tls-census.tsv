@@ -1365,7 +1365,6 @@ gravity/exec/src/admit/reentry.rs	FLUSH_GEN	non-session
 gravity/exec/src/admit/reentry.rs	FLUSH_SEEN	non-session
 gravity/exec/src/admit/reentry.rs	LINGER	non-session
 gravity/exec/src/admit/reentry.rs	LEVELS	non-session
-gravity/exec/src/admit/reentry.rs	PENDING	non-session
 gravity/exec/src/admit/reentry.rs	RETIRED	non-session
 gravity/exec/src/admit/regen.rs	TABLE	non-session
 gravity/exec/src/inputs/front.rs	CHECK	non-session
@@ -1485,12 +1484,10 @@ gravity/hosts/tests/scan_pgrc_granule_source.rs	TOKEN	non-session
 gravity/hosts/tests/scan_pgrc_residency.rs	TOKEN	non-session
 gravity/kernels/src/dict/strategies/percode.rs	PINS	non-session
 gravity/kernels/src/ops/agg/trans/entries/raw.rs	CANON	non-session
-gravity/kernels/src/ops/sort/rowsort.rs	BIG	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	CMP_ERR	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	HEAPS	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	HEAPS_SWEPT	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	SAVED	non-session
-gravity/kernels/src/ops/sort/rowsort.rs	STASH	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	WANT	non-session
 gravity/kernels/src/ops/sort/rowsort.rs	WANT_GEN	non-session
 gravity/kernels/src/typesem/userfp.rs	HERE	non-session
@@ -1699,7 +1696,34 @@ _support/mcx/tests/d4812_block_gate.rs	ASKER	non-session	D4812 (2) test: this th
 _support/mcx/tests/d4812_block_gate.rs	HELD	non-session	D4812 (2) test: this thread holds interrupts off
 backend/postmaster/memruntime/src/lib.rs	WATCHDOG_THREAD	non-session	ppres: marks the memory watchdog thread (the pool reserve sheds only on its R1 ask)
 backend/postmaster/memruntime/src/lib.rs	RESIDENT_SPLIT	non-session	pppress: the last allocator_resident reading's two terms, taken by the memory view on the same thread
-gravity/exec/src/runner/execute.rs	ADMISSION_REFUSED	non-session	re-plan and retry: one simple-protocol statement's admission refusal state, cleared per statement
-gravity/exec/src/runner/execute.rs	REPLAN_ARMED	non-session	re-plan and retry: one simple-protocol statement's admission refusal state, cleared per statement
-gravity/exec/src/runner/execute.rs	DEFER_REFUSAL_LINE	non-session	re-plan and retry: one simple-protocol statement's admission refusal state, cleared per statement
-gravity/exec/src/runner/execute.rs	PENDING_REFUSAL_LINE	non-session	re-plan and retry: one simple-protocol statement's admission refusal state, cleared per statement
+_support/mcx/src/governor.rs	LEFT	non-session	the feature refuse-nth: memory requests left before the refused one
+_support/mcx/src/governor.rs	SET	non-session	the feature refuse-nth: the limit LEFT was counted from
+backend/access/common/heaptuple/src/shape.rs	SEEN	non-session	the row-shape stamps this thread has seen in the process's record, a cache
+backend/access/pgrcolumnar/pgrc_am/src/session.rs	OWN_ROWS	non-session	row IDs of the part rows the transaction wrote, cleared with PUBLISH_CIDS
+backend/libpq/pqcomm/src/tests.rs	WRITE_ALLOCATES	non-session	test
+backend/optimizer/plan/planner/src/tests.rs	REFUSES	non-session	test
+backend/postmaster/launch_backend/src/tests.rs	EXIT_CALLBACK_RAN	non-session	test
+backend/storage/lmgr/lock/src/tests.rs	INTERRUPTED	non-session	test
+backend/tcop/postgres/src/session_tests.rs	TERMINATED	non-session	test
+backend/tcop/postgres/src/session_tests.rs	WRITE_RAISES	non-session	test
+backend/utils/adt/regexp/src/lib.rs	SHORT_MEMO	non-session	results of short patterns on short texts, a cache
+backend/utils/adt/ri_triggers_seams/src/lib.rs	MEMO	non-session	keys the running statement's foreign key checks found, a cache of one statement
+backend/utils/cache/plancache/src/tests.rs	USER_CODE	non-session	test
+backend/utils/error/elog/src/stack.rs	PANIC_NOTE	non-session	what a panic left for the error report made of it
+bin/psql/src/log.rs	LOCUS	non-session	psql, a client process
+bin/psql/src/prompt.rs	PROMPT1_WIDTH	non-session	psql, a client process
+gravity/driver/src/mem/grant.rs	ASKED	non-session	when the running statement asked for its grant
+gravity/driver/tests/pull_held_error.rs	STASH	non-session	test
+gravity/exec/src/admit/bound.rs	FILED	non-session	bytes this backend filed in its caches since it last let them go
+gravity/exec/src/admit/bound.rs	SEEN	non-session	ASKED when the caches were last let go
+gravity/exec/src/admit/reentry.rs	DROPS	non-session	invalidations not yet applied to every level of the admission cache
+gravity/exec/src/admit/reentry.rs	DROPS_SEEN	non-session	per level, the first drop not applied
+gravity/exec/tests/admit_drop_list.rs	HELD	non-session	test
+gravity/exec/tests/portal_status.rs	OWNER	non-session	test
+gravity/exec/tests/portal_status.rs	SEEN	non-session	test
+gravity/fn/src/typesem/interned.rs	KEPT	non-session	the running lowering's interned types
+gravity/hosts/src/facts.rs	STATE	non-session	which road the running statement's window took
+gravity/hosts/src/ops/modifytable/trigger_stmt.rs	LATER	non-session	index entries held back until the statement's put_later
+gravity/kernels/src/ops/sort/raw/apart.rs	FAKE	non-session	test
+gravity/wire/tests/datarow.rs	REFUSE	non-session	test
+interfaces/pgclient/src/client_tests.rs	SEEN	non-session	test
