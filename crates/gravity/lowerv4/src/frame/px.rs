@@ -208,6 +208,11 @@ pub struct Px<'g, 'p> {
     /// (`declare_proto`, frame/mechs.rs `shaped`): shaping each pipeline searched every protocol (one per scan arm of an
     /// Append over N partitions), quadratic in the arms.
     pub(crate) draft_protos: Vec<u32>,
+    /// Each made pipeline's own sites, its embedded inners' among them: `(k, first, past the last)` (`resolve` records it;
+    /// ops/subplan/result.rs `rescan_inners` reads it).
+    pub(crate) own_sites: Vec<(usize, usize, usize)>,
+    /// The same of each SubPlan step's inner that made more than one site, `k` the pipeline that holds the step.
+    pub(crate) sub_sites: Vec<(usize, usize, usize)>,
     /// The write plan a row-op end declares; `None`: a SELECT. C11 WriteOwner: private, the methods below are its only
     /// readers and writers.
     write: Option<WritePlan>,
@@ -355,6 +360,8 @@ impl<'g, 'p> Px<'g, 'p> {
             hosted_root: None,
             protos: Vec::new(),
             draft_protos: Vec::new(),
+            own_sites: Vec::new(),
+            sub_sites: Vec::new(),
             write: None,
             write_k: None,
             writes: Vec::new(),
@@ -895,6 +902,7 @@ impl<'g, 'p> Px<'g, 'p> {
     /// named (D3497, marks.rs `place_rescans`).
     pub fn place_late_sites(&mut self) {
         crate::rerun::epq::marks::place_rescans(self);
+        crate::ops::subplan::result::rescan_inners(self);
         for (mut s, at) in core::mem::take(&mut self.late) {
             crate::rerun::epq::marks::place_rows(self, &mut s);
             at.set(self.add_site(s));

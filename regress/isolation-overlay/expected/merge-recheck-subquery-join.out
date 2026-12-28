@@ -1,0 +1,256 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b upd mrg c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step mrg: MERGE INTO mrj_t t USING mrj_z b ON b.id = t.id WHEN MATCHED AND EXISTS (SELECT FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id) THEN UPDATE SET x = t.x || 'm' WHEN MATCHED THEN DELETE; <waiting ...>
+step c: COMMIT;
+step mrg: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x  
+--+-+---
+ 1|1|x1m
+ 2|2|x2m
+ 3|3|x3m
+ 4|0|x4m
+ 5|1|x5m
+ 6|2|x6m
+(6 rows)
+
+
+starting permutation: b upd act c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step act: MERGE INTO mrj_t t USING mrj_z b ON b.id = t.id WHEN MATCHED THEN UPDATE SET x = (SELECT count(*) FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id)::text; <waiting ...>
+step c: COMMIT;
+step act: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g| x
+--+-+--
+ 1|1|10
+ 2|2|10
+ 3|3|10
+ 4|0|10
+ 5|1|10
+ 6|2|10
+(6 rows)
+
+
+starting permutation: b upd init c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step init: MERGE INTO mrj_t t USING mrj_z b ON b.id = t.id WHEN MATCHED AND t.id < (SELECT count(*) FROM mrj_m m, mrj_z z WHERE z.id >= m.id AND z.id < 3) THEN UPDATE SET x = t.x || 'm' WHEN MATCHED THEN DELETE; <waiting ...>
+step c: COMMIT;
+step init: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x  
+--+-+---
+ 1|1|x1m
+ 2|2|x2m
+ 3|3|x3m
+ 4|0|x4m
+ 5|1|x5m
+ 6|2|x6m
+(6 rows)
+
+
+starting permutation: b upd wupd c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step wupd: UPDATE mrj_t t SET x = t.x || 'u' WHERE EXISTS (SELECT FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id AND m.g <> t.g + 9 OFFSET 0); <waiting ...>
+step c: COMMIT;
+step wupd: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x  
+--+-+---
+ 1|1|x1u
+ 2|2|x2u
+ 3|3|x3u
+ 4|0|x4u
+ 5|1|x5u
+ 6|2|x6u
+(6 rows)
+
+
+starting permutation: b upd wset c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step wset: UPDATE mrj_t t SET x = (SELECT count(*) FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id); <waiting ...>
+step c: COMMIT;
+step wset: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g| x
+--+-+--
+ 1|1|10
+ 2|2|10
+ 3|3|10
+ 4|0|10
+ 5|1|10
+ 6|2|10
+(6 rows)
+
+
+starting permutation: b upd wdel c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step wdel: DELETE FROM mrj_t t WHERE (SELECT count(*) FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id) = 10; <waiting ...>
+step c: COMMIT;
+step wdel: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x
+--+-+-
+(0 rows)
+
+
+starting permutation: b upd lock c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step lock: SELECT id FROM mrj_t t WHERE (SELECT count(*) FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id) = 10 FOR UPDATE; <waiting ...>
+step c: COMMIT;
+step lock: <... completed>
+id
+--
+ 1
+ 2
+ 3
+ 4
+ 5
+ 6
+(6 rows)
+
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x 
+--+-+--
+ 1|1|x1
+ 2|2|x2
+ 3|3|x3
+ 4|0|x4
+ 5|1|x5
+ 6|2|x6
+(6 rows)
+
+
+starting permutation: b upd part c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step part: MERGE INTO mrj_t t USING mrj_z b ON b.id = t.id WHEN MATCHED AND EXISTS (SELECT FROM mrj_p m WHERE m.id = t.id) THEN UPDATE SET x = t.x || 'm' WHEN MATCHED THEN DELETE; <waiting ...>
+step c: COMMIT;
+step part: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x  
+--+-+---
+ 1|1|x1m
+ 2|2|x2m
+ 3|3|x3m
+ 4|0|x4m
+ 5|1|x5m
+ 6|2|x6m
+(6 rows)
+
+
+starting permutation: b upd pact c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step pact: MERGE INTO mrj_t t USING mrj_z b ON b.id = t.id WHEN MATCHED THEN UPDATE SET x = (SELECT count(*) FROM mrj_p m WHERE m.id = t.id)::text; <waiting ...>
+step c: COMMIT;
+step pact: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g| x
+--+-+--
+ 1|1|10
+ 2|2|10
+ 3|3|10
+ 4|0|10
+ 5|1|10
+ 6|2|10
+(6 rows)
+
+
+starting permutation: b upd pcte c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step pcte: MERGE INTO mrj_t t USING mrj_z b ON b.id = t.id WHEN MATCHED AND EXISTS (WITH w AS MATERIALIZED (SELECT id FROM mrj_p WHERE id = t.id) SELECT FROM w OFFSET 9) THEN UPDATE SET x = t.x || 'm' WHEN MATCHED THEN DELETE; <waiting ...>
+step c: COMMIT;
+step pcte: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x  
+--+-+---
+ 1|1|x1m
+ 2|2|x2m
+ 3|3|x3m
+ 4|0|x4m
+ 5|1|x5m
+ 6|2|x6m
+(6 rows)
+
+
+starting permutation: b upd keep c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step keep: DELETE FROM mrj_t t WHERE t.g < 0 OR NOT EXISTS (SELECT FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id);
+step c: COMMIT;
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x 
+--+-+--
+ 1|1|x1
+ 2|2|x2
+ 3|3|x3
+ 4|0|x4
+ 5|1|x5
+ 6|2|x6
+(6 rows)
+
+
+starting permutation: b upd first c rows
+step b: BEGIN;
+step upd: UPDATE mrj_t SET g = g;
+step first: UPDATE mrj_t t SET x = (SELECT m.id FROM mrj_m m, mrj_z z WHERE z.id = m.id AND m.id = t.id LIMIT 1); <waiting ...>
+step c: COMMIT;
+step first: <... completed>
+step rows: SELECT * FROM mrj_t ORDER BY id;
+id|g|x
+--+-+-
+ 1|1|1
+ 2|2|2
+ 3|3|3
+ 4|0|4
+ 5|1|5
+ 6|2|6
+(6 rows)
+
+
+starting permutation: b hide role see c left
+step b: BEGIN;
+step hide: UPDATE mrj_d SET open = false, x = 'hidden' WHERE id = 2;
+step role: SET ROLE regress_mrj;
+step see: SELECT * FROM mrj_d ORDER BY id FOR UPDATE; <waiting ...>
+step c: COMMIT;
+step see: <... completed>
+id|open|x
+--+----+-
+99|f   |c
+(1 row)
+
+step left: RESET ROLE; SELECT * FROM mrj_d ORDER BY id;
+id|open|x     
+--+----+------
+ 1|f   |a     
+ 2|f   |hidden
+99|f   |c     
+(3 rows)
+
+
+starting permutation: b hide role del c left
+step b: BEGIN;
+step hide: UPDATE mrj_d SET open = false, x = 'hidden' WHERE id = 2;
+step role: SET ROLE regress_mrj;
+step del: DELETE FROM mrj_d; <waiting ...>
+step c: COMMIT;
+step del: <... completed>
+step left: RESET ROLE; SELECT * FROM mrj_d ORDER BY id;
+id|open|x     
+--+----+------
+ 1|f   |a     
+ 2|f   |hidden
+(2 rows)
+

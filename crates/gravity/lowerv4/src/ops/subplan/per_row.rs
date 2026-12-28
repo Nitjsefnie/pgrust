@@ -639,6 +639,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
     let row_fed = test.filter(|_| fed_test).map(|t| fed_row(px, k, j, (t, d.params.iter().count()), ex, node));
     // a Result without a child (its one-time qual, then its projection) reads only parameters: compiled at this op
     let once = matches!(ip.source, Source::Const) && matches!(&ip.ops[..], [.., Op::Project(_)]) && ip.ops[..ip.ops.len() - 1].iter().all(|op| matches!(op, Op::Filter(_) | Op::Gate(_)));
+    let first = px.sites.len();
     let body = if once {
         let quals = ip.ops.iter().filter_map(|op| if let Op::Filter(q) | Op::Gate(q) = op { Some(*q) } else { None });
         let tests: PgVec<'g, ExId> = quals.flat_map(|q| q.as_list().map_or_else(|| mcx::pg_vec![in mcx; q], |l| l.iter().collect_in(mcx))).map(|q| ex.0.compile_at(px, (k, j), q, None, node)).collect_in(mcx);
@@ -654,6 +655,9 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
         shape(node, why);
     }
     sr::rescan(px, k, ik, if let Body::Scan(i) = &body { i.site() } else { None });
+    if px.sites.len() > first + 1 {
+        px.sub_sites.push((k, first, px.sites.len())); // alloc: Program
+    }
     let mut word = |i: u8| px.frame_word(WordKey::Open { face: Face::Nest, k, j: crate::frame::px::key_j(j), i }) as i32 * 8;
     let (val, flags, found, unk, decided) = (word(0), word(1), word(2), word(3), word(4));
     // D2246: a window function's argument is read by the window step only where PG's function reads it (window/lower.rs

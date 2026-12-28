@@ -11,7 +11,7 @@ use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{ConvOp, HostFlags, IntCond, Type, Value};
 use gravity_kernels::ops::shared::object::entries as m8;
 use gravity_program::protos::{Proto, ProtoKind};
-use mcx::GrowIn;
+use mcx::{CollectIn, GrowIn, PgVec};
 
 use crate::frame::env::Env;
 use crate::frame::px::Px;
@@ -131,5 +131,37 @@ pub(crate) fn rescan(px: &mut Px<'_, '_>, k: usize, ik: usize, site: Option<usiz
                 px.declare_proto(Proto::new(ProtoKind::Rescan, q as u16).site(w as i16));
             }
         }
+    }
+}
+
+/// The pipelines a recheck leaves unsubstituted (exec epq.rs `rescans`: the named ones, an InitPlan's, a hashed set's, each
+/// with its producers) are known there by their driving sites, a SubPlan's inner by its scan's (`rescan`); the scans a
+/// nested loop in one of them runs, and those of a union's (a partitioned table's) other arms, of which the walk there
+/// finds the last alone, are named here, in a program that writes or locks. Left out, such a scan would stay at the one
+/// row it last read, and the subquery would find no more than that.
+pub(crate) fn rescan_inners(px: &mut Px<'_, '_>) {
+    if px.write_plan().is_none() {
+        return;
+    }
+    let name = |px: &mut Px<'_, '_>, k: usize, s: usize| px.declare_proto(Proto::new(ProtoKind::Rescan, k as u16).site(s as i16));
+    for (k, from, to) in core::mem::take(&mut px.sub_sites) {
+        (from..to).for_each(|s| name(px, k, s));
+    }
+    let gx = px.gx;
+    let mut seen: PgVec<'_, usize> = PgVec::new_in(px.mcx());
+    let named = px.protos.iter().filter(|p| p.kind == ProtoKind::Rescan && p.site < 0 || matches!(p.kind, ProtoKind::Init | ProtoKind::SubHash));
+    let mut todo: PgVec<'_, usize> = named.map(|p| p.pipeline as usize).collect_in(px.mcx());
+    while let Some(q) = todo.pop() {
+        if q >= gx.pipelines().len() || seen.contains(&q) {
+            continue;
+        }
+        seen.push_in(q);
+        todo.extend_in(gx.producers_of(q));
+        todo.extend_in(px.protos.iter().filter(|p| matches!(p.kind, ProtoKind::Follows | ProtoKind::Feeds) && p.pipeline as usize == q).map(|p| p.peer as usize));
+    }
+    for q in seen {
+        let inner = px.own_sites.iter().filter(|o| o.0 == q).flat_map(|o| o.1..o.2);
+        let sites: PgVec<'_, usize> = inner.chain(px.pipeline_site(q)).collect_in(px.mcx());
+        sites.iter().for_each(|&s| name(px, q, s));
     }
 }

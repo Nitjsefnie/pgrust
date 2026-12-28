@@ -552,3 +552,5 @@ test: pgrc-ssi-mid-write
 test: right-semi-nest-inner
 test: gate-later-cte
 test: cte-write-grouped-input
+test: merge-recheck-subquery-join
+test: cte-union-arms-lazy-build

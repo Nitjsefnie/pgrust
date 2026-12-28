@@ -102,7 +102,7 @@ pub fn resolve<'g>(px: &mut Px<'g, '_>) -> Vec<Mechs<'g>> {
     for k in arm_order(gx.pipelines().len(), &runs, mcx) {
         let p = &gx.pipelines()[k];
         check_interrupts(p.node_id);
-        let first = out.len();
+        let (first, sites) = (out.len(), px.sites.len());
         let (_, serial) = gravity_fn::resolved::pipeline_scope(|| {
             let (src, source, mut steps, end) = match (side, swaps.iter().find(|s| s.build == k || s.probe == k)) {
                 // the build: the probe side's source and its ops before the probe, into the swapped build end
@@ -150,6 +150,7 @@ pub fn resolve<'g>(px: &mut Px<'g, '_>) -> Vec<Mechs<'g>> {
                 out.push(Mechs::new(px, v, pass.source, pass.steps, pass.end)); // alloc: Program
             }
         });
+        px.own_sites.push((k, sites, px.sites.len())); // alloc: Program
         // M6-HOSTED (main 09-28, wp1): a comparator its makers bound that a pool worker cannot call (it fills its state from
         // the thread-local type cache: an array's, a range's, a record's, an enum's, a user type's) runs on the leader
         if serial {
