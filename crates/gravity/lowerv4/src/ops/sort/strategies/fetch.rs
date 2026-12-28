@@ -102,7 +102,7 @@ pub(crate) fn run_row<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, ro
     let mut out = RowVals { row: Row { cells: mcx::reserved_in(n + 1, mcx) }, vals: mcx::reserved_in(n + 1, mcx), cols: (0..=n as u16).map(Some).collect_in(mcx), carry: row.carry.copy_in(mcx), next: row.next, at: row.at };
     for &c in keycols.iter() {
         let Some(k) = row.cols.get(c as usize).copied().flatten().map(usize::from) else { bug(node, "a fetch key past the row") };
-        let (cell, val) = (row.row.cells[k].clone(), row.vals[k]);
+        let (cell, val) = (row.row.cells[k], row.vals[k]);
         if !super::fetch_shape::packed_key(&cell.rep) {
             out.row.cells.push_in(cell);
             out.vals.push_in(val);
