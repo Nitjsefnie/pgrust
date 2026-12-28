@@ -10,7 +10,7 @@ setup
   create table parts2 partition of parts for values from (10) to (99);
   insert into parts select i, i % 5 from generate_series(1, 30) i;
   create table keyed (id int primary key);
-  insert into keyed select generate_series(1, 30);
+  insert into keyed select generate_series(1, 300);
   analyze;
 }
 
