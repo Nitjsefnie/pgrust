@@ -1,0 +1,28 @@
+# The secret scan's rules (.github/workflows/secrets.yml): gitleaks' own, and what is allowed here. The scan reads this file
+# from the commit a change is judged against, so an entry takes effect with the change after the one that adds it.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "PostgreSQL's own sources and tests, whose keys and passwords are published test data"
+paths = [
+    '''^crates/postgres-[0-9.]+-reference/''',
+    '''^crates/contrib/pgcrypto/sql/''',
+    '''^fixtures/pg-regress-mini/''',
+]
+
+[[allowlists]]
+description = "pgcrypto's test key again, in the unit test that reads it"
+condition = "AND"
+paths = ['''^crates/contrib/pgcrypto/src/pgp/mod\.rs$''']
+regexTarget = "line"
+regexes = ['''const RSA_SECKEY: &str = ''']
+
+[[allowlists]]
+description = "Library and function names that look like a key, and the web demo's analytics key, which every page of it sends"
+regexTarget = "line"
+regexes = [
+    '''libgssapi_krb5\.so''',
+    '''heap-side key metadata''',
+    '''phc_pShx8jpdxg92kob8f5UncCwLiBNE4BXVdBhLqGhtxebj''',
+]
