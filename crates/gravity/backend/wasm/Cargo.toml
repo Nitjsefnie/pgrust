@@ -14,11 +14,11 @@ gravity_ir = { workspace = true }
 stack_depth_core = { workspace = true }
 gravity_program = { workspace = true }
 gravity_abi = { workspace = true }
-wasm-encoder = "0.259"
+wasm-encoder = "0.264"
 
 [dev-dependencies]
 gravity_ir = { path = "../../ir", features = ["text-loader"] }
-wasm-encoder = "0.259"
+wasm-encoder = "0.264"
 gravity_interp = { workspace = true }
 gravity_decompose = { workspace = true }
 gravity_expr = { workspace = true }

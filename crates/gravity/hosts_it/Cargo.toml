@@ -145,7 +145,7 @@ indexcmds_seams = { workspace = true }
 adt_jsonb = { workspace = true }
 wchar = { workspace = true }
 memchr = "2"
-zstd = { version = "0.13", default-features = false }  # D4503: default features carry the pre-1.0 "legacy" frame decoders; every zstd dependent must keep them off
+zstd = { version = "0.14", default-features = false }  # D4503: default features carry the pre-1.0 "legacy" frame decoders; every zstd dependent must keep them off
 gravity_parallel = { workspace = true }
 test_boot = { workspace = true }
 seam_core = { workspace = true }
