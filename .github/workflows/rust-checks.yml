@@ -1,0 +1,57 @@
+name: rust checks
+
+# rustfmt and clippy over what a change adds (scripts/ci/rust_changed.py): most of the tree was written without either.
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths: ['**.rs', '**/Cargo.toml', Cargo.lock, rust-toolchain.toml, scripts/ci/rust_changed.py, .github/workflows/rust-checks.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  # the commit the change is made on: a pull request is checked out as its merge into main
+  PGRUST_BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+
+jobs:
+  rustfmt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: rustfmt
+        run: python3 scripts/ci/rust_changed.py fmt "$PGRUST_BASE"
+
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      # On main one at a time and the newest commit next.
+      group: clippy-${{ github.event_name == 'push' && github.ref || github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Install what the server links
+        run: |
+          .github/scripts/retry.sh sudo apt-get update
+          .github/scripts/retry.sh sudo apt-get install -y --no-install-recommends libre2-dev libabsl-dev
+      - name: clippy
+        # clippy::correctness is denied by default, and a denied finding in old code would stop the crates above it unread.
+        run: |
+          cargo clippy --workspace --all-targets --locked --message-format=json -- -W clippy::correctness > "$RUNNER_TEMP/clippy.json"
+          python3 scripts/ci/rust_changed.py clippy "$PGRUST_BASE" "$RUNNER_TEMP/clippy.json"
