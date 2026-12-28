@@ -48,7 +48,7 @@ pub fn locate<'g>(_mcx: Mcx<'_>, rel: &Relation<'_>, tid: &ItemPointerData, scra
     let id = id_of_tid(&rel.name(), ItemPointerGetBlockNumberNoCheck(tid), ItemPointerGetOffsetNumberNoCheck(tid))?;
     let path = crate::pathcache::path(rel)?;
     let held = |g: Option<Arc<Generation>>| g.and_then(|g| home(&g, &path.ext, id).map(|h| (g, h)));
-    let (gen, at) = match held(crate::ring::statement_view(rel)?) {
+    let (gen, at) = match held(crate::ring::planned_view(rel)?) {
         Some(x) => x,
         None => held(crate::ring::newest(rel)?).ok_or_else(not_valid)?,
     };

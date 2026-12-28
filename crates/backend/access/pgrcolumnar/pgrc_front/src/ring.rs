@@ -220,9 +220,10 @@ pub fn statement_view(rel: &Relation<'_>) -> PgResult<Option<Arc<Generation>>> {
     view_under(rel, &snap)
 }
 
-/// [`statement_view`] for a fact of planning: `None` too where the table was moved after the snapshot. A READ COMMITTED
-/// statement that waited for the move is planned under the snapshot it was parsed with and runs under a new one; a
-/// statement that runs under the old one raises at its scan.
+/// [`statement_view`] for a fact of planning, or for a row named by position: `None` too where the table was moved after
+/// the snapshot. A READ COMMITTED statement that waited for the move is planned under the snapshot it was parsed with and
+/// runs under a new one, and so does a foreign key's cascade whose triggers fire under the older one; a statement that runs
+/// under the old one raises at its scan.
 pub fn planned_view(rel: &Relation<'_>) -> PgResult<Option<Arc<Generation>>> {
     match statement_view(rel) {
         Err(e) if e.sqlstate() == types_error::ERRCODE_T_R_SERIALIZATION_FAILURE => Ok(None),

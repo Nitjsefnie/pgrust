@@ -57,3 +57,19 @@ count|min|max
   290|v1 |290
 (1 row)
 
+
+starting permutation: bc key c keys
+step bc: BEGIN; ALTER TABLE mwc SET TABLESPACE moved_wait_ts;
+step key: UPDATE mwp SET id = 7 WHERE id = 1; <waiting ...>
+step c: COMMIT;
+step key: <... completed>
+step keys: SELECT v, count(*) FROM mwc GROUP BY v ORDER BY v;
+v|count
+-+-----
+2|   60
+3|   60
+4|   60
+5|   60
+7|   60
+(5 rows)
+
