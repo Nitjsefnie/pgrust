@@ -65,29 +65,38 @@ pub struct HeldRef {
     pub owner: i32,
 }
 
+/// How `held_keep` and `held_back` behave.
+fn copies() -> HostFlags {
+    HostFlags { may_error: true, touches_memory: true, ..HostFlags::default() }
+}
+
 impl HeldRef {
     /// `v` (non-NULL where `ok`), a value of the region, copied to memory the next call finds: the copy's word.
     fn keep(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, words: Value, v: Value, ok: Value) -> Value {
         let (buf, owner) = (b.ptr_add(words, env.zero, 1, self.buf), b.ptr_add(words, env.zero, 1, self.owner));
-        self.copied(b, env, v, ok, ("held_keep", raw::held_keep as *const () as usize), &[env.ctx, buf, owner])
+        self.copied(b, env, v, ok, |b, word, len| {
+            let f = b.declare_host_once("held_keep", &[Type::Ptr, Type::Ptr, Type::Ptr, Type::I64, Type::I64], Some(Type::I64), raw::held_keep as *const () as usize, copies());
+            b.call_host(f, &[env.ctx, buf, owner, word, len], Some(Type::I64))
+        })
     }
 
     /// The kept value `v` (non-NULL where `ok`) laid in the region again, where the first evaluation put it: the rows read
     /// from it reach as far, and the next row's `keep` moves nothing they point into.
     fn back(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, region: Value, v: Value, ok: Value) -> Value {
-        self.copied(b, env, v, ok, ("held_back", raw::held_back as *const () as usize), &[region])
+        self.copied(b, env, v, ok, |b, word, len| {
+            let f = b.declare_host_once("held_back", &[Type::Ptr, Type::I64, Type::I64], Some(Type::I64), raw::held_back as *const () as usize, copies());
+            b.call_host(f, &[region, word, len], Some(Type::I64))
+        })
     }
 
-    fn copied(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, v: Value, ok: Value, (name, host): (&'static str, usize), to: &[Value]) -> Value {
+    /// `v`'s copy where `ok`, by the host `call` declares and calls over the datum's word and type length.
+    fn copied(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, v: Value, ok: Value, call: impl FnOnce(&mut FunctionBuilder<'_>, Value, Value) -> Option<Value>) -> Value {
         let (l_copy, l_on) = (b.create_block(&[]), b.create_block(&[Type::I64]));
         b.cond_br(ok, (l_copy, &[]), (l_on, &[env.zero]));
         b.switch_to(l_copy);
         let word = if b.value_type(v) == Type::Ptr { b.conv(ConvOp::PtrToInt, Type::I64, v) } else { v };
         let len = b.iconst(Type::I64, self.len as i64);
-        let args: PgVec<'_, Value> = to.iter().copied().chain([word, len]).collect_in(env.mcx);
-        let types: PgVec<'_, Type> = args.iter().map(|&a| b.value_type(a)).collect_in(env.mcx);
-        let f = b.declare_host_once(name, &types[..], Some(Type::I64), host, HostFlags { may_error: true, touches_memory: true, ..HostFlags::default() });
-        let at = b.call_host(f, &args[..], Some(Type::I64)).expect("a held value's host returns its place");
+        let at = call(b, word, len).expect("a held value's host returns its place");
         let failed = b.icmp(IntCond::Slt, at, env.zero);
         let l_failed = b.create_block(&[]);
         b.mark_cold(l_failed);
