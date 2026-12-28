@@ -557,6 +557,7 @@ impl EndMech for BuildEnd<'_> {
             b.br(l_join, &carry);
             b.switch_to(here);
         }
+        let (arms, foreign) = (self.arms || env.copied, self.foreign || env.copied);
         let verdict = self.hoist.map(|(_, ex, _)| crate::step::expr::emit(b, env, self.node, row, ex));
         let null = null.filter(|_| self.keep);
         let img = self.image_words(b, env, &cells, null);
@@ -584,7 +585,7 @@ impl EndMech for BuildEnd<'_> {
             };
             bp.is_some_and(|bp| code && !self.hoist.is_some_and(|h| h.0 == a) && (crate::dict::coderep::sk_bpchar_of(tf(c.cell.typid).as_ref()) != 0) == bp)
         };
-        let live = match vbits.is_some() || self.arms || self.foreign {
+        let live = match vbits.is_some() || arms || foreign {
             true => 0,
             false => self.sh.payload.iter().take(64).enumerate().filter(|&(_, &a)| row.col(a).is_some_and(|c| fp(a, &c))).fold(0u64, |m, (i, _)| m | 1 << i),
         };
@@ -598,7 +599,7 @@ impl EndMech for BuildEnd<'_> {
         let full = 8 * (words + 1 + self.sh.cols() + crate::ops::hashjoin::layout::null_words(self.sh.cols()) + 2 * live.count_ones() as usize);
         self.sh.fp_live.set(live);
         (self.sh.words.set(words as u8), self.sh.rec.set(full as u32), self.sh.range.set(words == 1 && !self.keys.pack));
-        if self.arms {
+        if arms {
             self.sh.arm_form(self.node, (words as u8, full as u32, self.compact.get(), self.sh.vbits.get()));
         }
         let rec = if self.compact.get() { 8 } else { full };
@@ -652,7 +653,7 @@ impl EndMech for BuildEnd<'_> {
             // its image
             let shown;
             let c = match c.cell.rep {
-                Rep::Code { .. } if self.foreign => {
+                Rep::Code { .. } if foreign => {
                     let (v, none) = rep::datum(&mut lx, c, &tf);
                     shown = Cell { rep: Rep::VarlenaPtr, at: At::Value(row.row.cells.len() as u16), null: Nullable::Maybe, ..*c.cell };
                     CellRef { cell: &shown, val: v, null: Some(none) }
@@ -678,7 +679,8 @@ impl EndMech for BuildEnd<'_> {
             // column in the third): a run's arms keep every by-reference column as an image. A literal's or a parameter's
             // bytes outlive the statement, and its NULL flag is a word of the program, not a constant (literals are not
             // baked into a program), so an arm over one would keep it by pointer while an arm over a scan copies
-            let copy = self.arms && by_ref;
+            // (so does a pipeline that also stores a recheck's row, whose bytes end with it)
+            let copy = arms && by_ref;
             let home = RetainHome::Record(LifeId(self.sh.build as u16));
             let k = if copy { rep::retain_copy(&mut lx, c, &tf, until, home) } else { rep::retain(&mut lx, c, &tf, until, home) };
             let (mut w, nul) = stored_word(&mut lx, self.node, &k, &tf);
@@ -700,7 +702,7 @@ impl EndMech for BuildEnd<'_> {
                 // reader renders it through the site of the pipeline that made it (walk.rs `joined`; spill/forms.rs's home
                 // rule), with join.payload_fp or without: D4445, a build fed by a group's emit has no site of its own, so
                 // the build's home left a code with no dictionary to render through
-                let made = match (c.cell.life.home, self.arms || self.foreign) {
+                let made = match (c.cell.life.home, arms || foreign) {
                     (crate::cell::CellHome::Record(l0), false) => Some(l0),
                     _ => None,
                 };
@@ -768,7 +770,7 @@ impl EndMech for BuildEnd<'_> {
         }
         // D2854: each arm of a build's Arms run (B4d) lowers this end; the shape keeps one form for all of them. An end
         // outside a run that is made again (a MERGE's spooled form, writesubplan_cte_drain) keeps its last making's form
-        if self.arms {
+        if arms {
             self.sh.settle_arm(self.node, kept, rel, quiet);
         } else {
             *self.sh.kept.borrow_mut() = kept;

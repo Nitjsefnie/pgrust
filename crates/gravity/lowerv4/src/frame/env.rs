@@ -172,6 +172,8 @@ pub struct Env<'e, 'p> {
     /// The JIT map's tags (frame/jit.rs): the body form being lowered and the pipeline end's mechanism.
     pub jit_body: &'static str,
     pub jit_end: &'static str,
+    /// The pipeline's end is lowered over a recheck's stored row too (`SourceMech::copy_entry`): what it keeps has one form.
+    pub copied: bool,
     /// D3194: the body `StepMech::rowfilter_guard` versions, where step j tests its build's Bloom words (join.rowfilter).
     pub rowfilter: Option<usize>,
     /// D3194: the block path's walked rows passed that step's block test (`StepMech::block_rowfilter`): no per-row test.
@@ -364,6 +366,7 @@ impl<'e, 'p> Env<'e, 'p> {
             single: None,
             every: false,
             jit_body: "fn",
+            copied: false,
             jit_end: "",
             rowfilter: None,
             prefiltered: false,

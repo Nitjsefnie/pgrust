@@ -1,0 +1,27 @@
+Parsed test spec with 2 sessions
+
+starting permutation: hold lock let
+step hold: BEGIN; UPDATE bc_t SET g = 2;
+step lock: SELECT t.id, q.x, q.n, q.l FROM bc_t t, (SELECT id, 'd' x, 1.25 n, CASE WHEN g = 1 THEN 'one' ELSE 'other' END l FROM bc_z WHERE id < 5 LIMIT 30) q WHERE q.id = t.id FOR UPDATE OF t; <waiting ...>
+step let: COMMIT;
+step lock: <... completed>
+id|x|   n|l    
+--+-+----+-----
+ 1|d|1.25|one  
+ 2|d|1.25|other
+ 3|d|1.25|other
+ 4|d|1.25|one  
+(4 rows)
+
+
+starting permutation: hold write let rows
+step hold: BEGIN; UPDATE bc_t SET g = 2;
+step write: UPDATE bc_t t SET x = q.x FROM (SELECT id, 'd' x FROM bc_z LIMIT 30) q WHERE q.id = t.id; <waiting ...>
+step let: COMMIT;
+step write: <... completed>
+step rows: SELECT x, g, count(*) FROM bc_t WHERE x = 'd' GROUP BY 1, 2;
+x|g|count
+-+-+-----
+d|2|   30
+(1 row)
+

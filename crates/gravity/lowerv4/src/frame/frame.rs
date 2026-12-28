@@ -349,6 +349,7 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
         cancel::header(&mut b, env.ctx, x.l_cancel, &[], env.mcx)
     };
     let copy = m.source.copy_entry().map(|_| (b.create_block(&[]), b.create_block(&[])));
+    env.copied = copy.is_some();
     stop::dispatch(&mut b, &env, l_open, copy.map_or(l_loop, |c| c.1));
     if let Some(c) = copy {
         copy_again(&mut b, &env, m, c, l_loop);
