@@ -121,6 +121,19 @@ pub fn own_row(slot: crate::catalog::RelSlot, id: u64) -> bool {
     OWN_ROWS.with(|p| p.borrow().range((slot, 0)..=(slot, id)).next_back().is_some_and(|(_, &end)| id < end))
 }
 
+/// The rows of `new` are the rows of `old` moved, not written anew, though a bulk load carried them: none is this
+/// transaction's where none of `old` was.
+// shortcut: where one of `old` was, all of `new` count as own (a check too many, never one too few); carry each row's ID over when that costs somebody
+pub fn rows_moved(old: crate::catalog::RelSlot, new: crate::catalog::RelSlot) {
+    OWN_ROWS.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.range((old, 0)..=(old, u64::MAX)).next().is_none() {
+            p.retain(|k, _| k.0 != new);
+        }
+    });
+    refit_cids();
+}
+
 /// IXBULKSORT: the placements of this transaction's cut bulk parts (ingest.rs).
 pub(crate) fn with_placed<R>(f: impl FnOnce(&mut Vec<crate::ingest::Placement>) -> R) -> R {
     let r = PLACED.with(|p| f(&mut p.borrow_mut()));
@@ -482,6 +495,11 @@ pub(crate) mod tests {
         assert!(!quiet(), "own rows recorded");
         let own = |t: u64| (38..53).filter(|&id| own_row((1, 1, t), id)).collect::<Vec<u64>>();
         assert_eq!((own(1), own(2)), (vec![40, 41, 42, 43, 44, 50], vec![]), "the rows between are another transaction's");
+        record_own_rows((1, 1, 3), [(1, 9)]);
+        rows_moved((1, 1, 1), (1, 1, 3));
+        assert!(own_row((1, 1, 3), 1), "moved from a table with own rows");
+        rows_moved((1, 1, 2), (1, 1, 3));
+        assert!(!own_row((1, 1, 3), 1) && own_row((1, 1, 1), 40), "moved from a table without");
         purge_writers();
         assert!(quiet() && !own_row((1, 1, 1), 40));
     }

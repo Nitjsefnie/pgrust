@@ -607,7 +607,7 @@ fn ATController<'mcx>(
             continue;
         }
         let r = table::table_open(mcx, tab.relid, NoLock)?;
-        let out = pgrc_front::seal_front(mcx, &r);
+        let out = pgrc_front::seal_front(mcx, &r, tab.rewrite == 0 && tab.subcmds[AT_PASS_SET_EXPRESSION].is_nil());
         r.close(NoLock)?;
         out?;
     }
@@ -2035,6 +2035,8 @@ fn ATRewriteTableOne<'mcx>(
     let changes_rowtype = !tab.newvals.is_empty()
         || (tab.rewrite & (AT_REWRITE_DEFAULT_VAL | AT_REWRITE_COLUMN_REWRITE) != 0
             && tab.relkind != types_rel::RELKIND_SEQUENCE);
+    // a rewrite of the column store's own: PostgreSQL moves the blocks or leaves them
+    let mut moves = false;
     // Added and dropped columns are metadata-only when PostgreSQL's heap's are: the parts keep their columns and
     // readers fill the added ones from attmissingval. Before any verify scan, which reads the new schema.
     if tab.relkind == RELKIND_RELATION || tab.relkind == types_rel::RELKIND_MATVIEW {
@@ -2049,6 +2051,7 @@ fn ATRewriteTableOne<'mcx>(
         };
         rel.close(NoLock)?;
         if rewrite? {
+            moves = tab.rewrite == 0;
             tab.rewrite |= AT_REWRITE_COLUMN_REWRITE;
         }
     }
@@ -2128,7 +2131,7 @@ fn ATRewriteTableOne<'mcx>(
             persistence,
             lockmode,
         )?;
-        ATRewriteTable(mcx, tab, oid_new_heap)?;
+        ATRewriteTable(mcx, tab, oid_new_heap, moves)?;
         // tablecmds.c:6009-6014: is_internal = !OidIsValid(tab->newTableSpace)
         // -- an explicit SET TABLESPACE is a user-initiated alter for hooks.
         commands_cluster::finish_heap_swap(
@@ -2160,7 +2163,7 @@ fn ATRewriteTableOne<'mcx>(
             || tab.verify_new_notnull
             || tab.partition_constraint.is_some()
         {
-            ATRewriteTable(mcx, tab, InvalidOid)?;
+            ATRewriteTable(mcx, tab, InvalidOid, false)?;
         }
         if tab.new_tablespace != InvalidOid {
             ATExecSetTableSpace(mcx, tab.relid, tab.new_tablespace, lockmode)?;
@@ -2316,10 +2319,20 @@ fn with_errtable(mut e: PgError, mcx: Mcx<'_>, nspoid: Oid, relname: &str) -> Pg
     e.with_table_name(relname.to_string())
 }
 
+/// `sum` = the number of positions added and a sum of their mixed bits, the same in any order.
+fn add_position(sum: &mut (u64, u64), tid: &types_tuple::ItemPointerData) {
+    let at = u64::from(types_tuple::ItemPointerGetBlockNumberNoCheck(tid)) << 16 | u64::from(types_tuple::ItemPointerGetOffsetNumberNoCheck(tid));
+    let mixed = (at ^ at >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    *sum = (sum.0 + 1, sum.1.wrapping_add(mixed ^ mixed >> 29));
+}
+
+// `moves`: a column table whose rows PostgreSQL would not write anew; they stay whose they were, and a transaction with
+// one snapshot must not see others' later changes through the copy.
 fn ATRewriteTable<'mcx>(
     mcx: Mcx<'mcx>,
     tab: &mut AlteredTableInfo<'mcx>,
     oid_new_heap: Oid,
+    moves: bool,
 ) -> PgResult<()> {
     // tablecmds.c:6371/6540: expressions run in the per-tuple context, reset
     // after every row. Declared before the states so it outlives them.
@@ -2491,6 +2504,25 @@ fn ATRewriteTable<'mcx>(
                 state.arm_result_mcx_raw(per_tuple.mcx());
             }
         }
+        // the rows this transaction's one snapshot sees, as their number and a sum over their positions, which are their
+        // identity; the copy's have to be the same
+        let mut seen = None;
+        if moves && xact::IsolationUsesXactSnapshot() {
+            let own = snapmgr::RegisterSnapshot(Some(&snapmgr::GetTransactionSnapshot()?))?.expect("registered snapshot");
+            let mut scan = tableam::table_beginscan_as(mcx, &oldrel, Some(own.clone()), &tab.old_desc)?;
+            let mut sum = (0u64, 0u64);
+            while tableam::table_scan_getnextslot(mcx, &mut scan, types_scan::ScanDirection::ForwardScanDirection, &mut oldslot)? {
+                add_position(&mut sum, &oldslot.base_mut().tts_tid);
+                if init_small::globals::InterruptPending() {
+                    postgres_seams::check_for_interrupts::call()?;
+                }
+            }
+            tableam::table_endscan(scan)?;
+            snapmgr::UnregisterSnapshot(Some(&own));
+            exectuples::exec_clear_tuple(&mut oldslot, mcx);
+            seen = Some(sum);
+        }
+        let mut copied = (0u64, 0u64);
         let snapshot = snapmgr::GetLatestSnapshot()?;
         let snapshot = snapmgr::RegisterSnapshot(Some(&snapshot))?.expect("registered snapshot");
         let mut scan = match tab.rewrite > 0 {
@@ -2503,6 +2535,9 @@ fn ATRewriteTable<'mcx>(
             types_scan::ScanDirection::ForwardScanDirection,
             &mut oldslot,
         )? {
+            if seen.is_some() {
+                add_position(&mut copied, &oldslot.base_mut().tts_tid);
+            }
             let insertslot: &mut types_slot::SlotData<'mcx>;
             if tab.rewrite > 0 {
                 let ns = newslot.as_mut().expect("rewrite has newslot");
@@ -2687,8 +2722,14 @@ fn ATRewriteTable<'mcx>(
         tableam::table_endscan(scan)?;
         snapmgr::UnregisterSnapshot(Some(&snapshot));
         drop(bistate.take());
+        if seen.is_some_and(|s| s != copied) {
+            return Err(pgrc_front::seal::changed_since());
+        }
         if let Some(nr) = &newrel {
             tableam::table_finish_bulk_insert(nr, ti_options)?;
+            if moves {
+                pgrc_front::rows_moved(&oldrel, nr);
+            }
         }
     }
 

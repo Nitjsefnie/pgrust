@@ -1,0 +1,37 @@
+Parsed test spec with 2 sessions
+
+starting permutation: moved see
+step moved: BEGIN; ALTER TABLE mv_c SET TABLESPACE regress_mv_space; UPDATE mv_c SET x = 1; ALTER TABLE mv_c ADD COLUMN y int; COMMIT;
+step see: SELECT id, p, x FROM mv_c ORDER BY 1;
+id|p|x
+--+-+-
+ 1|1|1
+(1 row)
+
+
+starting permutation: lock unlocked unlock see
+step lock: BEGIN; SELECT * FROM mv_p FOR UPDATE;
+id
+--
+ 1
+(1 row)
+
+step unlocked: BEGIN; ALTER TABLE mv_c SET TABLESPACE regress_mv_space; UPDATE mv_c SET x = 2; COMMIT;
+step unlock: COMMIT;
+step see: SELECT id, p, x FROM mv_c ORDER BY 1;
+id|p|x
+--+-+-
+ 1|1|2
+(1 row)
+
+
+starting permutation: written back see
+step written: BEGIN; INSERT INTO mv_c VALUES (2, 1, 0); SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED; ALTER TABLE mv_c SET TABLESPACE regress_mv_space; UPDATE mv_c SET x = 3 WHERE id = 2; ALTER TABLE mv_c ADD COLUMN y int;
+ERROR:  cannot ALTER TABLE "mv_c" because it has pending trigger events
+step back: ROLLBACK;
+step see: SELECT id, p, x FROM mv_c ORDER BY 1;
+id|p|x
+--+-+-
+ 1|1|0
+(1 row)
+

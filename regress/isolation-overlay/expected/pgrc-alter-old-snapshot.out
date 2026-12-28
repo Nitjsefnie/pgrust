@@ -1,0 +1,130 @@
+Parsed test spec with 2 sessions
+
+starting permutation: begin insert widen end see
+step begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+(2 rows)
+
+step insert: INSERT INTO os_c VALUES (3, 'c');
+step widen: ALTER TABLE os_c ALTER k TYPE varchar(9);
+ERROR:  could not serialize access due to concurrent update
+step end: COMMIT;
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+ 3
+(3 rows)
+
+
+starting permutation: begin insert move end see
+step begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+(2 rows)
+
+step insert: INSERT INTO os_c VALUES (3, 'c');
+step move: ALTER TABLE os_c SET TABLESPACE regress_os_space;
+ERROR:  could not serialize access due to concurrent update
+step end: COMMIT;
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+ 3
+(3 rows)
+
+
+starting permutation: begin delete move end see
+step begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+(2 rows)
+
+step delete: DELETE FROM os_c WHERE id = 2;
+step move: ALTER TABLE os_c SET TABLESPACE regress_os_space;
+ERROR:  could not serialize access due to concurrent update
+step end: COMMIT;
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+(1 row)
+
+
+starting permutation: begin insert vacuum move end
+step begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+(2 rows)
+
+step insert: INSERT INTO os_c VALUES (3, 'c');
+step vacuum: VACUUM os_c;
+step move: ALTER TABLE os_c SET TABLESPACE regress_os_space;
+ERROR:  could not serialize access due to concurrent update
+step end: COMMIT;
+
+starting permutation: begin own widen see move see end see
+step begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+(2 rows)
+
+step own: INSERT INTO os_c VALUES (4, 'd'); DELETE FROM os_c WHERE id = 1;
+step widen: ALTER TABLE os_c ALTER k TYPE varchar(9);
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 2
+ 4
+(2 rows)
+
+step move: ALTER TABLE os_c SET TABLESPACE regress_os_space;
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 2
+ 4
+(2 rows)
+
+step end: COMMIT;
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 2
+ 4
+(2 rows)
+
+
+starting permutation: begin insert anew see end
+step begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+(2 rows)
+
+step insert: INSERT INTO os_c VALUES (3, 'c');
+step anew: ALTER TABLE os_c ALTER id TYPE bigint;
+step see: SELECT id FROM os_c ORDER BY 1;
+id
+--
+ 1
+ 2
+ 3
+(3 rows)
+
+step end: COMMIT;

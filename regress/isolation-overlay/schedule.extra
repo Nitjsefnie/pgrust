@@ -533,3 +533,5 @@ test: setop-skipped-gate
 test: right-join-past-lazy-set
 test: cursor-lateral-limit
 test: union-arm-own-args
+test: pgrc-moved-rows
+test: pgrc-alter-old-snapshot

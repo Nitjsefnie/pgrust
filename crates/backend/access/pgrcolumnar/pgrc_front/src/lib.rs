@@ -154,14 +154,23 @@ pub fn alter_columns(rel: &Relation<'_>, old: Vec<ColSchema>) -> PgResult<()> {
     pgrc_am::ingest::publish_schema(rel, old).map(drop)
 }
 
-/// ALTER's seal first, under its AccessExclusiveLock; a segment the drain cannot lock stays for the union scan.
-pub fn seal_front<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>) -> PgResult<()> {
+/// ALTER's seal first, under its AccessExclusiveLock; a segment the drain cannot lock stays for the union scan. `kept`: an
+/// ALTER for which PostgreSQL writes no row anew, so that the transaction's snapshot goes on deciding what it sees.
+pub fn seal_front<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, kept: bool) -> PgResult<()> {
     if !is_pgrc_table(rel) || !ring::front_bearing(mcx, rel)? {
         return Ok(());
+    }
+    if kept {
+        seal::front_unchanged(mcx, rel)?;
     }
     maint::try_lock(rel.rd_id)?;
     rotate::rotate(mcx, rel, 1)?;
     seal::seal_all(mcx, rel).map(|_| ())
+}
+
+/// The rows of `new` are `old`'s, moved (`pgrc_am::session::rows_moved`).
+pub fn rows_moved(old: &Relation<'_>, new: &Relation<'_>) {
+    pgrc_am::session::rows_moved(ring::rel_slot(old), ring::rel_slot(new));
 }
 
 pub fn segments(parent: Oid) -> PgResult<Vec<Oid>> {

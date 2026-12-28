@@ -337,6 +337,37 @@ fn with_lock_timeout<T>(ms: i32, f: &mut dyn FnMut() -> PgResult<T>) -> PgResult
     f()
 }
 
+/// A part hides its rows by the transaction that made it, so a seal inside a transaction with one snapshot would show it
+/// the rows others committed since: with such a row in the front it fails, to be run again.
+pub(crate) fn front_unchanged<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>) -> PgResult<()> {
+    if !xact::IsolationUsesXactSnapshot() || !snapmgr::FirstSnapshotSet() {
+        return Ok(());
+    }
+    let Some(g) = ring::newest(rel)? else { return Ok(()) };
+    let own = snapmgr::RegisterSnapshot(Some(&snapmgr::GetTransactionSnapshot()?))?.expect("registered a snapshot");
+    let now = snapmgr::RegisterSnapshot(Some(&snapmgr::GetLatestSnapshot()?))?.expect("registered a snapshot");
+    for rec in ring::records(&g).iter().filter(|r| r.state != SegState::Sealed) {
+        let seg = table::table_open(mcx, rec.relid, types_rel::AccessShareLock)?;
+        let mut scan = heapam::heap_beginscan(mcx, &seg, Some(now.clone()), 0, PgVec::new_in(mcx), None, SO_TYPE_SEQSCAN | SO_ALLOW_PAGEMODE)?;
+        while let Some(tup) = heapam::heap_getnext(&mut scan, ScanDirection::ForwardScanDirection)? {
+            let xmin = tup.t_data().xmin();
+            if !xact_seams::transaction_id_is_current_transaction_id::call(xmin) && snapmgr::XidInMVCCSnapshot(xmin, &own)? {
+                return Err(changed_since());
+            }
+        }
+        heapam::heap_endscan(scan)?;
+        seg.close(NoLock)?;
+    }
+    snapmgr::UnregisterSnapshot(Some(&now));
+    snapmgr::UnregisterSnapshot(Some(&own));
+    Ok(())
+}
+
+/// A table another transaction changed after this one's snapshot cannot be moved or sealed under it.
+pub fn changed_since() -> Box<PgError> {
+    Box::new(PgError::error("could not serialize access due to concurrent update").with_sqlstate(types_error::ERRCODE_T_R_SERIALIZATION_FAILURE))
+}
+
 #[derive(Default)]
 struct LocalRuns {
     runs: Vec<(u32, u32)>,
