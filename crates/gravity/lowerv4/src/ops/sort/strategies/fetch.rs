@@ -10,7 +10,7 @@ use core::cell::Cell as Once;
 
 use gravity_abi::ctx::{lane, site_off};
 use gravity_abi::site::{site, MAX_FETCH_ROWS};
-use gravity_decompose::catalog::typefacts::{row_of, TypeFacts};
+use gravity_decompose::catalog::typefacts::{row_of, KeyColl, TypeFacts};
 use gravity_decompose::graph::Bound;
 use gravity_decompose::{Am, Op, Source};
 use gravity_ir::builder::FunctionBuilder;
@@ -56,7 +56,7 @@ pub(crate) fn of<'g>(px: &Px<'g, '_>, k: usize) -> Option<(u32, PgVec<'g, i16>, 
     let (sd, cols) = sort_of(px, k);
     // a union arm's locator is its own leaf's: the emit fetches through one relation, so a union's arms keep full rows;
     // a LATERAL top run per outer row (a rerun set member) keeps them too, read by RunEmit, which re-opens per run
-    if !res::on(px, TOPK_FETCH) || !crate::props::topk_wide(k, p, sd, Some(cols), px.mcx()) || crate::ops::sort::lower::union_arm(p).is_some() || crate::rerun::sets::in_owner_set(px.gx, k) {
+    if !res::on(px, TOPK_FETCH) || !crate::props::topk_wide(px.gx, k, p, sd, Some(cols), px.mcx()) || crate::ops::sort::lower::union_arm(p).is_some() || crate::rerun::sets::in_owner_set(px.gx, k) {
         return None;
     }
     // D3585: a relation set's TIDs are each relation's own: its top keeps full rows; so does a rows-road site (G4)
@@ -74,30 +74,47 @@ pub(crate) fn locator_word(b: &mut FunctionBuilder<'_>, l: Locator, heap: bool) 
     b.int_bin(IntBinOp::Or, block, l.offset)
 }
 
-/// The run row of the fetch form over the full row's `full`: each key's column once (by value), then the locator word.
+/// The run row of the fetch form over the full row's `full`: each key's column once (by value; a packed numeric's as the
+/// int8 word that orders it, `run_row`), then the locator word.
 pub(crate) fn narrow<'g>(full: &Shape, node: i32, mcx: Mcx<'g>) -> (Shape, PgVec<'g, u16>) {
     let mut keycols: PgVec<'_, u16> = PgVec::new_in(mcx);
     full.keys.iter().for_each(|k| if !keycols.contains(&k.col) { keycols.push_in(k.col) });
     let keys: Vec<Key> = full.keys.iter().map(|k| Key { col: keycols.iter().position(|&c| c == k.col).unwrap_or(0) as u16, ..*k }).collect(); // alloc: Program
-    let mut cols: Vec<Col> = keycols.iter().map(|&c| full.cols[c as usize]).collect(); // alloc: Program
+    let Some(tf) = row_of(INT8) else { bug(node, "no int8 type facts") };
+    let word = Col { tf: *tf, form: Form::Word };
+    // a numeric key with no tail and no comparator is a narrow packed lane's: its word alone orders it (keylane.rs `tails`)
+    let packed = |c: u16| full.cols[c as usize].tf.image.is_num_form() && full.keys.iter().all(|k| k.col != c || k.tail == 0 && k.proc == 0);
+    let mut cols: Vec<Col> = keycols.iter().map(|&c| if packed(c) { word } else { full.cols[c as usize] }).collect(); // alloc: Program
     if full.spec != 0 || cols.iter().any(|c| c.form != Form::Word) {
         bug(node, "a fetch top whose key is not a by-value word (topk_wide)");
     }
-    let Some(tf) = row_of(INT8) else { bug(node, "no int8 type facts") };
-    cols.push(Col { tf: *tf, form: Form::Word }); // alloc: Program
+    cols.push(word); // alloc: Program
     let (nk, n) = (keys.len() as u32, cols.len() as u32);
     let rec_off = 16 * nk + 8 * n + n.next_multiple_of(8);
     (Shape { cols, keys, row_bytes: rec_off, spec: 0, rec_off }, keycols)
 }
 
-/// The producer's row for the run: its key columns (`keycols`, by the full row's column) and the locator `loc`.
-pub(crate) fn run_row<'e>(row: &RowVals, keycols: &[u16], loc: Value, node: i32, mcx: Mcx<'e>) -> RowVals<'e> {
+/// The producer's row for the run: its key columns (`keycols`, by the full row's column; a packed numeric's as its order
+/// word, `narrow`) and the locator `loc`.
+pub(crate) fn run_row<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, keycols: &[u16], loc: Value, node: i32) -> RowVals<'e> {
+    let mcx = env.mcx;
     let n = keycols.len();
     let mut out = RowVals { row: Row { cells: mcx::reserved_in(n + 1, mcx) }, vals: mcx::reserved_in(n + 1, mcx), cols: (0..=n as u16).map(Some).collect_in(mcx), carry: row.carry.copy_in(mcx), next: row.next, at: row.at };
     for &c in keycols.iter() {
         let Some(k) = row.cols.get(c as usize).copied().flatten().map(usize::from) else { bug(node, "a fetch key past the row") };
-        out.row.cells.push_in(row.row.cells[k].clone());
-        out.vals.push_in(row.vals[k]);
+        let (cell, val) = (row.row.cells[k].clone(), row.vals[k]);
+        if !super::fetch_shape::packed_key(&cell.rep) {
+            out.row.cells.push_in(cell);
+            out.vals.push_in(val);
+            continue;
+        }
+        let (Some(cr), Some(tf)) = (row.col(c as i16 + 1), row_of(cell.typid)) else { bug(node, "a packed fetch key past the row") };
+        let mut cx = env.lx(b, node);
+        let w = crate::rep::order_words(&mut cx, cr, tf, KeyColl::NONE);
+        env.memo = cx.memo;
+        let crate::rep::Words { w: [Some(w), None], exact: true } = w else { bug(node, "a packed fetch key that is not one exact word") };
+        out.row.cells.push_in(Cell { rep: Rep::Word { bytes: 8 }, typid: INT8, num: NumTypmod::NONE, life: cell.life, at: At::Value(0), null: cell.null });
+        out.vals.push_in((w, val.1));
     }
     let life = CellLife { until: Until::Row, home: CellHome::RowCx };
     out.row.cells.push_in(Cell { rep: Rep::Word { bytes: 8 }, typid: INT8, num: NumTypmod::NONE, life, at: At::Locator, null: Nullable::Never });

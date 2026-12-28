@@ -121,3 +121,26 @@ fn row_top_k_walks_a_scan_of_its_filter_and_key_lanes() {
         }
     }
 }
+
+/// `ORDER BY latitude` (numeric(9, 6), a packed lane whose word orders it): the run keeps that word and the locator, so
+/// the scan reads the key and the filter's column alone; a numeric wider than one word keeps every column by value.
+#[test]
+fn a_top_by_a_packed_numeric_fetches_its_rows_late() {
+    let walk = ":sortColIdx ( 3) :sortOperators ( 2062) :collations ( 0) :nullsFirst ( false) :gravity_rewrite ZoneWalk { attno: 3, desc: false, nulls_first: false }";
+    let by_latitude = plan("fieldobs-038").replace(walk, ":sortColIdx ( 32) :sortOperators ( 1754) :collations ( 0) :nullsFirst ( false)").replace("-- op 2062 family=434 strat=1", "-- op 1754 family=1988 strat=1");
+    let wide = by_latitude.replace("latitude typid=1700 typmod=589834", "latitude typid=1700 typmod=1966086");
+    assert!(by_latitude.contains(":sortColIdx ( 32)") && wide != by_latitude);
+    for (text, want) in [(&by_latitude, Some(vec![30, 32])), (&wide, None)] {
+        let l = match common::lower_fixture(text) {
+            Some(Ok(l)) => l,
+            Some(Err(e)) => panic!("lowers: {e:?}"),
+            None => panic!("decompose refused"),
+        };
+        let mut attnos: Vec<i16> = l.descs.sites[0].lanes().iter().filter_map(|x| if let LaneId::Attr(a) = x.id { Some(a) } else { None }).collect();
+        attnos.sort_unstable();
+        match want {
+            Some(want) => assert_eq!(attnos, want, "latitude (the key) and source_url (the filter)"),
+            None => assert_eq!(attnos.len(), 37),
+        }
+    }
+}

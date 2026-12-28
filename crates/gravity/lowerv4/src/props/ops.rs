@@ -40,7 +40,7 @@ impl<'p> Walk<'_, '_, 'p> {
                 // V4R-126: road topk.fetch's shape (props/topk.rs), which runs/fetch.rs reads too
                 // a nest inner's pipeline is outside the graph's list: decided there, filed as no guard (key.rs `decide`)
                 let at = self.gx.pipelines().iter().position(|q| std::ptr::eq(q, p));
-                if topk_wide(at.unwrap_or(usize::MAX), p, d, input, self.gx.mcx) {
+                if topk_wide(self.gx, at.unwrap_or(usize::MAX), p, d, input, self.gx.mcx) {
                     self.p.add(Prop::TopkWide);
                 }
                 let agg_sort = at.is_some_and(|k| self.gx.end_need(k) == KindId::RunsTopkGroups || !crate::frame::iface::run_holds_rows(self.gx, k));

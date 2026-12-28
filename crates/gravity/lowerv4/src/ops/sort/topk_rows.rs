@@ -725,7 +725,7 @@ impl<'g> EndMech for TopEnd<'g> {
         let fetched = self.fetch.as_ref().map(|(kc, heap)| {
             let Some(l) = env.loc else { bug(self.node, "a fetch top over a source without a locator") };
             let loc = crate::ops::sort::strategies::fetch::locator_word(b, l, *heap);
-            crate::ops::sort::strategies::fetch::run_row(row, kc, loc, self.node, env.mcx)
+            crate::ops::sort::strategies::fetch::run_row(b, env, row, kc, loc, self.node)
         });
         let row = fetched.as_ref().unwrap_or(row);
         if let Some(st) = &self.stop {

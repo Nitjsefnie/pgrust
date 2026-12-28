@@ -15,6 +15,8 @@ use mcx::{GrowIn, Mcx, PgVec};
 use types_nodes::list::NodeList;
 use types_nodes::primnodes::TargetEntry;
 
+use crate::graph::Gx;
+
 const MACHINE: &str = "box 56: c8g, Graviton 4 (Neoverse V2), 16 vCPU";
 /// The dev corpus (never a benchmark's tables or the census's): md5-shuffled pgrcolumnar tables of 5,000, 20,000, 50,000,
 /// 200,000 and 1,000,000 rows, an int8 hash key, int8 entries (0 - 40) and text entries (low-NDV and unique, code lanes
@@ -91,18 +93,23 @@ struct NoEstimate {
 }
 const NO_ESTIMATE: NoEstimate = NoEstimate { cols: 32, refs: 8 };
 
+/// What opening a pgrc part's ranked code lane costs a distinct value (a verbatim text by value: the part's values sorted
+/// and kept), a sixteenth of it: the ranks stay for later readers of the part.
+const RANK: Fitted = Fitted { ns: 300.0 / 16.0, machine: "x86-64 server, 12 cores", corpus: "l_comment of a 6,000,000-row lineitem, LIMIT 20", anchor: Anchor::Read };
+
 /// Road topk.fetch's shape (V4R-169; D519: a heap's winners by TID): pipeline `p`'s (graph pipeline `k`) top over rows (a
 /// top-k or a pgrc zone walk, not WITH TIES) straight over a pgrc or heap range scan, every entry of
 /// its sorted row (`input`, the projection before the sort) a bare column of that scan the fetch site reads (a 2 / 4 / 8-byte word, a code, a
-/// varlena lane, or on pgrc a fixed-length by-reference one), every key such a word, and fetching late cheaper than keeping the row by value (`fetch_pays` over the
+/// varlena lane, or on pgrc a fixed-length by-reference one), every key such a word or a narrow packed numeric lane (`Rep::PackedNum`: its exact order word), and fetching late cheaper than keeping the row by value (`fetch_pays` over the
 /// scan's estimated rows and the entries beside the keys; with no estimate of the rows the scan reads, `NO_ESTIMATE`'s
-/// counts unless the cost rule fetches over the rows past a filter). The bound is a constant count plus a constant (or no) offset (`fetchable_bound`): the top keeps `count + offset`
+/// counts unless the cost rule fetches over the rows past a filter), or cheaper than ranking the texts only the top reads
+/// (`ranks_pay`). The bound is a constant count plus a constant (or no) offset (`fetchable_bound`): the top keeps `count + offset`
 /// rows, the emit fetches the `count` its Limit hands on (the offset's rows never: strategies/fetch.rs), one request of at
 /// most `MAX_FETCH_ROWS` (CAP-25); `fetch_pays` prices both.
-pub(crate) fn topk_wide(k: usize, p: &PipelineNode<'_>, d: &SortDesc<'_>, input: Option<&NodeList<'_>>, mcx: Mcx<'_>) -> bool {
+pub(crate) fn topk_wide(gx: &Gx<'_, '_>, k: usize, p: &PipelineNode<'_>, d: &SortDesc<'_>, input: Option<&NodeList<'_>>, mcx: Mcx<'_>) -> bool {
     let (SortForm::TopK { count, offset, ties: false } | SortForm::Walk { count, offset, ties: false, .. }) = d.form else { return false };
     let Some((kept, fetched)) = fetchable_bound(count, offset) else { return false };
-    let (Source::Range { site, am, scanrelid, .. }, Some(l)) = (&p.source, input) else { return false };
+    let (Source::Range { site, am, scanrelid, relid, .. }, Some(l)) = (&p.source, input) else { return false };
     let Some(heap) = reads(*am, &d.form, crate::ops::sort::lower::union_arm(p).is_some()) else { return false };
     let lane = |te: &TargetEntry<'_>| {
         let v = te.expr.as_var().filter(|v| v.varno == *scanrelid as i32 && v.varattno >= 1)?;
@@ -122,7 +129,7 @@ pub(crate) fn topk_wide(k: usize, p: &PipelineNode<'_>, d: &SortDesc<'_>, input:
     for key in d.keys.iter() {
         match key_entry(key.resno) {
             // USEROP: a CompareFn key compares through its comparator's tail, which the narrow row does not carry
-            Some(e) if lanes[e].kind == lane::KIND_BYVAL && !key.compare_fn() => keyed[e] = true,
+            Some(e) if (lanes[e].kind == lane::KIND_BYVAL || packed_key(&lanes[e].rep)) && !key.compare_fn() => keyed[e] = true,
             _ => return false,
         }
     }
@@ -131,10 +138,47 @@ pub(crate) fn topk_wide(k: usize, p: &PipelineNode<'_>, d: &SortDesc<'_>, input:
     let beside_refs = lanes.iter().zip(&keyed).filter(|(x, &is_key)| !is_key && x.kind != lane::KIND_BYVAL).count() as u64;
     // the estimate counts the rows the scan reads only where no op before the top drops a row (a gate passes all or none)
     let filtered = p.ops.iter().take_while(|op| !matches!(op, Op::Sort(_))).any(|op| !matches!(op, Op::Project(_) | Op::Gate(_)));
+    // the entries of the code lanes that rank each part's values and that nothing before the top reads: by value alone
+    // opens them. A fact of the relation, not of the estimate: no guard, a stale count picks the slower of two right forms
+    let ranked = |x: &gravity_program::LaneDesc| match x.id {
+        LaneId::Attr(a) if x.kind == lane::KIND_CODES && !gx.facts.att_dict(*relid, a) && !read_before(p, *scanrelid as i32, a) => gx.facts.att_entries(*relid, a),
+        _ => None,
+    };
+    let entries: u64 = lanes.iter().zip(&keyed).filter(|(_, &is_key)| !is_key).filter_map(|(x, _)| ranked(x)).sum();
+    if !heap && ranks_pay(anchor::ratios(), entries, fetched, words as usize, beside_refs as usize) {
+        return true;
+    }
     // KEY-PREDICTED-ROWS road (b): the form decided on the scan's estimate is a guard of the program
     // a[1] carries the fetched rows above the by-value entries, a[2] the filter above the by-reference ones (all far under 2^32)
     // a[3]'s top bit: a heap's units
     gravity_lower::inputs::key::decide(k, false, p.desc.predicted_rows, fetch_form, [kept, fetched << 32 | words, (filtered as u64) << 32 | beside_refs, (heap as u64) << 63 | (lanes.len() as u64) << 32 | refs]) != 0
+}
+
+/// A key's packed numeric lane whose values fit one exact order word (rep/packednum/order.rs), which the narrow run keeps.
+pub(super) fn packed_key(r: &Rep) -> bool {
+    matches!(r, Rep::PackedNum { facts, .. } if facts.narrow())
+}
+
+/// Whether an op before the top (its projection aside) may read column `attno` of the scan `rel`.
+fn read_before(p: &PipelineNode<'_>, rel: i32, attno: i16) -> bool {
+    p.ops.iter().take_while(|op| !matches!(op, Op::Sort(_))).any(|op| {
+        let (Op::Filter(q) | Op::Gate(q)) = op else { return !matches!(op, Op::Project(_)) };
+        let mut read = false;
+        let known = gravity_decompose::expr::walk(*q, &mut |x| {
+            read |= x.as_var().is_some_and(|v| v.varno == rel && v.varlevelsup == 0 && (v.varattno == attno || v.varattno <= 0));
+            true
+        });
+        read || !known
+    })
+}
+
+/// Whether ranking `entries` distinct texts, which the by-value form's code lanes do and a fetch never does, costs more
+/// than the whole late fetch of `fetched` rows of `words` by-value and `refs` by-reference entries.
+fn ranks_pay(r: &Ratios, entries: u64, fetched: u64, words: usize, refs: usize) -> bool {
+    let beside = core::iter::repeat_n(&PGRC.word, words).chain(core::iter::repeat_n(&PGRC.byref, refs));
+    let f = fetched as f64;
+    let fetch: f64 = beside.map(|e| e.fetch.on(r) * f + e.lane.on(r)).sum();
+    RANK.on(r) * entries as f64 > PGRC.site.on(r) + PGRC.row.on(r) * f + fetch
 }
 
 /// `topk_wide`'s relation gate, `Some(heap)` where the fetch form reads the relation: a pgrc range under a top or a zone
@@ -304,6 +348,17 @@ mod tests {
             let moved: Vec<usize> = (0..shapes.len()).filter(|&i| at[i] != reference[i]).collect();
             println!("census\t{name}\tfetch forms {at:?}\tmoved shapes {moved:?}");
         }
+    }
+
+    /// `select * .. order by .. limit 20` over a table with one long verbatim text: its ranks are the whole cost.
+    #[test]
+    fn a_verbatim_text_is_fetched_once_its_ranks_cost_more_than_the_fetch() {
+        let r = &Ratios::ONE;
+        assert!(ranks_pay(r, 4_500_000, 20, 10, 5), "4,500,000 texts ranked for 20 rows");
+        assert!(!ranks_pay(r, 0, 20, 10, 5) && !ranks_pay(r, 5_000, 20, 10, 5), "dictionaries alone, or a small table");
+        assert!(!ranks_pay(r, 20_000, 1000, 10, 5), "1,000 rows fetched against 20,000 texts");
+        let num = |p, s| Rep::PackedNum { facts: gravity_program::NumTypmod::of(p, s), form: gravity_program::NumForm::Window };
+        assert!(packed_key(&num(12, 2)) && packed_key(&num(18, 4)) && !packed_key(&num(30, 2)) && !packed_key(&Rep::Word { bytes: 8 }));
     }
 
     /// `fetch_form`'s arguments for a top of `kept` rows (all fetched) with `words` / `refs` entries beside one word key.
