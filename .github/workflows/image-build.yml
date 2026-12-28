@@ -1,0 +1,114 @@
+name: image build
+
+# Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64, starts it and keeps its binaries as the artifact `pgrust-bin`.
+# docker-image.yml calls it for branches and tags, ci-gate.yml for pull requests; it runs the repository's build and holds no
+# write token.
+
+on:
+  workflow_call:
+    inputs:
+      cargo_profile:
+        type: string
+        default: release
+      pgo:
+        type: boolean
+        default: false
+      features:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    # A release build of the whole workspace (thin LTO, one codegen unit) from an empty cache.
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A hosted runner promises 14 GiB free and mostly has far more; a build that trains needs about 20 for two target directories.
+      # Removing the toolchains takes one to three minutes, so only where the space is short.
+      - name: Free disk space
+        run: |
+          if [ "$(df --output=avail -B1G / | tail -1)" -lt 40 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            docker system prune -af > /dev/null
+          fi
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Build id
+        run: echo "BUILD_ID=${GITHUB_SHA::10}" >> "$GITHUB_ENV"
+
+      # This commit's profile or else the newest of `main`; functions changed since it was made are built without one.
+      # With none at all the Dockerfile trains here.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pgo
+        if: github.ref_type == 'tag' || inputs.pgo
+        with:
+          path: pgo-profile
+          key: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/pgrust/Dockerfile
+          build-args: |
+            PGRUST_BUILD_ID=${{ env.BUILD_ID }}
+            CARGO_PROFILE=${{ github.ref_type == 'tag' && 'dist' || inputs.cargo_profile || 'release' }}
+            PGO=${{ (inputs.pgo || github.ref_type == 'tag') && '1' || '0' }}
+            FEATURES=${{ inputs.features }}
+          build-contexts: ${{ steps.pgo.outputs.cache-matched-key && 'profile=pgo-profile' || '' }}
+          tags: pgrust:built
+          outputs: type=docker,dest=${{ runner.temp }}/pgrust-image.tar
+
+      # The image as it will ship: initialise a cluster, start, and answer a query over TCP.
+      - name: Smoke test
+        run: |
+          docker load -i "$RUNNER_TEMP/pgrust-image.tar"
+          docker run -d --name smoke -e POSTGRES_PASSWORD=smoke pgrust:built
+          # ready over TCP: the entrypoint's first-init server answers on the socket alone before the real one starts
+          for _ in $(seq 1 60); do
+            docker exec smoke pg_isready -h 127.0.0.1 -U postgres -d postgres && break
+            sleep 2
+          done
+          docker exec -e PGPASSWORD=smoke smoke psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc \
+            'create table t (a int primary key, b text); insert into t select g, g::text from generate_series(1, 1000) g; update t set b = b || a where a % 2 = 0; select count(*), sum(length(b)) from t; select version()'
+          # the official postgres image's locale: a dump restored here keeps its text order
+          docker exec -e PGPASSWORD=smoke smoke psql -h 127.0.0.1 -U postgres -d postgres -Atc \
+            "select datcollate, (select string_agg(x, ',' order by x) from unnest(array['Bash', 'analyst']) x) from pg_database where datname = 'postgres'" \
+            | tee /dev/stderr | grep -qx 'en_US.utf8|analyst,Bash'
+          docker logs smoke 2>&1 | tail -20
+          docker rm -fv smoke
+
+      # postgres, initdb, psql, pg_isready and share/ as the image holds them, for a host with the image's libraries.
+      - name: Extract the binaries
+        run: |
+          id="$(docker create pgrust:built)"
+          docker cp "$id:/usr/local/pgrust/bin" "$RUNNER_TEMP/pgrust-bin"
+          docker rm "$id"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/pgrust-bin.tar.gz" pgrust-bin
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pgrust-bin
+          path: ${{ runner.temp }}/pgrust-bin.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: pgrust-image
+          path: ${{ runner.temp }}/pgrust-image.tar
+          retention-days: 1
+          if-no-files-found: error
