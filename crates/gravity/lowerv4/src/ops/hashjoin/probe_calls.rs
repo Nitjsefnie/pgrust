@@ -140,7 +140,9 @@ impl Calls {
     pub(crate) fn make(px: &mut Px<'_, '_>, k: usize, j: usize, outer_first: bool) -> Calls {
         let mut word = |i: u8| px.frame_word(WordKey::Open { face: Face::Join, k, j: crate::frame::px::key_j(j), i }) as i32 * 8;
         let (mode, seen) = (word(2), word(3));
-        let marks = matches!(px.gx.pipelines()[k].ops.get(j), Some(Op::Join(JoinDesc::Probe { jointype: JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI, .. })));
+        let gx = px.gx;
+        let marks = matches!(gx.pipelines()[k].ops.get(j), Some(Op::Join(JoinDesc::Probe { jointype: JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI, slot, .. }))
+            if gx.life_of(k, *slot).is_some_and(|l| crate::ops::hashjoin::probe_marks::first_arm(gx, k, l.0 as usize)));
         let close = !outer_first && px.seek_keyed.contains(&k);
         Calls { mode, seen, outer_first, marks, close, shut: core::cell::Cell::new(None) }
     }

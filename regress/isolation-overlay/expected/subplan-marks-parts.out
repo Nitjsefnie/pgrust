@@ -1,0 +1,64 @@
+Parsed test spec with 1 sessions
+
+starting permutation: full right outer anti semi union rows
+step full: SELECT n, l.* FROM mp_o o, LATERAL (SELECT count(*), count(a), count(b), sum(b.id) FROM mp_a a FULL JOIN mp_b b ON a.id = b.id WHERE b.id IS DISTINCT FROM o.k) l ORDER BY n;
+n|count|count|count|sum
+-+-----+-----+-----+---
+1|  300|  299|   12|304
+2|  300|  299|   12|296
+3|  300|  299|   12|288
+4|  300|  299|   12|280
+(4 rows)
+
+step right: SELECT n, l.* FROM mp_o o, LATERAL (SELECT count(*), count(a), count(b), sum(b.id) FROM mp_a a RIGHT JOIN mp_b b ON a.id = b.id WHERE a.id IS DISTINCT FROM o.k) l ORDER BY n;
+n|count|count|count|sum
+-+-----+-----+-----+---
+1|   12|   11|   12|304
+2|   12|   11|   12|296
+3|   12|   11|   12|288
+4|   12|   11|   12|280
+(4 rows)
+
+step outer: SELECT n, l.* FROM mp_o o, LATERAL (SELECT count(*), count(a), count(b), sum(b.id) FROM (SELECT * FROM mp_a WHERE id <> o.k) a RIGHT JOIN mp_b b ON a.id = b.id) l ORDER BY n;
+n|count|count|count|sum
+-+-----+-----+-----+---
+1|   13|   11|   13|312
+2|   13|   11|   13|312
+3|   13|   11|   13|312
+4|   13|   11|   13|312
+(4 rows)
+
+step anti: SELECT n, l.* FROM mp_o o, LATERAL (SELECT count(*), sum(b.id) FROM mp_b b WHERE NOT EXISTS (SELECT FROM mp_a a WHERE a.id = b.id AND a.id <> o.k)) l ORDER BY n;
+n|count|sum
+-+-----+---
+1|    2|  8
+2|    2| 16
+3|    2| 24
+4|    2| 32
+(4 rows)
+
+step semi: SELECT n, l.* FROM mp_o o, LATERAL (SELECT count(*), sum(b.id) FROM mp_b b WHERE EXISTS (SELECT FROM mp_a a WHERE a.id = b.id AND a.id <> o.k)) l ORDER BY n;
+n|count|sum
+-+-----+---
+1|   11|304
+2|   11|296
+3|   11|288
+4|   11|280
+(4 rows)
+
+step union: SELECT n, l.* FROM mp_o o, LATERAL (SELECT count(*), sum(b.id) FROM (SELECT id FROM mp_a1 UNION ALL SELECT id FROM mp_a2 UNION ALL SELECT id FROM mp_a3) a RIGHT JOIN mp_b b ON a.id = b.id WHERE a.id IS NULL AND b.id <> o.k * 6) l ORDER BY n;
+n|count|sum
+-+-----+---
+1|    1|  0
+2|    1|  0
+3|    1|  0
+4|    1|  0
+(4 rows)
+
+step rows: SELECT n, l.id FROM mp_o o, LATERAL (SELECT b.id FROM mp_a a FULL JOIN mp_b b ON a.id = b.id WHERE a.id IS NULL AND b.id IS DISTINCT FROM o.k OFFSET 0) l WHERE n < 3 ORDER BY 1, 2;
+n|id
+-+--
+1| 0
+2| 0
+(2 rows)
+

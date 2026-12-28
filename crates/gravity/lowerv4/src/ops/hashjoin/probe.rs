@@ -442,7 +442,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
     // open, as PG's rescan resets the kept table's match flags; one that may spill refuses by name
     let reset = crate::ops::hashjoin::probe_marks::over_kept(gx, k, j, life.0 as usize).then(|| match kept {
         Some(_) => crate::refuse!(node, Reason::Shape { why: ShapeWhy(crate::ops::hashjoin::probe_marks::KEPT_SPILL) }),
-        None => crate::ops::hashjoin::probe_marks::Reset,
+        None => crate::ops::hashjoin::probe_marks::Reset { first: crate::ops::hashjoin::probe_marks::first_arm(gx, k, life.0 as usize) },
     });
     let semi_hands = jt == JoinType::JOIN_RIGHT_SEMI && gx.spooled_drain(k).is_some_and(|(d, _)| gx.semi_hands(d));
     let share = fill.is_some_and(|f| f.left) && gx.fills_share(k);

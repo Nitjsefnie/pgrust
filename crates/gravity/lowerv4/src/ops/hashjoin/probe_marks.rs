@@ -25,8 +25,11 @@ use crate::ops::hashjoin::build::{region, ALLOW, A_MARKS, KEPT, MARKS, N, PHASE}
 /// The Shape of a member's marking probe over a kept table that may spill.
 pub(crate) const KEPT_SPILL: &str = "a rerun set's RIGHT / FULL / RIGHT SEMI / RIGHT ANTI hash probe over a table kept across re-runs that may spill (its spilled partitions' match marks outlive a run, where PG's rescan resets them: ExecHashTableResetMatchFlags; D2592)";
 
-/// A member's marking probe over a kept table: it zeroes the table's marks at each open.
-pub(crate) struct Reset;
+/// A member's marking probe over a kept table. `first`: it zeroes the table's marks at each open; a later arm of the same
+/// outer Append (a pipeline of its own) adds its marks to those of the arms before it, which the same run set.
+pub(crate) struct Reset {
+    pub(crate) first: bool,
+}
 
 /// Whether probe `j` of pipeline `q` over build pipeline `b` marks a table kept across the re-runs of a set holding it.
 pub(crate) fn over_kept(gx: &Gx<'_, '_>, q: usize, j: usize, b: usize) -> bool {
@@ -34,10 +37,19 @@ pub(crate) fn over_kept(gx: &Gx<'_, '_>, q: usize, j: usize, b: usize) -> bool {
     gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(q as u16)) && !r.pipelines.contains(&(b as u16)))
 }
 
+/// Whether pipeline `q` is the first to mark build `b`'s table in a run of the sets that hold it.
+pub(crate) fn first_arm(gx: &Gx<'_, '_>, q: usize, b: usize) -> bool {
+    let marks = |p: usize| gx.pipelines()[p].ops.iter().any(|op| matches!(op, Op::Join(JoinDesc::Probe { marks: true, slot, .. }) if gx.life_of(p, *slot).is_some_and(|l| l.0 as usize == b)));
+    !(b + 1..q.min(gx.pipelines().len())).any(|p| marks(p) && gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(p as u16)) && r.pipelines.contains(&(q as u16))))
+}
+
 impl Reset {
     /// At every call: the call that opens zeroes the marks of the build `consumed` reads, when its region is laid out
     /// (PHASE 2) with marks (ALLOW's A_MARKS) at a MARKS offset: N + KEPT bytes, words first, then the bytes past them.
     pub(crate) fn prologue(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, consumed: usize) {
+        if !self.first {
+            return;
+        }
         let w = b.load(Type::I64, env.ctx, hdr::RESUME as i32);
         let none = b.iconst(Type::I64, RESUME_NONE);
         let fresh = b.icmp(IntCond::Eq, w, none);
