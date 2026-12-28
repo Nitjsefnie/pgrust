@@ -973,7 +973,7 @@
     "crates/backend/utils/cache/plancache/src/lib.rs": 2179,
     "crates/backend/utils/cache/plancache/src/tests.rs": 1269,
     "crates/backend/utils/cache/relcache/src/initfile.rs": 1546,
-    "crates/backend/utils/cache/relcache/src/invalidate.rs": 723,
+    "crates/backend/utils/cache/relcache/src/invalidate.rs": 720,
     "crates/backend/utils/cache/relcache/src/l2core.rs": 710,
     "crates/backend/utils/cache/relcache/src/tests.rs": 1600,
     "crates/backend/utils/cache/relcache_build/src/attrs.rs": 609,
