@@ -1,0 +1,190 @@
+Parsed test spec with 3 sessions
+
+starting permutation: b1 row del c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step row: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+id|k|x
+--+-+-
+ 3|3|0
+(1 row)
+
+step del: DELETE FROM si_c WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 row upd c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step row: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+id|k|x
+--+-+-
+ 3|3|0
+(1 row)
+
+step upd: UPDATE si_c SET x = 1 WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 only del c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step only: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+count
+-----
+    1
+(1 row)
+
+step del: DELETE FROM si_c WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 nested upd c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step nested: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT c.x FROM (VALUES (3), (4)) v(i), LATERAL (SELECT x FROM si_c WHERE id = v.i OFFSET 0) c; INSERT INTO si_d VALUES (2); COMMIT;
+x
+-
+0
+0
+(2 rows)
+
+step upd: UPDATE si_c SET x = 1 WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 bytid del c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step bytid: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT id FROM si_c WHERE ctid = (SELECT t FROM si_tid); INSERT INTO si_d VALUES (2); COMMIT;
+id
+--
+ 3
+(1 row)
+
+step del: DELETE FROM si_c WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 row other c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step row: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+id|k|x
+--+-+-
+ 3|3|0
+(1 row)
+
+step other: DELETE FROM si_c WHERE id = 299;
+step c1: COMMIT;
+
+starting permutation: b1 nested other c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step nested: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT c.x FROM (VALUES (3), (4)) v(i), LATERAL (SELECT x FROM si_c WHERE id = v.i OFFSET 0) c; INSERT INTO si_d VALUES (2); COMMIT;
+x
+-
+0
+0
+(2 rows)
+
+step other: DELETE FROM si_c WHERE id = 299;
+step c1: COMMIT;
+
+starting permutation: b1 bytid other c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step bytid: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT id FROM si_c WHERE ctid = (SELECT t FROM si_tid); INSERT INTO si_d VALUES (2); COMMIT;
+id
+--
+ 3
+(1 row)
+
+step other: DELETE FROM si_c WHERE id = 299;
+step c1: COMMIT;
+
+starting permutation: vacuum b1 row del c1
+step vacuum: VACUUM si_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step row: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+id|k|x
+--+-+-
+ 3|3|0
+(1 row)
+
+step del: DELETE FROM si_c WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: vacuum b1 only upd c1
+step vacuum: VACUUM si_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step only: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+count
+-----
+    1
+(1 row)
+
+step upd: UPDATE si_c SET x = 1 WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 row vacuum del c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_d;
+a
+-
+1
+(1 row)
+
+step row: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM si_c WHERE id = 3; INSERT INTO si_d VALUES (2); COMMIT;
+id|k|x
+--+-+-
+ 3|3|0
+(1 row)
+
+step vacuum: VACUUM si_c;
+step del: DELETE FROM si_c WHERE id = 3;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;

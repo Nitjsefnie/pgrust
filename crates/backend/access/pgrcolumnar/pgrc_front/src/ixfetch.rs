@@ -833,6 +833,9 @@ pub fn fetch<'mcx>(
     if let (Some(x), Some(s)) = (v.busy, snapshot.as_deref()) {
         s.dirty_xmax.set(x);
     }
+    if let (true, Kind::Mvcc, Some(s)) = (v.visible, kind, snapshot.as_deref()) {
+        crate::filter::predicate_lock_row(&f.rel, *tid, s)?;
+    }
     Ok(v.visible)
 }
 

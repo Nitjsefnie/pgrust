@@ -230,7 +230,7 @@ trait Rows {
     fn current_xid(&self) -> TransactionId {
         xact::GetCurrentTransactionIdIfAny()
     }
-    fn conflict_in(&mut self) -> PgResult<()> {
+    fn conflict_in(&mut self, _r: u64) -> PgResult<()> {
         Ok(())
     }
     fn position_of(&mut self, succ: u64) -> PgResult<Option<ItemPointerData>>;
@@ -310,8 +310,8 @@ impl Rows for Rel<'_, '_, '_> {
         Ok(TombInsert::Won(tid))
     }
 
-    fn conflict_in(&mut self) -> PgResult<()> {
-        crate::filter::conflict_in(self.rel)
+    fn conflict_in(&mut self, r: u64) -> PgResult<()> {
+        crate::filter::conflict_in_row(self.rel, r)
     }
 
     fn position_of(&mut self, succ: u64) -> PgResult<Option<ItemPointerData>> {
@@ -362,7 +362,7 @@ fn run(rows: &mut dyn Rows, r: u64, cid: CommandId, wait: bool, moved: bool, tmf
             (false, true) => SUCC_MOVED,
             (false, false) => SUCC_NONE,
         };
-        rows.conflict_in()?;
+        rows.conflict_in(r)?;
         let t = Tombstone { rowident: r, succ };
         let out = match locked {
             None => rows.tomb_insert(t, cid)?,

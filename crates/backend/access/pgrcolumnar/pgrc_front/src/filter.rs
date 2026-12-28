@@ -16,6 +16,7 @@ use types_error::{PgError, PgResult};
 use types_rel::Relation;
 use types_scan::sdir::ScanDirection;
 use types_snapshot::{SnapshotData, SnapshotType};
+use types_tuple::ItemPointerData;
 
 pub const LIST_PROMOTE_AT: usize = 128;
 const DV_GRANULE_WORDS: usize = GRANULE_ROWS as usize / 64;
@@ -131,14 +132,33 @@ pub fn predicate_lock(rel: &Relation<'_>, snap: &Snapshot<'_>) -> PgResult<()> {
     }
 }
 
-/// `CheckForSerializableConflictIn(parent)` at relation grain, before a tombstone insert and before an INSERT's row
-/// (heap_insert's check: the segment's own heap insert checks only the segment, which a scan of a sealed table never
-/// locked).
+/// SSI on one row fetched by its ID, as heap_hot_search_buffer's tuple lock: on the parent at the row's TID, which its
+/// deleter checks ([`conflict_in_row`]).
+pub(crate) fn predicate_lock_row(rel: &Relation<'_>, tid: ItemPointerData, snap: &SnapshotData<'_>) -> PgResult<()> {
+    match xact::IsolationIsSerializable() {
+        true => predicate_seams::predicate_lock_tid::call(rel, tid, snap, types_core::InvalidTransactionId),
+        false => Ok(()),
+    }
+}
+
+/// `CheckForSerializableConflictIn(parent)` at relation grain, before an INSERT's row (heap_insert's check: the segment's
+/// own heap insert checks only the segment, which a scan of a sealed table never locked).
 pub fn conflict_in(rel: &Relation<'_>) -> PgResult<()> {
     if !xact::IsolationIsSerializable() {
         return Ok(());
     }
     predicate_seams::check_for_serializable_conflict_in::call(rel, None, types_core::InvalidBlockNumber)
+}
+
+/// [`conflict_in`] before the tombstone of row `id`: against the readers of the row, of its page and of the table.
+pub(crate) fn conflict_in_row(rel: &Relation<'_>, id: u64) -> PgResult<()> {
+    if !xact::IsolationIsSerializable() {
+        return Ok(());
+    }
+    let (block, off) = pgrc_format::rowid::tid_of(id);
+    let mut tid = ItemPointerData::default();
+    types_tuple::ItemPointerSet(&mut tid, block, off);
+    predicate_seams::check_for_serializable_conflict_in::call(rel, Some(&tid), block)
 }
 
 pub fn build<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, gen: Option<&Arc<Generation>>, newer: &[SegmentRecord], snap: &Snapshot<'mcx>) -> PgResult<Option<TombFilter>> {
