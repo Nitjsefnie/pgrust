@@ -1,0 +1,46 @@
+name: instruction budget
+
+# What the server of this pull request's image spends on the workloads of benchmarks/instructions/budget, in instructions counted
+# by callgrind, against the committed budget. It takes the binaries the caller's image leg built.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  instructions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the commit messages that declare a raise
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pgrust-bin
+          path: ${{ runner.temp }}
+      - name: Measure
+        # in the image the binaries were built for
+        run: |
+          mkdir "$RUNNER_TEMP/counts"
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/pgrust-bin.tar.gz"
+          debian="$(sed -n 's/^ARG DEBIAN_IMAGE=//p' docker/pgrust/Dockerfile)"
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/pgrust-bin:/pgrust-bin:ro" -v "$RUNNER_TEMP/counts:/counts" "$debian" bash -c '
+            /src/.github/scripts/retry.sh apt-get update
+            /src/.github/scripts/retry.sh apt-get install -y --no-install-recommends valgrind libre2-11 libstdc++6
+            /src/benchmarks/instructions/budget/measure.sh /pgrust-bin /counts'
+      - name: Compare with the budget
+        run: python3 scripts/ci/instruction_budget.py "$RUNNER_TEMP/counts" HEAD^1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: instruction-counts
+          path: ${{ runner.temp }}/counts
+          retention-days: 14
