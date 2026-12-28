@@ -107,8 +107,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 'g> {
     if !inner {
         px.set_consumes(p.desc.consumes.iter().copied().filter(|&s| Some(s) != drop).collect()); // alloc: Program
     }
-    let consumed = if inner { gx.pipelines().consumed_at(k, slot) } else { px.consumed(k, slot) };
-    let Some(consumed) = consumed else { crate::refuse!(node, Reason::Bug { payload: "a drain of a slot its pipeline does not consume" }) };
+    let Some(consumed) = px.consumed(k, slot) else { crate::refuse!(node, Reason::Bug { payload: "a drain of a slot its pipeline does not consume" }) };
     let Some(vars) = outer_vars(p, px.mcx()) else { crate::refuse!(node, Reason::Shape { why: ShapeWhy("a drain whose outer columns the walker cannot bound (no projection, a whole-row or system column)") }) };
     let outer = vars.into_iter().map(|(a, t)| (a, crate::step::expr::tf_of(gx, t))).collect_in(px.mcx());
     let sh = crate::ops::hashjoin::build_side::shape(px, slot, life.0 as usize);

@@ -1,0 +1,96 @@
+Parsed test spec with 1 sessions
+
+starting permutation: anti
+step anti: SET enable_nestloop = off; SET enable_mergejoin = off; SELECT q.id, l.id FROM (SELECT * FROM rl_t t WHERE EXISTS (SELECT t.id IN (SELECT 12 / t.id) OFFSET 0)) q CROSS JOIN LATERAL (SELECT a.id FROM rl_o a WHERE a.id + q.g > 0 AND NOT EXISTS (SELECT FROM rl_b b WHERE b.id = a.id + 2000) OFFSET 0) l ORDER BY 1, 2;
+id|id
+--+--
+ 1| 1
+ 1| 2
+ 1| 3
+ 1| 4
+ 2| 1
+ 2| 2
+ 2| 3
+ 2| 4
+ 3| 1
+ 3| 2
+ 3| 3
+ 3| 4
+ 4| 1
+ 4| 2
+ 4| 3
+ 4| 4
+ 5| 1
+ 5| 2
+ 5| 3
+ 5| 4
+ 6| 1
+ 6| 2
+ 6| 3
+ 6| 4
+ 7| 1
+ 7| 2
+ 7| 3
+ 7| 4
+ 8| 1
+ 8| 2
+ 8| 3
+ 8| 4
+ 9| 1
+ 9| 2
+ 9| 3
+ 9| 4
+(36 rows)
+
+
+starting permutation: outer
+step outer: SET enable_nestloop = off; SET enable_mergejoin = off; SELECT q.id, l.id, l.b FROM (SELECT * FROM rl_t t WHERE EXISTS (SELECT t.id IN (SELECT 12 / t.id) OFFSET 0)) q CROSS JOIN LATERAL (SELECT a.id, b.id AS b FROM rl_o a LEFT JOIN rl_b b ON b.id = a.id * 400 WHERE a.id + q.g > 2 OFFSET 0) l ORDER BY 1, 2;
+id|id|  b
+--+--+---
+ 1| 2|800
+ 1| 3|   
+ 1| 4|   
+ 2| 1|400
+ 2| 2|800
+ 2| 3|   
+ 2| 4|   
+ 3| 1|400
+ 3| 2|800
+ 3| 3|   
+ 3| 4|   
+ 4| 3|   
+ 4| 4|   
+ 5| 2|800
+ 5| 3|   
+ 5| 4|   
+ 6| 1|400
+ 6| 2|800
+ 6| 3|   
+ 6| 4|   
+ 7| 1|400
+ 7| 2|800
+ 7| 3|   
+ 7| 4|   
+ 8| 3|   
+ 8| 4|   
+ 9| 2|800
+ 9| 3|   
+ 9| 4|   
+(29 rows)
+
+
+starting permutation: semi
+step semi: SET enable_nestloop = off; SET enable_mergejoin = off; SELECT q.id, EXISTS (SELECT FROM rl_o a WHERE a.id + q.g > 4 AND EXISTS (SELECT FROM rl_b b WHERE b.id = a.id)) FROM (SELECT * FROM rl_t t WHERE EXISTS (SELECT t.id IN (SELECT 12 / t.id) OFFSET 0)) q ORDER BY 1;
+id|exists
+--+------
+ 1|t     
+ 2|t     
+ 3|t     
+ 4|f     
+ 5|t     
+ 6|t     
+ 7|t     
+ 8|f     
+ 9|t     
+(9 rows)
+
