@@ -516,7 +516,7 @@ fn cte_of<'g, 'p>(px: &Px<'g, 'p>, k: usize, node: i32) -> &'g InitPlan<'p> {
 /// stops at another CTE's pipeline: a CTE that only reads a data-modifying CTE is not drained (PG's ExecPostprocessPlan runs
 /// only the ModifyTable on, so the reader's per-row work past its readers' stop never runs); the writer, its own pulled
 /// set, takes its own DRAIN bit.
-fn drains(gx: &Gx<'_, '_>, k: usize) -> bool {
+pub(crate) fn drains(gx: &Gx<'_, '_>, k: usize) -> bool {
     let (mut todo, mut seen) = (mcx::pg_vec![in gx.mcx; k], PgVec::new_in(gx.mcx));
     while let Some(p) = todo.pop() {
         if !seen.contains(&p) && (p == k || !is_cte(gx, p)) {

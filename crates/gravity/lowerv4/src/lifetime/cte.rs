@@ -20,13 +20,20 @@ pub(crate) const RERUN_CTE: &str = "a CTE a rescan re-runs whose plan can raise,
 pub(crate) const ONCE_RUN_NOT_WHOLE: &str = "a CTE whose rerun set reads a once-run producer's rows the pulls do not keep whole (an owner-folded hash table, a spilling breaker; D2081)";
 
 /// CTE `k` (InitPlan `i`) whose cte face is made: the name it refuses by when a rescan re-runs it in no form PG's rescan
-/// shows the same (a member of a rerun set neither eager nor re-armed: RERUN_CTE), or when a rerun set in its plan reads
-/// a once-run producer not kept whole (ONCE_RUN_NOT_WHOLE).
+/// shows the same (a member of a rerun set neither eager nor re-armed: RERUN_CTE), or when a rerun set in the plan of a CTE that
+/// something asks reads a once-run producer not kept whole (ONCE_RUN_NOT_WHOLE).
 pub(crate) fn rerun_refused(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<&'static str> {
     if gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(k as u16))) && lower::eager(gx, k, i).is_none() && !lower::rearms(gx, k) {
         return Some(RERUN_CTE);
     }
-    (reads_once_run(gx, k) == Some(false)).then_some(ONCE_RUN_NOT_WHOLE)
+    (reads_once_run(gx, k) == Some(false) && (lower::drains(gx, k) || asked(gx, k))).then_some(ONCE_RUN_NOT_WHOLE)
+}
+
+/// Whether a pipeline that may run reads CTE `k`'s store: none does where the planner dropped the CTE's reader, or left it to
+/// a CTE nothing asks either, and then nothing pulls the CTE.
+fn asked(gx: &Gx<'_, '_>, k: usize) -> bool {
+    let ps = gx.pipelines();
+    (0..ps.end()).filter(|&p| p != k && crate::ops::shared::cte_reads::reads(gx, p).contains(&k)).any(|p| p >= ps.len() || p < k || !lower::is_cte(gx, p) || asked(gx, p))
 }
 
 /// D2081 (fail closed): whether once-run pipeline `p`'s rows stay whole in its own slot region for the statement, so a
