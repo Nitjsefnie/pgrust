@@ -26,11 +26,10 @@ struct SkipLive {
 }
 
 /// The skip form's live state for proto `p` (it rides the left producer, `pipeline`, and names the right producer,
-/// `peer`; the emit is the pipeline that reads the left slot from it), `None` when nothing is skippable.
+/// `peer`), `None` when nothing is skippable.
 pub(crate) fn prepare(p: &Proto, program: &Program, mask: ChargedVec<u64>) -> Option<Box<dyn Live>> {
     let (k, peer) = (p.pipeline as usize, p.peer as usize);
-    let emit = (k + 1..program.pipelines.len()).find(|&c| producer_of(program, c, p.slot) == Some(k))?;
-    let mask = skip_mask(program, emit, k, peer, mask);
+    let mask = skip_mask(program, k, peer, mask);
     let plain = ((p.arg >> SKIP_PLAIN_SHIFT) as usize).checked_sub(1);
     mask.iter().any(|&w| w != 0).then(|| Box::new(SkipLive { pipeline: k, slot: p.slot, mask, plain }) as Box<dyn Live>) // alloc: Exec
 }
@@ -46,12 +45,12 @@ pub(crate) fn producer_of(program: &Program, c: usize, slot: u8) -> Option<usize
 }
 
 /// The right side's pipelines an empty left runs empty (D1274: from the program, in program order): every pipeline after
-/// the left producer `lp` up to the right producer `rp` that no pipeline outside the side but the emit `k` reads. Less what
+/// the left producer `lp` up to the right producer `rp` that no pipeline outside the side but the emit reads. Less what
 /// runs on demand (`on_demand`): nothing of an empty side asks for it, and it runs once, at whichever call first does, so a
 /// mark left from an earlier call of the set operation gave a later one an InitPlan's NULL or a CTE without rows.
-fn skip_mask(program: &Program, k: usize, lp: usize, rp: usize, mask: ChargedVec<u64>) -> ChargedVec<u64> {
+fn skip_mask(program: &Program, lp: usize, rp: usize, mask: ChargedVec<u64>) -> ChargedVec<u64> {
     let reads = |c: usize, x: usize| program.pipelines[c].consumes.iter().any(|&s| producer_of(program, c, s) == Some(x));
-    let mut mask = mask_of(program.pipelines.len(), &reads, k, lp, rp, mask);
+    let mut mask = mask_of(program.pipelines.len(), &reads, lp, rp, mask);
     for p in program.v4.iter().flat_map(|d| d.protos.iter()).filter(|p| on_demand(p) && (lp + 1..=rp).contains(&(p.pipeline as usize))) {
         for x in program.members(p.pipeline as usize).members {
             if let Some(w) = mask.get_mut(x as usize / 64) {
@@ -70,12 +69,14 @@ fn on_demand(p: &Proto) -> bool {
 }
 
 /// `skip_mask` over `n` pipelines where `reads(c, x)` says pipeline `c` reads pipeline `x`'s product (word w bit b =
-/// pipeline 64 w + b). D4050: every pipeline of the side, past the 63rd too (a left of 70 UNION ALL arms puts the right
-/// side there), sized here at the prepare, never on the run.
-fn mask_of(n: usize, reads: &dyn Fn(usize, usize) -> bool, k: usize, lp: usize, rp: usize, mut mask: ChargedVec<u64>) -> ChargedVec<u64> {
+/// pipeline 64 w + b). The emit is every pipeline that reads both groups: a hash join above it runs it a second time over
+/// its spilled partitions, as a pipeline of its own. D4050: every pipeline of the side, past the 63rd too (a left of 70
+/// UNION ALL arms puts the right side there), sized here at the prepare, never on the run.
+fn mask_of(n: usize, reads: &dyn Fn(usize, usize) -> bool, lp: usize, rp: usize, mut mask: ChargedVec<u64>) -> ChargedVec<u64> {
     let side = |q: usize| q > lp && q <= rp;
+    let emit = |c: usize| reads(c, lp) && reads(c, rp);
     mask.with_vec(|v| v.resize(rp / 64 + 1, 0)); // alloc: Exec charged mask.owner()
-    for x in (lp + 1..=rp).filter(|&x| (0..n).all(|c| side(c) || c == k || !reads(c, x))) {
+    for x in (lp + 1..=rp).filter(|&x| (0..n).all(|c| side(c) || emit(c) || !reads(c, x))) {
         mask[x / 64] |= 1 << (x % 64);
     }
     mask
@@ -123,7 +124,7 @@ mod tests {
             let into = |s| Pipeline::eligible(0, End::Breaker(Breaker::sized(BreakerKind::PlainAgg, 64).in_slot(s)), 10);
             let pipes = [into(0), into(3), into(2).consuming(&[3]), into(1), Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite).consuming(&[0, 1])];
             let p = Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.map(|p| (p, Code::hand(crate::ops::ctescan::raw::test_noop)))).with_v4(V4Descs::new(protos));
-            skip_mask(&p, 4, 0, 3, ChargedVec::none()).to_vec() // alloc: Cold
+            skip_mask(&p, 0, 3, ChargedVec::none()).to_vec() // alloc: Cold
         };
         assert_eq!(mask(vec![]), [0b1110]); // alloc: Cold
         for p in [Proto::new(ProtoKind::Init, 2).arg(1), Proto::new(ProtoKind::Cte, 2), Proto::new(ProtoKind::SubHash, 2).arg(SUBHASH_LAZY)] {
@@ -138,9 +139,12 @@ mod tests {
     fn the_skip_set_is_the_right_side_nothing_else_reads() {
         // 0 left producer, 1 a build the right side reads, 2 the right producer, 3 the emit, 4 a later reader of 1
         let reads = |c: usize, x: usize| matches!((c, x), (2, 1) | (3, 0) | (3, 2) | (4, 1));
-        assert_eq!(*mask_of(5, &reads, 3, 0, 2, ChargedVec::none()), [0b100]);
+        assert_eq!(*mask_of(5, &reads, 0, 2, ChargedVec::none()), [0b100]);
         let alone = |c: usize, x: usize| matches!((c, x), (2, 1) | (3, 0) | (3, 2));
-        assert_eq!(*mask_of(4, &alone, 3, 0, 2, ChargedVec::none()), [0b110]);
+        assert_eq!(*mask_of(4, &alone, 0, 2, ChargedVec::none()), [0b110]);
+        // 3 and 4: the emit, and its second pass over a spilled join above it
+        let twice = |c: usize, x: usize| matches!((c, x), (2, 1) | (3 | 4, 0) | (3 | 4, 2));
+        assert_eq!(*mask_of(5, &twice, 0, 2, ChargedVec::none()), [0b110]);
     }
 
     /// D4050: a right side past pipeline 63 (a left of 70 UNION ALL arms: 69 the left producer, 70 a build the right
@@ -148,8 +152,8 @@ mod tests {
     #[test]
     fn the_skip_set_reaches_past_pipeline_63() {
         let reads = |c: usize, x: usize| matches!((c, x), (71, 70) | (72, 69) | (72, 71));
-        assert_eq!(*mask_of(73, &reads, 72, 69, 71, ChargedVec::none()), [0, 1 << 6 | 1 << 7]);
+        assert_eq!(*mask_of(73, &reads, 69, 71, ChargedVec::none()), [0, 1 << 6 | 1 << 7]);
         let straddle = |c: usize, x: usize| matches!((c, x), (64, 62) | (65, 61) | (65, 64));
-        assert_eq!(*mask_of(66, &straddle, 65, 61, 64, ChargedVec::none()), [1 << 62 | 1 << 63, 1]);
+        assert_eq!(*mask_of(66, &straddle, 61, 64, ChargedVec::none()), [1 << 62 | 1 << 63, 1]);
     }
 }
