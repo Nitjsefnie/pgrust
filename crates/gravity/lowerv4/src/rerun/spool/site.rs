@@ -28,7 +28,7 @@ const PAIRED_SITE: &str = "a plan Material whose pulled child's site exec admit 
 /// A source's key in exec admit's pairing (admit.rs `registry`'s `find`).
 pub(crate) type Key = (u32, u32);
 
-/// A walk entry: the source's index in the `Pipes` view, its key, and whether it is a heap range.
+/// A walk entry: the source's view index, its key, whether it is a heap range.
 pub(crate) type Entry = (usize, Option<Key>, bool);
 
 pub(crate) fn key(s: &Source<'_>) -> Option<Key> {
@@ -266,14 +266,15 @@ fn pin_set<'g>(px: &Px<'g, '_>, w: &[Entry], k: Key, kf: usize) -> Option<PgVec<
 }
 
 /// Site `site` pinned to pipeline `q`'s source where another source reads the same relation by the same index: the walk order
-/// may cross two sites that drive no pipeline.
+/// may cross two sites that drive no pipeline. Plain heap ranges alone pair in any order: a rows-road one takes its node's quals.
 pub(crate) fn pin_shared(px: &mut Px<'_, '_>, site: usize, q: usize) {
-    let source = &px.gx.pipelines()[q].source;
-    let Some(k) = key(source).filter(|_| !matches!(source, Source::Range { am: Am::Heap, .. })) else { return };
+    let ps = px.gx.pipelines();
+    let Some(k) = key(&ps[q].source) else { return };
     if px.shared_scans.is_none() {
-        let mut keys: Vec<Key> = crate::rerun::inner_arms_index::entries(px.gx).iter().filter_map(|e| e.1).collect(); // alloc: Program
+        let own = |e: &Entry| !matches!(ps.get(e.0).map(|p| &p.source), Some(Source::Range { am: Am::Heap, site, .. }) if !site.rows_via_am);
+        let mut keys: Vec<(Key, bool)> = crate::rerun::inner_arms_index::entries(px.gx).iter().filter_map(|e| Some((e.1?, own(e)))).collect(); // alloc: Program
         keys.sort_unstable();
-        px.shared_scans = Some(keys.chunk_by(|a, b| a == b).filter(|c| c.len() > 1).map(|c| c[0]).collect()); // alloc: Program
+        px.shared_scans = Some(keys.chunk_by(|a, b| a.0 == b.0).filter(|c| c.len() > 1 && c.iter().any(|e| e.1)).map(|c| c[0].0).collect()); // alloc: Program
     }
     if px.shared_scans.as_ref().is_some_and(|s| s.binary_search(&k).is_ok()) && !px.site_pins.iter().any(|p| p.0 == site) {
         px.site_pins.push((site, q)); // alloc: Program

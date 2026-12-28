@@ -920,9 +920,9 @@ fn registry(program: &Program, graph: &PipelineGraph<'static>, pstmt: &'static P
         }
         let fits = |i: usize| site_fits(site, all[i].0);
         let find = |unused: bool| order.iter().copied().find(|&i| (!unused || !used[i]) && fits(i));
-        // a driving site binds the source its pipeline read (`Pipeline::source_of`), else the first fitting one
+        // a driving site binds the source its pipeline read (`Pipeline::source_of`), else the first that fits
         let own = drive[si].0.and_then(|k| start.get(program.pipelines[k].source_of as usize)).copied();
-        let Some(i) = pinned[si].or_else(|| own.filter(|&i| i < all.len() && !used[i] && fits(i))).or_else(|| find(true)).or_else(|| find(false)) else {
+        let Some(i) = pinned[si].or_else(|| own.filter(|&i| i < all.len() && fits(i))).or_else(|| find(true)).or_else(|| find(false)) else {
             return Ok(refuse("hosts", format!("no graph source for site relation {}", site.relation))); // alloc: Cold
         };
         used[i] = true;

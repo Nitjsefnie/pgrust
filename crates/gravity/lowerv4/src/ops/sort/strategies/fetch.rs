@@ -156,10 +156,11 @@ fn limit_first(px: &Px<'_, '_>, k: usize) -> (i64, Option<i64>) {
     (skip, cap)
 }
 
-/// Pipeline `k`'s emit over the narrowed run `shape`; `full` the top's full row (its columns' types, entry order).
-pub(crate) fn emit<'g>(px: &mut Px<'g, '_>, k: usize, shape: Shape, full: &Shape, relid: u32, attnos: &[i16]) -> FetchEmit<'g> {
+/// Pipeline `k`'s emit over `producer`'s narrowed run `shape`; `full` the top's full row (its columns' types, entry order).
+pub(crate) fn emit<'g>(px: &mut Px<'g, '_>, k: usize, producer: usize, shape: Shape, full: &Shape, relid: u32, attnos: &[i16]) -> FetchEmit<'g> {
     fires::fire("topk.fetch");
     let site = px.add_site(SiteDesc::range_source(px.arena, relid, attnos).with_lane(LaneDesc::rowid(), false));
+    crate::rerun::spool::site::pin_shared(px, site, producer);
     let loc_off = shape.datums() + 8 * (shape.cols.len() as i32 - 1);
     let mut word = |i: u8| px.frame_word(WordKey::Open { face: Face::Runs, k, j: u64::MAX, i }) as i32 * 8;
     let (w_from, w_to) = (word(runs_word::FETCH_FROM), word(runs_word::FETCH_TO));

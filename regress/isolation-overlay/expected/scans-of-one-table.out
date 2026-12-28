@@ -1,0 +1,64 @@
+Parsed test spec with 1 sessions
+
+starting permutation: tid sample subquery rows policy delete top topnone toptwo
+step tid: select count(*), sum(id) from ((select a.g, b.id from (select max(g) g from few) a join many b on b.id between a.g and a.g + 1) union all (select id, count(*)::int from many where ctid = '(0,5)' group by id)) x;
+count|sum
+-----+---
+    3| 14
+(1 row)
+
+step sample: select count(*), sum(id) from ((select a.g, b.id from (select max(g) g from few) a join many b on b.id between a.g and a.g + 1) union all (select max(id), 1 from many tablesample system (100))) x;
+count|sum
+-----+---
+    3| 14
+(1 row)
+
+step subquery: select count(*), sum(n) from (select (select count(*) from many b where b.id between a.g and a.g + 1) n from (select max(g) g from few) a union all select max(id) from many tablesample system (100)) x;
+count|sum
+-----+---
+    2|402
+(1 row)
+
+step rows: select count(*), sum(id) from (select b.id from few a join cols b on b.id between a.g and a.g + 1 union all select b.id from few a join cols b on b.id > a.g and b.id < 3) x;
+count|sum
+-----+---
+   91|307
+(1 row)
+
+step policy: set role scans_reader; select id from doc order by id; reset role;
+id
+--
+ 8
+ 9
+10
+11
+12
+(5 rows)
+
+step delete: begin; delete from cols where id in ((select b.id from (select distinct g from few) a join cols b on b.id between a.g and a.g + 1) union all (select id from cols where id between 151 and 152 group by id) union all (select id from cols where id > 399)); select count(*), sum(id) from cols; rollback;
+count|  sum
+-----+-----
+  389|79079
+(1 row)
+
+step top: select * from ((select a from wide order by g limit 1) union all (select a from wide where ctid = '(3,4)')) x order by a;
+a     
+------
+a245  
+a60000
+(2 rows)
+
+step topnone: select count(*) from ((select a from wide order by g limit 1 offset 70000) union all (select a from wide tablesample system (100) where id < 3)) x;
+count
+-----
+    2
+(1 row)
+
+step toptwo: select * from ((select a from wide order by g limit 1) union all (select b from wide where ctid = '(3,4)') union all (select c from wide where id > 9 order by g desc limit 1)) x order by a;
+a                                               
+------------------------------------------------
+a60000                                          
+b245b245b245b245b245b245b245b245                
+c22321c22321c22321c22321c22321c22321c22321c22321
+(3 rows)
+

@@ -109,6 +109,7 @@ impl CodeTopkMech for Heads {
         let mut s = SiteDesc::range_source(px.arena, relid, &[attno]);
         s.lanes[0] = ld;
         let site = px.add_site(s);
+        crate::rerun::spool::site::pin_shared(px, site, producer);
         let mut w = |i: u8| px.frame_word(WordKey::Open { face: Face::Runs, k: top.k, j: WORDS_J, i }) as i32 * 8;
         let (w_p, w_left, w_x, w_memo) = (w(0), w(1), w(2), w(3));
         let dir = crate::dict::strategies::heads_pass::dir_word(px, producer);

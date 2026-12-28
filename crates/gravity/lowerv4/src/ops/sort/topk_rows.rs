@@ -877,7 +877,7 @@ fn make_emit<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech 
             crate::refuse!(node, Reason::Shape { why: ShapeWhy(D_TOP_RERUN) });
         }
         let (narrow, _) = crate::ops::sort::strategies::fetch::narrow(&shape, node, px.mcx());
-        return crate::ops::sort::sort_raise::wrap_emit(px.gx, k, mcx::pg_box_dyn!(px.mcx(), crate::ops::sort::strategies::fetch::emit(px, k, narrow, &shape, relid, &attnos) => dyn SourceMech + 'g));
+        return crate::ops::sort::sort_raise::wrap_emit(px.gx, k, mcx::pg_box_dyn!(px.mcx(), crate::ops::sort::strategies::fetch::emit(px, k, producer, narrow, &shape, relid, &attnos) => dyn SourceMech + 'g));
     }
     let top = TopDesc { k: producer, node: px.gx.pipelines()[producer].node_id, sd };
     let hm = heads(px, &top);
