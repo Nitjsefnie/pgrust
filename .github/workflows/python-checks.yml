@@ -1,0 +1,43 @@
+name: python checks
+
+# The Python scripts: their style and defects (setup.cfg, .pylintrc) and the examples in their documentation. types.yml checks
+# their types. Vendored scripts are left out.
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths: ['**.py', setup.cfg, .pylintrc, requirements-lint.txt, .github/workflows/python-checks.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow == 'python checks' && format('python-checks-{0}', github.sha) || format('python-checks-called-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Install the linters
+        run: |
+          .github/scripts/retry.sh python3 -m pip install --require-hashes --only-binary=:all: -r requirements-lint.txt
+      - name: List the scripts
+        run: git ls-files -z -- '*.py' ':!crates/postgres-*-reference/*' ':!**/reference/**' ':!**/upstream/**' > "$RUNNER_TEMP/scripts"
+      - name: pycodestyle
+        run: xargs -0 -a "$RUNNER_TEMP/scripts" pycodestyle
+      - name: pylint
+        if: ${{ !cancelled() }}
+        run: xargs -0 -a "$RUNNER_TEMP/scripts" pylint
+      - name: doctest
+        if: ${{ !cancelled() }}
+        run: python3 -m doctest scripts/postgres-cves.py scripts/ci/*.py
