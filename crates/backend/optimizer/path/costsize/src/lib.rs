@@ -17,6 +17,7 @@ mod fused;
 mod fma_tests;
 pub mod exec_sizing;
 pub mod gucs;
+pub mod pages;
 pub mod pgrc_cost;
 pub mod pgrc_merge;
 
@@ -24,6 +25,8 @@ pub fn init_seams() {
     gucs::install();
 }
 
+use pages::pages_read_again;
+pub use pages::index_pages_fetched;
 use types_pathnodes::run::PlannerRun;
 
 pub const MAXIMUM_ROWCOUNT: f64 = 1e100;
@@ -1704,7 +1707,12 @@ pub fn cost_index(
             pages_fetched = (pages_fetched * (1.0 - baserel_allvisfrac)).ceil();
         }
         let rand_heap_pages = pages_fetched;
-        let max_io_cost = pages_fetched * spc_random_page_cost;
+        let mut max_io_cost = pages_fetched * spc_random_page_cost;
+        if !run.root.path(path_id).base().pathkeys.is_empty() {
+            let again = pages_read_again(run, tuples_fetched, baserel_pages, index_total_pages as f64);
+            let heap_share = if indexonly { 1.0 - baserel_allvisfrac } else { 1.0 };
+            max_io_cost += again * heap_share * spc_random_page_cost.min(spc_seq_page_cost);
+        }
 
         pages_fetched = (am.index_selectivity * baserel_pages as f64).ceil();
         if indexonly {
@@ -2478,38 +2486,6 @@ pub fn relation_byte_size(tuples: f64, width: i32) -> f64 {
 
 const fn maxalign(n: usize) -> usize {
     (n + 7) & !7
-}
-
-// index_pages_fetched (costsize.c): the Mackert-Lohman formula.
-pub fn index_pages_fetched(
-    run: &PlannerRun<'_>,
-    tuples_fetched: f64,
-    pages: u32,
-    index_pages: f64,
-) -> f64 {
-    let t = if pages > 1 { pages as f64 } else { 1.0 };
-    let total_pages = (run.root.total_table_pages + index_pages).max(1.0);
-    debug_assert!(t <= total_pages);
-
-    let mut b = gucs::effective_cache_size() as f64 * t / total_pages;
-    b = if b <= 1.0 { 1.0 } else { b.ceil() };
-
-    if t <= b {
-        let pf = (2.0 * t * tuples_fetched) / (2.0 * t + tuples_fetched);
-        if pf >= t {
-            t
-        } else {
-            pf.ceil()
-        }
-    } else {
-        let lim = (2.0 * t * b) / (2.0 * t - b);
-        let pf = if tuples_fetched <= lim {
-            (2.0 * t * tuples_fetched) / (2.0 * t + tuples_fetched)
-        } else {
-            b + (tuples_fetched - lim) * (t - b) / t
-        };
-        pf.ceil()
-    }
 }
 
 // set_baserel_size_estimates (costsize.c).
