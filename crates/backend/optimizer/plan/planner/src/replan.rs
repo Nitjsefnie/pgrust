@@ -25,6 +25,7 @@ const SETTINGS: &[(bool, &[(&str, &str)])] = &[
     (false, &[("enable_hashagg", "off")]),
     (false, &[("max_parallel_workers_per_gather", "0")]),
     (false, &[("enable_material", "off"), ("enable_memoize", "off")]),
+    (false, &[("enable_hashagg", "off"), ("enable_material", "off")]),
     (false, &[("enable_indexscan", "off"), ("enable_indexonlyscan", "off"), ("enable_bitmapscan", "off")]),
     (true, &[]),
     (true, &[("enable_hashagg", "off")]),

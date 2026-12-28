@@ -1,0 +1,11 @@
+Parsed test spec with 1 sessions
+
+starting permutation: both
+step both: with u as materialized (select * from few union all select f.id, q.x, f.n, q.g from few f left join (select id, max(x) x, sum(n) n, count(*)::int g from few group by id) q on true), v as materialized (select * from few union select * from u) (select * from u where id < 0) union all (select * from v order by id, x, n, g limit 3);
+id|x |  n|g
+--+--+---+-
+ 3|x0|4.5|1
+ 3|x1|4.5|1
+ 3|x2|4.5|1
+(3 rows)
+
