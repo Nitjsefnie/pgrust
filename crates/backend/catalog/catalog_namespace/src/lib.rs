@@ -480,3 +480,10 @@ pub fn init_seams() {
     guc_tables::hooks::check_search_path.install(path::check_search_path_hook);
     guc_tables::hooks::assign_search_path.install(path::assign_search_path_hook);
 }
+
+#[inline]
+pub fn SettledSearchPathGeneration() -> Option<u64> {
+    (BASE_SEARCH_PATH_VALID.with(Cell::get)
+        && NAMESPACE_USER.with(Cell::get) == miscinit_seams::get_user_id::call())
+    .then(|| ACTIVE_PATH_GENERATION.with(Cell::get))
+}

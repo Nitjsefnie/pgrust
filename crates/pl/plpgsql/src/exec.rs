@@ -21,6 +21,12 @@
 //
 // Std collections justified as in ast.rs (invocation-lifetime bookkeeping,
 // never per row on a steady path).
+mod context;
+mod leaf;
+pub use context::{FrameShared, StmtAt};
+pub(crate) use context::{attach_frame_context_at_catch, attach_frame_context_at_exit, frame_context_line_of};
+use context::{outer_context_at_catch, set_raise_fields};
+
 use std::collections::HashMap;
 
 type FxHashMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
@@ -795,6 +801,15 @@ struct SimpleExpr {
     // The top-level FuncExpr whose array result the assignment target adopts
     // (0 = none): a PL/pgSQL callee returns its array R/W to it.
     adopt_call: usize,
+    // Built-in functions of plain scalars alone (`is_leaf_expr`).
+    leaf: bool,
+    // The transaction in which this leaf expression last failed: C then
+    // evaluates it through SPI until the transaction ends, which shows in
+    // an error's context and in ROW_COUNT alone.
+    failed: u32,
+    stamp: plancache::ValidStamp,
+    // The context the program's call frames are armed with.
+    armed: usize,
     // The expression is one Param of a record datum (dno, planned type):
     // a record assignment from it copies the record's fields directly.
     bare_rec: Option<(Dno, Oid)>,
@@ -944,7 +959,13 @@ unsafe fn simple_param_eval(arg: *mut (), paramid: i32, paramtype: Oid) -> PgRes
     // that borrow until the program returns (C's ecxt_param_list_info->
     // paramFetchArg contract); the evaluation is single-threaded.
     let estate = unsafe { &mut *arg.cast::<Estate<'_>>() };
-    // paramid's are 1-based, dnos 0-based (pl_exec.c:6579).
+    // paramid's are 1-based, dnos 0-based (pl_exec.c:6579). A plain variable
+    // is read unchecked (plpgsql_param_eval_var).
+    if let (true, DatumVal::Var { value, isnull, exp: None, .. }) =
+        (estate.promise_pending.is_empty(), &estate.datums[(paramid - 1) as usize])
+    {
+        return Ok(NullableDatum { value: *value, isnull: *isnull });
+    }
     let (value, isnull) = estate.datum_as_param(paramid - 1, Some(paramtype))?;
     Ok(NullableDatum { value, isnull })
 }
@@ -1418,18 +1439,6 @@ pub struct Estate<'a> {
     promise_pending: Vec<Dno>,
 }
 
-// C's plpgsql_exec_error_callback arg, shared with the thread-local context
-// stack so GET DIAGNOSTICS PG_CONTEXT can render every live frame without
-// aliasing the estates.
-pub struct FrameShared {
-    pub sig: std::rc::Rc<str>,
-    pub stmt: core::cell::Cell<Option<(i32, &'static str)>>,
-    pub text: core::cell::Cell<Option<&'static str>>,
-    // err_var: its declaration lineno wins over the statement's
-    // (plpgsql_exec_error_callback, pl_exec.c).
-    pub var_lineno: core::cell::Cell<Option<i32>>,
-}
-
 pub struct FrameGuard(u64);
 
 impl FrameGuard {
@@ -1727,7 +1736,7 @@ impl<'a> Estate<'a> {
             promise_pending: Vec::new(),
             frame: std::rc::Rc::new(FrameShared {
                 sig: func.fn_signature.clone(),
-                stmt: core::cell::Cell::new(None),
+                stmt: core::cell::Cell::new(StmtAt::None),
                 text: core::cell::Cell::new(None),
                 var_lineno: core::cell::Cell::new(None),
             }),
@@ -2896,6 +2905,9 @@ impl<'a> Estate<'a> {
         // only when this misses (first use, invalidation, search_path
         // change, recursion, not-simple), which is also when its hook-table
         // refresh is actually needed.
+        if let Some(r) = self.exec_eval_leaf(expr)? {
+            return Ok(r);
+        }
         if let Some(r) = self.exec_eval_simple_fast(expr)? {
             return Ok(r);
         }
@@ -2967,7 +2979,14 @@ impl<'a> Estate<'a> {
             SimpleTake::Ready(se) => se,
             SimpleTake::Skip | SimpleTake::Build { .. } => return Ok(None),
         };
-        let se = simple_expr_portal_snapshot(expr.expr_id, se)?;
+        let mut se = simple_expr_portal_snapshot(expr.expr_id, se)?;
+        if se.failed == current_lxid() {
+            // exec_eval_leaf declined it: its plan is no longer valid.
+            let plan = se.plan;
+            drop(se);
+            put_simple(expr.expr_id, plan, SimpleState::Quarantined(current_lxid()));
+            return Ok(None);
+        }
         // Within its transaction the compiled state keeps the EXECUTE ACL
         // verdicts it was built with, whatever the current user (C).
         if se.lxid != current_lxid() {
@@ -2978,7 +2997,7 @@ impl<'a> Estate<'a> {
         }
         // Every exit below must restore the InUse slot (an error leaving it
         // InUse would silently demote this expression to SPI forever).
-        match plancache::CachedPlanIsSimplyValid(se.psrc, se.cplan) {
+        match plancache::CachedPlanIsSimplyValidStamped(se.psrc, se.cplan, &mut se.stamp) {
             Ok(true) => self.eval_simple_taken(expr, se).map(Some),
             // C's replan arm resets to "not simple" and rebuilds in place
             // (pl_exec.c:6072-6142); here the slow path redetermines after
@@ -3012,9 +3031,9 @@ impl<'a> Estate<'a> {
             // recursion/error quarantine (expr_simple_in_use, :6042).
             SimpleTake::Skip => return Ok(None),
             SimpleTake::Ready(se) => {
-                let se = simple_expr_portal_snapshot(expr.expr_id, se)?;
+                let mut se = simple_expr_portal_snapshot(expr.expr_id, se)?;
                 let valid = if se.lxid == current_lxid() {
-                    plancache::CachedPlanIsSimplyValid(se.psrc, se.cplan)
+                    plancache::CachedPlanIsSimplyValidStamped(se.psrc, se.cplan, &mut se.stamp)
                 } else {
                     Ok(false)
                 };
@@ -3286,6 +3305,10 @@ impl<'a> Estate<'a> {
                 lxid: current_lxid(),
                 rettypmod: plan_expr.2,
                 mutable,
+                leaf: !mutable && adopt_call == 0 && rw.is_none() && self.is_leaf_expr(plan_expr.0),
+                failed: 0,
+                stamp: plancache::ValidStamp::default(),
+                armed: 0,
                 adopt_call,
                 bare_rec,
                 ctx,
@@ -3327,6 +3350,11 @@ impl<'a> Estate<'a> {
                 put_simple(expr.expr_id, plan, SimpleState::Ready(se));
                 Ok(r)
             }
+            Err(e) if se.leaf => {
+                se.failed = se.lxid;
+                put_simple(expr.expr_id, plan, SimpleState::Ready(se));
+                Err(e)
+            }
             Err(e) => {
                 drop(se);
                 put_simple(expr.expr_id, plan, SimpleState::Quarantined(current_lxid()));
@@ -3352,7 +3380,7 @@ impl<'a> Estate<'a> {
         // By-ref results land in THIS invocation's eval scratch: the state
         // is shared across estates now, so it re-arms per evaluation (C
         // evaluates under get_eval_mcontext, pl_exec.c:6197).
-        se.state.arm_result_mcx(self.eval_ctx.mcx());
+        self.arm_result_ctx(se);
         // C pl_exec.c:6198-6204: stable/volatile functions must see our own
         // updates — CCI + fresh snapshot — but immutable-only expressions
         // and read-only functions skip the ceremony.
@@ -3849,11 +3877,11 @@ impl<'a> Estate<'a> {
     // ------------------------------------------------------------------
 
     pub fn exec_toplevel_block(&mut self, block: &'a PlBlock) -> PgResult<i32> {
-        self.frame.stmt.set(Some((block.lineno, "statement block")));
+        self.frame.stmt.set(StmtAt::Block(block.lineno));
         // pl_exec.c:1644
         check_for_interrupts()?;
         let rc = self.exec_stmt_block(block)?;
-        self.frame.stmt.set(None);
+        self.frame.stmt.set(StmtAt::None);
         Ok(rc)
     }
 
@@ -3867,7 +3895,7 @@ impl<'a> Estate<'a> {
         }
         let save = self.frame.stmt.get();
         for s in stmts {
-            self.frame.stmt.set(Some((stmt_lineno(s), stmt_typename(s))));
+            self.frame.stmt.set(StmtAt::Stmt(s));
             // pl_exec.c:2023: per statement, before the dispatch switch
             check_for_interrupts()?;
             let rc = self.exec_stmt(s)?;
@@ -4532,6 +4560,11 @@ impl<'a> Estate<'a> {
     }
 
     fn exec_assign_expr(&mut self, target: Dno, expr: &PlExpr) -> PgResult<()> {
+        if let Some((value, isnull, valtype, valtypmod)) = self.exec_eval_leaf(expr)? {
+            self.exec_assign_value(target, value, isnull, valtype, valtypmod)?;
+            self.exec_eval_cleanup();
+            return Ok(());
+        }
         // C's plan prepare resolves the recfield target via make_datum_param
         // -> exec_get_datum_type, which errors positionless under the SPI
         // context callback; mirror that before planning.
@@ -4694,6 +4727,19 @@ impl<'a> Estate<'a> {
     ) -> PgResult<()> {
         match &self.func.datums[target as usize] {
             PlDatum::Var(v) => {
+                if v.datatype.typbyval
+                    && valtype == v.datatype.typoid
+                    && (valtypmod == v.datatype.atttypmod || v.datatype.atttypmod == -1)
+                    && !(isnull && v.notnull)
+                    && v.promise == PROMISE_NONE
+                {
+                    if let DatumVal::Var { value: held, isnull: n, freeval: false, exp: None } =
+                        &mut self.datums[target as usize]
+                    {
+                        (*held, *n) = (value, isnull);
+                        return Ok(());
+                    }
+                }
                 let (reqtype, reqtypmod, typlen, typbyval, typisarray, notnull) = (
                     v.datatype.typoid,
                     v.datatype.atttypmod,
@@ -4916,7 +4962,12 @@ impl<'a> Estate<'a> {
                 // strict_multi_assignment check.
                 let (desc, _src, values, nulls, _) =
                     self.deconstruct_composite(value, self.eval_ctx.mcx())?;
-                self.move_row_fields_into_varnos(&varnos, &desc, |anum| (values[anum], nulls[anum]))
+                self.move_row_fields_into_varnos(
+                    &varnos,
+                    desc.types.len(),
+                    |anum| (!desc.dropped[anum]).then(|| (desc.types[anum], desc.typmods[anum])),
+                    |anum| (values[anum], nulls[anum]),
+                )
             }
         }
     }
@@ -6412,12 +6463,22 @@ impl<'a> Estate<'a> {
         tuptab: TuptabHandle,
         i: usize,
     ) -> PgResult<()> {
-        let (desc, _src) = self.rec_desc_of(tuptab)?;
-        self.move_row_fields_into_varnos(varnos, &desc, |anum| {
-            spi::tuptable_with(tuptab, |t| {
-                spi::SPI_getbinval(&t.vals[i], &t.tupdesc, (anum + 1) as i32)
-            })
-        })
+        let natts = spi::tuptable_with(tuptab, |t| t.tupdesc.attrs.len());
+        self.move_row_fields_into_varnos(
+            varnos,
+            natts,
+            |anum| {
+                spi::tuptable_with(tuptab, |t| {
+                    let a = &t.tupdesc.attrs[anum];
+                    (!a.attisdropped).then_some((a.atttypid, a.atttypmod))
+                })
+            },
+            |anum| {
+                spi::tuptable_with(tuptab, |t| {
+                    spi::SPI_getbinval(&t.vals[i], &t.tupdesc, (anum + 1) as i32)
+                })
+            },
+        )
     }
 
     // exec_move_row_from_fields' ROW arm (pl_exec.c:7181-7330) over an
@@ -6428,22 +6489,23 @@ impl<'a> Estate<'a> {
     fn move_row_fields_into_varnos(
         &mut self,
         varnos: &[Dno],
-        desc: &RecDesc,
+        natts: usize,
+        // The type and typmod of a source column, None for a dropped one.
+        column: impl Fn(usize) -> Option<(Oid, i32)>,
         mut fetch: impl FnMut(usize) -> (Datum, bool),
     ) -> PgResult<()> {
-        let natts = desc.types.len();
         let sma_level =
             crate::handler::extra_checks_level(crate::comp::XCHECK_STRICTMULTIASSIGNMENT)?;
         let mut anum = 0usize;
         for &dno in varnos {
-            while anum < natts && desc.dropped[anum] {
+            let mut source = None;
+            while anum < natts && source.is_none() {
+                source = column(anum);
                 anum += 1;
             }
-            let (v, isnull, vt, vm) = if anum < natts {
-                let (v, isnull) = fetch(anum);
-                let r = (v, isnull, desc.types[anum], desc.typmods[anum]);
-                anum += 1;
-                r
+            let (v, isnull, vt, vm) = if let Some((vt, vm)) = source {
+                let (v, isnull) = fetch(anum - 1);
+                (v, isnull, vt, vm)
             } else {
                 if let Some(level) = sma_level {
                     self.strict_multiassignment_report(level)?;
@@ -6453,10 +6515,7 @@ impl<'a> Estate<'a> {
             self.exec_assign_value(dno, v, isnull, vt, vm)?;
         }
         if let Some(level) = sma_level {
-            while anum < natts && desc.dropped[anum] {
-                anum += 1;
-            }
-            if anum < natts {
+            if (anum..natts).any(|a| column(a).is_some()) {
                 self.strict_multiassignment_report(level)?;
             }
         }
@@ -7396,106 +7455,14 @@ fn exception_matches_conditions(e: &PgError, conds: &[PlCondition]) -> bool {
     false
 }
 
-// C bakes every live frame's context line at errfinish; this port attaches a
-// frame's line at the first boundary the error crosses in that frame (catch
-// site or frame exit). plpgsql_context_attached tracks "already attached for
-// the current innermost frame"; frame exit clears it so outer frames attach.
-#[cold]
-pub(crate) fn attach_frame_context_at_catch(
-    e: Box<types_error::PgError>,
-    estate: &Estate<'_>,
-) -> Box<types_error::PgError> {
-    if e.plpgsql_context_attached {
-        return e;
-    }
-    let mut e = attach_frame_line(e, estate);
-    e.plpgsql_context_attached = true;
-    e
-}
-
-#[cold]
-pub(crate) fn attach_frame_context_at_exit(
-    mut e: Box<types_error::PgError>,
-    estate: &Estate<'_>,
-) -> Box<types_error::PgError> {
-    if e.plpgsql_context_attached {
-        e.plpgsql_context_attached = false;
-        return e;
-    }
-    attach_frame_line(e, estate)
-}
-
-fn frame_context_line(estate: &Estate<'_>) -> String {
-    frame_context_line_of(&estate.frame)
-}
-
-// GetErrorContextStack at the catch, minus this function's own frame (the
-// innermost walked frame, attached to the error itself).
-fn outer_context_at_catch(estate: &Estate<'_>) -> Option<String> {
-    let stack = elog::GetErrorContextStack()?;
-    let own = frame_context_line(estate);
-    let rest = match stack.strip_prefix(own.as_str()) {
-        Some(rest) => rest.strip_prefix('\n').unwrap_or(rest),
-        None => stack.as_str(),
-    };
-    (!rest.is_empty()).then(|| rest.to_string())
-}
-
-pub(crate) fn frame_context_line_of(frame: &FrameShared) -> String {
-    let sig = &frame.sig;
-    // err_var lineno wins over err_stmt's (plpgsql_exec_error_callback).
-    let lineno = match frame.var_lineno.get() {
-        Some(l) => Some(l),
-        None => frame.stmt.get().map(|(l, _)| l),
-    };
-    if let Some(t) = frame.text.get() {
-        match lineno {
-            Some(lineno) if lineno > 0 => {
-                format!("PL/pgSQL function {sig} line {lineno} {t}")
-            }
-            _ => format!("PL/pgSQL function {sig} {t}"),
-        }
-    } else if let Some((_, typename)) = frame.stmt.get() {
-        match lineno {
-            Some(lineno) if lineno > 0 => {
-                format!("PL/pgSQL function {sig} line {lineno} at {typename}")
-            }
-            _ => format!("PL/pgSQL function {sig}"),
-        }
-    } else {
-        format!("PL/pgSQL function {sig}")
-    }
-}
-
-#[cold]
-fn attach_frame_line(
-    mut e: Box<types_error::PgError>,
-    estate: &Estate<'_>,
-) -> Box<types_error::PgError> {
-    let line = frame_context_line(estate);
-    e.add_context_line(line);
-    e
-}
-
-fn set_raise_fields(
-    e: &mut PgError,
-    column: Option<String>,
-    constraint: Option<String>,
-    datatype: Option<String>,
-    table: Option<String>,
-    schema: Option<String>,
-) {
-    e.column_name = column;
-    e.constraint_name = constraint;
-    e.datatype_name = datatype;
-    e.table_name = table;
-    e.schema_name = schema;
-}
-
 // The portal-level snapshot goes back (a COMMIT/ROLLBACK drops every
 // snapshot) before the plan is validated or replanned, so the assignment
 // can still detoast what the eval fetched under it.
+#[inline]
 fn simple_expr_portal_snapshot(expr_id: u32, se: Box<SimpleExpr>) -> PgResult<Box<SimpleExpr>> {
+    if snapmgr::ActiveSnapshotSet() {
+        return Ok(se);
+    }
     match pquery::EnsurePortalSnapshotExists() {
         Ok(()) => Ok(se),
         Err(e) => {

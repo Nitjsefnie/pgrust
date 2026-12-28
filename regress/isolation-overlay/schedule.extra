@@ -580,3 +580,4 @@ test: spi-error-per-row
 test: lock-subquery-inner
 test: pgrc-column-name-type-again
 test: pgrc-ssi-sealed-twice
+test: plpgsql-expression-fails-again

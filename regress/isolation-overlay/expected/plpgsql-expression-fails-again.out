@@ -1,0 +1,94 @@
+Parsed test spec with 1 sessions
+
+starting permutation: fails begin twice fails commit fails follows
+s1: NOTICE:  i -3 v -3 rows 3
+s1: NOTICE:  i -2 v -5 rows 3
+s1: NOTICE:  i -2 PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i -1 v -10 rows 3
+s1: NOTICE:  i 0 PL/pgSQL function fails(integer) line 7 at assignment
+s1: NOTICE:  i 0 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 1 v 10 rows 1
+s1: NOTICE:  i 2 v 5 rows 1
+s1: NOTICE:  i 2 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 3 v 3 rows 1
+s1: NOTICE:  9.00000000000000000000
+step fails: SELECT fails(3);
+fails
+-----
+     
+(1 row)
+
+step begin: BEGIN;
+s1: NOTICE:  i -1 v -10 rows 3
+s1: NOTICE:  i 0 PL/pgSQL function fails(integer) line 7 at assignment
+s1: NOTICE:  i 0 PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 1 v 10 rows 1
+s1: NOTICE:  1.50000000000000000000
+s1: NOTICE:  i -1 v -10 rows 1
+s1: NOTICE:  i 0 PL/pgSQL assignment "v := 10 / i"
+PL/pgSQL function fails(integer) line 7 at assignment
+s1: NOTICE:  i 0 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 1 v 10 rows 1
+s1: NOTICE:  1.50000000000000000000
+step twice: SELECT fails(1), fails(1);
+fails|fails
+-----+-----
+     |     
+(1 row)
+
+s1: NOTICE:  i -3 v -3 rows 1
+s1: NOTICE:  i -2 v -5 rows 1
+s1: NOTICE:  i -2 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i -1 v -10 rows 1
+s1: NOTICE:  i 0 PL/pgSQL assignment "v := 10 / i"
+PL/pgSQL function fails(integer) line 7 at assignment
+s1: NOTICE:  i 0 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 1 v 10 rows 1
+s1: NOTICE:  i 2 v 5 rows 1
+s1: NOTICE:  i 2 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 3 v 3 rows 1
+s1: NOTICE:  9.00000000000000000000
+step fails: SELECT fails(3);
+fails
+-----
+     
+(1 row)
+
+step commit: COMMIT;
+s1: NOTICE:  i -3 v -3 rows 3
+s1: NOTICE:  i -2 v -5 rows 3
+s1: NOTICE:  i -2 PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i -1 v -10 rows 3
+s1: NOTICE:  i 0 PL/pgSQL function fails(integer) line 7 at assignment
+s1: NOTICE:  i 0 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 1 v 10 rows 1
+s1: NOTICE:  i 2 v 5 rows 1
+s1: NOTICE:  i 2 PL/pgSQL assignment "s := s + 1.5 / (i % 2)"
+PL/pgSQL function fails(integer) line 9 at assignment
+s1: NOTICE:  i 3 v 3 rows 1
+s1: NOTICE:  9.00000000000000000000
+step fails: SELECT fails(3);
+fails
+-----
+     
+(1 row)
+
+s1: NOTICE:  51 100
+s1: NOTICE:  53 200
+s1: NOTICE:  56 300
+s1: NOTICE:  52 400
+s1: NOTICE:  47 5000
+s1: NOTICE:  41 6000
+step follows: SELECT follows();
+follows
+-------
+       
+(1 row)
+

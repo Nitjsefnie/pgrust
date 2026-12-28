@@ -75,7 +75,7 @@ fn stub_planner<'a, 'mcx>(
     })
 }
 
-fn install() {
+pub(crate) fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         planner_seams::planner::set(stub_planner);
@@ -139,7 +139,7 @@ fn test_mcx() -> mcx::Mcx<'static> {
 
 // No matching Pop: SnapshotResetXmin needs MyProc (procarray boot); the
 // pushed sentinel just satisfies ActiveSnapshotSet for the test thread.
-fn push_snapshot() {
+pub(crate) fn push_snapshot() {
     let mcx = test_mcx();
     let snap: snapmgr::Snapshot =
         Rc::new(SnapshotData::sentinel(mcx, SnapshotType::SNAPSHOT_MVCC));
@@ -207,7 +207,7 @@ fn select_query<'m>(mcx: mcx::Mcx<'m>, with_rel: bool) -> Query<'m> {
     }
 }
 
-fn make_saved_source(with_rel: bool) -> CachedPlanSourceHandle {
+pub(crate) fn make_saved_source(with_rel: bool) -> CachedPlanSourceHandle {
     let scratch = test_mcx();
     let raw = select_raw(scratch);
     let h = CreateCachedPlan(Some(&raw), "SELECT 1", CommandTag::SELECT).unwrap();
@@ -881,7 +881,7 @@ fn revalidate_restores_search_path_when_environment_probe_errors() {
     ReleaseCachedPlan(p);
 
     let (valid_before, has_path_before, requires_reval) =
-        with_source(h, |s| (s.is_valid, s.search_path.is_some(), s.requires_reval));
+        with_source(h, |s| (*s.is_valid, s.search_path.is_some(), s.requires_reval));
     assert!(valid_before, "source should be valid before the fault");
     assert!(has_path_before, "revalidatable source should hold a search_path");
     assert!(requires_reval, "SELECT source must require revalidation");
@@ -898,7 +898,7 @@ fn revalidate_restores_search_path_when_environment_probe_errors() {
 
     // ...and critically, must have restored the source's search_path first, and
     // left is_valid unchanged, so the cache entry is not corrupted.
-    let (valid_after, has_path_after) = with_source(h, |s| (s.is_valid, s.search_path.is_some()));
+    let (valid_after, has_path_after) = with_source(h, |s| (*s.is_valid, s.search_path.is_some()));
     assert!(
         has_path_after,
         "search_path must be restored on the error path (regression: was left None)"
@@ -1120,7 +1120,7 @@ fn call_stmt_transformed_arg_relation_is_a_source_dependency() {
 // A saved source with its generic plan built: `rls` marks the querytree as
 // rewritten under row-level security, `role_plan` makes the planner flag the
 // generic plan as role-dependent.
-fn make_role_source(rls: bool, role_plan: bool) -> CachedPlanSourceHandle {
+pub(crate) fn make_role_source(rls: bool, role_plan: bool) -> CachedPlanSourceHandle {
     let scratch = test_mcx();
     let raw = select_raw(scratch);
     let h = CreateCachedPlan(Some(&raw), "SELECT 1", CommandTag::SELECT).unwrap();
@@ -1141,7 +1141,7 @@ fn make_role_source(rls: bool, role_plan: bool) -> CachedPlanSourceHandle {
 fn generic_plan_valid(h: CachedPlanSourceHandle) -> bool {
     with_cache(|pc| {
         let gplan = source_mut(pc, h).gplan.expect("saved source keeps its generic plan");
-        plan_mut(pc, gplan).is_valid
+        *plan_mut(pc, gplan).is_valid
     })
 }
 

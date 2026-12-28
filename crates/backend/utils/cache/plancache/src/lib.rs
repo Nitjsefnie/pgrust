@@ -61,6 +61,9 @@ pub fn SetCachedPlanPostRewrite(h: CachedPlanSourceHandle, f: PostRewriteFn, arg
     with_source(h, |src| src.post_rewrite = Some((f, arg)));
 }
 
+mod stamp;
+pub use stamp::*;
+
 struct CachedPlanSource {
     handle_gen: u32,
     query_string: &'static str,
@@ -82,13 +85,13 @@ struct CachedPlanSource {
     inval_items: &'static [(i32, u32)],
     search_path: Option<SearchPathMatcher<'static>>,
     result_desc: Option<Rc<TupleDescData<'static>>>,
-    gplan: Option<CachedPlanHandle>,
+    gplan: Tracked<Option<CachedPlanHandle>>,
     depends_on_rls: bool,
     rewrite_role_id: Oid,
     rewrite_row_security: bool,
     is_complete: bool,
     is_saved: bool,
-    is_valid: bool,
+    is_valid: Tracked<bool>,
     is_oneshot: bool,
     // Dropped source whose arenas must outlive it: custom plans share
     // query-arena subnodes (C copies; we defer the free to last plan release).
@@ -120,7 +123,7 @@ struct CachedPlan {
     refcount: i32,
     generation: i32,
     is_saved: bool,
-    is_valid: bool,
+    is_valid: Tracked<bool>,
     plan_ctx: *mut MemoryContext,
 }
 
@@ -502,13 +505,13 @@ fn create_cached_plan_flags(
             inval_items: &[],
             search_path: None,
             result_desc: None,
-            gplan: None,
+            gplan: Tracked(None),
             depends_on_rls: false,
             rewrite_role_id: InvalidOid,
             rewrite_row_security: false,
             is_complete: false,
             is_saved: false,
-            is_valid: false,
+            is_valid: Tracked(false),
             is_oneshot: false,
             dead: false,
             generation: 0,
@@ -593,7 +596,7 @@ pub fn CompleteCachedPlan(
         src.cursor_options = cursor_options;
         src.fixed_result = fixed_result;
         src.is_complete = true;
-        src.is_valid = true;
+        src.is_valid.set(true);
     });
     Ok(())
 }
@@ -716,7 +719,7 @@ impl Drop for SourcePin {
             let src = source_mut(pc, h);
             src.pins -= 1;
             // a generic plan made after the drop: the drop's own release did not see it
-            if src.dead && src.pins == 0 { src.gplan.take() } else { None }
+            if src.dead && src.pins == 0 { take_gplan(src) } else { None }
         });
         let ctxs = match late_plan {
             Some(plan) => return ReleaseCachedPlan(plan),
@@ -753,7 +756,7 @@ pub fn ReleaseIdleGenericPlans() -> usize {
 }
 
 fn ReleaseGenericPlan(h: CachedPlanSourceHandle) {
-    let gplan = with_source(h, |src| src.gplan.take());
+    let gplan = with_source(h, take_gplan);
     if let Some(plan) = gplan {
         ReleaseCachedPlan(plan);
     }
@@ -813,23 +816,23 @@ pub fn CachedPlanIsSourceGeneric(cplan: CachedPlanHandle) -> bool {
         pc.sources
             .get(idx)
             .and_then(Option::as_ref)
-            .is_some_and(|s| s.handle_gen == gen && s.gplan == Some(cplan))
+            .is_some_and(|s| s.handle_gen == gen && *s.gplan == Some(cplan))
     })
 }
 
 pub fn CachedPlanIsValid(h: CachedPlanSourceHandle) -> bool {
-    with_source(h, |src| src.is_valid)
+    with_source(h, |src| *src.is_valid)
 }
 
 pub fn CachedPlanSourceIsValid(h: CachedPlanSourceHandle) -> bool {
-    with_cache(|pc| source_mut(pc, h).is_valid)
+    with_cache(|pc| *source_mut(pc, h).is_valid)
 }
 
 pub fn CachedPlanSourceRequiresReanalysis(h: CachedPlanSourceHandle) -> PgResult<bool> {
     let (requires_reval, is_valid, depends_on_rls, role, row_sec) = with_source(h, |src| {
         (
             src.requires_reval,
-            src.is_valid,
+            *src.is_valid,
             src.depends_on_rls,
             src.rewrite_role_id,
             src.rewrite_row_security,
@@ -868,9 +871,9 @@ pub fn CachedPlanIsSimplyValid(
         let (src_valid, gplan, path_current) = {
             let src = source_mut(pc, h);
             let current = src.search_path.as_ref().is_some_and(|m| m.generation == active);
-            (src.is_valid, src.gplan, current)
+            (*src.is_valid, *src.gplan, current)
         };
-        (src_valid && gplan == Some(cplan) && plan_mut(pc, cplan).is_valid, path_current)
+        (src_valid && gplan == Some(cplan) && *plan_mut(pc, cplan).is_valid, path_current)
     });
     if !ok {
         return Ok(false);
@@ -951,7 +954,7 @@ pub fn GetCachedPlan(
 
     if !customplan {
         if CheckCachedPlan(h)? {
-            plan = with_source(h, |src| src.gplan);
+            plan = with_source(h, |src| *src.gplan);
             debug_assert!(plan.is_some());
         } else {
             let built = BuildCachedPlan(h, ParamListHandle::NULL, queryEnv)?;
@@ -962,7 +965,7 @@ pub fn GetCachedPlan(
                 p.refcount += 1;
                 p.is_saved = is_saved;
                 let src = source_mut(pc, h);
-                src.gplan = Some(built);
+                src.gplan.set(Some(built));
                 src.generic_cost = cost;
             });
             plan = Some(built);
@@ -1004,10 +1007,10 @@ fn RevalidateCachedQuery(
 ) -> PgResult<()> {
     let (requires_reval, is_valid, mut matcher) = with_source(h, |src| {
         debug_assert!(src.pins > 0);
-        let take = src.requires_reval && src.is_valid;
+        let take = src.requires_reval && *src.is_valid;
         (
             src.requires_reval,
-            src.is_valid,
+            *src.is_valid,
             if take { src.search_path.take() } else { None },
         )
     });
@@ -1027,13 +1030,13 @@ fn RevalidateCachedQuery(
             with_cache(|pc| {
                 let src = source_mut(pc, h);
                 if let Some(gplan) = invalidate_source_entry(src) {
-                    plan_mut(pc, gplan).is_valid = false;
+                    plan_mut(pc, gplan).is_valid.set(false);
                 }
             });
         }
     }
 
-    if with_source(h, |src| src.is_valid && src.depends_on_rls)
+    if with_source(h, |src| *src.is_valid && src.depends_on_rls)
         && with_source(h, |src| {
             src.rewrite_role_id != miscinit::GetUserId()
                 || src.rewrite_row_security != guc_tables::backing::row_security()
@@ -1044,7 +1047,7 @@ fn RevalidateCachedQuery(
 
     if let Some(query_list) = with_source(h, |src| src.is_valid.then_some(src.query_list)) {
         AcquirePlannerLocks(query_list, true)?;
-        if with_source(h, |src| src.is_valid) {
+        if with_source(h, |src| *src.is_valid) {
             return Ok(());
         }
         AcquirePlannerLocks(query_list, false)?;
@@ -1060,7 +1063,7 @@ fn RevalidateCachedQuery(
     // plancache.c:767 frees query_context before reanalysis: a failed reanalysis leaves no obsolete arena behind.
     let (reclaim, query_string, param_types, fixed_result, source_ctx) = with_cache(|pc| {
         let src = source_mut(pc, h);
-        src.is_valid = false;
+        src.is_valid.set(false);
         src.query_list = &[];
         src.relation_oids = &[];
         src.inval_items = &[];
@@ -1158,7 +1161,7 @@ fn RevalidateCachedQuery(
         src.depends_on_rls = depends_on_rls;
         src.rewrite_role_id = rewrite_role_id;
         src.rewrite_row_security = rewrite_row_security;
-        src.is_valid = true;
+        src.is_valid.set(true);
         nested
     });
     if let Some(ctx) = nested {
@@ -1263,17 +1266,17 @@ fn CheckCachedPlan(h: CachedPlanSourceHandle) -> PgResult<bool> {
     let user = miscinit::GetUserId();
     let Some((gplan, mut is_valid, stmt_list)) = with_cache(|pc| {
         let src = source_mut(pc, h);
-        debug_assert!(src.is_valid);
-        let gplan = src.gplan?;
+        debug_assert!(*src.is_valid);
+        let gplan = (*src.gplan)?;
         let plan = plan_mut(pc, gplan);
         debug_assert!(plan.refcount > 0);
-        if plan.is_valid && plan.depends_on_role && plan.plan_role_id != user {
-            plan.is_valid = false;
+        if *plan.is_valid && plan.depends_on_role && plan.plan_role_id != user {
+            plan.is_valid.set(false);
         }
-        if plan.is_valid && plan.unnest_mode != guc_tables::backing::pgrust_gravity_unnest() {
-            plan.is_valid = false;
+        if *plan.is_valid && plan.unnest_mode != guc_tables::backing::pgrust_gravity_unnest() {
+            plan.is_valid.set(false);
         }
-        Some((gplan, plan.is_valid, plan.stmt_list))
+        Some((gplan, *plan.is_valid, plan.stmt_list))
     }) else {
         return Ok(false);
     };
@@ -1282,13 +1285,13 @@ fn CheckCachedPlan(h: CachedPlanSourceHandle) -> PgResult<bool> {
         AcquireExecutorLocks(stmt_list, true)?;
         is_valid = with_cache(|pc| {
             let plan = plan_mut(pc, gplan);
-            if plan.is_valid
+            if *plan.is_valid
                 && TransactionIdIsValid(plan.saved_xmin)
                 && plan.saved_xmin != snapmgr::TransactionXmin()
             {
-                plan.is_valid = false;
+                plan.is_valid.set(false);
             }
-            plan.is_valid
+            *plan.is_valid
         });
         if is_valid {
             return Ok(true);
@@ -1314,7 +1317,7 @@ fn BuildCachedPlan(
     queryEnv: QueryEnvHandle,
 ) -> PgResult<CachedPlanHandle> {
     // Invalidated since GetCachedPlan's revalidation: re-analyze without releasing the generic plan the caller may hold.
-    if !with_source(h, |src| src.is_valid) {
+    if !with_source(h, |src| *src.is_valid) {
         RevalidateCachedQuery(h, queryEnv, false)?;
     }
     let (query_list, query_string, cursor_options, requires_snapshot) = with_source(h, |src| {
@@ -1393,7 +1396,7 @@ fn BuildCachedPlan(
             refcount: 0,
             generation,
             is_saved: false,
-            is_valid: true,
+            is_valid: Tracked(true),
             plan_ctx,
         };
         let idx = match pc.plan_free.pop() {
@@ -1959,23 +1962,6 @@ pub fn CachedPlanFixedResult(h: CachedPlanSourceHandle) -> bool {
     with_source(h, |src| src.fixed_result)
 }
 
-#[derive(Clone, Copy)]
-pub struct SourceExecInfo {
-    pub fixed_result: bool,
-    pub num_params: usize,
-    pub query_string: &'static str,
-    pub commandTag: CommandTag,
-}
-
-pub fn CachedPlanSourceExecInfo(h: CachedPlanSourceHandle) -> SourceExecInfo {
-    with_source(h, |src| SourceExecInfo {
-        fixed_result: src.fixed_result,
-        num_params: src.param_types.len(),
-        query_string: src.query_string,
-        commandTag: src.commandTag,
-    })
-}
-
 pub fn CachedPlanGeneration(cplan: CachedPlanHandle) -> i32 {
     with_plan(cplan, |plan| plan.generation)
 }
@@ -1992,20 +1978,20 @@ pub fn CachedPlanIdentity(cplan: CachedPlanHandle) -> (u64, i64, bool) {
             .sources
             .get(idx)
             .and_then(Option::as_ref)
-            .is_some_and(|s| s.handle_gen == gen && s.gplan == Some(cplan));
+            .is_some_and(|s| s.handle_gen == gen && *s.gplan == Some(cplan));
         (source.0, generation, generic)
     })
 }
 
 fn invalidate_source_entry(src: &mut CachedPlanSource) -> Option<CachedPlanHandle> {
-    src.is_valid = false;
-    src.gplan
+    src.is_valid.set(false);
+    *src.gplan
 }
 
 fn invalidate_source(h: CachedPlanSourceHandle) {
     with_cache(|pc| {
         if let Some(gplan) = invalidate_source_entry(source_mut(pc, h)) {
-            plan_mut(pc, gplan).is_valid = false;
+            plan_mut(pc, gplan).is_valid.set(false);
         }
     });
 }
@@ -2017,7 +2003,7 @@ pub fn PlanCacheRelCallback(_arg: Datum, relid: Oid) {
             let h = pc.saved_plan_list[i];
             let (hit, gplan) = {
                 let src = source_mut(pc, h);
-                if !src.is_valid || !src.requires_reval {
+                if !*src.is_valid || !src.requires_reval {
                     continue;
                 }
                 let hit = if relid == InvalidOid {
@@ -2026,18 +2012,18 @@ pub fn PlanCacheRelCallback(_arg: Datum, relid: Oid) {
                     src.relation_oids.contains(&relid)
                 };
                 if hit {
-                    src.is_valid = false;
+                    src.is_valid.set(false);
                 }
-                (hit, src.gplan)
+                (hit, *src.gplan)
             };
             let Some(gplan) = gplan else { continue };
             let plan = plan_mut(pc, gplan);
             if hit {
-                plan.is_valid = false;
+                plan.is_valid.set(false);
                 continue;
             }
             // The generic plan can have more dependencies than the querytree.
-            if plan.is_valid {
+            if *plan.is_valid {
                 let plan_hit = plan.stmt_list.iter().any(|stmt| {
                     stmt.commandType != CmdType::CMD_UTILITY
                         && if relid == InvalidOid {
@@ -2047,7 +2033,7 @@ pub fn PlanCacheRelCallback(_arg: Datum, relid: Oid) {
                         }
                 });
                 if plan_hit {
-                    plan.is_valid = false;
+                    plan.is_valid.set(false);
                 }
             }
         }
@@ -2061,23 +2047,23 @@ pub fn PlanCacheObjectCallback(_arg: Datum, cacheid: i32, hashvalue: u32) {
             let h = pc.saved_plan_list[i];
             let gplan = {
                 let src = source_mut(pc, h);
-                if !src.is_valid || !src.requires_reval {
+                if !*src.is_valid || !src.requires_reval {
                     continue;
                 }
                 if src.inval_items.iter().any(|&(cid, hv)| {
                     cid == cacheid && (hashvalue == 0 || hv == hashvalue)
                 }) {
                     if let Some(gplan) = invalidate_source_entry(src) {
-                        plan_mut(pc, gplan).is_valid = false;
+                        plan_mut(pc, gplan).is_valid.set(false);
                     }
                     continue;
                 }
-                src.gplan
+                *src.gplan
             };
             let Some(gplan) = gplan else { continue };
             let plan = plan_mut(pc, gplan);
-            if plan.is_valid && stmt_list_matches_inval(plan.stmt_list, cacheid, hashvalue) {
-                plan.is_valid = false;
+            if *plan.is_valid && stmt_list_matches_inval(plan.stmt_list, cacheid, hashvalue) {
+                plan.is_valid.set(false);
             }
         }
     });
@@ -2105,19 +2091,19 @@ pub fn PlanCacheRoleCallback(_arg: Datum, cacheid: i32, hashvalue: u32) {
             let h = pc.saved_plan_list[i];
             let (rls, gplan) = {
                 let src = source_mut(pc, h);
-                if !src.is_valid || !src.requires_reval {
+                if !*src.is_valid || !src.requires_reval {
                     continue;
                 }
                 if src.depends_on_rls {
                     (true, invalidate_source_entry(src))
                 } else {
-                    (false, src.gplan)
+                    (false, *src.gplan)
                 }
             };
             let Some(gplan) = gplan else { continue };
             let plan = plan_mut(pc, gplan);
             if rls || plan.depends_on_role {
-                plan.is_valid = false;
+                plan.is_valid.set(false);
             }
         }
     });
@@ -2134,11 +2120,11 @@ pub fn ResetPlanCache() {
             let h = pc.saved_plan_list[i];
             let src = source_mut(pc, h);
             // Never invalidate what a new parse/plan cycle can't change — particularly ROLLBACK.
-            if !src.is_valid || !src.requires_reval {
+            if !*src.is_valid || !src.requires_reval {
                 continue;
             }
             if let Some(gplan) = invalidate_source_entry(src) {
-                plan_mut(pc, gplan).is_valid = false;
+                plan_mut(pc, gplan).is_valid.set(false);
             }
         }
     });
