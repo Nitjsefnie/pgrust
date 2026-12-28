@@ -1,0 +1,177 @@
+Parsed test spec with 3 sessions
+
+starting permutation: b1 all1 del c1 rows
+step b1: BEGIN;
+step all1: UPDATE egl_t SET g = 1;
+step del: DELETE FROM egl_t WHERE egl_even(id) AND id IN (SELECT id FROM egl_m GROUP BY id); <waiting ...>
+step c1: COMMIT;
+step del: <... completed>
+step rows: SELECT id, g FROM egl_t ORDER BY id;
+id|g
+--+-
+ 1|1
+ 3|1
+ 5|1
+ 7|1
+ 9|1
+11|1
+(6 rows)
+
+
+starting permutation: b1 one1 del c1 rows
+step b1: BEGIN;
+step one1: UPDATE egl_t SET g = 1 WHERE id = 6;
+step del: DELETE FROM egl_t WHERE egl_even(id) AND id IN (SELECT id FROM egl_m GROUP BY id); <waiting ...>
+step c1: COMMIT;
+step del: <... completed>
+step rows: SELECT id, g FROM egl_t ORDER BY id;
+id|g
+--+-
+ 1|0
+ 3|0
+ 5|0
+ 7|0
+ 9|0
+11|0
+(6 rows)
+
+
+starting permutation: b1 all1 ret c1 rows
+step b1: BEGIN;
+step all1: UPDATE egl_t SET g = 1;
+step ret: DELETE FROM egl_t t USING (SELECT id FROM egl_m ORDER BY id OFFSET 0) q WHERE egl_even(t.id) AND q.id = t.id RETURNING t.id, t.g; <waiting ...>
+step c1: COMMIT;
+step ret: <... completed>
+id|g
+--+-
+ 2|1
+ 4|1
+ 6|1
+ 8|1
+10|1
+12|1
+(6 rows)
+
+step rows: SELECT id, g FROM egl_t ORDER BY id;
+id|g
+--+-
+ 1|1
+ 3|1
+ 5|1
+ 7|1
+ 9|1
+11|1
+(6 rows)
+
+
+starting permutation: b1 all1 upd c1 rows
+step b1: BEGIN;
+step all1: UPDATE egl_t SET g = 1;
+step upd: UPDATE egl_t t SET g = t.g + q.n + 10 FROM (SELECT id, count(*) n FROM egl_m GROUP BY id) q WHERE egl_even(t.id) AND q.id = t.id; <waiting ...>
+step c1: COMMIT;
+step upd: <... completed>
+step rows: SELECT id, g FROM egl_t ORDER BY id;
+id| g
+--+--
+ 1| 1
+ 2|12
+ 3| 1
+ 4|12
+ 5| 1
+ 6|12
+ 7| 1
+ 8|12
+ 9| 1
+10|12
+11| 1
+12|12
+(12 rows)
+
+
+starting permutation: b1 all1 lim c1 rows
+step b1: BEGIN;
+step all1: UPDATE egl_t SET g = 1;
+step lim: UPDATE egl_t t SET g = t.g + 5 FROM (SELECT id FROM egl_m LIMIT 20) q WHERE egl_even(t.id) AND q.id = t.id; <waiting ...>
+step c1: COMMIT;
+step lim: <... completed>
+step rows: SELECT id, g FROM egl_t ORDER BY id;
+id|g
+--+-
+ 1|1
+ 2|6
+ 3|1
+ 4|6
+ 5|1
+ 6|6
+ 7|1
+ 8|6
+ 9|1
+10|6
+11|1
+12|6
+(12 rows)
+
+
+starting permutation: b1 all1 mrg c1 rows
+step b1: BEGIN;
+step all1: UPDATE egl_t SET g = 1;
+step mrg: MERGE INTO egl_t t USING (SELECT id FROM egl_m GROUP BY id) q ON q.id = t.id AND egl_even(t.id) WHEN MATCHED THEN UPDATE SET g = t.g + 7; <waiting ...>
+step c1: COMMIT;
+step mrg: <... completed>
+step rows: SELECT id, g FROM egl_t ORDER BY id;
+id|g
+--+-
+ 1|1
+ 2|8
+ 3|1
+ 4|8
+ 5|1
+ 6|8
+ 7|1
+ 8|8
+ 9|1
+10|8
+11|1
+12|8
+(12 rows)
+
+
+starting permutation: b1 all1 lock c1
+step b1: BEGIN;
+step all1: UPDATE egl_t SET g = 1;
+step lock: SELECT t.id, t.g FROM egl_t t WHERE egl_six(id) AND id IN (SELECT id FROM egl_m GROUP BY id) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step lock: <... completed>
+id|g
+--+-
+ 6|1
+(1 row)
+
+
+starting permutation: role ups new left back
+step role: SET ROLE regress_egl;
+step ups: INSERT INTO egl_p SELECT i, 'n' FROM generate_series(1, 10) i ON CONFLICT (id) DO UPDATE SET x = egl_p.x || excluded.x || 'c';
+step new: INSERT INTO egl_p VALUES (12, 'n'), (3, 'n') ON CONFLICT (id) DO UPDATE SET x = excluded.x || 'f' RETURNING id, x;
+id|x 
+--+--
+12|n 
+ 3|nf
+(2 rows)
+
+step left: SELECT id, x FROM egl_p ORDER BY id;
+id|x  
+--+---
+ 1|anc
+ 2|anc
+ 3|nf 
+ 4|anc
+ 5|anc
+ 6|anc
+ 7|anc
+ 8|anc
+ 9|n  
+10|n  
+12|n  
+(11 rows)
+
+step back: RESET ROLE;
