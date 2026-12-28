@@ -303,6 +303,9 @@ pub const EXT_ROWID: u16 = 9;
 /// Extension tag of the sorted runs (SORTRUNS-E0, [`crate::sortrun`]): each run's members in key order and, for a run
 /// with a reverse, the row-ID ranges it homes. Behind [`MANIFESTF_RUNS`].
 pub const EXT_RUNS: u16 = 10;
+/// Extension tag, without content, of a table whose rows its first publisher moved from another relfilenumber: a snapshot
+/// that does not see that transaction may have seen the rows where they were. Carried by the generations after it.
+pub const EXT_MOVED: u16 = 11;
 
 /// The extension block's single record of `tag`, `None` without one; a second is `Corrupt`.
 fn single_record<'a>(ext: &'a [u8], tag: u16, at: &'static str) -> FormatResult<Option<&'a [u8]>> {
@@ -738,7 +741,7 @@ pub fn with_tombs(ext: &[u8], t: &TombsRecord) -> FormatResult<Vec<u8>> {
 /// creator does not read the part. An untagged part was added by this generation's publisher, or by a transaction that
 /// had committed when it published: whoever sees the publisher sees it. The tags in use: 1 `EXT_SEGMENTS`,
 /// 2 retired, 3 `EXT_STATS`, 4 `EXT_TOMBS`, 5 `EXT_UNDER`, 6 `EXT_SCHEMAS`, 7 `EXT_RANGES`, 8 reserved,
-/// 9 `EXT_ROWID` (IX0). A reader skips a tag it does not know. Header flag [`MANIFESTF_UNDER`].
+/// 9 `EXT_ROWID` (IX0), 10 `EXT_RUNS`, 11 `EXT_MOVED`. A reader skips a tag it does not know. Header flag [`MANIFESTF_UNDER`].
 pub const EXT_UNDER: u16 = 5;
 const UNDER_ENTRY_LEN: usize = 16;
 
@@ -1796,8 +1799,8 @@ mod rowid_tests {
     #[test]
     fn retired_tags_stay_retired() {
         assert_eq!((EXT_RETIRED_BIRTHS, EXT_RESERVED_8), (2, 8));
-        let live = [EXT_SEGMENTS, EXT_STATS, EXT_TOMBS, EXT_UNDER, EXT_SCHEMAS, EXT_RANGES, EXT_ROWID];
-        assert_eq!(live, [1, 3, 4, 5, 6, 7, 9]);
+        let live = [EXT_SEGMENTS, EXT_STATS, EXT_TOMBS, EXT_UNDER, EXT_SCHEMAS, EXT_RANGES, EXT_ROWID, EXT_RUNS, EXT_MOVED];
+        assert_eq!(live, [1, 3, 4, 5, 6, 7, 9, 10, 11]);
         let mut extra = Vec::new();
         put_ext_record(&mut extra, EXT_RETIRED_BIRTHS, &[1, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0]);
         let m = with(&[(1, vec![(291, 582)])], 582, &extra);

@@ -1103,9 +1103,6 @@ struct RelEntry {
     gens: Vec<Arc<Generation>>,
     /// The generation `CURRENT` names (0 = none).
     head: u64,
-    /// The transaction (full xid) that moved another relfilenumber's rows here without writing them anew, 0 = none. Not
-    /// on disk: only a snapshot of this server's life can be older than the move.
-    moved: u64,
     /// The plan rig's facts for a relation without generations.
     override_facts: Option<Arc<FooterFacts>>,
     /// GENID-2: the part numbers of generations that left the entry as rolled back (a publish, or its redo, built
@@ -1119,7 +1116,7 @@ struct RelEntry {
 impl RelEntry {
     fn new(dir: &str) -> RelEntry {
         let dir = dir.to_string(); // alloc: Cold charged OWNER (RelEntry::held_bytes)
-        let mut e = RelEntry { dir, gens: Vec::new(), head: 0, moved: 0, override_facts: None, dead_parts: BTreeSet::new(), sweep: SweepMemo::default(), charge: charge_on((OWNER, memledger::Release::Evict)) };
+        let mut e = RelEntry { dir, gens: Vec::new(), head: 0, override_facts: None, dead_parts: BTreeSet::new(), sweep: SweepMemo::default(), charge: charge_on((OWNER, memledger::Release::Evict)) };
         e.refit();
         e
     }
@@ -1332,15 +1329,6 @@ pub fn writers(slot: RelSlot) -> Vec<u64> {
     all.into_iter().collect() // alloc: Cold
 }
 
-/// Transaction `fxid` moved the rows of another relfilenumber into `slot`: PostgreSQL copies their blocks, so a snapshot
-/// older than the move goes on seeing them there. The parts here are the mover's, and which of their rows that snapshot
-/// saw is gone with the old file: its reads fail ([`visible_at_head`]) where they would find an empty table.
-pub fn note_moved(slot: RelSlot, fxid: u64) {
-    if let Some(e) = pgsync::lock(&CATALOG).rels.get_mut(&slot) {
-        e.moved = fxid;
-    }
-}
-
 /// The visible generation of `slot` under `check`: the chain walked from the head by
 /// `prev_gen` until a committed publisher.
 ///
@@ -1364,6 +1352,7 @@ pub fn visible_at_head(slot: RelSlot, check: &dyn CommitCheck) -> PgResult<(Look
         };
         let mut own: Vec<Arc<Generation>> = Vec::new();
         let mut base = None;
+        let mut moved = 0;
         let mut g = e.head;
         while g != 0 {
             let rec = find(g)?;
@@ -1376,13 +1365,17 @@ pub fn visible_at_head(slot: RelSlot, check: &dyn CommitCheck) -> PgResult<(Look
             } else if check.committed(rec.publisher_fxid) {
                 base = Some(Arc::clone(rec));
                 break;
+            } else if pgrc_format::manifest::has_tag(&rec.manifest.ext, pgrc_format::manifest::EXT_MOVED) {
+                moved = rec.publisher_fxid; // the oldest one's stands: the move itself
             }
             g = rec.prev_gen;
         }
-        if base.is_none() && e.moved != 0 && !check.own(e.moved) && !check.committed(e.moved) && crate::probe::clog_available() {
+        // PostgreSQL copies a moved table's blocks, so a snapshot older than the move goes on seeing its rows there. The parts
+        // here are the mover's, and which of their rows that snapshot saw is gone with the old file
+        if base.is_none() && moved != 0 && crate::probe::clog_available() {
             // shortcut: raised also where every moved row is older than the snapshot; serve those rows when that costs somebody
             let probe = crate::probe::ClogTxnProbe::new();
-            let gone = probe.verdict(e.moved) == TxnVerdict::Committed;
+            let gone = probe.verdict(moved) == TxnVerdict::Committed;
             probe.take_error()?;
             if gone {
                 return Err(changed_since());

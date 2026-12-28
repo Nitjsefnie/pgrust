@@ -168,10 +168,20 @@ pub fn seal_front<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, kept: bool) -> PgR
     seal::seal_all(mcx, rel).map(|_| ())
 }
 
-/// The rows of `new` are `old`'s, moved (`pgrc_am::session::rows_moved`). A segment `seal_front` could not lock still holds
+/// The rows of `new` are `old`'s, moved (`pgrc_am::session::rows_moved`), and its manifest says so (`EXT_MOVED`), here, on a
+/// standby and after a restart alike. A segment `seal_front` could not lock still holds
 /// its rows: with one of this transaction's among them, those of `new` stay this transaction's.
 pub fn rows_moved<'mcx>(mcx: Mcx<'mcx>, old: &Relation<'mcx>, new: &Relation<'mcx>) -> PgResult<()> {
-    pgrc_am::catalog::note_moved(ring::rel_slot(new), ::xact::GetCurrentFullTransactionId()?.value);
+    if [old, new].iter().any(|r| pgrc_am::catalog::head(ring::rel_slot(r)).is_some_and(|g| g != 0)) {
+        use pgrc_format::manifest::{put_ext_record, Manifest, EXT_MOVED};
+        let mut edit = |base: Option<&Manifest>, b: &mut pgrc_write::plan::PlanBuilder<'_>| -> pgrc_write::WriteResult<()> {
+            let mut ext = base.map_or_else(Vec::new, |m| m.ext.clone());
+            put_ext_record(&mut ext, EXT_MOVED, &[]);
+            b.ext(ext);
+            Ok(())
+        };
+        pgrc_am::ingest::publish_ext(new, &mut edit)?;
+    }
     if !seal::front_holds_own(mcx, old)? {
         pgrc_am::session::rows_moved(ring::rel_slot(old), ring::rel_slot(new));
     }

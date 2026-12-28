@@ -27,6 +27,7 @@ teardown	{ DROP TABLE mo_c, mo_p; }
 
 session s2
 step move	{ ALTER TABLE mo_c SET TABLESPACE regress_mo_space; }
+step wipe	{ DELETE FROM mo_c; }
 step own	{ BEGIN; INSERT INTO mo_c VALUES (1, 99, 0); ALTER TABLE mo_c ADD CONSTRAINT mo_fk FOREIGN KEY (p) REFERENCES mo_p NOT VALID; }
 step update	{ UPDATE mo_c SET x = 1 WHERE id = 1; }
 step undo	{ ROLLBACK; }
@@ -34,4 +35,5 @@ step undo	{ ROLLBACK; }
 permutation old move see end see
 permutation old move byindex end see
 permutation old move add see end see
+permutation old wipe move see end see
 permutation own hold move end update undo see
