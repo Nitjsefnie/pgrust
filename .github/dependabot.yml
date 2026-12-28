@@ -22,8 +22,7 @@ updates:
   # The workspace and the crash simulator. The proofs' lock files are left out: some eighty of them, and nothing they build ships.
   - package-ecosystem: cargo
     directories: [/, /crash-simulator]
-    # What the manifests take from a registry, held to them by scripts/ci/dependabot_allow.py: each check reads every manifest
-    # again, and the workspace's own crates would each get one.
+    # what the manifests take from a registry (scripts/ci/dependabot_allow.py), not the workspace's crates
     allow:
       - dependency-name: aes
       - dependency-name: antithesis-instrumentation
@@ -68,6 +67,13 @@ updates:
       - dependency-name: wasm-encoder
       - dependency-name: wasmtime
       - dependency-name: zstd
+    ignore:
+      # releases between two long-term ones: two months of fixes
+      - dependency-name: wasmtime
+        versions: ['>=49, <60']
+      # openssl's own version
+      - dependency-name: foreign-types
+        versions: ['>=0.4']
     schedule:
       interval: weekly
       day: wednesday

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Holds the `allow` list of .github/dependabot.yml to the packages the manifests take from a registry.
 
-Dependabot reads every manifest again for each dependency its list allows, and without a list that is each of the workspace's
-own crates too. A registry package left out of the list would never be updated.
+Dependabot reads every manifest again for each dependency its list allows. A registry package left out would never be updated.
 """
 import re
 import subprocess
