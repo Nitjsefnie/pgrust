@@ -531,7 +531,7 @@ mod tests {
         f.frame(Some(frame(&mut fb)));
         assert_eq!(f.late_words(2, &mut gravity_parallel::LateWords::none()).expect_err("the build's error").message(), "gravity: the build's error");
         assert_eq!(unsafe { abi::m8_subhash_run(ctx, h(&f.obj.head)) }, ERROR);
-        assert_eq!(message(), "gravity: m8_subhash_run: the set's build failed earlier in this execution");
+        assert_eq!(message(), "gravity: the build's error", "again");
         assert_eq!(fb.runs.len(), 1);
         f.frame(None);
     }
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(unsafe { abi::m8_subhash_run(ctx, h(&l.obj.head)) }, ERROR);
         assert_eq!(message(), "gravity: the build's error", "the build's error raises at the probe");
         assert_eq!(unsafe { abi::m8_subhash_run(ctx, h(&l.obj.head)) }, ERROR);
-        assert_eq!(message(), "gravity: m8_subhash_run: the set's build failed earlier in this execution");
+        assert_eq!(message(), "gravity: the build's error", "again");
         assert_eq!(b.runs.len(), 1);
         l.frame(None);
     }

@@ -47,7 +47,7 @@ pub(crate) struct CteRt {
     frame: Cell<Option<Frame>>,
     running: Cell<bool>,
     done: Cell<bool>,
-    failed: Cell<bool>,
+    failed: super::super::Failed,
     /// The plan's error held behind the rows its pull stored (`HELD`): the next pull answers it.
     held: Cell<Option<Box<types_error::PgError>>>,
 }
@@ -129,7 +129,7 @@ pub(crate) fn rearm(rt: &CteRt) -> PgResult<()> {
     };
     rt.held.take();
     rt.done.set(false);
-    rt.failed.set(false);
+    rt.failed.clear();
     super::raw::on_demand(&mut f).rearm_pulled(&rt.rearmed).map_err(glue::pg_error)
 }
 
@@ -156,7 +156,7 @@ fn lay(p: &Proto, program: &gravity_program::Program, words: &mut [u64], nulls: 
         return Err(bad("nest.cte's pulled set does not end in the CTE's pipeline"));
     }
     let rearmed = rearmed(program, k, &members).into_boxed_slice();
-    let rt = Box::new(CteRt { members: members.into_boxed_slice(), rearmed, frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Cell::new(false), held: Cell::new(None) }); // alloc: Exec
+    let rt = Box::new(CteRt { members: members.into_boxed_slice(), rearmed, frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Default::default(), held: Cell::new(None) }); // alloc: Exec
     let mut cell = vec![0u64; WORDS].into_boxed_slice(); // alloc: Exec
     super::raw::lay_head(&mut cell, &rt);
     words[base] = cell.as_ptr() as u64;
@@ -176,8 +176,8 @@ pub(super) fn pull(rt: &CteRt, n: u64) -> PgResult<i64> {
     if rt.done.get() {
         return Ok(1);
     }
-    if rt.failed.get() {
-        return Err(bad("m8_cte_pull: a CTE read again after its plan's error (M8 RT-2f)"));
+    if let Some(e) = rt.failed.again() {
+        return Err(e);
     }
     if rt.running.get() {
         return Err(bad("m8_cte_pull: a CTE pulled inside its own plan's run"));
@@ -198,9 +198,8 @@ pub(super) fn pull(rt: &CteRt, n: u64) -> PgResult<i64> {
         }
         Ok(gravity_driver::Pulled::Stopped) => Ok(0),
         Err(e) => {
-            rt.failed.set(true);
             let plan = matches!(e, gravity_driver::Error::Raised(_) | gravity_driver::Error::Host(_));
-            let e = glue::pg_error(e);
+            let e = rt.failed.keep(glue::pg_error(e));
             if n > 1 && plan && holds(&e) {
                 rt.held.set(Some(e));
                 return Ok(HELD);
@@ -242,7 +241,7 @@ mod tests {
     }
 
     fn rt(members: &[u16]) -> CteRt {
-        CteRt { members: members.into(), rearmed: members.into(), frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Cell::new(false), held: Cell::new(None) } // alloc: Cold
+        CteRt { members: members.into(), rearmed: members.into(), frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Default::default(), held: Cell::new(None) } // alloc: Cold
     }
 
     fn with_frame<R>(rt: &CteRt, rec: &mut Rec, f: impl FnOnce(&CteRt) -> R) -> R {
@@ -267,19 +266,18 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_pull_is_the_error_and_every_later_pull_is_one_by_name() {
+    fn a_failed_pull_is_the_error_and_every_later_pull_raises_it_again() {
         let r = rt(&[3]);
         let mut rec = Rec { pulls: Vec::new(), answer: vec![Err(gravity_driver::Error::Refused("boom".into()))] }; // alloc: Cold
         with_frame(&r, &mut rec, |r| {
-            assert!(pull(r, 1).is_err());
             let e = pull(r, 1).unwrap_err();
-            assert!(e.message().contains("after its plan's error"), "{}", e.message());
+            assert_eq!((pull(r, 1).unwrap_err(), pull(r, 1).unwrap_err()), (e.clone(), e)); // alloc: Cold
         });
         assert_eq!(rec.pulls.len(), 1);
     }
 
     /// A plan error under a pull of more than one row is held behind the rows the pull stored: the pull answers HELD, the
-    /// next answers the error, and every later one is an error by name; under a one-row pull it is the pull's own error.
+    /// next answers the error, and every later one again; under a one-row pull it is the pull's own error.
     #[test]
     fn a_wide_pull_holds_its_plan_error_for_the_next_pull() {
         let r = rt(&[3]);
@@ -289,7 +287,7 @@ mod tests {
             assert_eq!(pull(r, 2).unwrap(), HELD);
             let e = pull(r, 2).unwrap_err();
             assert!(e.message().contains("boom"), "{}", e.message());
-            assert!(pull(r, 4).unwrap_err().message().contains("after its plan's error"));
+            assert!(pull(r, 4).unwrap_err().message().contains("boom"));
         });
         assert_eq!(rec.pulls, vec![(vec![3], 1), (vec![3], 2)]); // alloc: Cold
         let r = rt(&[3]);
@@ -382,7 +380,7 @@ mod tests {
         let fr = super::super::raw::test_frame(&mut re);
         r.frame.set(Some(fr));
         rearm(&r).unwrap();
-        assert!(!r.done.get() && !r.failed.get() && r.held.take().is_none());
+        assert!(!r.done.get() && r.failed.again().is_none() && r.held.take().is_none());
         r.running.set(true);
         assert!(rearm(&r).unwrap_err().message().contains("inside its own pull"));
         r.frame.set(None);

@@ -48,6 +48,24 @@ const PROTOCOLS: &[&[&dyn Protocol]] = &[
     crate::ops::mergejoin::proto::PROTOCOLS,
     crate::admit::explain::PROTOCOLS,
 ];
+/// The error of a plan run on demand, kept for its later readers: where the first reader's error is held (op 14, a lazy
+/// build), PostgreSQL's next reader would run the plan and raise it again.
+#[derive(Default)]
+pub(crate) struct Failed(core::cell::Cell<Option<Box<types_error::PgError>>>);
+
+impl Failed {
+    pub(crate) fn keep(&self, e: Box<types_error::PgError>) -> Box<types_error::PgError> {
+        self.0.set(Some(e.clone())); // alloc: Cold
+        e
+    }
+    pub(crate) fn again(&self) -> Option<Box<types_error::PgError>> {
+        self.0.take().map(|e| self.keep(e))
+    }
+    pub(crate) fn clear(&self) {
+        self.0.set(None);
+    }
+}
+
 /// What the runner hands a protocol before the section: this execution's widths and parameter words, which it may change.
 pub struct Prepare<'a> {
     pub mcx: Mcx<'static>,

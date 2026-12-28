@@ -29,11 +29,12 @@ pub(crate) struct Lazy {
     pub(crate) members: Box<[u16]>,
     pub(crate) frame: Cell<Option<Frame>>,
     pub(super) run: Cell<u8>,
+    pub(super) failed: crate::ops::Failed,
 }
 
 impl Lazy {
     pub(crate) fn new(members: Box<[u16]>) -> Lazy {
-        Lazy { members, frame: Cell::new(None), run: Cell::new(NOT_RUN) }
+        Lazy { members, frame: Cell::new(None), run: Cell::new(NOT_RUN), failed: Default::default() }
     }
 
     /// Build pipeline `pipeline`'s LAZY road in `program`: the members and the exclusive-slot wall (m8_init.rs). Every
@@ -87,7 +88,7 @@ impl Lazy {
             }
             Err(e) => {
                 self.run.set(FAILED);
-                return Err(glue::pg_error(e));
+                return Err(self.failed.keep(glue::pg_error(e)));
             }
         }
         Ok(())

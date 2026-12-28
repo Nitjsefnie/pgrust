@@ -274,7 +274,7 @@ unsafe fn ensure(cell: *mut abi::InitCell, rt: &InitRt, paramid: i32) -> PgResul
     match state.load(Ordering::Acquire) {
         DONE => return Ok(pair),
         RUNNING => return Err(bad("m8_init_run: an InitPlan's param read inside its own run")),
-        FAILED => return Err(bad("m8_init_run: the InitPlan failed earlier in this execution")),
+        FAILED => return Err(rt.failed.again().unwrap_or_else(|| bad("m8_init_run: the InitPlan failed earlier in this execution"))),
         _ => {}
     }
     let Some(mut f) = rt.frame.get() else {
@@ -304,7 +304,7 @@ unsafe fn ensure(cell: *mut abi::InitCell, rt: &InitRt, paramid: i32) -> PgResul
         }
         Err(e) => {
             state.store(FAILED, Ordering::Relaxed);
-            Err(glue::pg_error(e))
+            Err(rt.failed.keep(glue::pg_error(e)))
         }
     }
 }

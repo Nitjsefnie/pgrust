@@ -81,6 +81,7 @@ pub(super) struct InitRt {
     pub(super) armed: RefCell<Option<super::raw::Armed>>,
     /// D2998: an EXISTS InitPlan (`INIT_EXISTS`): each run starts with its cell false (raw.rs `ensure`); a row stores true.
     pub(super) exists: bool,
+    pub(super) failed: crate::ops::Failed,
 }
 
 impl InitRt {
@@ -239,7 +240,7 @@ impl Live for InitLive {
             Ok(false) => state.store(NOT_RUN, Ordering::Relaxed),
             Err(e) => {
                 state.store(FAILED, Ordering::Relaxed);
-                return Err(glue::pg_error(e));
+                return Err(self.rt.failed.keep(glue::pg_error(e)));
             }
         }
         Ok(())
@@ -342,7 +343,7 @@ fn lay(p: &Proto, program: &gravity_program::Program, all: Option<(Box<[u16]>, V
         None => (members_of(p, program)?, others_of(p, program, |q| members_of(q, program))?),
     };
     let reader = (p.peer != gravity_program::protos::NONE && p.arg & abi::INIT_EAGER != 0).then_some(p.peer as usize);
-    let rt = Box::new(InitRt { first, members, copy: Cell::new(first_copy(p.pipeline, &others)), others, frame: Cell::new(None), copies: RefCell::new(Copies::new(owner)), reader, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(charged(owner)), ran: RefCell::new(charged(owner)), exists: p.arg & abi::INIT_EXISTS != 0 }); // alloc: Exec
+    let rt = Box::new(InitRt { first, members, copy: Cell::new(first_copy(p.pipeline, &others)), others, frame: Cell::new(None), copies: RefCell::new(Copies::new(owner)), reader, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(charged(owner)), ran: RefCell::new(charged(owner)), exists: p.arg & abi::INIT_EXISTS != 0, failed: Default::default() }); // alloc: Exec
     let nwords = abi::init_pair(n) / 8 + 1;
     let mut cell = vec![0u64; nwords].into_boxed_slice(); // alloc: Exec
     super::raw::lay_cell(&mut cell, n, &rt);
@@ -598,7 +599,7 @@ mod tests {
     }
 
     fn live(paramid: i32, members: &[u16]) -> InitLive {
-        let rt = Box::new(InitRt { first: paramid, members: members.into(), others: vec![(9, [8u16, 9].into())], copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false }); // alloc: Cold
+        let rt = Box::new(InitRt { first: paramid, members: members.into(), others: vec![(9, [8u16, 9].into())], copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false, failed: Default::default() }); // alloc: Cold
         let words = abi::init_pair(1) / 8 + 1;
         let mut cell = vec![0u64; words].into_boxed_slice(); // alloc: Cold
         unsafe {
@@ -770,9 +771,9 @@ mod tests {
         l.frame(Some(frame(&mut r)));
         let ctx: *mut Ctx = core::ptr::null_mut();
         assert_eq!(unsafe { abi::m8_init_run(ctx, h(&l), 1) }, ERROR);
-        let _ = message();
+        let first = message();
         assert_eq!(unsafe { abi::m8_init_run(ctx, h(&l), 1) }, ERROR);
-        assert_eq!(message(), "gravity: m8_init_run: the InitPlan failed earlier in this execution");
+        assert!(!first.is_empty() && message() == first, "the run's own error again");
         assert_eq!(r.runs.len(), 1);
     }
 
@@ -846,7 +847,7 @@ mod tests {
 
     #[test]
     fn a_multiexpr_cells_param_k_reads_pair_k_and_read_param_runs_the_members_first() {
-        let rt = Box::new(InitRt { first: 10, members: [4u16].into(), others: Vec::new(), copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false }); // alloc: Cold
+        let rt = Box::new(InitRt { first: 10, members: [4u16].into(), others: Vec::new(), copy: Cell::new(None), frame: Cell::new(None), copies: RefCell::new(Copies::new(None)), reader: None, epq: Cell::new(false), armed: RefCell::new(None), keyed: RefCell::new(ChargedVec::none()), ran: RefCell::new(ChargedVec::none()), exists: false, failed: Default::default() }); // alloc: Cold
         let words = abi::init_pair(2) / 8 + 1;
         let mut cell = vec![0u64; words].into_boxed_slice(); // alloc: Cold
         unsafe {
