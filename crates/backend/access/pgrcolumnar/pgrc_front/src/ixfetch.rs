@@ -814,7 +814,7 @@ pub fn tid_bound(rel: &Relation<'_>) -> PgResult<u64> {
 
 /// D4735: a sample draws row IDs, so the rows of a part written before row IDs would never be drawn.
 pub fn sample_ids_cover(rel: &Relation<'_>) -> PgResult<()> {
-    for gen in [crate::ring::statement_view(rel)?, crate::ring::newest(rel)?].into_iter().flatten() {
+    for gen in [crate::ring::planned_view(rel)?, crate::ring::newest(rel)?].into_iter().flatten() {
         if crate::compact::idless_job(&gen).is_some() {
             return Err(Box::new(
                 PgError::error(format!("pgrcolumnar: TABLESAMPLE over \"{}\" reads a part written before row IDs", rel.name()))

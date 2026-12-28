@@ -275,7 +275,7 @@ pub fn reader_slots(view: Option<&TombsRecord>, newest: &TombsRecord) -> Vec<u8>
 /// blocks, unless its colcache image says it holds LOCK rows only (row locks delete nothing). A heap without an image
 /// (the cap 0 or over it, the seam not installed) counts as bearing, as every heap with blocks did before LOCK.
 pub fn bearing<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, lock_rows_bear: bool) -> PgResult<bool> {
-    let view = crate::ring::statement_view(rel)?.map(|g| state(Some(&*g))).transpose()?;
+    let view = crate::ring::planned_view(rel)?.map(|g| state(Some(&*g))).transpose()?;
     let slots = reader_slots(view.as_ref(), &newest_state(rel)?);
     let heaps = open_existing(mcx, rel.rd_id)?;
     let out = (|| {

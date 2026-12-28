@@ -179,7 +179,7 @@ enum Composed {
 
 fn bearing<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, composed: Composed) -> PgResult<bool> {
     let Some(g) = newest(rel)? else { return Ok(false) };
-    let view = statement_view(rel)?;
+    let view = planned_view(rel)?;
     if let Some(v) = view.as_ref().filter(|v| composed != Composed::Ignored && v.composed()) {
         if v.stacked() > 0 {
             elog::elog(types_error::DEBUG1, format!("pgrcolumnar: stacked view of \"{}\" gen {}: {} parts hidden or unsettled", rel.name(), v.gen, v.stacked()))?;
@@ -218,6 +218,16 @@ pub fn statement_view(rel: &Relation<'_>) -> PgResult<Option<Arc<Generation>>> {
         return Ok(None);
     };
     view_under(rel, &snap)
+}
+
+/// [`statement_view`] for a fact of planning: `None` too where the table was moved after the snapshot. A READ COMMITTED
+/// statement that waited for the move is planned under the snapshot it was parsed with and runs under a new one; a
+/// statement that runs under the old one raises at its scan.
+pub fn planned_view(rel: &Relation<'_>) -> PgResult<Option<Arc<Generation>>> {
+    match statement_view(rel) {
+        Err(e) if e.sqlstate() == types_error::ERRCODE_T_R_SERIALIZATION_FAILURE => Ok(None),
+        view => view,
+    }
 }
 
 pub(crate) fn view_under(rel: &Relation<'_>, snap: &types_snapshot::SnapshotData<'_>) -> PgResult<Option<Arc<Generation>>> {

@@ -1692,7 +1692,7 @@ pub fn pgrc_planner_sorted_attnos(rel: &Relation<'_>) -> PgResult<Vec<i16>> {
     if pgrc_front_bearing(rel)? {
         return Ok(Vec::new());
     }
-    let view = ::pgrc_front::ring::statement_view(rel)?;
+    let view = ::pgrc_front::ring::planned_view(rel)?;
     ::pgrc_am::reloptions::planner_sorted_attnos(rel, view.as_deref())
 }
 

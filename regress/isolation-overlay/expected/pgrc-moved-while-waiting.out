@@ -1,0 +1,59 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b count c rows
+step b: BEGIN; ALTER TABLE mw SET TABLESPACE moved_wait_ts;
+step count: SELECT count(*) FROM mw; <waiting ...>
+step c: COMMIT;
+step count: <... completed>
+count
+-----
+  300
+(1 row)
+
+step rows: SELECT count(*), min(v), max(id) FROM mw;
+count|min|max
+-----+---+---
+  300|v1 |300
+(1 row)
+
+
+starting permutation: b one c rows
+step b: BEGIN; ALTER TABLE mw SET TABLESPACE moved_wait_ts;
+step one: SELECT * FROM mw WHERE id = 7 ORDER BY id; <waiting ...>
+step c: COMMIT;
+step one: <... completed>
+id|v 
+--+--
+ 7|v7
+(1 row)
+
+step rows: SELECT count(*), min(v), max(id) FROM mw;
+count|min|max
+-----+---+---
+  300|v1 |300
+(1 row)
+
+
+starting permutation: b upd c rows
+step b: BEGIN; ALTER TABLE mw SET TABLESPACE moved_wait_ts;
+step upd: UPDATE mw SET v = 'u' WHERE id < 3; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step rows: SELECT count(*), min(v), max(id) FROM mw;
+count|min|max
+-----+---+---
+  300|u  |300
+(1 row)
+
+
+starting permutation: b del c rows
+step b: BEGIN; ALTER TABLE mw SET TABLESPACE moved_wait_ts;
+step del: DELETE FROM mw WHERE id > 290; <waiting ...>
+step c: COMMIT;
+step del: <... completed>
+step rows: SELECT count(*), min(v), max(id) FROM mw;
+count|min|max
+-----+---+---
+  290|v1 |290
+(1 row)
+
