@@ -1457,7 +1457,8 @@ fn deferred_runner(deferred: &[bool], pipelines: &[Pipeline], x: usize, s: u8) -
 }
 
 /// Slot `s` of pipeline `x`'s life renamed `to`: `x`'s breaker, each reader of that life (its consumed slot, a spill
-/// partition claim) and the protocols of those pipelines that name it (not `Facts`' lane nor `Verdicts`' kind).
+/// partition claim) and the protocols that name it: those pipelines' (not `Facts`' lane nor `Verdicts`' kind) and any
+/// filter fed from `x`'s region (the domain filter of an aggregate the build's probe reads, a pass 2, a heads pass).
 /// D3511: a reader that also produces `s` (a seeded drain's probe reading the life its own run's number reuses, D1188's
 /// case) keeps the `Arms` protocol of its own production: that run is a later life, renamed with its own arms.
 pub(crate) fn rename_slot(arena: gravity_program::ArenaRef, pipelines: &mut [Pipeline], protos: &mut [gravity_program::protos::Proto], x: usize, s: u8, to: u8) {
@@ -1494,7 +1495,10 @@ pub(crate) fn rename_slot(arena: gravity_program::ArenaRef, pipelines: &mut [Pip
         }
     }
     let own = |p: &gravity_program::protos::Proto| p.kind == gravity_program::protos::ProtoKind::Arms && p.pipeline as usize != x && pipelines[p.pipeline as usize].produces() == Some(s);
-    let named = |p: &gravity_program::protos::Proto| p.slot == s && !matches!(p.kind, gravity_program::protos::ProtoKind::Facts | gravity_program::protos::ProtoKind::Verdicts) && at.contains(&(p.pipeline as usize)) && !own(p);
+    // a filter over `x`'s finished region names its slot by `peer` alone: its own pipeline may consume no slot of `x`
+    use gravity_program::protos::ProtoKind::{Facts, Heads, RtFilter, TwoPass, Verdicts};
+    let read = |p: &gravity_program::protos::Proto| matches!(p.kind, RtFilter | TwoPass | Heads) && p.peer as usize == x;
+    let named = |p: &gravity_program::protos::Proto| p.slot == s && !matches!(p.kind, Facts | Verdicts) && (read(p) || at.contains(&(p.pipeline as usize)) && !own(p));
     protos.iter_mut().filter(|p| named(p)).for_each(|p| p.slot = to);
 }
 
@@ -2254,6 +2258,19 @@ mod tests {
         assert_eq!((ps[0].produces(), ps[1].consumes, ps[1].produces()), (Some(2), &[2u8][..], Some(1)));
         assert_eq!((ps[2].consumes, ps[2].produces(), ps[3].consumes), (&[1u8][..], Some(0), &[0u8][..]));
         assert_eq!((protos[0].slot, protos[1].slot, protos[2].slot), (2, 0, 0));
+        // domain: p0 builds 0; p1 groups into 1, filtered by p0's keys though it reads no slot; p2 probes 0 with 1's groups;
+        // p3, past the deferred ones, builds 0 again
+        let mut ps = [
+            lazy(Pipeline::eligible(-1, br(0), 0), 3),
+            lazy(Pipeline::eligible(-1, br(1), 0), 3),
+            lazy(Pipeline::eligible(-1, br(2), 0).consuming_from_in(a, 0, LifeId(0)).consuming_from_in(a, 1, LifeId(1)), 3),
+            Pipeline::eligible(-1, br(0), 0).consuming_from_in(a, 2, LifeId(2)),
+        ];
+        let mut protos = [ProtoKind::RtFilter, ProtoKind::TwoPass, ProtoKind::Heads].map(|k| Proto::new(k, 1).peer(0).slot(0));
+        run(&mut ps, &mut protos);
+        let to = ps[0].produces().unwrap();
+        assert!(to != 0 && ps[2].consumes.contains(&to) && ps[3].produces() == Some(0));
+        assert_eq!(protos.map(|p| p.slot), [to; 3]);
         // nested: p0 VALUES build -> 0 (lazy for 1); p1 probes 0, builds 1 (lazy for 2); p2 probes 1, count -> 0
         let mut ps = [
             lazy(Pipeline::eligible(-1, br(0), 0), 1),

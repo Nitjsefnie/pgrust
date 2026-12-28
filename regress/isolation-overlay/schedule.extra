@@ -551,3 +551,4 @@ test: cte-raising-build
 test: pgrc-ssi-mid-write
 test: right-semi-nest-inner
 test: gate-later-cte
+test: cte-write-grouped-input

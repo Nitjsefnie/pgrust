@@ -1,0 +1,84 @@
+Parsed test spec with 1 sessions
+
+starting permutation: b distinct rows r
+step b: BEGIN;
+step distinct: WITH d AS (INSERT INTO cwg_l SELECT r.id FROM cwg_r r JOIN (SELECT DISTINCT id FROM cwg_m) m USING (id) RETURNING id) SELECT count(*), sum(a.id) FROM cwg_a a JOIN d USING (id);
+count|sum
+-----+---
+    3|  6
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM cwg_l;
+count|sum
+-----+---
+   12| 78
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: b alone rows r
+step b: BEGIN;
+step alone: WITH d AS (INSERT INTO cwg_l SELECT id FROM cwg_m GROUP BY id RETURNING id) SELECT count(*), sum(a.id) FROM cwg_a a JOIN d USING (id);
+count|sum
+-----+---
+    3|  6
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM cwg_l;
+count|   sum
+-----+------
+  500|124750
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: b in rows r
+step b: BEGIN;
+step in: WITH d AS (INSERT INTO cwg_l SELECT id FROM cwg_r WHERE id IN (SELECT id FROM cwg_m GROUP BY id) RETURNING id) SELECT count(*) FROM cwg_a WHERE id IN (SELECT id FROM d);
+count
+-----
+    3
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM cwg_l;
+count|sum
+-----+---
+   12| 78
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: b left rows r
+step b: BEGIN;
+step left: WITH d AS (INSERT INTO cwg_l SELECT r.id FROM cwg_r r JOIN (SELECT id, count(*) FROM cwg_m GROUP BY id) m USING (id) RETURNING id) SELECT count(*), count(a.id) FROM d LEFT JOIN cwg_a a USING (id);
+count|count
+-----+-----
+   12|    3
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM cwg_l;
+count|sum
+-----+---
+   12| 78
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: b insert rows r
+step b: BEGIN;
+step insert: WITH d AS (INSERT INTO cwg_l SELECT r.id FROM cwg_r r JOIN (SELECT id FROM cwg_m GROUP BY id) m USING (id) RETURNING id) INSERT INTO cwg_a SELECT a.id FROM cwg_a a JOIN d USING (id);
+step rows: SELECT count(*), sum(id) FROM cwg_l;
+count|sum
+-----+---
+   12| 78
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: read
+step read: WITH d AS MATERIALIZED (SELECT r.id FROM cwg_r r JOIN (SELECT id FROM cwg_m GROUP BY id) m USING (id)) SELECT count(*), sum(id) FROM (SELECT a.id FROM cwg_a a JOIN d USING (id) UNION ALL SELECT -id FROM d) u;
+count|sum
+-----+---
+   15|-72
+(1 row)
+
