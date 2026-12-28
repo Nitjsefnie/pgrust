@@ -14,6 +14,7 @@ types_resowner = { path = "../../_support/types/types_resowner" }
 pg_string = { path = "../../common/string" }
 pgsync = { path = "../../_support/pgsync" }
 array = { package = "types_array", path = "../../_support/types/array" }
+cancelpoll = { path = "../../_support/cancelpoll" }
 cache_syscache = { path = "../../backend/utils/cache/cache_syscache" }
 catalog_heap = { path = "../../backend/catalog/catalog_heap" }
 catalog_namespace = { path = "../../backend/catalog/catalog_namespace" }
