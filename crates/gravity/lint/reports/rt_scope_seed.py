@@ -105,10 +105,10 @@ def seed(root, write=False, out=sys.stdout):
     for p in sorted(p for p in debt if re.search(r"(^|/|_)tests?(_|\.rs$)", p.rsplit("/", 1)[1])):
         print(f"  not proven a unit-test module: crates/{p} ({len(debt[p])} statics)", file=out)
     if write:
-        for d, rows in ((rt.REGISTRY, reg), (rt.SCOPE_DEBT, debt)):
+        for d, rows, name in ((rt.REGISTRY, reg, rt.registry_name), (rt.SCOPE_DEBT, debt, rt.file_name)):
             os.makedirs(os.path.join(root, d), exist_ok=True)
             for p, lines in rows.items():
-                with open(os.path.join(root, d, rt.file_name(p)), "a", encoding="utf-8") as fh:
+                with open(os.path.join(root, d, name(p)), "a", encoding="utf-8") as fh:
                     fh.write("".join(lines))
     return reg, debt
 

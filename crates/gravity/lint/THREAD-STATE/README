@@ -1,5 +1,5 @@
 The thread-state registry (C7 (b); rule RT, crates/gravity/lint/rules/rt_thread_state.py, whose module doc is the
-format): one file per source file (<path under crates/, '/' as '.'>), one row per thread-local static it declares,
+format): one file per source file (<path under crates/, '/' as '.'>, then .tsv), one row per thread-local static it declares,
 <path> <static> <owner> <reset> <carry> [<member | note>]. OWNERS holds the owner tags. Every static in RT's scope
 (every source under crates/, tests/ out; C7 coverage E2) has a row here, in ../TLS-DEBT or in ../SCOPE-DEBT.
 The claim rows' members are checked against CLAIM_REGISTRY by hosts worker_arm.rs claim_census_is_pinned.

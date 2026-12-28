@@ -3,7 +3,7 @@ state is how a pool claim read the wrong session or database (D3093 catcache reg
 whole-row type OIDs, D3576 toast access, D3522 an InitPlan parameter, D3425 a BufFile owner): each was a thread-local
 nobody had asked "who owns it, when does it go back, what does a claim on another thread see". The registry answers the
 three for every thread-local a claim can run into, in one place: lint/THREAD-STATE/ (a directory, one file per source
-file, named like the ledgers: <path under crates/, '/' as '.'>), one row per static:
+file, named like the ledgers: <path under crates/, '/' as '.'>, then .tsv), one row per static:
 
     <path under crates/>  <static>  <owner>  <reset>  <carry>  [<member | note>]
 
@@ -449,6 +449,11 @@ def file_name(path):
     return path.replace("/", ".")
 
 
+def registry_name(path):
+    """A registry file's name: with .tsv, or a tool that measures Rust sources would read the table as one."""
+    return file_name(path) + ".tsv"
+
+
 def read_dir(root, path, skip=("README", "OWNERS")):
     """-> [(file name, line no, line)] of the directory's rows (skip, dot files, blank and '#' lines out)."""
     d = os.path.join(root, path)
@@ -582,8 +587,9 @@ def parse_rows(rows, width, what):
         if key in out:
             bad.append((name, k, f"two {what} rows for {f[0]} {f[1]}"))
             continue
-        if name != file_name(f[0]):
-            bad.append((name, k, f"the {what} row of {f[0]} {f[1]} goes in the file {file_name(f[0])}"))
+        want = registry_name(f[0]) if what == "registry" else file_name(f[0])
+        if name != want:
+            bad.append((name, k, f"the {what} row of {f[0]} {f[1]} goes in the file {want}"))
         out[key] = (name, k, f)
     return out, bad
 
@@ -755,7 +761,7 @@ def check_tree(ctx):
             for s in dict.fromkeys(b):
                 if (p, s) not in reg and (p, s) not in debt and (p, s) not in sdebt:
                     out.append((f"crates/{p}", 0, f"thread-local {s} is in no registry row: add "
-                                f"'{p}\\t{s}\\t<owner>\\t<reset>\\t<carry>\\t[<member | note>]' to {REGISTRY}/{file_name(p)}"))
+                                f"'{p}\\t{s}\\t<owner>\\t<reset>\\t<carry>\\t[<member | note>]' to {REGISTRY}/{registry_name(p)}"))
     carry_debt = sorted(key for key, (_, _, f) in reg.items() if f[4] == "debt")
     sbase = base_rows(ctx, SCOPE_DEBT, 4)
     sbase_n = sum(1 for key in sbase if key in blocks) if sbase is not None else None
@@ -799,7 +805,7 @@ def check_tree(ctx):
 # claim_census_is_pinned and tools tls_census.py check_claim; lint/THREAD-STATE/README maps each to its clause here),
 # then RT's own.
 _S = "gravity/x/src/lib.rs"
-_SF = REGISTRY + "/" + file_name(_S)
+_SF = REGISTRY + "/" + registry_name(_S)
 _TLS = ("thread_local! {\n    static A: Cell<u8> = const { Cell::new(0) };\n    static B: Cell<u8> = const { Cell::new(0) };\n}\n"
         "pub fn with_a<T>(v: u8, f: impl FnOnce() -> T) -> T {\n    struct Back(u8);\n    impl Drop for Back {\n"
         "        fn drop(&mut self) {\n            A.with(|a| a.set(self.0));\n        }\n    }\n"
@@ -883,7 +889,7 @@ MORE_PLANTED_TOML = [
     _case(_ROWS.replace("\tleader\tits sibling", "\tdebt\t"), "names what is missing"),                 # debt without a note
     _case(_ROWS, "no such thread-local in the scope", more=[                                          # out of scope
         ("crates/backend/parser/tests/y.rs", _TLS),
-        (REGISTRY + "/backend.parser.tests.y.rs", "backend/parser/tests/y.rs\tA\tx\tscope:with_a\tleader\tout of scope\n")]),
+        (REGISTRY + "/backend.parser.tests.y.rs.tsv", "backend/parser/tests/y.rs\tA\tx\tscope:with_a\tleader\tout of scope\n")]),
     {"files": [("crates/backend/utils/adt/src/y.rs", _TLS), _OWN], "want": "thread-local A is in no registry row"},  # #scope
     _case(_ROWS.replace("\tleader\tits sibling", "\tdebt\tthe database's"), "carry debt added",       # #carry-debt pin
           base={REGISTRY: _ROWS, DEBT: ""}),
@@ -899,7 +905,7 @@ MORE_PLANTED_TOML = [
           more=[(DEBT + "/" + file_name(_S), f"{_S}\tB\tisojoin\tleader\towner and reset\n")], base={DEBT: ""}),
     _case(_ROWS, "registered, so its TLS-DEBT row goes",
           more=[(DEBT + "/" + file_name(_S), f"{_S}\tB\tisojoin\tleader\towner and reset\n")]),
-    {"files": [("crates/" + _S, _TLS), _OWN, (REGISTRY + "/gravity.x.src.other.rs", _ROWS)], "want": "goes in the file"},
+    {"files": [("crates/" + _S, _TLS), _OWN, (REGISTRY + "/gravity.x.src.other.rs.tsv", _ROWS)], "want": "goes in the file"},
     # the runtime half: leader_tls!
     _case(_ROWS, "is declared through leader_tls!", leader=False),                                   # neither
     _case(_ROWS.replace("scope:with_a\tleader\tits", "exit\tthread\tits"), "declares leader-class statics only",
@@ -922,7 +928,7 @@ MORE_PLANTED_TOML = [
      "want": "thread-local B is in no registry row"},
     _sd_case(_SDROWS, "added: SCOPE-DEBT only shrinks", base={SCOPE_DEBT: _SDROWS.split("\n")[0] + "\n"}),
     _sd_case(_SDROWS, "registered, so its SCOPE-DEBT row goes",
-             more=[(REGISTRY + "/" + file_name(_SP), _ROWS.replace(_S, _SP))]),
+             more=[(REGISTRY + "/" + registry_name(_SP), _ROWS.replace(_S, _SP))]),
     _sd_case(_SDROWS.replace("\towner, reset, carry", ""), "a SCOPE-DEBT row is"),
     _sd_case(_SDROWS, "a row in TLS-DEBT and in SCOPE-DEBT",
              more=[(DEBT + "/" + file_name(_SP), f"{_SP}\tA\tisojoin\tleader\towner and reset\n")]),
@@ -956,12 +962,12 @@ MORE_CLEAN_TOML = [
     _case(_ROWS, src=_TLSW),                                                                          # leader_tls!
     _case(_ROWS, base={LEADER_DEBT: f"{_S}\tA\tisojoin\tnot yet\n{_S}\tB\tisojoin\tnot yet\n"}),  # old rows stay
     {"files": [("crates/backend/utils/adt/src/y.rs", _TLS), _OWN,                                    # backend: step 2
-               (REGISTRY + "/backend.utils.adt.src.y.rs", _ROWS.replace(_S, "backend/utils/adt/src/y.rs"))]},
+               (REGISTRY + "/backend.utils.adt.src.y.rs.tsv", _ROWS.replace(_S, "backend/utils/adt/src/y.rs"))]},
     _case(_ROWS, more=[(_LF, f"{_S}\tA\tisojoin\tnot yet\n{_S}\tB\tisojoin\tnot yet\n{_S}\tGONE\tisojoin\tnot yet\n")],
           leader=False),                                                                              # a spent row
     _case(_MROWS, src=_MAC),                                     # E1: each entry its row, a reset through its accessor
-    _case(_MROWS, src=_MAC, more=[_MUSE, (REGISTRY + "/gravity.x.src.other.rs", "gravity/x/src/other.rs\tG3\tx\texit\tthread\tits\n")]),
-    _case(_MROWS, src=_MAC + _MONE, more=[_MNEST, (REGISTRY + "/gravity.x.src.nest.rs", "gravity/x/src/nest.rs\tN1\tx\texit\tthread\tits\n")]),
+    _case(_MROWS, src=_MAC, more=[_MUSE, (REGISTRY + "/gravity.x.src.other.rs.tsv", "gravity/x/src/other.rs\tG3\tx\texit\tthread\tits\n")]),
+    _case(_MROWS, src=_MAC + _MONE, more=[_MNEST, (REGISTRY + "/gravity.x.src.nest.rs.tsv", "gravity/x/src/nest.rs\tN1\tx\texit\tthread\tits\n")]),
     _sd_case(_SDROWS, base={SCOPE_DEBT: _SDROWS}),                                      # E2: old SCOPE-DEBT rows stay
     _sd_case(_SDROWS + f"{_SP}\tGONE\tisojoin\towner, reset, carry\n",                         # a spent row
              base={SCOPE_DEBT: _SDROWS + f"{_SP}\tGONE\tisojoin\towner, reset, carry\n"}),
