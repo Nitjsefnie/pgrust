@@ -123,7 +123,7 @@ impl<'g> Gx<'g, '_> {
                 && !self.spool_quiet(k)
                 && self.drain_exact(k, d, jd)
         };
-        let spools = reach && (cte_store(self, d) || init_cell(self, d) || lone || !self.pipelines()[d].ops[jd + 1..].iter().all(tail_op) || semi_cursor()) && self.spool_refusal(k, d, jd).is_none();
+        let spools = reach && (cte_store(self, d) || init_cell(self, d) || lone || !self.pipelines()[d].ops[jd + 1..].iter().all(tail_op) || semi_cursor() || self.semi_reads_probe(d, jd)) && self.spool_refusal(k, d, jd).is_none();
         spools.then_some((d, jd))
     }
 
@@ -292,8 +292,13 @@ impl<'g> Gx<'g, '_> {
     /// through the plan's own targetlist), so the probe row comes from here.
     pub(crate) fn semi_hands(&self, d: usize) -> bool {
         let Some(jd) = self.pipelines().get(d).and_then(|p| p.ops.iter().position(|o| matches!(o, Op::Join(JoinDesc::Drain { jointype: JoinType::JOIN_RIGHT_SEMI, .. })))) else { return false };
-        let probe_col = || self.spool_columns(d, jd).is_some_and(|c| c.iter().any(|&((inner, _), _)| !inner));
-        self.free_lock(d, d).is_some() || self.drained_build_target(d).is_some() || self.hashed_union_build(d).is_some() || self.semi_exact(d) || probe_col()
+        self.free_lock(d, d).is_some() || self.drained_build_target(d).is_some() || self.hashed_union_build(d).is_some() || self.semi_exact(d) || self.semi_reads_probe(d, jd)
+    }
+
+    /// Whether drain `d` (its Drain op `jd`) is a RIGHT SEMI one whose ops up to its projection read a probe column, which
+    /// only the spooled form hands on: the marks form's rows hold a NULL there.
+    pub(crate) fn semi_reads_probe(&self, d: usize, jd: usize) -> bool {
+        matches!(self.pipelines()[d].ops.get(jd), Some(Op::Join(JoinDesc::Drain { jointype: JoinType::JOIN_RIGHT_SEMI, .. }))) && self.spool_columns(d, jd).is_some_and(|c| c.iter().any(|&((inner, _), _)| !inner))
     }
 
     /// D1922 (D3377): drain `d`'s spooled RIGHT SEMI probe is one N1 does not find quiet, pulled a joined row at a time
@@ -829,7 +834,7 @@ fn end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
         crate::refuse!(node, Reason::Shape { why: ShapeWhy(LIMIT_ARMS) });
     }
     // D1922 (D3377): or a RIGHT SEMI drain `spooled_drain` spools under a partial reader (its `semi_cursor`)
-    if cte_store(gx, d) || init_cell(gx, d) || lone || !pd.ops[jd + 1..].iter().all(tail_op) || gx.spooled_drain(k) == Some((d, jd)) {
+    if cte_store(gx, d) || init_cell(gx, d) || lone || !pd.ops[jd + 1..].iter().all(tail_op) || gx.semi_reads_probe(d, jd) || gx.spooled_drain(k) == Some((d, jd)) {
         // V4R-536 (A1a): the spooled form's refusals by name (join/drain_spool.rs), after row A2a's own; what passes them
         // keeps the `m` rule
         if let Some(why) = a2a_refusal(gx, d).or_else(|| gx.spool_refusal(k, d, jd)) {

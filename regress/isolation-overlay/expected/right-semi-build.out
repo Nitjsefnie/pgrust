@@ -1,0 +1,208 @@
+Parsed test spec with 2 sessions
+
+starting permutation: plan b1 del rows r1
+step plan: EXPLAIN (COSTS OFF) DELETE FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id));
+QUERY PLAN                                          
+----------------------------------------------------
+Delete on rsb_t t                                   
+  ->  Hash Semi Join                                
+        Hash Cond: (t.id = z.id)                    
+        ->  Seq Scan on rsb_t t                     
+        ->  Hash                                    
+              ->  Hash Right Semi Join              
+                    Hash Cond: (z.id = o.id)        
+                    ->  Append                      
+                          ->  Seq Scan on rsb_z1 z_1
+                          ->  Seq Scan on rsb_z2 z_2
+                    ->  Hash                        
+                          ->  Seq Scan on rsb_o o   
+(12 rows)
+
+step b1: BEGIN;
+step del: DELETE FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id));
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+(8 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b1 upd rows r1
+step b1: BEGIN;
+step upd: UPDATE rsb_t t SET x = 'new' WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id));
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 1|new
+ 2|new
+ 3|new
+ 4|new
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+(12 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b1 cte rows r1
+step b1: BEGIN;
+step cte: WITH d AS (DELETE FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id)) RETURNING t.id) SELECT count(*) FROM d;
+count
+-----
+    4
+(1 row)
+
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+(8 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b1 ins log r1
+step b1: BEGIN;
+step ins: INSERT INTO rsb_l SELECT t.id FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id));
+step log: SELECT id FROM rsb_l ORDER BY id;
+id
+--
+ 1
+ 2
+ 3
+ 4
+(4 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b1 beside log r1
+step b1: BEGIN;
+step beside: WITH l AS (INSERT INTO rsb_l VALUES (0)) SELECT id FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id)) ORDER BY id;
+id
+--
+ 1
+ 2
+ 3
+ 4
+(4 rows)
+
+step log: SELECT id FROM rsb_l ORDER BY id;
+id
+--
+ 0
+(1 row)
+
+step r1: ROLLBACK;
+
+starting permutation: b2 x b1 del c2 rows r1
+step b2: BEGIN;
+step x: UPDATE rsb_t SET x = x || '+' WHERE id = 2;
+step b1: BEGIN;
+step del: DELETE FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id)); <waiting ...>
+step c2: COMMIT;
+step del: <... completed>
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+(8 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b2 x b1 upd c2 rows r1
+step b2: BEGIN;
+step x: UPDATE rsb_t SET x = x || '+' WHERE id = 2;
+step b1: BEGIN;
+step upd: UPDATE rsb_t t SET x = 'new' WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id)); <waiting ...>
+step c2: COMMIT;
+step upd: <... completed>
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 1|new
+ 2|new
+ 3|new
+ 4|new
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+(12 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b2 key b1 del c2 rows r1
+step b2: BEGIN;
+step key: UPDATE rsb_t SET id = 3 WHERE id = 2;
+step b1: BEGIN;
+step del: DELETE FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id)); <waiting ...>
+step c2: COMMIT;
+step del: <... completed>
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 3|x2 
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+(9 rows)
+
+step r1: ROLLBACK;
+
+starting permutation: b2 away b1 del c2 rows r1
+step b2: BEGIN;
+step away: UPDATE rsb_t SET id = 12 WHERE id = 2;
+step b1: BEGIN;
+step del: DELETE FROM rsb_t t WHERE t.id IN (SELECT id FROM rsb_o o WHERE EXISTS (SELECT FROM rsb_z z WHERE z.id = o.id)); <waiting ...>
+step c2: COMMIT;
+step del: <... completed>
+step rows: SELECT id, x FROM rsb_t ORDER BY id;
+id|x  
+--+---
+ 5|x5 
+ 6|x6 
+ 7|x7 
+ 8|x8 
+ 9|x9 
+10|x10
+11|x11
+12|x12
+12|x2 
+(9 rows)
+
+step r1: ROLLBACK;

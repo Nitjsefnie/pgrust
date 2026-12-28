@@ -155,7 +155,11 @@ pub(crate) fn order_free_as(gx: &Gx<'_, '_>, d: usize, sums: bool, whole: bool) 
             let (ps, root) = (gx.pipelines(), gx.graph.root as usize);
             let to_root = |q: usize| q == root || ps[q].desc.produces().is_some_and(|m| gx.spool_kind(q) == KindId::JoinDrain && drain_of(gx, q, m).is_some_and(|(e, _)| e == root));
             let readers = |s: u8| (d + 1..ps.len()).filter(move |&q| gx.life_of(q, s).is_some_and(|l| l.0 as usize == d));
-            ps[d].desc.produces().is_some_and(|s| (gx.free_write(root, usize::MAX).is_some() && readers(s).all(to_root)) || table_free(gx, d, s, whole))
+            // or a RIGHT SEMI join's rows read by an UPDATE's or DELETE's own pipeline: which of a target row's matches comes
+            // first is open in PostgreSQL too, and every target row is written once
+            let writes = |q: usize| ps[q].ops.iter().any(|o| matches!(o, Op::Write(w) if matches!(w.cmd, gravity_program::Cmd::Update | gravity_program::Cmd::Delete) && w.merge.is_none())) && !crate::frame::iface::holds_limit(&ps[q].ops);
+            let written = |s: u8| gx.semi_build(d) && readers(s).next().is_some() && readers(s).all(writes);
+            ps[d].desc.produces().is_some_and(|s| (gx.free_write(root, usize::MAX).is_some() && readers(s).all(to_root)) || written(s) || table_free(gx, d, s, whole))
         }
         EndKind::Breaker(BreakerKind::PlainAgg | BreakerKind::HashAgg) => gx.group_at(d).is_some_and(|g| g.aggs.iter().all(|a| call_free(a, &class))),
         // D3731: a hashed SubPlan's set answers membership only (drain/lower.rs `set_fill`)

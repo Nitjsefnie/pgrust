@@ -114,6 +114,9 @@ impl Gx<'_, '_> {
     ///   is built before the first write, so the rows written are PostgreSQL's and only their order differs (DECISIONS
     ///   6b); N1 keeps a probe that acts. Witnesses e2e/gravity/v5/modifytable_d3738_django_m2m.sql, isolation
     ///   modifytable-d3738-django-m2m.
+    /// - L6 BUILT: a write in a pipeline that `d`, a RIGHT SEMI drain, feeds through a hash build (`semi_build`). The build has taken every row of the join before
+    ///   the write takes its first, in PostgreSQL's plan as here, so no write interleaves with the probe. Witness isolation
+    ///   right-semi-build.
     pub(crate) fn free_write(&self, q: usize, d: usize) -> Option<usize> {
         let ps = self.pipelines();
         // a pipeline with no write has nothing to free (row A2a's kinds all hold one)
@@ -136,11 +139,18 @@ impl Gx<'_, '_> {
         };
         // L5 SEMI-PROBE-DRAIN
         let semi_probe = || q == self.graph.root as usize && ctes.is_empty() && super::lower::semi_probe(self, q) == Some(d) && a2a().is_some();
+        // L6 BUILT
+        let built = || q > d && self.semi_build(d) && crate::frame::px::feeds(self, q, d);
         // D3800 HELD (nestfast): or the drain's own UPDATE / DELETE over its held row (`held_write`)
         match own_a2a() || root_a2a() || cte_post() || semi_probe() {
             true => a2a(),
-            false => apart().then_some(j).or_else(|| self.held_write(q).filter(|_| q == d)),
+            false => (apart() || built()).then_some(j).or_else(|| self.held_write(q).filter(|_| q == d)),
         }
+    }
+
+    /// Whether pipeline `d` hands a RIGHT SEMI join's rows on to a hash build.
+    pub(crate) fn semi_build(&self, d: usize) -> bool {
+        self.end_kind(d) == EndKind::Breaker(BreakerKind::HashBuild) && self.pipelines()[d].ops.iter().any(|o| matches!(o, Op::Join(JoinDesc::Drain { jointype: JoinType::JOIN_RIGHT_SEMI, .. })))
     }
 
     /// D3800 (River's JobSchedule at 5 jobs a run over River's job table: Update -> Nested Loop (Hash Right Join (the
