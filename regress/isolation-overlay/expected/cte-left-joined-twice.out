@@ -1,0 +1,71 @@
+Parsed test spec with 1 sessions
+
+starting permutation: right
+step right: WITH w AS (SELECT id, g FROM cj_t LIMIT 7) SELECT p.id, q.id, r.id FROM w p LEFT JOIN w q ON p.g = q.g LEFT JOIN cj_t r ON r.id = p.id ORDER BY 1, 2;
+id|id|id
+--+--+--
+ 1| 1| 1
+ 1| 6| 1
+ 2| 2| 2
+ 2| 7| 2
+ 3| 3| 3
+ 4| 4| 4
+ 5| 5| 5
+ 6| 1| 6
+ 6| 6| 6
+ 7| 2| 7
+ 7| 7| 7
+(11 rows)
+
+
+starting permutation: unmatched
+step unmatched: WITH w AS (SELECT id, g FROM cj_t LIMIT 7) SELECT p.id, q.id, r.id FROM w p LEFT JOIN w q ON p.g = q.g LEFT JOIN cj_t r ON r.id = p.id + 26 ORDER BY 1, 2;
+id|id|id
+--+--+--
+ 1| 1|27
+ 1| 6|27
+ 2| 2|28
+ 2| 7|28
+ 3| 3|29
+ 4| 4|30
+ 5| 5|  
+ 6| 1|  
+ 6| 6|  
+ 7| 2|  
+ 7| 7|  
+(11 rows)
+
+
+starting permutation: full
+step full: WITH w AS (SELECT id, g FROM cj_t LIMIT 7) SELECT count(p.id), count(q.id), count(r.id), count(*) FROM w p FULL JOIN cj_t r ON r.id = p.id LEFT JOIN w q ON p.g = q.g;
+count|count|count|count
+-----+-----+-----+-----
+   11|   11|   34|   34
+(1 row)
+
+
+starting permutation: semi
+step semi: WITH w AS (SELECT id, g FROM cj_t LIMIT 7) SELECT p.id, q.id FROM (SELECT w.* FROM w WHERE EXISTS (SELECT FROM cj_t r WHERE r.id = w.id)) p LEFT JOIN w q ON p.g = q.g ORDER BY 1, 2;
+id|id
+--+--
+ 1| 1
+ 1| 6
+ 2| 2
+ 2| 7
+ 3| 3
+ 4| 4
+ 5| 5
+ 6| 1
+ 6| 6
+ 7| 2
+ 7| 7
+(11 rows)
+
+
+starting permutation: sink
+step sink: WITH w AS MATERIALIZED ((SELECT DISTINCT id, x, g FROM cj_t WHERE id < 6) UNION (SELECT id, x, g FROM cj_t WHERE id < 9)) SELECT count(*), count(q.id), count(r.id) FROM (SELECT id, x, g FROM cj_t WHERE id < 9) p LEFT JOIN w q ON p.g = q.g AND q.id < 5 LEFT JOIN w r ON r.id = p.id;
+count|count|count
+-----+-----+-----
+    8|    7|    8
+(1 row)
+

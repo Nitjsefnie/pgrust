@@ -403,10 +403,10 @@ pub(crate) fn fed(gx: &Gx<'_, '_>, b: usize) -> bool {
 /// scan probes the hashed subquery: PostgreSQL's one Hash Join over the target's Append): the first arm declares the
 /// group, read by every arm (`lazy_group_by`), and a later arm waits on the pending slot when no earlier arm ran it
 /// (driver entry.rs `lazy_build`: a later reader of a lazy build's slot), as PostgreSQL builds the Hash at the first
-/// row its outer Append hands on, whichever leaf makes it.
+/// row its outer Append hands on, whichever leaf makes it. Not past a drain that runs `j` twice (`drained_twice`).
 pub(crate) fn lazy<'g>(px: &crate::frame::px::Px<'g, '_>, b: usize, q: usize, j: usize, consumed: usize, slot: u8) -> Option<PgVec<'g, usize>> {
     let probe = matches!(px.gx.pipelines()[q].ops.get(j), Some(Op::Join(JoinDesc::Probe { catalog: false, .. })));
-    if !(probe && outer_first(px.gx, q, j)) {
+    if !(probe && outer_first(px.gx, q, j)) || drained_twice(px.gx, q, j) {
         return None;
     }
     if let Some(arms) = probe_arms(px.gx, b, q) {
@@ -416,6 +416,13 @@ pub(crate) fn lazy<'g>(px: &crate::frame::px::Px<'g, '_>, b: usize, q: usize, j:
         return lazy_group_by(px, b, q, &arms[..], consumed, slot, &[]);
     }
     lazy_group(px, b, q, consumed, slot, &[])
+}
+
+/// Op `j` of pipeline `q` runs in two of the program's pipelines, past a RIGHT / FULL join's drain that spools nothing: the
+/// join's probe runs the drain's later ops over its joined rows, the drain runs them over the unmatched ones
+/// (drain/lower.rs `end`). A lazy build waits for one reader: the other read its pending table as an empty one.
+fn drained_twice(gx: &Gx<'_, '_>, q: usize, j: usize) -> bool {
+    gx.pipelines()[q].ops[..j].iter().any(|o| matches!(o, Op::Join(JoinDesc::Drain { .. }))) && crate::ops::hashjoin::drain::lower::spooled_probe(gx, q).is_none()
 }
 
 /// D3379 FAMCLAIM HASH (`lazy`): the pipelines that read build `b`'s product, ascending, when there are two or more, `q`

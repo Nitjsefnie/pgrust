@@ -60,7 +60,7 @@ fn source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 'g> {
 }
 
 /// Drain pipeline `d`'s probe and Drain op when that probe's drain is spooled (`Gx::spooled_drain`).
-fn spooled_probe(gx: &Gx<'_, '_>, d: usize) -> Option<(usize, usize)> {
+pub(crate) fn spooled_probe(gx: &Gx<'_, '_>, d: usize) -> Option<(usize, usize)> {
     let (jd, m) = gx.pipelines()[d].ops.iter().enumerate().find_map(|(j, o)| match o {
         Op::Join(JoinDesc::Drain { matches, .. }) => Some((j, *matches)),
         _ => None,
@@ -721,8 +721,8 @@ pub(super) fn tail_op(op: &Op<'_>) -> bool {
 /// probe's tail, the drain's op) together see exactly the rows PG's one node sees, probe-phase rows first. A fill type
 /// never ends a pipeline at an empty build (probe_fill.rs `Fill::of`: not prefix-safe), so the probe pipeline's own ops
 /// and marks run in full as PG's outer fetch runs them. The build's held error (op 14) is raised by the first row either
-/// copy sees, which is the first row PG's node sees. A lazy build (a volatile side, D824) waits for one probe only: the
-/// second copy finds its group lazy and refuses by name (probe_inner.rs). INNER / SEMI on the outer-first path are not
+/// copy sees, which is the first row PG's node sees. A lazy build (a volatile side, D824) waits for one probe only: neither
+/// copy takes one (build_class.rs `drained_twice`), a volatile side is refused by name (probe.rs). INNER / SEMI on the outer-first path are not
 /// fill types: an empty build would end the probe pipeline on the drain's prefix alone, so they stay the `m` rule.
 fn fills_outer(jt: JoinType) -> bool {
     matches!(jt, JoinType::JOIN_LEFT | JoinType::JOIN_ANTI)

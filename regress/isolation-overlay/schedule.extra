@@ -540,3 +540,4 @@ test: cte-write-parts
 test: right-join-empty-build
 test: pgrc-moved-by-others
 test: cte-sorted-union-arm
+test: cte-left-joined-twice
