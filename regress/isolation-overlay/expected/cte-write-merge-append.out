@@ -1,0 +1,54 @@
+Parsed test spec with 1 sessions
+
+starting permutation: none rows
+step none: WITH d AS (INSERT INTO wma_l SELECT id FROM (SELECT id FROM wma_p ORDER BY g, id) a RETURNING id) SELECT id FROM d LIMIT 0;
+id
+--
+(0 rows)
+
+step rows: SELECT count(*), sum(id) FROM wma_l;
+count|sum
+-----+---
+   14|105
+(1 row)
+
+
+starting permutation: one rows
+step one: WITH d AS (INSERT INTO wma_l SELECT id FROM (SELECT id FROM wma_p ORDER BY g, id) a RETURNING id) SELECT id FROM d LIMIT 1;
+id
+--
+ 3
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM wma_l;
+count|sum
+-----+---
+   14|105
+(1 row)
+
+
+starting permutation: false rows
+step false: WITH d AS (INSERT INTO wma_l SELECT id FROM (SELECT id FROM wma_p ORDER BY g, id) a RETURNING id) SELECT id FROM d WHERE (SELECT false);
+id
+--
+(0 rows)
+
+step rows: SELECT count(*), sum(id) FROM wma_l;
+count|sum
+-----+---
+   14|105
+(1 row)
+
+
+starting permutation: distinct rows
+step distinct: WITH d AS (INSERT INTO wma_l SELECT DISTINCT g FROM wma_p RETURNING id) SELECT id FROM d LIMIT 0;
+id
+--
+(0 rows)
+
+step rows: SELECT count(*), sum(id) FROM wma_l;
+count|sum
+-----+---
+    3|  3
+(1 row)
+

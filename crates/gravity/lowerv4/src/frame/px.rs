@@ -1178,7 +1178,7 @@ impl Gx<'_, '_> {
 }
 
 /// v5 errorhold (`Px::ahead_of_rows`): pipeline `k` is graph pipeline `q` or feeds it, transitively: through the slots each
-/// consumes and its breaker source, and a union's feeds and arms (as join/build_class.rs `feed` walks them).
+/// consumes and its breaker source, a union's feeds and arms and a MergeAppend's children (as join/build_class.rs `feed` walks them).
 /// D3824: also drain/spool_admit.rs `free_write` (APART) and `still_cte`.
 pub(crate) fn feeds(gx: &Gx<'_, '_>, q: usize, k: usize) -> bool {
     let ps = gx.pipelines();
@@ -1194,7 +1194,7 @@ pub(crate) fn feeds(gx: &Gx<'_, '_>, q: usize, k: usize) -> bool {
         seen.push_in(p);
         let src = if let gravity_decompose::Source::Breaker { slot } = ps[p].source { Some(slot) } else { None };
         todo.extend_in(ps[p].desc.consumes.iter().copied().chain(src).filter_map(|s| gx.life_of(p, s)).map(|l| l.0 as usize));
-        todo.extend_in(gx.union_feeds(p).into_iter().chain(gx.run_arms(p)));
+        todo.extend_in(gx.union_feeds(p).into_iter().chain(gx.run_arms(p)).chain(gx.merge_feeds(p)));
     }
     false
 }

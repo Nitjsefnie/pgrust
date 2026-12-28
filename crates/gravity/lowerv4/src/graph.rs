@@ -893,7 +893,7 @@ impl<'g, 'p> Gx<'g, 'p> {
 
     /// Pipelines `out` and, transitively, the producers of the slots they read, every arm of a union counted (D4153):
     /// `life_of` names one producer per slot, a streamed union's last arm (its other arms write the same slot: `run_arms`)
-    /// or a settled union's last feed (its emit reads every feed: `union_feeds`), so each member's arms join the set too.
+    /// or a settled union's or MergeAppend's last feed (`union_feeds`, `merge_feeds`), so each member's arms join the set too.
     pub fn with_producers(&self, seed: impl IntoIterator<Item = usize>) -> PgVec<'g, usize> {
         let mut out: PgVec<'g, usize> = PgVec::new_in(self.mcx);
         out.extend_in(seed);
@@ -901,7 +901,7 @@ impl<'g, 'p> Gx<'g, 'p> {
         while let Some(&q) = out.get(i) {
             i += 1;
             let lives = self.pipelines()[q].desc.consumes.iter().filter_map(|&s| self.life_of(q, s)).map(|l| l.0 as usize);
-            for l in lives.chain(self.run_arms(q)).chain(self.union_feeds(q)) {
+            for l in lives.chain(self.run_arms(q)).chain(self.union_feeds(q)).chain(self.merge_feeds(q)) {
                 if !out.contains(&l) {
                     out.push_in(l);
                 }

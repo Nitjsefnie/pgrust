@@ -53,11 +53,18 @@ pub(crate) fn arms_upto<'g>(gx: &Gx<'g, '_>, last: usize, slot: u8) -> PgVec<'g,
     (from..=last).filter(|&q| feeds(q)).collect_in(gx.mcx)
 }
 
-impl Gx<'_, '_> {
+impl<'g> Gx<'g, '_> {
     /// Every feed of the settled union pipeline `p` emits (none when `p` is no union's emit): join/build_class.rs `feed`
     /// reads them all, not only the emit's nearest producer, so a union's side is every arm's.
     pub(crate) fn union_feeds(&self, p: usize) -> Vec<usize> {
         crate::rerun::union_arms::union_of(&self.pipelines()[p]).map_or_else(Vec::new, |u| feeds(self, p, u.0))
+    }
+
+    /// Every child of the MergeAppend pipeline `p` merges (none when it merges none): they all write the one sorted slot,
+    /// whose life (`life_of`) is the last child's alone.
+    pub(crate) fn merge_feeds(&self, p: usize) -> PgVec<'g, usize> {
+        let slot = self.pipelines()[p].ops.iter().find_map(|op| if let Op::Append(AppendDesc::Merge { slot, .. }) = op { Some(*slot) } else { None });
+        slot.and_then(|s| Some(arms_upto(self, self.life_of(p, s)?.0 as usize, s))).unwrap_or_else(|| PgVec::new_in(self.mcx))
     }
 }
 
