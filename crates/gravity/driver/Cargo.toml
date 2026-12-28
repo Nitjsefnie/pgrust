@@ -29,7 +29,7 @@ pg_clock = { workspace = true }
 waiter = { workspace = true }
 guc_seams = { workspace = true }
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
-lz4_flex = "0.11"
+lz4_flex = "0.14"
 
 [dev-dependencies]
 # the integration-test rig, compiled once (BD-12)

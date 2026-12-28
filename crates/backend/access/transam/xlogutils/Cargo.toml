@@ -15,7 +15,7 @@ path = "src/lib.rs"
 antithesis = ["dep:antithesis_sdk"]
 
 [dependencies]
-antithesis_sdk = { version = "0.2.9", optional = true }
+antithesis_sdk = { version = "0.4.0", optional = true }
 init_small = { workspace = true }
 postgres_seams = { workspace = true }
 types_core = { workspace = true }
