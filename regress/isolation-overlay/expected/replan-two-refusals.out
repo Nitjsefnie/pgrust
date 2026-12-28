@@ -9,3 +9,28 @@ id|x |  n|g
  3|x2|4.5|1
 (3 rows)
 
+
+starting permutation: perrow
+step perrow: select a.id, (select count(*) from parts x join keyed y on y.id = x.g + 1 where x.id = a.g) from few a order by 1;
+id|count
+--+-----
+ 3|    1
+ 4|    0
+ 5|    1
+ 6|    1
+ 7|    1
+ 8|    0
+ 9|    1
+10|    1
+11|    1
+12|    0
+13|    1
+14|    1
+15|    1
+16|    0
+17|    1
+18|    1
+19|    1
+20|    0
+(18 rows)
+

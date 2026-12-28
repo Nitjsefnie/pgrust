@@ -28,6 +28,7 @@ const SETTINGS: &[(bool, &[(&str, &str)])] = &[
     (false, &[("enable_material", "off"), ("enable_memoize", "off")]),
     (false, &[("enable_hashagg", "off"), ("enable_material", "off")]),
     (false, &[("enable_indexscan", "off"), ("enable_indexonlyscan", "off"), ("enable_bitmapscan", "off")]),
+    (false, &[("enable_hashjoin", "off"), ("enable_indexscan", "off"), ("enable_indexonlyscan", "off"), ("enable_bitmapscan", "off")]),
     (true, &[]),
     (true, &[("enable_hashagg", "off")]),
     (true, &[("enable_material", "off"), ("enable_memoize", "off")]),
