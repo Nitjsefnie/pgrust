@@ -4,7 +4,7 @@
 //! check's `SnapshotSelf`) decides through `ixfetch`.
 
 use mcx::Mcx;
-use pgrc_am::rowcache::{self, GranuleKey};
+use pgrc_am::rowcache;
 use tableam_vocab::Snapshot;
 use types_error::{PgError, PgResult};
 use types_rel::{AccessShareLock, NoLock, Relation};
@@ -26,8 +26,7 @@ pub fn fetch_row_version<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, tid: &ItemP
         Located::Segment { relid, tid: seg_tid, .. } => fetch_segment(mcx, *relid, seg_tid, snapshot, slot)?,
         Located::Part { gen, part, granule, row, .. } => {
             let schemas = pgrc_am::schema::col_schemas(rel)?;
-            let key = GranuleKey { gen: gen.view_key(), part: *part as u32, granule: *granule };
-            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, key, *row, slot)?;
+            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, *granule, *row, slot)?;
             true
         }
     };
@@ -58,8 +57,7 @@ pub fn fetch_rowident<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, r: u64, slot: 
         }
         Located::Part { gen, part, granule, row, .. } => {
             let schemas = pgrc_am::schema::col_schemas(rel)?;
-            let key = GranuleKey { gen: gen.view_key(), part: *part as u32, granule: *granule };
-            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, key, *row, slot)?;
+            rowcache::fetch_row(mcx, rel.rd_id, &gen.parts[*part], &schemas, &rel.rd_att, *granule, *row, slot)?;
         }
     }
     // the row's position in this statement (a deferred RI check refetches it by position under SnapshotSelf)

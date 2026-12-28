@@ -1,6 +1,6 @@
 //! F2-2: the per-backend cache of decoded granules a refetch by position reads (UPDATE's old row, an EPQ rowmark
-//! source, a row trigger's tuple). All columns of a granule, keyed by `(relid, gen, part, granule)`, two entries per
-//! relation. A scan of an armed relation offers each granule as it leaves it: its decoded buffers are swapped in and
+//! source, a row trigger's tuple). All columns of a granule, keyed by the open part and the granule's number in it, two
+//! entries per relation. A scan of an armed relation offers each granule as it leaves it: its decoded buffers are swapped in and
 //! a spare set swapped back, so nothing is copied or allocated once warm. A miss decodes the granule here: through
 //! `Residency::Private` cursors when a bulk scan of the relation began in the statement (PostgreSQL's BAS_BULKREAD
 //! posture: a bulk operation never floods the cache), else `Cached` ones, bounded by the decoded-column cap. Each
@@ -19,21 +19,16 @@ use types_slot::SlotData;
 use crate::catalog::OpenedPart;
 use crate::scan::{codec_binding, decode_granule, store_cols, ColBuf, PartCursors, SliceBuf};
 
-/// A granule of a generation's part (`part` is the index in manifest order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GranuleKey {
-    /// The view's `Generation::view_key` (a composed own view's part indexes are not its generation's).
-    pub gen: u64,
-    pub part: u32,
-    pub granule: u32,
-}
-
 /// Entries kept per relation: the granule being read and the one before it.
 const PER_REL: usize = 2;
 
 struct Entry {
     relid: Oid,
-    key: GranuleKey,
+    /// The part the granule was decoded from, never its place in a generation: a rewrite in the same transaction (ALTER
+    /// COLUMN TYPE, TRUNCATE) numbers the new file's generations and parts from the start again. While the `Weak` lives no
+    /// other part opens at its address (as [`ColEntry::part`]).
+    part: Weak<OpenPart>,
+    granule: u32,
     /// The columns `cols` were decoded for: one a dependency's cascade drops (or a ROLLBACK TO brings back) changes the
     /// reader's columns and leaves the generation's key as it was.
     attnos: Vec<u32>,
@@ -42,8 +37,8 @@ struct Entry {
 }
 
 impl Entry {
-    fn holds(&self, relid: Oid, key: GranuleKey, schemas: &[ColSchema]) -> bool {
-        self.relid == relid && self.key == key && self.attnos.iter().copied().eq(schemas.iter().map(|s| s.attno))
+    fn holds(&self, part: &Arc<OpenPart>, granule: u32, schemas: &[ColSchema]) -> bool {
+        self.granule == granule && std::ptr::eq(self.part.as_ptr(), Arc::as_ptr(part)) && self.attnos.iter().copied().eq(schemas.iter().map(|s| s.attno))
     }
 }
 
@@ -137,29 +132,29 @@ fn take_slot(c: &mut Cache, relid: Oid, ncols: usize) -> Vec<ColBuf> {
     }
 }
 
-/// The scan's decoded granule `key` (`rows` rows in `cols`, one for each of `schemas`) as it leaves it: when `relid` is
+/// The scan's decoded granule `granule` of `part` (`rows` rows in `cols`, one for each of `schemas`) as it leaves it: when `relid` is
 /// armed and the granule is not held, `cols` go into the cache and a spare set of the same width comes back.
-pub(crate) fn offer(relid: Oid, key: GranuleKey, schemas: &[ColSchema], rows: u32, cols: &mut Vec<ColBuf>) {
+pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), schemas: &[ColSchema], rows: u32, cols: &mut Vec<ColBuf>) {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if !c.armed.contains(&relid) || c.entries.iter().any(|e| e.holds(relid, key, schemas)) {
+        if !c.armed.contains(&relid) || c.entries.iter().any(|e| e.holds(part, granule, schemas)) {
             return;
         }
         // without memory for its name the granule is not kept: a refetch decodes it
         let Ok(attnos) = attnos_of(schemas) else { return };
         let spare = take_slot(&mut c, relid, cols.len());
         let full = std::mem::replace(cols, spare);
-        c.entries.push(Entry { relid, key, attnos, rows, cols: full });
+        c.entries.push(Entry { relid, part: Arc::downgrade(part), granule, attnos, rows, cols: full });
     });
 }
 
-/// Row `row` of granule `key` of `part` into `slot`, decoding the granule on a miss. The slot is materialized in
+/// Row `row` of granule `granule` of `part` into `slot`, decoding the granule on a miss. The slot is materialized in
 /// `mcx` (one row copy): the cache may evict the granule before the slot dies. An absent row is `22023`. FASTADD: a
 /// column the part lacks reads its missing value under `desc` (the relation's descriptor).
-pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, key: GranuleKey, row: u32, slot: &mut SlotData<'mcx>) -> PgResult<()> {
+pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, granule: u32, row: u32, slot: &mut SlotData<'mcx>) -> PgResult<()> {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let at = match c.entries.iter().position(|e| e.holds(relid, key, schemas)) {
+        let at = match c.entries.iter().position(|e| e.holds(&part.part, granule, schemas)) {
             Some(i) => i,
             None => {
                 let mut cols = take_slot(&mut c, relid, schemas.len());
@@ -172,15 +167,15 @@ pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &
                 let present = crate::fastadd::presence(schemas, fp, part_fp)?;
                 let fills = present.as_ref().map(|_| crate::fastadd::fills(desc, schemas)).transpose()?;
                 let lacks = present.as_deref().zip(fills.as_deref()).map(|(present, fills)| crate::scan::Lacks { present, fills });
-                let rows = decode_granule(cursors_for(&mut c, relid, &part.part), codec_binding(), schemas, key.granule, &mut cols, lacks)?;
-                c.entries.push(Entry { relid, key, attnos: attnos_of(schemas)?, rows, cols });
+                let rows = decode_granule(cursors_for(&mut c, relid, &part.part), codec_binding(), schemas, granule, &mut cols, lacks)?;
+                c.entries.push(Entry { relid, part: Arc::downgrade(&part.part), granule, attnos: attnos_of(schemas)?, rows, cols });
                 c.entries.len() - 1
             }
         };
         let e = &c.entries[at];
         if row >= e.rows {
             return Err(Box::new(
-                PgError::error(format!("pgrcolumnar: position (granule {}, row {row}) not valid in this statement", key.granule))
+                PgError::error(format!("pgrcolumnar: position (granule {granule}, row {row}) not valid in this statement"))
                     .with_sqlstate(types_error::ERRCODE_INVALID_PARAMETER_VALUE),
             ));
         }
@@ -467,16 +462,18 @@ pub fn fetch_cols<'mcx>(
 
 /// The cache's decoded rows of `relid` (tests).
 #[cfg(test)]
-fn held(relid: Oid) -> Vec<GranuleKey> {
-    CACHE.with(|c| c.borrow().entries.iter().filter(|e| e.relid == relid).map(|e| e.key).collect())
+fn held(relid: Oid) -> Vec<u32> {
+    CACHE.with(|c| c.borrow().entries.iter().filter(|e| e.relid == relid).map(|e| e.granule).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn key(granule: u32) -> GranuleKey {
-        GranuleKey { gen: 7, part: 0, granule }
+    /// An open part of its own at each call, each on an inode of its own (no registry here).
+    fn a_part(ino: u64) -> Arc<OpenPart> {
+        let bytes = crate::tests::ino_reuse::part_bytes(1);
+        Arc::new(OpenPart::open(Box::new(pgrc_read::MemPartIo::new(bytes, 0x4D33_4801_0000_0059, ino)), &pgrc_read::PartExpect::none()).expect("open part"))
     }
 
     fn cols(tag: u64) -> Vec<ColBuf> {
@@ -493,7 +490,7 @@ mod tests {
     fn an_unarmed_relation_keeps_its_buffers() {
         disarm_all();
         let mut c = cols(11);
-        offer(1, key(0), &two(), 5, &mut c);
+        offer(1, (&a_part(1), 0), &two(), 5, &mut c);
         assert_eq!(c[0].datums[0], 11);
         assert!(held(1).is_empty());
     }
@@ -502,18 +499,19 @@ mod tests {
     fn an_armed_relation_swaps_buffers_and_keeps_two_granules() {
         disarm_all();
         arm(2);
+        let p = a_part(2);
         let mut c = cols(21);
-        offer(2, key(0), &two(), 5, &mut c);
+        offer(2, (&p, 0), &two(), 5, &mut c);
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].datums[0], 0, "a spare set came back");
         c[0].datums[0] = 22;
-        offer(2, key(1), &two(), 5, &mut c);
+        offer(2, (&p, 1), &two(), 5, &mut c);
         c[0].datums[0] = 23;
-        offer(2, key(2), &two(), 5, &mut c);
-        assert_eq!(held(2), vec![key(1), key(2)]);
+        offer(2, (&p, 2), &two(), 5, &mut c);
+        assert_eq!(held(2), vec![1, 2]);
         assert_eq!(c[0].datums[0], 21, "the evicted granule's buffers are the spare: nothing allocated once warm");
-        offer(2, key(2), &two(), 5, &mut c);
-        assert_eq!(held(2), vec![key(1), key(2)], "a held granule is not offered twice");
+        offer(2, (&p, 2), &two(), 5, &mut c);
+        assert_eq!(held(2), vec![1, 2], "a held granule is not offered twice");
         disarm_all();
         assert!(held(2).is_empty());
     }
@@ -525,13 +523,27 @@ mod tests {
         use crate::tests::ino_reuse::int8_schema;
         disarm_all();
         arm(4);
-        offer(4, key(0), &two(), 5, &mut cols(41));
-        let found = |schemas: &[ColSchema]| CACHE.with(|c| c.borrow().entries.iter().any(|e| e.holds(4, key(0), schemas)));
+        let p = a_part(4);
+        offer(4, (&p, 0), &two(), 5, &mut cols(41));
+        let found = |schemas: &[ColSchema]| CACHE.with(|c| c.borrow().entries.iter().any(|e| e.holds(&p, 0, schemas)));
         assert!(found(&two()));
         assert!(!found(&[int8_schema(2)]), "the first column dropped");
         assert!(!found(&[int8_schema(1), int8_schema(3)]), "another column dropped after a ROLLBACK TO");
-        offer(4, key(0), &[int8_schema(2)], 5, &mut vec![ColBuf::new()]);
+        offer(4, (&p, 0), &[int8_schema(2)], 5, &mut vec![ColBuf::new()]);
         assert!(found(&[int8_schema(2)]) && found(&two()));
+        disarm_all();
+    }
+
+    /// A rewrite in the same transaction gives the relation a new file whose first generation and part have the numbers of
+    /// the old one's: the granule held of the old file answers no reader of the new one.
+    #[test]
+    fn a_granule_answers_only_for_the_part_it_was_decoded_from() {
+        disarm_all();
+        arm(5);
+        let (old, new) = (a_part(5), a_part(6));
+        offer(5, (&old, 0), &two(), 5, &mut cols(51));
+        let found = |p: &Arc<OpenPart>| CACHE.with(|c| c.borrow().entries.iter().any(|e| e.holds(p, 0, &two())));
+        assert!(found(&old) && !found(&new));
         disarm_all();
     }
 

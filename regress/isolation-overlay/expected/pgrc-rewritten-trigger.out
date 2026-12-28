@@ -1,0 +1,122 @@
+Parsed test spec with 1 sessions
+
+starting permutation: b one num upd del rows r
+step b: BEGIN;
+step one: UPDATE rt SET k = 'x' WHERE id = 1;
+step num: ALTER TABLE rt ALTER v TYPE bigint USING v + 1000;
+step upd: UPDATE rt SET k = 'y' WHERE id IN (2, 3) RETURNING *;
+id|   v|k
+--+----+-
+ 2|1002|y
+ 3|1003|y
+(2 rows)
+
+step del: DELETE FROM rt WHERE id = 4 RETURNING *;
+id|   v|k 
+--+----+--
+ 4|1004|k4
+(1 row)
+
+step rows: SELECT * FROM rt WHERE id < 6 ORDER BY id;
+id|   v|k 
+--+----+--
+ 1|1001|x 
+ 2|1002|y 
+ 3|1003|y 
+ 5|1005|k5
+(4 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b one text upd del rows r
+step b: BEGIN;
+step one: UPDATE rt SET k = 'x' WHERE id = 1;
+step text: ALTER TABLE rt ALTER v TYPE text USING 'text' || v;
+step upd: UPDATE rt SET k = 'y' WHERE id IN (2, 3) RETURNING *;
+id|v    |k
+--+-----+-
+ 2|text2|y
+ 3|text3|y
+(2 rows)
+
+step del: DELETE FROM rt WHERE id = 4 RETURNING *;
+id|v    |k 
+--+-----+--
+ 4|text4|k4
+(1 row)
+
+step rows: SELECT * FROM rt WHERE id < 6 ORDER BY id;
+id|v    |k 
+--+-----+--
+ 1|text1|x 
+ 2|text2|y 
+ 3|text3|y 
+ 5|text5|k5
+(4 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b one trunc upd del rows r
+step b: BEGIN;
+step one: UPDATE rt SET k = 'x' WHERE id = 1;
+step trunc: TRUNCATE rt; INSERT INTO rt SELECT i, i + 1000, 'n' || i FROM generate_series(1, 20000) i;
+step upd: UPDATE rt SET k = 'y' WHERE id IN (2, 3) RETURNING *;
+id|   v|k
+--+----+-
+ 2|1002|y
+ 3|1003|y
+(2 rows)
+
+step del: DELETE FROM rt WHERE id = 4 RETURNING *;
+id|   v|k 
+--+----+--
+ 4|1004|n4
+(1 row)
+
+step rows: SELECT * FROM rt WHERE id < 6 ORDER BY id;
+id|   v|k 
+--+----+--
+ 1|1001|n1
+ 2|1002|y 
+ 3|1003|y 
+ 5|1005|n5
+(4 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b one sp text upd back del upd rows r
+step b: BEGIN;
+step one: UPDATE rt SET k = 'x' WHERE id = 1;
+step sp: SAVEPOINT s;
+step text: ALTER TABLE rt ALTER v TYPE text USING 'text' || v;
+step upd: UPDATE rt SET k = 'y' WHERE id IN (2, 3) RETURNING *;
+id|v    |k
+--+-----+-
+ 2|text2|y
+ 3|text3|y
+(2 rows)
+
+step back: ROLLBACK TO s;
+step del: DELETE FROM rt WHERE id = 4 RETURNING *;
+id|v|k 
+--+-+--
+ 4|4|k4
+(1 row)
+
+step upd: UPDATE rt SET k = 'y' WHERE id IN (2, 3) RETURNING *;
+id|v|k
+--+-+-
+ 2|2|y
+ 3|3|y
+(2 rows)
+
+step rows: SELECT * FROM rt WHERE id < 6 ORDER BY id;
+id|v|k 
+--+-+--
+ 1|1|x 
+ 2|2|y 
+ 3|3|y 
+ 5|5|k5
+(4 rows)
+
+step r: ROLLBACK;
