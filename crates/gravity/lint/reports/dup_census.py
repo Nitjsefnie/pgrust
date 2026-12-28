@@ -307,7 +307,7 @@ def body_tokens(src, fn_line, fn_name, hit_lines):
         lines = sorted({n for h in hit_lines for n in range(h - 1, h + 2)})
     else:
         span = None
-        for name, line, (a, b) in fns_of(src):
+        for name, line, (_a, b) in fns_of(src):
             if line == fn_line and name == fn_name:
                 span = (line, _line_of(src.joined("code"), b))
                 break

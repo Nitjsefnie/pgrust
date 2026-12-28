@@ -2,8 +2,11 @@
 """Print each listed type's catalog facts from PostgreSQL 18.6's .dat files: typlen/byval/align/collation, the default btree
 opclass's `=` proc and support-1 cmp proc, the default hash opclass's support-1 proc, and typinput/typoutput procs.
 Usage: typefacts_procs.py <catalog dir> <typid>...  (the rows of src/catalog/typefacts.rs were seeded from its output)."""
-import re, sys
+import re
+import sys
 D = sys.argv[1]
+
+
 def load(name):
     txt = open(f"{D}/{name}.dat").read()
     out = []
@@ -12,11 +15,15 @@ def load(name):
         if d:
             out.append(d)
     return out
+
+
 types, procs, opcl, opf, amop, amproc, oper = (load(n) for n in ["pg_type", "pg_proc", "pg_opclass", "pg_opfamily", "pg_amop", "pg_amproc", "pg_operator"])
 toid = {t["oid"]: t for t in types}
 pbyname = {}
 for p in procs:
     pbyname.setdefault(p["proname"], []).append(p)
+
+
 def proc_oid(name, argtypes=None):
     if name.isdigit():
         return int(name)
@@ -28,12 +35,16 @@ def proc_oid(name, argtypes=None):
         if c2:
             c = c2
     return int(c[0]["oid"]) if c else 0
+
+
 opbykey = {}
 for o in oper:
     opbykey[(o["oprname"], o.get("oprleft"), o.get("oprright"))] = o
 PARENT = {"varchar": "text", "cidr": "inet", "json": None, "regproc": "oid", "regprocedure": "oid", "regoper": "oid", "regoperator": "oid",
           "regclass": "oid", "regtype": "oid", "regconfig": "oid", "regdictionary": "oid", "regnamespace": "oid", "regrole": "oid",
           "regcollation": "oid"}
+
+
 def default_opclass(method, tname):
     c = default_opclass1(method, tname)
     if c is None:
@@ -42,11 +53,15 @@ def default_opclass(method, tname):
         if parent:
             c = default_opclass1(method, parent)
     return c
+
+
 def default_opclass1(method, tname):
     for c in opcl:
         if c.get("opcmethod") == method and c.get("opcintype") == tname and c.get("opcdefault", "t") == "t":
             return c
     return None
+
+
 for typid in sys.argv[2:]:
     t = toid.get(typid)
     if t is None:
@@ -78,5 +93,5 @@ for typid in sys.argv[2:]:
                 hs = proc_oid(a["amproc"])
     typlen = {"NAMEDATALEN": "64", "SIZEOF_POINTER": "8"}.get(t["typlen"], t["typlen"])
     coll = t.get("typcollation", "") == "default" or t.get("typcollation", "") == "C"
-    print(f"{typid} {tn} len={typlen} byval={t.get('typbyval','f')} align={t.get('typalign','i')} coll={int(coll)} "
+    print(f"{typid} {tn} len={typlen} byval={t.get('typbyval', 'f')} align={t.get('typalign', 'i')} coll={int(coll)} "
           f"eq={eq} cmp={cmp} hash={hs} in={proc_oid(t['typinput'])} out={proc_oid(t['typoutput'])} cat={t.get('typcategory')}")

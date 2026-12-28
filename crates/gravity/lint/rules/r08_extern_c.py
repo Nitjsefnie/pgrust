@@ -20,6 +20,8 @@ _RAW = re.compile(r'\bextern\s+"C(?:-unwind)?"\s+fn\b|\bcatch_unwind\b')
 
 def check(src, ctx):
     return [n for n in src.hits(_CODE) if _RAW.search(src.lines[n - 1])]
+
+
 NEEDS = ("extern", "catch_unwind")   # any of these in the raw text, or the file is skipped
 PLANTED = [(G + "kernels/src/ops/agg/planted.rs", 'pub extern "C" fn agg_step(s: u64) -> u64 { s }\n')]
 CLEAN = [(G + "kernels/src/ops/agg/clean.rs", "pub fn agg_step(s: u64) -> u64 { s }\n")]

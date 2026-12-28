@@ -1,0 +1,34 @@
+# pylint for the Python scripts (.github/workflows/python-checks.yml): it looks for defects, not for style. The style, refactor
+# and information checks are off as a whole; each message below is off for the reason beside it.
+[MASTER]
+ignored-modules=duckdb
+
+[MESSAGES CONTROL]
+# redefined-outer-name, global-statement: these are scripts, whose main part runs at module level beside their functions.
+# broad-exception-caught: a harness reports what a case raised and goes on with the next one.
+# protected-access: a rule's self-test and report reach into the rule's own module.
+# attribute-defined-outside-init: a walker's per-run state is set where the run begins.
+# cell-var-from-loop: each such function is called inside the turn of the loop that made it.
+# unused-argument: every rule and visitor takes the same arguments.
+# expression-not-assigned: `a(x) if x else b()` stands for a two-line if in the plan readers.
+# subprocess-run-check: these scripts read the exit status themselves.
+# exec-used, eval-used: they run files and tables of this repository.
+# unsupported-assignment-operation, unsubscriptable-object, unbalanced-tuple-unpacking: pylint takes a name's first value
+# (None, []) for its only one; pyright, which follows the flow, checks the same.
+disable=C,
+    R,
+    I,
+    redefined-outer-name,
+    global-statement,
+    broad-exception-caught,
+    protected-access,
+    attribute-defined-outside-init,
+    cell-var-from-loop,
+    unused-argument,
+    expression-not-assigned,
+    subprocess-run-check,
+    exec-used,
+    eval-used,
+    unsupported-assignment-operation,
+    unsubscriptable-object,
+    unbalanced-tuple-unpacking

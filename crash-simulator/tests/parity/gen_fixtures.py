@@ -76,7 +76,7 @@ def load_triage(path):
     # classify).
     if "psycopg2" not in sys.modules:
         try:
-            import psycopg2  # noqa: F401
+            import psycopg2  # noqa: F401  pylint: disable=unused-import
         except ImportError:
             import types
 

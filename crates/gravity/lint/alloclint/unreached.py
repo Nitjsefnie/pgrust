@@ -139,7 +139,7 @@ class Tree:
         """{path: set(line numbers)} of the lines naming any of `names` as a word (.rs files)"""
         args = ["grep", "-n", "-w", "-I"] + sum((["-e", n] for n in sorted(set(names))), [])
         args += ([self.rev] if self.rev else []) + ["--", "*.rs"]
-        rc, out = git(self.repo, *args)
+        _rc, out = git(self.repo, *args)
         hits = collections.defaultdict(set)
         for ln in out.splitlines():
             if self.rev and ln.startswith(self.rev + ":"):

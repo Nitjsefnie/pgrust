@@ -42,7 +42,14 @@ COLLECT ELEMENTS (V4R-315): an unordered collect aggregate's elements are a mult
   multiset.py case <file.case>...              run fixtures, print each verdict (exit 1 on any disagreement)
   multiset.py --selftest                       every fixtures/multiset/*.case + the regress normaliser smoke
 """
-import collections, glob, os, re, sys
+# elem_rows, elem_block, elem_smoke, collect_cols, file_tables, case_key and case_elem come from multiset_elem.py, run below.
+# pylint: disable=undefined-variable
+# pyright: reportUndefinedVariable=false
+import collections
+import glob
+import os
+import re
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "multiset")
@@ -484,6 +491,7 @@ FSUM_CELL = re.compile(r"^(\d+)/(\S+)$")
 def _qmask(text):
     """text with quoted literals, quoted identifiers and comments blanked (same length; the judge's leg.mask)."""
     out, i, n = list(text), 0, len(text)
+
     def blank(a, b):
         for k in range(a, b):
             if out[k] != "\n": out[k] = " "
@@ -603,6 +611,7 @@ def fsum_sql(sql, tol):
 
 class Tol(dict):
     """{column: kind} with ruling 3's bounds: {exact-column key: {column: n x eps x sum|x|}} from PG's fsum_sql rows."""
+
     def __init__(self, kinds, fsum):
         super().__init__(kinds)
         self.ev = {}
@@ -719,7 +728,7 @@ def compare(cls, keys, pg, got, pg_full=None, tol=None, eqo=None):
         ok = (len(pg) == len(got) and all(row_eq(keyof(a, keys, eqo), keyof(b, keys, eqo), kt) for a, b in zip(pg, got))
               and all(bag_within(rs, full_run(k), tol) for k, rs in runs(got, keys, tol, eqo))) if not kt else (
             len(pg) == len(got) and all(row_eq(keyof(a, keys, eqo), keyof(b, keys, eqo), kt) for a, b in zip(pg, got))
-              and all(bag_within(rs, [tuple(r) for r in pg_full if row_eq(keyof(tuple(r), keys, eqo), k, kt)], tol) for k, rs in runs(got, keys, tol, eqo)))
+            and all(bag_within(rs, [tuple(r) for r in pg_full if row_eq(keyof(tuple(r), keys, eqo), k, kt)], tol) for k, rs in runs(got, keys, tol, eqo)))
     return "match" if ok else ("mismatch-order" if ms else "mismatch")
 
 
@@ -950,13 +959,15 @@ def run_case(path):
 
 def regress_smoke():
     """regress-order-compare.py --auto on a synthetic pg_regress pair: legal reorders pass, an order the SQL fixes does not."""
-    import subprocess, tempfile
+    import subprocess
+    import tempfile
     roc = os.path.join(HERE, "..", "regress-order-compare.py")
     if "import multiset" not in (open(roc).read() if os.path.exists(roc) else ""):
         print("multiset: regress-order-compare.py has no multiset seam in this tree (the regress seam check is skipped)"); return []
     sql = ["CREATE TABLE t (g int, x text);", "-- pgrust:rowsort", "SELECT x FROM t WHERE g = 9;", "SELECT g, x FROM t;",
            "SELECT g, x FROM t ORDER BY g;", "EXPLAIN (COSTS OFF) SELECT * FROM t;"]
     tab = lambda h, sep, rows: [h, sep] + rows + [f"({len(rows)} rows)", ""]
+
     def out(rs, un, od, ex, annot):
         return "\n".join(["CREATE TABLE t (g int, x text);", "CREATE TABLE"] + (["-- pgrust:rowsort"] if annot else [])
                          + ["SELECT x FROM t WHERE g = 9;"] + tab(" x ", "---", rs) + ["SELECT g, x FROM t;"] + tab(" g | x ", "---+---", un)
@@ -978,13 +989,13 @@ def regress_smoke():
     # V4R-2 through the seam: a float8 sum that differs in the last bits (and in width) passes, an integer column does not
     fsql = ["SELECT g, sum(x::float8) FROM r GROUP BY g;"]
     fexp = "\n".join(["SELECT g, sum(x::float8) FROM r GROUP BY g;"] + tab(" g |        sum         ", "---+--------------------",
-                      [" 1 | -643677878.4940954", " 2 |                1.5"])) + "\n"
+                                                                           [" 1 | -643677878.4940954", " 2 |                1.5"])) + "\n"
     open(os.path.join(d, "f.sql"), "w").write("\n".join(fsql) + "\n"); open(os.path.join(d, "fexp.out"), "w").write(fexp)
     for name, rows, want in (("float sum, last bits", [" 2 | 1.5000000000000002", " 1 | -643677878.4940783"], 0),
                              ("float sum, an integer key changed", [" 3 | 1.5", " 1 | -643677878.4940783"], 1),
                              ("float sum, beyond 1e-12", [" 2 | 1.5", " 1 | -643677878.4950783"], 1)):
         open(os.path.join(d, "fact.out"), "w").write("\n".join(["SELECT g, sum(x::float8) FROM r GROUP BY g;"]
-                                                              + tab(" g |        sum         ", "---+--------------------", rows)) + "\n")
+                                                               + tab(" g |        sum         ", "---+--------------------", rows)) + "\n")
         rc = subprocess.run([sys.executable, roc, "--sql", os.path.join(d, "f.sql"), "--actual", os.path.join(d, "fact.out"),
                              "--expected", os.path.join(d, "fexp.out"), "--auto"], capture_output=True, text=True).returncode
         if rc != want: bad.append(f"FAIL regress seam: {name}: rc {rc}, want {want}")
@@ -1007,6 +1018,7 @@ def float_smoke():
     for p in parts: w16 += p
     a, b = repr(serial), repr(w16)
     bad = []
+
     def want(name, got_v, v):
         if got_v != v: bad.append(f"FAIL float: {name}: {got_v}, want {v}")
     want("serial and W16 sums differ in the last bits", a != b and abs(serial - w16) <= 1e-9 * abs(serial), True)
@@ -1085,14 +1097,15 @@ def float_smoke():
          "SELECT g, ((count(x) FILTER (WHERE x > 0))::text || '/' || coalesce((sum(abs((x)::float8)) FILTER (WHERE x > 0))::text, '0')) s  FROM t GROUP BY g")
     want("fsum_sql: no evidence form for a cast call, DISTINCT, a set operation, a window, var / stddev",
          [fsum_sql(x, {1: "f8"}) for x in ("SELECT sum(x)::float8 FROM t", "SELECT DISTINCT sum(x) FROM t", "SELECT sum(x) FROM t UNION ALL SELECT 1",
-                                         "SELECT sum(x) OVER () FROM t", "SELECT stddev(x::float8) FROM t", "SELECT sum(DISTINCT x) FROM t")], [None] * 6)
+                                           "SELECT sum(x) OVER () FROM t", "SELECT stddev(x::float8) FROM t", "SELECT sum(DISTINCT x) FROM t")], [None] * 6)
     return bad
 
 
 def send_smoke():
     """D3408 through the seam: a line with a buffer-sending meta command (\\gset, `\\bind .. \\g`) ends its statement, so the next
     statement keeps its own order class (a legal reorder passes) and its annotation."""
-    import subprocess, tempfile
+    import subprocess
+    import tempfile
     roc = os.path.join(HERE, "..", "regress-order-compare.py")
     if "import multiset" not in (open(roc).read() if os.path.exists(roc) else ""):
         print("multiset: regress-order-compare.py has no multiset seam in this tree (the send seam check is skipped)"); return []

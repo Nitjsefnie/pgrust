@@ -1,7 +1,8 @@
 # print "<rss_kb> <pid> <pid>..." for the full descendant tree of argv[1]
-import subprocess, sys
+import subprocess
+import sys
 root = sys.argv[1]
-ps = subprocess.run(['ps','ax','-o','pid=,ppid=,rss='],capture_output=True,text=True).stdout
+ps = subprocess.run(['ps', 'ax', '-o', 'pid=,ppid=,rss='], capture_output=True, text=True).stdout
 kids, rss = {}, {}
 for l in ps.strip().splitlines():
     f = l.split()
@@ -13,4 +14,4 @@ while stack:
     p = stack.pop()
     if p in seen: continue
     seen.add(p); stack += kids.get(p, [])
-print(sum(rss.get(p,0) for p in seen), ' '.join(seen))
+print(sum(rss.get(p, 0) for p in seen), ' '.join(seen))

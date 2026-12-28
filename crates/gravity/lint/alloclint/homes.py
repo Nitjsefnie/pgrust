@@ -278,6 +278,7 @@ def caller_lines(path, text, listed):
             out.append(n)
     return out
 
+
 # the COLD-TEXT class (USER RULING via main 2026-10-14T18:52:43Z): the line's LAST `// alloc:` tag (gravity_lint reads the
 # last one, rsplit_once) is a plain `Cold`, nothing after it
 COLD = re.compile(r"//\s*alloc:\s*Cold\s*$")

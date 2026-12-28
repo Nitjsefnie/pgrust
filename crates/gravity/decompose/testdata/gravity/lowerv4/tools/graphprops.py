@@ -123,9 +123,9 @@ class Catalog:
             self.ops[int(e["oid"])] = {"code": names.get(code, 0), "left": t(e.get("oprleft", "")),
                                        "right": t(e.get("oprright", "")), "ret": t(e.get("oprresult", ""))}
         self.tier = {int(o): tr for o, tr in re.findall(r"Row \{ oid: (\d+), name: \"[^\"]*\", tier: Tier::(\w)",
-                                                           open(os.path.join(FN, "tier.rs")).read())}
+                                                        open(os.path.join(FN, "tier.rs")).read())}
         self.shim = {int(o): n for o, n in re.findall(r"Shim \{ oid: (\d+), name: \"([^\"]*)\"",
-                                                        open(os.path.join(FN, "shims/catalog.rs")).read())}
+                                                      open(os.path.join(FN, "shims/catalog.rs")).read())}
 
     def opcode(self, opno):
         return self.ops.get(opno, {}).get("code", 0)
@@ -693,7 +693,7 @@ class Walk:
     def set_role(self, k):
         """Life `k` as a set operation's input: a recursive union's work / next / dedup table, a SetOp's left / right."""
         for q in self.g.pipes:
-            for name, body, _ in q.ops:
+            for _name, body, _ in q.ops:
                 m = re.match(r"iterate .*work=slot(\d+) next=slot(\d+)(?:.* dedup=slot(\d+))?", body)
                 if m and k in [self.life_of(q, int(x)) for x in m.groups() if x is not None]:
                     return "setop.recursive"
@@ -722,7 +722,7 @@ class Walk:
             if m and self.life_of(q, int(m.group(1))) == k and "window" in q.op_names():
                 return "window.agg"
         for q in self.g.all_pipes():
-            for name, body, _ in q.ops:
+            for _name, body, _ in q.ops:
                 m = re.match(r"drain matches=slot(\d+)", body)
                 if m and self.life_of(q, int(m.group(1))) == k:
                     return "join.drain"
@@ -1143,7 +1143,8 @@ class Walk:
     @staticmethod
     def agg_of(group, e):
         """The group's aggregate an `agg` node of a sort list is: same function and same dumped tree, else same function."""
-        sig = lambda x: (x.head, x.oid, x.text, tuple(sig(k) for k in x.kids))  # noqa: E731
+        def sig(x):
+            return x.head, x.oid, x.text, tuple(sig(k) for k in x.kids)
         same = [a for a in group["aggs"] if a["fn"] == e.oid]
         return next((a for a in same if sig(a["expr"]) == sig(e)), same[0] if same else None)
 
@@ -1217,7 +1218,7 @@ class Walk:
             self.K.add("keyed.emit_group")
         if gr["zone_topk"]:
             self.P.add("walk")  # V4R-8: an unordered grouped LIMIT the planner walks (ZoneTopK), like a zonewalk sort
-        packed, code = "packed" in self.P, "code" in self.P
+        packed = "packed" in self.P
         producer = self.g.pipes[gr["producer"]] if gr["producer"] < len(self.g.pipes) else None
         for key in gr["keys"]:
             e = key["expr"]
@@ -1546,13 +1547,13 @@ def num_const(c, leaf):
         scale, weight = (h & 0x1F80) >> 7, h & 0x3F
         if h & 0x40:
             weight -= 64
-        neg, digs = bool(h & 0x2000), raw[2:]
+        digs = raw[2:]
     elif h & 0xC000 == 0xC000:
         return None
     else:
         if len(raw) < 4:
             return None
-        scale, neg = h & 0x3FFF, bool(h & 0x4000)
+        scale = h & 0x3FFF
         weight = int.from_bytes(raw[2:4], "little", signed=True)
         digs = raw[4:]
     if scale > 18:

@@ -100,12 +100,12 @@ def canon(t: str, body: bytes) -> str:
         vals = []
         off = 2
         for _ in range(ncols):
-            (vlen,) = struct.unpack("!i", body[off : off + 4])
+            (vlen,) = struct.unpack("!i", body[off: off + 4])
             off += 4
             if vlen == -1:
                 vals.append("NULL")
             else:
-                vals.append(body[off : off + vlen].decode(errors="replace"))
+                vals.append(body[off: off + vlen].decode(errors="replace"))
                 off += vlen
         return f"D {('|'.join(vals))}"
     if t == "C":
@@ -114,8 +114,8 @@ def canon(t: str, body: bytes) -> str:
     if t in ("E", "N"):
         fields = {}
         off = 0
-        while off < len(body) and body[off : off + 1] != b"\0":
-            code = body[off : off + 1].decode()
+        while off < len(body) and body[off: off + 1] != b"\0":
+            code = body[off: off + 1].decode()
             val, off = cstr(body, off + 1)
             fields[code] = val
         sev = fields.get("S", "?")

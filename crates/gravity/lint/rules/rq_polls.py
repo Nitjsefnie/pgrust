@@ -270,7 +270,7 @@ class Scan:
             spans[s.path] = fns
             if host(s.path) or _TICK.search(code):
                 meth = methods(code)
-                for n, ln, (a, b) in fns:
+                for n, _ln, (a, b) in fns:
                     bodies.setdefault(crate_of(s.path), {}).setdefault(n, []).append((code[a:b], meth.get(a, False)))
                     u = leader(s.path, n)
                     if u is not None:

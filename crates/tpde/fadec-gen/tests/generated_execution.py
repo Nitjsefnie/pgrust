@@ -15,11 +15,11 @@ from pathlib import Path
 
 
 HELPERS = dict(enumerate(("op_imm_n", "enc_seg67", "enc_rex_mem", "enc_imm",
-    "enc_mem", "enc_vex_common", "enc_vex_reg", "enc_evex_reg", "enc_evex_xmm",
-    "enc_vex_mem", "enc_evex_mem", "enc_vex_vsib", "enc_evex_vsib"), 1))
+                          "enc_mem", "enc_vex_common", "enc_vex_reg", "enc_evex_reg", "enc_evex_xmm",
+                          "enc_vex_mem", "enc_evex_mem", "enc_vex_vsib", "enc_evex_vsib"), 1))
 BASELINE = dict(flags=0, regs=[1, 2, 3, 4], mask=1, imm=1,
-    absolute=0x1234567887654321, delta=66, memflags=0, base=3, scale=2,
-    index=6, off=0x12345678, failure=0, variant=0)
+                absolute=0x1234567887654321, delta=66, memflags=0, base=3, scale=2,
+                index=6, off=0x12345678, failure=0, variant=0)
 FAMILIES = {
     "legacy_rex": r"unsigned rex",
     "high_byte_rejection": r"op_reg_gph",
@@ -211,11 +211,11 @@ def sources(target, roster, selections, cases):
     c_cases, rust_cases, c_calls, rust_calls = [], [], [], []
     for case in cases.values:
         c_cases.append("{" + ",".join([str(case["flags"]), "{" + ",".join(map(str, case["regs"])) + "}",
-            str(case["mask"]), c_integer(case["imm"]), f'UINT64_C({case["absolute"]})',
-            c_integer(case["delta"])] + [str(case[key]) for key in
-                ("memflags", "base", "scale", "index", "off", "failure", "variant")]) + "}")
+                                       str(case["mask"]), c_integer(case["imm"]), f'UINT64_C({case["absolute"]})',
+                                       c_integer(case["delta"])] + [str(case[key]) for key in
+                                                                    ("memflags", "base", "scale", "index", "off", "failure", "variant")]) + "}")
         rust_cases.append("Case{" + ",".join(f"{key}:" + ("[" + ",".join(map(str, value)) + "]"
-            if key == "regs" else str(value)) for key, value in case.items() if key != "name") + "}")
+                                                          if key == "regs" else str(value)) for key, value in case.items() if key != "name") + "}")
     for number, (name, operands, body) in enumerate(roster):
         c_args, rust_args = [], []
         for ty, operand in operands:
@@ -280,7 +280,7 @@ int main(void) {
     assert(fflush(stdout) == 0);
 }
 '''.replace("CASES", ",\n".join(c_cases)).replace("SELECTED", ",".join(map(str, flat))) \
-       .replace("OFFSETS", ",".join(map(str, offsets))).replace("CALLS", "\n".join(c_calls))
+        .replace("OFFSETS", ",".join(map(str, offsets))).replace("CALLS", "\n".join(c_calls))
     rust_driver = r'''
 struct Case {
     flags: u32, regs: [u8;4], mask: u8, imm: i64, absolute: u64, delta: i64,
@@ -308,7 +308,7 @@ fn main() {
     std::io::Write::flush(&mut output).unwrap();
 }
 '''.replace("CASE_VALUES", ",\n".join(rust_cases)).replace("SELECTION_VALUES", ",".join(map(str, flat))) \
-       .replace("OFFSET_VALUES", ",".join(map(str, offsets))).replace("CALLS", "\n".join(rust_calls))
+        .replace("OFFSET_VALUES", ",".join(map(str, offsets))).replace("CALLS", "\n".join(rust_calls))
     write(target / "driver.c", c_driver)
     write(target / "driver.rs", rust_driver)
 
@@ -338,7 +338,7 @@ def compare(target, roster, selections, cases, family_rows):
                 if not event:
                     continue
                 values = list(map(int, event.split(",")))
-                helper, offset, *arguments, returned = values
+                helper, offset, *_arguments, returned = values
                 assert helper in HELPERS and -1 <= offset <= 32
                 helper_outcome = "zero" if returned == 0 else "nonzero"
                 helpers[helper][helper_outcome] += 1

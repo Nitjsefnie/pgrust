@@ -794,7 +794,7 @@ def cmd_base(a):
         print(f"alloclint base FAIL: the tree deletes {LEDGER}: lower its rows instead (the check needs the ledger)")
         return 1
     renames = {}
-    rc, out = git(a.repo, "diff", "-M", "--name-status", a.base, tree_rev, "--", "crates")
+    _rc, out = git(a.repo, "diff", "-M", "--name-status", a.base, tree_rev, "--", "crates")
     for ln in out.splitlines():
         c = ln.split("\t")
         if c[0].startswith("R") and len(c) == 3:
@@ -995,6 +995,7 @@ def cmd_base(a):
         if t_new > t_old:
             fails.append(f"alloclint base FAIL RENAME {f}: the file's debt rises {t_old} -> {t_new} (a rename never adds debt)")
     # a new home is a reviewed exemption: each added homes.tsv row needs an `Alloclint-Home: <file> <function>` trailer in the range
+
     def home_rows(rev):
         if rev == "HEAD" and tree is None:
             p = os.path.join(a.repo, HOMES)
@@ -1068,7 +1069,7 @@ def cmd_base(a):
         if mcx_seeding:   # the seed must BE the census: a full scan of the tree equals its rows
             files = sorted(set(mcxt.candidates(a.repo, rev)) | {k[0] for k in rows})
         else:             # the range's changed files, a new home's file and a changed row's file
-            _, ch = git(a.repo, "diff", "--name-only", "-M", a.base, *( [tree_rev] if tree is not None else []), "--", "crates")
+            _, ch = git(a.repo, "diff", "--name-only", "-M", a.base, *([tree_rev] if tree is not None else []), "--", "crates")
             files = {f for f in ch.split() if mcxt.in_scope(f)} | {f for f, _ in added} \
                 | {k[0] for k in set(rows) | {k for k in old if k[1] == mcxt.KIND} if rows.get(k, 0) != old.get(k, 0)}
             files = sorted(files)
@@ -1119,7 +1120,7 @@ def cmd_selftest(_):
         c2 = "crates/backend/access/zz"
         irm = os.path.join(t, "misses.tsv")
         open(irm, "w").write("file\tline\tfn\tcallee\titem\n" + "".join(f"{c2}/src/b.rs\t{7 + i}\tf\tg\talloc::fmt::format\n"
-                                                                     for i in range(SEED_IR_ONLY_MIN)))
+                                                                        for i in range(SEED_IR_ONLY_MIN)))
         assert cmd_write(argparse.Namespace(findings=js, ir_misses=irm, root=t, crate=[CRATE, c2])) == 2, "an IR-only seed is refused"
         assert not os.path.isdir(os.path.join(t, LEDGER, crate_key(c2))), "nothing written"
         A = argparse.Namespace(findings=js, ir_misses=None, root=t, crate=[CRATE])
@@ -1153,7 +1154,8 @@ def cmd_selftest(_):
         open(lf, "w").write("\n".join(x for x in open(lf).read().splitlines() if x != note) + "\n")
         assert cmd_write(A) == 0 and cmd_check(A) == 0 and note not in open(lf).read(), "back to the one push, no note"
         # UNREACHED + NOALLOC (TD-197 amendment, memacct GO 2026-10-15T20:3xZ)
-        import contextlib as _cl, io as _io
+        import contextlib as _cl
+        import io as _io
 
         def chk(ns):
             buf = _io.StringIO()
@@ -1250,7 +1252,8 @@ def cmd_selftest(_):
             assert cmd_check(A) == 1, "a rename row naming no finding on its line fails"
             # an ir-only rename row (planmem 15:46:58Z, main 15:47:11Z): not judged without --ir-misses (S1 runs clippy only, as the
             # STALE loop skips ir-only rows); with the IR leg's misses it names its line or fails, as any row
-            import contextlib, io
+            import contextlib
+            import io
             open(os.path.join(t, RENAMES), "w").write(hdr + f"{f}\t7\ttype\tstd::vec::Vec\tir-only\talloc::rc::Rc::from\t1\tx\ty\n")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -1386,6 +1389,7 @@ def cmd_selftest(_):
             assert homes_mod.cold_class(line, bx) == want, "turbofish error box: %r -> %s" % (line, homes_mod.cold_class(line, bx))
         # TYPE-MENTION (USER RULING via main 2026-10-14T23:20:10Z): a type finding on a line with no method / growth / macro
         # finding is no row and no debt, counted beside the debt; a mixed line (type + growth) stays debt, both rows
+
         def ty(l, item="std::vec::Vec"):
             return msg(f, l, "type", item, "clippy::disallowed_types") + "\n"
         open(os.path.join(t, f), "w").write("\n" * 49 + "struct S { v: Vec<u8> }\n" + "let v: Vec<u8> = Vec::with_capacity(n);\n"
@@ -1421,6 +1425,7 @@ def cmd_selftest(_):
         # REFCOUNT-CLONE (USER GO via main 2026-10-15T11:46:31Z): a Clone::clone inside a clone_on_ref_ptr span (the compiler
         # resolved its receiver to an Rc / Arc / Weak) alone on its line is no row and no debt; beside a type or another clone
         # whose receiver is not one, every finding on the line stays debt
+
         def cl(l, col):
             return json.dumps({"reason": "compiler-message", "message": {
                 "code": {"code": "clippy::disallowed_methods"}, "level": "warning", "message": "use of a disallowed method `std::clone::Clone::clone`",
@@ -1546,7 +1551,8 @@ def cmd_selftest(_):
         subprocess.run(["git", "-C", r] + env + ["commit", "-qam", "back"], check=True)
         # CRATE RENAMES (USER RULING 2026-10-15 ~20:0xZ via memacct, "Carry trunk's allowances"): the tree root's
         # comment-budget-renames.tsv carries a moved crate's rows and homes when git does not pair its files
-        import contextlib as _cl, io as _io
+        import contextlib as _cl
+        import io as _io
 
         def cbase(base="HEAD~1"):
             buf = _io.StringIO()
@@ -1667,7 +1673,7 @@ def cmd_selftest(_):
         assert "UNREACHED-FILE NOT PROVEN crates/lib1/src/fx2.rs" in o_ and "live" in o_ and "UNREACHED-FILE crates/lib1/src/fx.rs: proven" in o_, o_
         rc_, o_ = cbase()
         assert rc_ == 1 and "FAIL UNREACHED crates/lib1/src/fx2.rs *: reached" in o_, ("a reached FILE row fails base", o_)
-        put(unreached_mod.LIST, f"# selftest\ncrates/lib1/src/lib.rs\tonly_tests_here\tx\ncrates/lib1/src/fx.rs\t*\tno version\n")
+        put(unreached_mod.LIST, "# selftest\ncrates/lib1/src/lib.rs\tonly_tests_here\tx\ncrates/lib1/src/fx.rs\t*\tno version\n")
         subprocess.run(["git", "-C", r] + env + ["commit", "-qam", "a file row with no proof version"], check=True)
         rc_, o_ = cbase()
         assert rc_ == 1 and "does not name" in o_, ("a FILE row's note names the proof version", o_)
@@ -1710,13 +1716,13 @@ def cmd_selftest(_):
             rc_ = cmd_base(argparse.Namespace(repo=r, base="HEAD~1", tree="HEAD"))
         assert rc_ == 1 and f"FAIL ADDS {f} ir-only {sp_item} = 3" in buf.getvalue(), ("past the spaced count", buf.getvalue())
         subprocess.run(["git", "-C", r] + env + ["commit", "-q", "--amend", "-m",
-                        "approved spaced add\n\n" + sp_t.format(3).replace("ir-only <alloc", "ir-only  <alloc")], check=True)
+                                                 "approved spaced add\n\n" + sp_t.format(3).replace("ir-only <alloc", "ir-only  <alloc")], check=True)
         assert cmd_base(argparse.Namespace(repo=r, base="HEAD~1", tree="HEAD")) == 0, "extra blanks between words read as one"
         subprocess.run(["git", "-C", r] + env + ["commit", "-q", "--amend", "-m",
-                        "approved spaced add\n\n" + sp_t.format(3).replace(" as core::convert::From<[T; N]>>::from", "")], check=True)
+                                                 "approved spaced add\n\n" + sp_t.format(3).replace(" as core::convert::From<[T; N]>>::from", "")], check=True)
         assert cmd_base(argparse.Namespace(repo=r, base="HEAD~1", tree="HEAD")) == 1, "a truncated item is another key: ADDS"
         subprocess.run(["git", "-C", r] + env + ["commit", "-q", "--amend", "-m",
-                        f"approved spaced add\n\nAlloclint-Approved: {f} ir-only 3 {cite_}"], check=True)
+                                                 f"approved spaced add\n\nAlloclint-Approved: {f} ir-only 3 {cite_}"], check=True)
         buf = _io.StringIO()
         with _cl.redirect_stdout(buf):
             rc_ = cmd_base(argparse.Namespace(repo=r, base="HEAD~1", tree="HEAD"))
@@ -1737,6 +1743,7 @@ def cmd_selftest(_):
         assert cmd_base(RB) == 1, "an item change with no rename row fails ADDS"
         rp = os.path.join(r, RENAMES)
         hdr = "file\tline\told_kind\told_item\tnew_kind\tnew_item\tcount\tlane\treason\n"
+
         def ren(line, cnt=1, back=2):
             open(rp, "w").write(hdr + f"{f}\t{line}\tmethod\tstd::clone::Clone::clone\tmethod\tslice::to_vec\t{cnt}\tplanir\tIR lists are not Clone\n")
             subprocess.run(["git", "-C", r] + env + ["add", "-A"], check=True)
@@ -1756,9 +1763,11 @@ def cmd_selftest(_):
         subprocess.run(["git", "-C", r] + env + ["reset", "-q", "--hard", "HEAD~4"], check=True)
         # the TYPE-MENTION CATCH-UP (main 2026-10-14T23:41:27Z ruling 1): the range that brings TYPE-MENTION in, named by the
         # trailer, may raise a file's ir-only rows while the file's type + ir-only total does not rise; nothing else rises
+
         def led(text, msg, amend=False):
             open(p, "w").write(f"path\t{f}\n" + text)
             subprocess.run(["git", "-C", r] + env + ["commit", "-qa"] + (["--amend"] if amend else []) + ["-m", msg], check=True)
+
         def base_out():
             o = io.StringIO()
             with contextlib.redirect_stdout(o):
@@ -1843,6 +1852,7 @@ def cmd_selftest(_):
         md = os.path.join(r, LEDGER, mcxt.SUBDIR)
         os.makedirs(md)
         mp = os.path.join(md, mcxt.ledger_name(bf))
+
         def mrow(n, msg, amend=False):
             open(mp, "w").write(f"path\t{bf}\n{mcxt.KIND}\ttransmute\t{n}\n")
             subprocess.run(["git", "-C", r] + env + ["add", "-A"], check=True)
@@ -1889,7 +1899,8 @@ def cmd_selftest(_):
         subprocess.run(["git", "-C", r] + env + ["rm", "-rq", LEDGER], check=True)
         subprocess.run(["git", "-C", r] + env + ["commit", "-qm", "drop"], check=True)
         assert cmd_base(argparse.Namespace(repo=r, base="HEAD~1", tree="HEAD")) == 1, "deleting the ledger fails"
-    import contextlib, io
+    import contextlib
+    import io
     # .noalloc rows of a REPEATED line text survive a moved file (alloclint 2026-10-16: two rows whose nearest same-text line was
     # one line overwrote each other in a --lower-only write; the lost row's finding read as debt, FAIL NEW at the next check)
     with tempfile.TemporaryDirectory() as t:
@@ -1900,13 +1911,13 @@ def cmd_selftest(_):
         body = ["fn f() {"] + [line if i in (2, 10) else "    let z%d = 0;" % i for i in range(2, 12)] + ["}"]
         open(src, "w").write("\n".join(body) + "\n")
 
-        def cl(ls):
+        def clones_at(ls):
             return "".join(json.dumps({"reason": "compiler-message", "message": {
                 "code": {"code": "clippy::disallowed_methods"}, "level": "warning", "message": "use of a disallowed method `std::clone::Clone::clone`",
                 "spans": [{"is_primary": True, "file_name": f, "line_start": l_, "column_start": 13}],
                 "children": [{"message": "alloclint:method"}]}}) + "\n" for l_ in ls)
         js = os.path.join(t, "c.json")
-        open(js, "w").write(cl([2, 10]))
+        open(js, "w").write(clones_at([2, 10]))
         nat = os.path.join(t, "noalloc.tsv")
         tk = findings_mod.line_key(line)
         open(nat, "w").write("file\tline\tkind\titem\tcount\ttext\n" + "".join(
@@ -1915,7 +1926,7 @@ def cmd_selftest(_):
         nap = os.path.join(t, LEDGER, crate_key(CRATE), NOALLOC_FILE)
         assert sum(1 for x in open(nap) if x.startswith(f)) == 2, open(nap).read()
         open(src, "w").write("\n".join(["// moved"] * 10 + body) + "\n")   # both lines move down 10: 12 and 20
-        open(js, "w").write(cl([12, 20]))
+        open(js, "w").write(clones_at([12, 20]))
         assert cmd_write(argparse.Namespace(findings=js, ir_misses=None, root=t, crate=[CRATE], noalloc=None, lower_only=True)) == 0
         rows = sorted(int(x.split("\t")[1]) for x in open(nap) if x.startswith(f))
         assert rows == [12, 20], ("each row keeps its own line", rows, open(nap).read())
