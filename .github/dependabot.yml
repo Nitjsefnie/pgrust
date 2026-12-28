@@ -1,0 +1,73 @@
+# Weekly, one pull request an ecosystem. A group covers version updates only unless it says `applies-to`, so security updates
+# have a group of their own.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: '04:30'
+      timezone: Etc/UTC
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ['*']
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  # The workspace and the crash simulator. The proofs' lock files are left out: some eighty of them, and nothing they build ships.
+  - package-ecosystem: cargo
+    directories: [/, /crash-simulator]
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: '04:30'
+      timezone: Etc/UTC
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      cargo:
+        patterns: ['*']
+      cargo-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /docker/pgrust
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: '04:30'
+      timezone: Etc/UTC
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      docker:
+        patterns: ['*']
+      docker-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  # requirements-lint.txt: without an entry its hashes would stay as they are for ever
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: '04:30'
+      timezone: Etc/UTC
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      pip:
+        patterns: ['*']
+      pip-security:
+        applies-to: security-updates
+        patterns: ['*']
