@@ -1,0 +1,30 @@
+name: pr gate
+# pull_request_target: a fork's pull_request token is read-only, so its
+# comment would silently do nothing. The action reads the template at the
+# PR's base SHA and runs no pull-request code. synchronize attaches the
+# check to each new head.
+on: # zizmor: ignore[dangerous-triggers]
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  gate:
+    # GitHub reports a skipped job's check as success, so bot PRs pass.
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: Nitjsefnie-Actions/pr-gate@b489cc3dc48b4dfb115085ca849d443b1ac54860 # v4.1.3
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          pull-request-author: ${{ github.event.pull_request.user.login }}
+          require-commit-attribution: 'true'
+          drafts: skip
