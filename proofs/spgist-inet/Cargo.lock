@@ -16,6 +16,8 @@ name = "adt_network"
 version = "0.1.0"
 dependencies = [
  "datum",
+ "elog",
+ "guc_tables",
  "hashfn",
  "hyperloglog",
  "init_small",
@@ -28,6 +30,7 @@ dependencies = [
  "types_error",
  "types_fmgr",
  "types_nodes",
+ "types_tuple",
 ]
 
 [[package]]
@@ -56,6 +59,19 @@ name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
+
+[[package]]
+name = "catcache_seams"
+version = "0.0.0"
+dependencies = [
+ "mcx",
+ "seam_core",
+ "types_core",
+ "types_error",
+ "types_rel",
+ "types_storage",
+ "types_tuple",
+]
 
 [[package]]
 name = "cc"
@@ -91,6 +107,47 @@ dependencies = [
  "seam_core",
  "types_error",
  "types_tuple",
+]
+
+[[package]]
+name = "elog"
+version = "0.0.0"
+dependencies = [
+ "elog_seams",
+ "error_small_seams",
+ "guc_seams",
+ "guc_tables",
+ "init_small",
+ "init_small_seams",
+ "ipc_seams",
+ "libc",
+ "localtime",
+ "mbutils_seams",
+ "mcx",
+ "pg_clock",
+ "pgstat_seams",
+ "pqcomm_seams",
+ "strftime",
+ "syslogger_seams",
+ "types_core",
+ "types_dest",
+ "types_error",
+]
+
+[[package]]
+name = "elog_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
+ "types_error",
+]
+
+[[package]]
+name = "error_small_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
+ "types_error",
 ]
 
 [[package]]
@@ -138,6 +195,7 @@ name = "guc_tables"
 version = "0.0.0"
 dependencies = [
  "guc_seams",
+ "pgsync",
  "types_error",
  "types_guc",
 ]
@@ -169,7 +227,9 @@ dependencies = [
  "guc_tables",
  "init_small_seams",
  "mcx",
+ "memledger",
  "miscinit_seams",
+ "pgsync",
  "types_core",
  "types_error",
  "types_startup",
@@ -191,6 +251,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipc_seams"
+version = "0.0.0"
+dependencies = [
+ "datum",
+ "seam_core",
+ "types_error",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -201,6 +270,16 @@ name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+
+[[package]]
+name = "localtime"
+version = "0.1.0"
+dependencies = [
+ "pgsync",
+ "pgtz_seams",
+ "types_core",
+ "types_error",
+]
 
 [[package]]
 name = "log"
@@ -234,11 +313,13 @@ dependencies = [
 name = "mbutils"
 version = "0.1.0"
 dependencies = [
+ "catcache_seams",
  "datum",
  "fmgr_seams",
  "mbutils_seams",
  "mcx",
  "namespace_seams",
+ "sinval_seams",
  "types_core",
  "types_error",
  "types_fmgr",
@@ -262,6 +343,9 @@ version = "0.0.0"
 dependencies = [
  "allocator-api2",
  "hashbrown",
+ "libc",
+ "memledger",
+ "mempolicy",
  "rustc-hash",
  "types_error",
 ]
@@ -271,6 +355,23 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "memledger"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "pg_clock",
+ "pgsync",
+]
+
+[[package]]
+name = "mempolicy"
+version = "0.0.0"
+dependencies = [
+ "memledger",
+ "pgsync",
+]
 
 [[package]]
 name = "miscinit_seams"
@@ -325,6 +426,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "pagegive"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "pg_clock"
 version = "0.1.0"
 dependencies = [
@@ -339,12 +447,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "pgstat_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
+ "types_core",
+ "types_error",
+]
+
+[[package]]
 name = "pgsync"
 version = "0.1.0"
 dependencies = [
  "loom",
+ "pagegive",
  "pg_clock",
  "pg_strong_random",
+]
+
+[[package]]
+name = "pgtz_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
+ "types_error",
 ]
 
 [[package]]
@@ -480,10 +606,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "sinval_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
+ "types_core",
+ "types_error",
+ "types_storage",
+]
+
+[[package]]
 name = "smallvec"
 version = "1.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
+
+[[package]]
+name = "stack_depth_core"
+version = "0.0.0"
+dependencies = [
+ "elog",
+ "libc",
+ "pagegive",
+ "types_error",
+]
+
+[[package]]
+name = "strftime"
+version = "0.1.0"
+dependencies = [
+ "localtime",
+]
 
 [[package]]
 name = "stringinfo"
@@ -502,6 +655,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "syslogger_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
+ "types_startup",
 ]
 
 [[package]]
@@ -575,6 +736,10 @@ name = "types_core"
 version = "0.0.0"
 
 [[package]]
+name = "types_dest"
+version = "0.0.0"
+
+[[package]]
 name = "types_error"
 version = "0.0.0"
 
@@ -638,6 +803,7 @@ version = "0.1.0"
 dependencies = [
  "datum",
  "mcx",
+ "stack_depth_core",
  "types_core",
  "types_error",
  "types_storage",
@@ -649,6 +815,7 @@ name = "types_rel"
 version = "0.1.0"
 dependencies = [
  "mcx",
+ "pgsync",
  "types_bloom",
  "types_core",
  "types_error",
@@ -697,6 +864,7 @@ dependencies = [
 name = "types_storage"
 version = "0.1.0"
 dependencies = [
+ "elog_seams",
  "libc",
  "mcx",
  "pgsync",

@@ -22,6 +22,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "adt_bool"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "hashfn",
+ "mcx",
+ "pqformat",
+ "scalar_seams",
+ "stringinfo",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "varlena",
+]
+
+[[package]]
 name = "adt_cash"
 version = "0.1.0"
 dependencies = [
@@ -46,8 +62,10 @@ dependencies = [
  "adt_datetime",
  "adt_numeric",
  "adt_timestamp",
+ "catcache_seams",
  "datum",
  "elog",
+ "format_type",
  "hashfn",
  "mcx",
  "nodes_core",
@@ -64,9 +82,11 @@ dependencies = [
 name = "adt_datetime"
 version = "0.1.0"
 dependencies = [
+ "adt_float",
  "init_small",
  "localtime",
  "numutils",
+ "pgsync",
  "pgtz",
  "timestamp_seams",
  "types_core",
@@ -79,8 +99,10 @@ version = "0.1.0"
 dependencies = [
  "datum",
  "detoast_seams",
+ "fp_contract",
  "guc_tables",
  "hashfn",
+ "libc",
  "pqformat",
  "ryu",
  "stringinfo",
@@ -120,6 +142,7 @@ dependencies = [
 name = "adt_int8"
 version = "0.1.0"
 dependencies = [
+ "clauses_seams",
  "datum",
  "funcapi",
  "hashfn",
@@ -137,6 +160,7 @@ dependencies = [
 name = "adt_json"
 version = "0.1.0"
 dependencies = [
+ "aclchk_seams",
  "adt_date",
  "adt_datetime",
  "adt_timestamp",
@@ -149,6 +173,8 @@ dependencies = [
  "lsyscache",
  "mbutils",
  "mcx",
+ "miscinit_seams",
+ "objectaccess",
  "pg_string",
  "pqformat",
  "stack_depth",
@@ -158,6 +184,7 @@ dependencies = [
  "types_core",
  "types_error",
  "types_fmgr",
+ "types_nodes",
  "types_tuple",
  "varlena",
  "wchar",
@@ -204,10 +231,12 @@ dependencies = [
  "adt_json",
  "adt_numeric",
  "datum",
+ "init_small",
  "mbutils",
  "mcx",
  "numutils",
  "pgstrcasecmp",
+ "postgres_seams",
  "pqformat",
  "regex_core",
  "stack_depth",
@@ -225,14 +254,20 @@ version = "0.1.0"
 dependencies = [
  "adt_float",
  "arrayfuncs",
+ "clauses_seams",
  "datum",
+ "detoast_seams",
+ "elog",
+ "fp_contract",
  "funcapi_srf",
+ "guc_tables",
  "hashfn",
  "hyperloglog",
  "init_small",
  "mcx",
  "nodes_core",
  "pg_prng",
+ "postgres_seams",
  "pqformat",
  "stringinfo",
  "types_core",
@@ -274,7 +309,6 @@ dependencies = [
  "nbt_compare",
  "numutils",
  "pqformat",
- "readfuncs",
  "rel_vocab",
  "relcache_seams",
  "snapmgr_seams",
@@ -282,6 +316,7 @@ dependencies = [
  "syscache_seams",
  "table",
  "tableam_seams",
+ "transam_xlog_seams",
  "types_array",
  "types_core",
  "types_error",
@@ -299,12 +334,17 @@ dependencies = [
  "adt_datetime",
  "adt_float",
  "adt_numeric",
+ "clauses_seams",
  "datum",
+ "detoast_seams",
  "elog",
+ "fp_contract",
  "funcapi",
  "hashfn",
+ "heaptuple",
  "libc",
  "localtime",
+ "mbutils",
  "mcx",
  "nodes_core",
  "numutils",
@@ -318,6 +358,7 @@ dependencies = [
  "types_error",
  "types_fmgr",
  "types_nodes",
+ "types_tuple",
  "xact",
 ]
 
@@ -327,6 +368,7 @@ version = "0.1.0"
 dependencies = [
  "arrayfuncs",
  "datum",
+ "mbutils",
  "mcx",
  "nodes_core",
  "pqformat",
@@ -368,6 +410,8 @@ dependencies = [
  "condition_variable",
  "datum",
  "elog",
+ "guc",
+ "guc_file_seams",
  "guc_seams",
  "guc_tables",
  "init_small",
@@ -378,6 +422,7 @@ dependencies = [
  "lmgr_proc",
  "lwlock",
  "miscinit",
+ "postgres_seams",
  "resowner",
  "shmem",
  "smgr_seams",
@@ -417,6 +462,7 @@ dependencies = [
  "guc_tables",
  "hashfn",
  "lsyscache",
+ "mbutils",
  "mcx",
  "numutils",
  "pg_string",
@@ -450,6 +496,7 @@ name = "autovacuum_seams"
 version = "0.0.0"
 dependencies = [
  "seam_core",
+ "types_core",
  "types_error",
 ]
 
@@ -481,10 +528,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "bgworker_seams"
+name = "bootstrap_seams"
 version = "0.0.0"
 dependencies = [
  "seam_core",
+ "types_core",
+ "types_error",
 ]
 
 [[package]]
@@ -501,33 +550,51 @@ dependencies = [
  "dynahash",
  "elog",
  "fd",
+ "funcapi",
  "guc_seams",
  "guc_tables",
+ "heaptuple",
  "init_small",
+ "ipc_seams",
  "latch",
+ "libc",
  "lmgr",
  "lmgr_proc",
  "lmgr_proc_seams",
  "lwlock",
  "mcx",
+ "memledger",
+ "mempolicy",
+ "pagegive",
  "parallel_seams",
+ "pg_clock",
  "pgstat",
+ "pgsync",
  "postgres_seams",
  "procsignal_seams",
+ "ps_status_seams",
+ "read_stream",
  "relmapper_seams",
  "relpath_seams",
  "resowner",
  "seam_core",
+ "shmem",
  "smgr_seams",
+ "snapmgr_portal_seams",
+ "snapmgr_seams",
  "standby_seams",
+ "superuser_seams",
+ "timestamp_seams",
  "transam_xlog_seams",
  "types_core",
  "types_error",
+ "types_fmgr",
  "types_guc",
  "types_hash",
  "types_rel",
  "types_resowner",
  "types_storage",
+ "xact_seams",
  "xloginsert_seams",
  "xlogutils_seams",
 ]
@@ -541,6 +608,16 @@ dependencies = [
  "types_error",
  "types_rel",
  "types_storage",
+]
+
+[[package]]
+name = "cancelpoll"
+version = "0.1.0"
+dependencies = [
+ "pg_clock",
+ "pgsync",
+ "postgres_seams",
+ "types_error",
 ]
 
 [[package]]
@@ -704,6 +781,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "conffiles"
+version = "0.0.0"
+dependencies = [
+ "conffiles_seams",
+ "elog",
+ "init_small",
+ "types_error",
+]
+
+[[package]]
 name = "conffiles_seams"
 version = "0.0.0"
 dependencies = [
@@ -718,6 +805,27 @@ dependencies = [
  "seam_core",
  "types_error",
  "types_slot",
+]
+
+[[package]]
+name = "copyfuncs"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "mcx",
+ "outfuncs",
+ "readfuncs",
+ "stack_depth_core",
+ "types_error",
+ "types_nodes",
+ "types_tuple",
+]
+
+[[package]]
+name = "cost_profile"
+version = "0.0.0"
+dependencies = [
+ "pgsync",
 ]
 
 [[package]]
@@ -770,11 +878,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "define"
+version = "0.1.0"
+dependencies = [
+ "elog",
+ "mcx",
+ "types_error",
+ "types_nodes",
+]
+
+[[package]]
 name = "detoast"
 version = "0.1.0"
 dependencies = [
  "datum",
  "detoast_seams",
+ "lz4_flex",
  "mcx",
  "pglz",
  "toast_internals_seams",
@@ -797,8 +916,14 @@ dependencies = [
 name = "dfmgr"
 version = "0.1.0"
 dependencies = [
+ "elog",
+ "fd",
+ "guc_tables",
+ "init_small",
+ "pg_path",
  "types_error",
  "types_fmgr",
+ "vfs",
 ]
 
 [[package]]
@@ -806,6 +931,8 @@ name = "dsm_core"
 version = "0.0.0"
 dependencies = [
  "elog",
+ "fd",
+ "guc_seams",
  "guc_tables",
  "init_small",
  "ipc_seams",
@@ -817,6 +944,7 @@ dependencies = [
  "types_error",
  "types_guc",
  "types_storage",
+ "waitevent_seams",
 ]
 
 [[package]]
@@ -826,6 +954,7 @@ dependencies = [
  "elog",
  "hashfn",
  "mcx",
+ "pg_bitutils",
  "s_lock_seams",
  "types_core",
  "types_error",
@@ -839,15 +968,19 @@ version = "0.0.0"
 dependencies = [
  "elog_seams",
  "error_small_seams",
+ "guc_seams",
  "guc_tables",
+ "init_small",
  "init_small_seams",
  "ipc_seams",
  "libc",
+ "localtime",
  "mbutils_seams",
  "mcx",
  "pg_clock",
  "pgstat_seams",
  "pqcomm_seams",
+ "strftime",
  "syslogger_seams",
  "types_core",
  "types_dest",
@@ -892,6 +1025,7 @@ version = "0.1.0"
 dependencies = [
  "bufmgr_seams",
  "datum",
+ "detoast",
  "heaptuple",
  "jit_deform",
  "mcx",
@@ -929,17 +1063,24 @@ dependencies = [
  "datum",
  "elog",
  "file_seams",
+ "guc_seams",
  "guc_tables",
+ "hashfn",
  "init_small",
  "ipc_seams",
  "libc",
  "mcx",
+ "pg_clock",
  "pg_prng",
+ "pg_string",
+ "pgrc_format",
  "pgstat_seams",
+ "pgsync",
  "postgres_seams",
  "resowner_seams",
  "startup_seams",
  "tablespace_seams",
+ "timeout",
  "types_core",
  "types_error",
  "types_resowner",
@@ -979,11 +1120,14 @@ version = "0.1.0"
 dependencies = [
  "datum",
  "fmgr_seams",
+ "guc_tables",
  "keywords",
  "mbutils_seams",
  "mcx",
  "namespace_seams",
+ "nbt_compare",
  "syscache_seams",
+ "types_array",
  "types_core",
  "types_error",
  "types_fmgr",
@@ -999,6 +1143,10 @@ dependencies = [
  "types_core",
  "types_error",
 ]
+
+[[package]]
+name = "fp_contract"
+version = "0.1.0"
 
 [[package]]
 name = "funcapi"
@@ -1065,10 +1213,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "gravity_abi"
+version = "0.0.0"
+dependencies = [
+ "cost_profile",
+ "types_error",
+]
+
+[[package]]
+name = "gravity_deps"
+version = "0.0.0"
+dependencies = [
+ "init_small",
+ "l2cache",
+ "leader_tls",
+ "pgsync",
+ "types_core",
+]
+
+[[package]]
+name = "gravity_dict"
+version = "0.0.0"
+dependencies = [
+ "gravity_abi",
+ "memchr",
+]
+
+[[package]]
 name = "guc"
 version = "0.0.0"
 dependencies = [
+ "acl_seams",
  "aclchk_seams",
+ "adt_float",
  "elog",
  "guc_file",
  "guc_seams",
@@ -1076,11 +1253,14 @@ dependencies = [
  "init_small",
  "mbutils_seams",
  "mcx",
+ "memledger",
  "miscinit",
  "parser_small1",
+ "pgsync",
  "pgtz",
  "pqcomm_seams",
  "scalar_seams",
+ "stack_depth_core",
  "superuser_seams",
  "timestamp_seams",
  "transam_xlog_seams",
@@ -1095,6 +1275,7 @@ dependencies = [
 name = "guc_file"
 version = "0.0.0"
 dependencies = [
+ "conffiles",
  "conffiles_seams",
  "elog",
  "guc_file_seams",
@@ -1127,6 +1308,7 @@ name = "guc_tables"
 version = "0.0.0"
 dependencies = [
  "guc_seams",
+ "pgsync",
  "types_error",
  "types_guc",
 ]
@@ -1182,7 +1364,9 @@ dependencies = [
  "guc_tables",
  "init_small_seams",
  "mcx",
+ "memledger",
  "miscinit_seams",
+ "pgsync",
  "types_core",
  "types_error",
  "types_startup",
@@ -1202,6 +1386,8 @@ version = "0.1.0"
 dependencies = [
  "bufmgr",
  "fd",
+ "pg_clock",
+ "pgstat",
  "transam_xlog_seams",
  "types_core",
 ]
@@ -1229,9 +1415,12 @@ dependencies = [
  "catalog_seams",
  "catcache_seams",
  "datum",
+ "elog",
+ "gravity_deps",
  "guc_tables",
  "init_small",
  "inval_seams",
+ "l2cache",
  "mcx",
  "miscinit_seams",
  "relcache_seams",
@@ -1303,6 +1492,8 @@ dependencies = [
  "datum",
  "libc",
  "mcx",
+ "memledger",
+ "mempolicy",
  "types_tuple",
 ]
 
@@ -1311,13 +1502,26 @@ name = "keywords"
 version = "0.1.0"
 
 [[package]]
+name = "l2cache"
+version = "0.1.0"
+dependencies = [
+ "guc_tables",
+ "memledger",
+ "parallel_seams",
+ "rustc-hash",
+ "types_core",
+]
+
+[[package]]
 name = "latch"
 version = "0.0.0"
 dependencies = [
+ "cancelpoll",
  "init_small",
  "latch_seams",
  "lmgr_proc_seams",
  "loom",
+ "memledger",
  "pgsync",
  "procsignal_seams",
  "timeout_seams",
@@ -1353,6 +1557,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
+name = "leader_tls"
+version = "0.0.0"
+dependencies = [
+ "pgsync",
+ "types_error",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1369,9 +1581,12 @@ dependencies = [
 name = "lmgr"
 version = "0.0.0"
 dependencies = [
+ "backend_progress_seams",
  "catalog_seams",
+ "elog",
  "init_small",
  "inval_seams",
+ "lmgr_proc",
  "lmgr_seams",
  "lock",
  "lock_seams",
@@ -1393,22 +1608,28 @@ dependencies = [
  "autovacuum_seams",
  "condition_variable_seams",
  "deadlock_seams",
+ "elog",
  "guc_tables",
  "init_small",
+ "ipc",
  "ipc_seams",
  "latch_seams",
  "lmgr_proc_seams",
  "lock_seams",
  "lwlock",
+ "memledger",
  "miscinit_seams",
  "pg_sema_seams",
  "pmsignal_seams",
+ "postgres_seams",
+ "pqcomm_seams",
  "procarray_seams",
  "s_lock_seams",
  "shmem_seams",
  "syncrep_seams",
  "timeout_seams",
  "types_core",
+ "types_dest",
  "types_error",
  "types_storage",
  "waitevent_seams",
@@ -1445,6 +1666,7 @@ dependencies = [
 name = "localtime"
 version = "0.1.0"
 dependencies = [
+ "pgsync",
  "pgtz_seams",
  "types_core",
  "types_error",
@@ -1460,16 +1682,19 @@ dependencies = [
  "guc_tables",
  "init_small",
  "latch_seams",
+ "libc",
  "lmgr_proc",
  "lmgr_seams",
  "lock_seams",
  "lwlock",
  "mcx",
  "postgres_seams",
+ "procarray_seams",
  "procsignal_seams",
  "ps_status_seams",
  "resowner",
  "s_lock_seams",
+ "shmem",
  "standby_seams",
  "timeout_seams",
  "timestamp_seams",
@@ -1536,6 +1761,7 @@ version = "0.1.0"
 dependencies = [
  "aclchk_seams",
  "adt_scalar",
+ "bootstrap_seams",
  "datum",
  "fmgr_seams",
  "format_type",
@@ -1578,6 +1804,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1606,11 +1841,13 @@ dependencies = [
 name = "mbutils"
 version = "0.1.0"
 dependencies = [
+ "catcache_seams",
  "datum",
  "fmgr_seams",
  "mbutils_seams",
  "mcx",
  "namespace_seams",
+ "sinval_seams",
  "types_core",
  "types_error",
  "types_fmgr",
@@ -1634,6 +1871,9 @@ version = "0.0.0"
 dependencies = [
  "allocator-api2",
  "hashbrown",
+ "libc",
+ "memledger",
+ "mempolicy",
  "rustc-hash",
  "types_error",
 ]
@@ -1656,6 +1896,8 @@ dependencies = [
  "guc_tables",
  "init_small",
  "libc",
+ "mcx",
+ "memledger",
  "pgstat",
  "pgsync",
  "relpath_seams",
@@ -1672,6 +1914,23 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "memledger"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "pg_clock",
+ "pgsync",
+]
+
+[[package]]
+name = "mempolicy"
+version = "0.0.0"
+dependencies = [
+ "memledger",
+ "pgsync",
+]
 
 [[package]]
 name = "miscinit"
@@ -1694,7 +1953,9 @@ dependencies = [
  "parallel_seams",
  "pg_path",
  "pg_prng",
+ "pg_string",
  "pg_strong_random",
+ "pgsync",
  "pqcomm_seams",
  "procarray_seams",
  "shmem_seams",
@@ -1726,11 +1987,13 @@ dependencies = [
  "guc_seams",
  "guc_tables",
  "init_small",
+ "lmgr_proc",
  "lwlock",
  "mcx",
  "multixact_seams",
  "pmsignal",
  "procarray_seams",
+ "shmem_seams",
  "slru",
  "transam_seams",
  "transam_xlog_seams",
@@ -1783,16 +2046,22 @@ dependencies = [
 name = "nodes_core"
 version = "0.1.0"
 dependencies = [
+ "copyfuncs",
  "datum",
  "elog",
  "fmgr_seams",
+ "format_type",
  "lsyscache",
  "mcx",
  "outfuncs",
+ "printtup",
+ "stack_depth_core",
  "types_core",
  "types_error",
  "types_fmgr",
  "types_nodes",
+ "types_pathnodes",
+ "types_slot",
 ]
 
 [[package]]
@@ -1808,6 +2077,14 @@ dependencies = [
 name = "numutils"
 version = "0.1.0"
 dependencies = [
+ "types_error",
+]
+
+[[package]]
+name = "objectaccess"
+version = "0.1.0"
+dependencies = [
+ "types_core",
  "types_error",
 ]
 
@@ -1833,9 +2110,20 @@ version = "0.1.0"
 dependencies = [
  "datum",
  "mcx",
+ "ryu",
+ "stack_depth_core",
  "types_core",
  "types_error",
  "types_nodes",
+ "types_pathnodes",
+ "types_tuple",
+]
+
+[[package]]
+name = "pagegive"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -1845,6 +2133,16 @@ dependencies = [
  "seam_core",
  "types_core",
  "types_error",
+]
+
+[[package]]
+name = "parser_seams"
+version = "0.1.0"
+dependencies = [
+ "mcx",
+ "seam_core",
+ "types_error",
+ "types_nodes",
 ]
 
 [[package]]
@@ -1917,6 +2215,7 @@ name = "pg_locale"
 version = "0.0.0"
 dependencies = [
  "elog",
+ "format_type",
  "guc_tables",
  "hashfn",
  "init_small",
@@ -1926,6 +2225,7 @@ dependencies = [
  "mcx",
  "pg_database_seams",
  "pg_locale_seams",
+ "pgstrcasecmp",
  "pgsync",
  "syscache_seams",
  "types_core",
@@ -1952,6 +2252,7 @@ name = "pg_path"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "wait_error",
 ]
 
 [[package]]
@@ -1997,6 +2298,14 @@ name = "pglz"
 version = "0.1.0"
 
 [[package]]
+name = "pgrc_format"
+version = "0.0.0"
+dependencies = [
+ "crc32c",
+ "memledger",
+]
+
+[[package]]
 name = "pgstat"
 version = "0.0.0"
 dependencies = [
@@ -2012,8 +2321,10 @@ dependencies = [
  "ipc_seams",
  "libc",
  "mcx",
+ "memledger",
  "miscinit",
  "pgstat_seams",
+ "pgsync",
  "rustc-hash",
  "slot_seams",
  "syscache_seams",
@@ -2048,6 +2359,7 @@ name = "pgsync"
 version = "0.1.0"
 dependencies = [
  "loom",
+ "pagegive",
  "pg_clock",
  "pg_strong_random",
 ]
@@ -2060,6 +2372,7 @@ dependencies = [
  "fd",
  "init_small",
  "localtime",
+ "mcx",
  "pg_path",
  "pgstrcasecmp",
  "pgtz_seams",
@@ -2106,6 +2419,7 @@ dependencies = [
  "pmsignal_seams",
  "postmaster_seams",
  "shmem_seams",
+ "types_core",
  "types_error",
  "waiteventset_seams",
 ]
@@ -2134,8 +2448,10 @@ dependencies = [
  "elog",
  "execmain_seams",
  "funcapi",
+ "hashfn",
  "ipc_portal_seams",
  "mcx",
+ "memledger",
  "plancache_portal_seams",
  "portalcmds_seams",
  "pquery_seams",
@@ -2168,6 +2484,7 @@ version = "0.0.0"
 dependencies = [
  "seam_core",
  "types_core",
+ "types_error",
 ]
 
 [[package]]
@@ -2273,14 +2590,17 @@ dependencies = [
  "latch",
  "libc",
  "lmgr_proc",
+ "logical_worker_seams",
  "mcxt_seams",
  "parallel_seams",
  "pgsync",
  "postgres_seams",
  "procsignal_seams",
  "s_lock_seams",
+ "shmem",
  "shmem_seams",
  "sinval_seams",
+ "slotsync_seams",
  "smgr_seams",
  "types_core",
  "types_error",
@@ -2351,11 +2671,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "read_stream"
+version = "0.0.0"
+dependencies = [
+ "aio_core",
+ "aio_seams",
+ "bufmgr_seams",
+ "catalog_seams",
+ "fd",
+ "guc_tables",
+ "init_small",
+ "mcx",
+ "spccache",
+ "types_core",
+ "types_error",
+ "types_rel",
+ "types_storage",
+]
+
+[[package]]
 name = "readfuncs"
 version = "0.1.0"
 dependencies = [
  "datum",
  "mcx",
+ "stack_depth_core",
  "types_core",
  "types_error",
  "types_nodes",
@@ -2390,11 +2730,13 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 name = "regex_core"
 version = "0.0.0"
 dependencies = [
+ "init_small",
  "locale",
  "mbutils_seams",
  "mcx",
  "pg_locale",
  "pg_locale_seams",
+ "postgres_seams",
  "regex",
  "regex_core_seams",
  "seam_core",
@@ -2421,6 +2763,7 @@ name = "regexp_alt"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "gravity_dict",
  "guc_tables",
  "mbutils",
  "mcx",
@@ -2428,6 +2771,7 @@ dependencies = [
  "pkg-config",
  "postgres_seams",
  "regex",
+ "stringinfo",
  "types_error",
  "wchar",
 ]
@@ -2468,6 +2812,7 @@ dependencies = [
  "seam_core",
  "types_core",
  "types_error",
+ "types_nodes",
  "types_rel",
  "types_trigger",
 ]
@@ -2508,6 +2853,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "reloptions"
+version = "0.1.0"
+dependencies = [
+ "adt_bool",
+ "datum",
+ "define",
+ "elog",
+ "fmgr_seams",
+ "guc",
+ "mcx",
+ "parser_seams",
+ "syscache_seams",
+ "tableam_vocab",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_rel",
+ "types_tuple",
+ "varlena",
+]
+
+[[package]]
 name = "relpath_seams"
 version = "0.0.0"
 dependencies = [
@@ -2533,6 +2900,7 @@ name = "repl_scanner"
 version = "0.0.0"
 dependencies = [
  "elog",
+ "mbutils",
  "mcx",
  "parser_small1",
  "types_core",
@@ -2624,6 +2992,10 @@ name = "seam_core"
 version = "0.1.0"
 
 [[package]]
+name = "secure_zero"
+version = "0.1.0"
+
+[[package]]
 name = "sharded-slab"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2639,37 +3011,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
-name = "shm_mq"
-version = "0.0.0"
-dependencies = [
- "bgworker_seams",
- "elog",
- "init_small",
- "latch",
- "libc",
- "lmgr_proc_seams",
- "pg_clock",
- "postgres_seams",
- "s_lock_seams",
- "types_core",
- "types_error",
- "types_storage",
- "waiter",
- "waiteventset_seams",
-]
-
-[[package]]
 name = "shmem"
 version = "0.0.0"
 dependencies = [
  "datum",
+ "dynahash",
  "elog",
  "funcapi",
+ "libc",
  "mcx",
  "s_lock_seams",
  "shmem_seams",
  "types_error",
  "types_fmgr",
+ "types_hash",
+ "types_storage",
  "varlena",
 ]
 
@@ -2685,10 +3041,12 @@ dependencies = [
 name = "sinval"
 version = "0.0.0"
 dependencies = [
+ "catcache_seams",
  "elog",
  "init_small",
  "inval_seams",
  "ipc_seams",
+ "l2cache",
  "latch",
  "lwlock",
  "procsignal",
@@ -2717,6 +3075,14 @@ version = "0.0.0"
 dependencies = [
  "seam_core",
  "types_core",
+ "types_error",
+]
+
+[[package]]
+name = "slotsync_seams"
+version = "0.0.0"
+dependencies = [
+ "seam_core",
  "types_error",
 ]
 
@@ -2810,6 +3176,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "spccache"
+version = "0.1.0"
+dependencies = [
+ "guc_tables",
+ "init_small",
+ "mcx",
+ "reloptions",
+ "syscache_seams",
+ "types_core",
+ "types_error",
+ "types_tuple",
+]
+
+[[package]]
 name = "spi_seams"
 version = "0.0.0"
 dependencies = [
@@ -2837,12 +3217,21 @@ dependencies = [
 name = "stack_depth"
 version = "0.0.0"
 dependencies = [
- "elog",
  "guc",
  "guc_tables",
- "libc",
+ "stack_depth_core",
  "types_error",
  "types_guc",
+]
+
+[[package]]
+name = "stack_depth_core"
+version = "0.0.0"
+dependencies = [
+ "elog",
+ "libc",
+ "pagegive",
+ "types_error",
 ]
 
 [[package]]
@@ -3059,7 +3448,6 @@ dependencies = [
  "printtup",
  "spi_seams",
  "sql_functions_seams",
- "tqueue",
  "tstore_receiver",
  "types_core",
  "types_dest",
@@ -3083,7 +3471,8 @@ dependencies = [
 name = "tidbitmap"
 version = "0.1.0"
 dependencies = [
- "hashbrown",
+ "allocator-api2",
+ "hashfn",
  "mcx",
  "types_core",
  "types_error",
@@ -3108,6 +3497,7 @@ version = "0.0.0"
 dependencies = [
  "init_small",
  "latch",
+ "pagegive",
  "pg_clock",
  "pgsync",
  "timeout_seams",
@@ -3143,23 +3533,6 @@ dependencies = [
  "mcx",
  "seam_core",
  "types_error",
-]
-
-[[package]]
-name = "tqueue"
-version = "0.0.0"
-dependencies = [
- "elog",
- "exectuples",
- "heaptuple",
- "init_small",
- "latch",
- "mcx",
- "shm_mq",
- "types_error",
- "types_slot",
- "types_storage",
- "types_tuple",
 ]
 
 [[package]]
@@ -3247,6 +3620,7 @@ dependencies = [
  "detoast",
  "exectuples",
  "mcx",
+ "tupdesc",
  "tuplestore",
  "types_error",
  "types_portal",
@@ -3274,16 +3648,19 @@ name = "tuplestore"
 version = "0.1.0"
 dependencies = [
  "datum",
+ "elog",
  "exectuples",
  "fd",
  "heaptuple",
  "init_small",
  "mcx",
  "postgres_seams",
+ "resowner",
  "tuplestore_hold_seams",
  "types_core",
  "types_error",
  "types_portal",
+ "types_resowner",
  "types_slot",
  "types_tuple",
 ]
@@ -3308,6 +3685,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
 name = "typcache"
 version = "0.1.0"
 dependencies = [
@@ -3315,6 +3698,7 @@ dependencies = [
  "datum",
  "fmgr_seams",
  "format_type",
+ "gravity_deps",
  "indexcmds_seams",
  "inval",
  "lsyscache",
@@ -3433,6 +3817,7 @@ version = "0.1.0"
 dependencies = [
  "datum",
  "mcx",
+ "stack_depth_core",
  "types_core",
  "types_error",
  "types_storage",
@@ -3459,6 +3844,7 @@ dependencies = [
  "datum",
  "mcx",
  "types_core",
+ "types_error",
  "types_nodes",
  "types_resowner",
  "types_snapshot",
@@ -3470,6 +3856,7 @@ name = "types_rel"
 version = "0.1.0"
 dependencies = [
  "mcx",
+ "pgsync",
  "types_bloom",
  "types_core",
  "types_error",
@@ -3546,6 +3933,7 @@ dependencies = [
 name = "types_storage"
 version = "0.1.0"
 dependencies = [
+ "elog_seams",
  "libc",
  "mcx",
  "pgsync",
@@ -3594,6 +3982,7 @@ name = "unicode_norm"
 version = "0.1.0"
 dependencies = [
  "mcx",
+ "secure_zero",
  "types_error",
  "wchar",
 ]
@@ -3612,12 +4001,14 @@ dependencies = [
  "datum",
  "detoast",
  "detoast_seams",
+ "elog",
  "fmgr_seams",
  "format_type",
  "funcapi_srf",
  "guc_tables",
  "hashfn",
  "hyperloglog",
+ "init_small",
  "lsyscache",
  "mbutils",
  "mbutils_seams",
@@ -3652,12 +4043,14 @@ dependencies = [
  "elog",
  "guc_tables",
  "init_small",
+ "l2cache",
  "lmgr_proc",
  "lwlock",
  "mcx",
  "miscinit",
  "miscinit_seams",
  "pmsignal",
+ "shmem_seams",
  "subtrans_seams",
  "syscache_seams",
  "transam_xlog_seams",
@@ -3692,6 +4085,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wait_error"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "waiter"
 version = "0.0.0"
 dependencies = [
@@ -3712,6 +4112,7 @@ dependencies = [
  "init_small",
  "lwlock",
  "mcx",
+ "shmem",
  "types_core",
  "types_error",
  "types_fmgr",
@@ -3732,10 +4133,13 @@ dependencies = [
 name = "waiteventset"
 version = "0.0.0"
 dependencies = [
+ "elog",
  "fd",
  "init_small",
  "latch",
  "libc",
+ "mcx",
+ "memledger",
  "pg_clock",
  "types_core",
  "types_error",
@@ -3808,6 +4212,7 @@ dependencies = [
  "commit_ts_seams",
  "condition_variable_seams",
  "datum",
+ "dynahash",
  "elog",
  "fd",
  "guc",
@@ -3920,8 +4325,10 @@ dependencies = [
  "elog",
  "file_seams",
  "guc_tables",
+ "init_small",
  "libc",
  "mcx",
+ "postgres_seams",
  "relpath_seams",
  "smgr_seams",
  "timeline_seams",
