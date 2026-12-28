@@ -29,6 +29,8 @@
 //! Result or VALUES (D2015), a rerun set beyond the arms and the slots they read that no set fills (D2016, nest/inner.rs;
 //! a union the set refills is the eager form's, S2r: union_arms.rs `refilled`), a cstring column whose bytes may not
 //! outlive the next read (D2020). Registers nest.loop's source maker (the feeds' `Empty`). Owner M8-NEST.
+use core::cell::RefCell;
+
 use gravity_abi::ctx::site_off;
 use gravity_abi::status::raise;
 use gravity_abi::site::site;
@@ -151,6 +153,9 @@ struct Arm<'g> {
     gates: Vec<(i32, ExId)>,
     /// D3829: the hashed SubPlan probes only the gates read (inner_arms_gate.rs `gate_sub`), lent at the open, never steps.
     lenders: PgVec<'g, PgBox<'g, dyn StepMech + 'g>>,
+    /// The SubPlans its steps lend from their prologue (`Env::subplans`), read under its environment alone (`enter`): two
+    /// arms call one SubPlan by one id, each with arguments of its own.
+    lent: RefCell<PgVec<'g, (i32, i32, i32, usize)>>,
     site: Option<usize>,
     pos: Option<i32>,
     words: OpenWords<'g>,
@@ -487,7 +492,7 @@ fn make_arm<'g>(px: &mut Px<'g, '_>, ik: usize, kf: usize, a: usize) -> Arm<'g> 
         shape(fp.node_id, UNION_ARM_BEYOND_FORMS);
     }
     let expands = steps.iter().enumerate().filter_map(|(i, s)| s.expand().map(|e| (i, e.offset))).collect_in(mcx);
-    Arm { src, steps, gates, lenders, site, pos, words, expands, node: fp.node_id, k: kf, skip: None }
+    Arm { src, steps, gates, lenders, lent: RefCell::new(PgVec::new_in(mcx)), site, pos, words, expands, node: fp.node_id, k: kf, skip: None }
 }
 
 /// D4062: the site numbers feed `kf`'s own make (`make_empty`'s pipeline, dead code made in graph order before the union's
@@ -547,6 +552,7 @@ struct Saved<'e> {
     escape: Option<Block>,
     loc: Option<crate::face::source::Locator>,
     memo: crate::lx::SetAside<'e>,
+    subplans: PgVec<'e, (i32, i32, i32, usize)>,
 }
 
 fn enter<'e>(env: &mut Env<'e, '_>, a: &Arm<'_>) -> Saved<'e> {
@@ -569,6 +575,7 @@ fn enter<'e>(env: &mut Env<'e, '_>, a: &Arm<'_>) -> Saved<'e> {
         escape: env.escape.take(),
         loc: env.loc.take(),
         memo: env.memo.set_aside(),
+        subplans: replace(&mut env.subplans, mcx::to_vec_in(&a.lent.borrow()[..], env.mcx)),
     }
 }
 
@@ -576,6 +583,7 @@ fn leave<'e>(env: &mut Env<'e, '_>, s: Saved<'e>) {
     (env.site, env.k, env.node, env.step, env.win, env.expands, env.pos) = (s.site, s.k, s.node, s.step, s.win, s.expands, s.pos);
     (env.single, env.inner, env.srfs, env.mult, env.tables, env.codes, env.body, env.escape, env.loc) = (s.single, s.inner, s.srfs, s.mult, s.tables, s.codes, s.body, s.escape, s.loc);
     env.memo.restore(s.memo);
+    env.subplans = s.subplans;
 }
 
 /// The arm's ops from `j` on over `row`, the last into `last`, `Env::step` naming the lowering one (srf/project_set.rs and
@@ -779,6 +787,10 @@ impl SourceMech for Arms<'_> {
         for a in &self.arms {
             let saved = enter(env, a);
             a.steps.iter().for_each(|s| s.prologue(b, env, x));
+            let mut lent = a.lent.borrow_mut();
+            lent.clear();
+            lent.extend_in(env.subplans.iter().copied());
+            drop(lent);
             leave(env, saved);
         }
     }

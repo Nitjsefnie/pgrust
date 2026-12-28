@@ -1,0 +1,52 @@
+Parsed test spec with 1 sessions
+
+starting permutation: scalar
+step scalar: SELECT q.id, l.id AS l FROM ua_t q CROSS JOIN LATERAL (SELECT u.id FROM (SELECT q.id AS v UNION ALL SELECT 7) u(id) WHERE u.id <> (SELECT u.id)) l ORDER BY 1, 2;
+id|l
+--+-
+(0 rows)
+
+
+starting permutation: notin
+step notin: SELECT q.id, l.id AS l FROM ua_t q CROSS JOIN LATERAL (SELECT u.id FROM (SELECT q.id AS v UNION ALL SELECT 7) u(id) WHERE u.id NOT IN (SELECT u.id % 5)) l ORDER BY 1, 2;
+id|l
+--+-
+ 1|7
+ 2|7
+ 3|7
+ 4|7
+ 5|5
+ 5|7
+ 6|6
+ 6|7
+ 7|7
+ 7|7
+ 8|7
+ 8|8
+ 9|7
+ 9|9
+(14 rows)
+
+
+starting permutation: exists
+step exists: SELECT q.id FROM ua_t q WHERE EXISTS (SELECT FROM (SELECT q.id AS v UNION ALL SELECT 7) u(id) WHERE u.id <> (SELECT u.id)) ORDER BY 1;
+id
+--
+(0 rows)
+
+
+starting permutation: table
+step table: SELECT q.id, count(*) FROM ua_t q CROSS JOIN LATERAL (SELECT u.id FROM (SELECT q.id AS v UNION ALL SELECT o.g FROM ua_t o) u(id) WHERE u.id NOT IN (SELECT u.id % 3)) l GROUP BY 1 ORDER BY 1;
+id|count
+--+-----
+ 1|    2
+ 2|    2
+ 3|    3
+ 4|    3
+ 5|    3
+ 6|    3
+ 7|    3
+ 8|    3
+ 9|    3
+(9 rows)
+
