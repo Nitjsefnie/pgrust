@@ -4451,6 +4451,24 @@ impl<'a> Estate<'a> {
             Err(e) => {
                 // a termination another error took the place of on the way here is not catchable either
                 let e = init_small::globals::FatalRaised().unwrap_or(e);
+                let e = if e.level > ERROR {
+                    e
+                } else {
+                    // C errfinish zeroes the holdoff/crit-section counters before
+                    // longjmp to PG_CATCH and promotes an in-crit-section ERROR to
+                    // PANIC; the catching frame owns both here (tcop precedent).
+                    ::elog::panic_on_crit_section_escape(&e);
+                    init_small::globals::SetInterruptHoldoffCount(0);
+                    init_small::globals::SetQueryCancelHoldoffCount(0);
+                    init_small::globals::SetCritSectionCount(0);
+                    // a loop of this thread stopped for the statement's cancel and nothing raised it yet: the error the stop
+                    // left on its way here is the cancel's, whatever it says, and the handlers match that one; a
+                    // termination raised here is as little catchable as one that arrives
+                    match cancelpoll::seen() && types_error::errcode_to_category(e.sqlstate) != types_error::ERRCODE_OPERATOR_INTERVENTION {
+                        true => check_for_interrupts().err().unwrap_or(e),
+                        false => e,
+                    }
+                };
                 // Only ERROR is catchable; FATAL/PANIC never longjmp in C
                 // (the backend exits) — release the subxact and propagate.
                 if e.level > ERROR {
@@ -4458,19 +4476,6 @@ impl<'a> Estate<'a> {
                     resowner::SetCurrentResourceOwner(save_owner);
                     return Err(e);
                 }
-                // C errfinish zeroes the holdoff/crit-section counters before
-                // longjmp to PG_CATCH and promotes an in-crit-section ERROR to
-                // PANIC; the catching frame owns both here (tcop precedent).
-                ::elog::panic_on_crit_section_escape(&e);
-                init_small::globals::SetInterruptHoldoffCount(0);
-                init_small::globals::SetQueryCancelHoldoffCount(0);
-                init_small::globals::SetCritSectionCount(0);
-                // a loop of this thread stopped for the statement's cancel and nothing raised it yet: the error the stop
-                // left on its way here is the cancel's, whatever it says, and the handlers match that one
-                let e = match cancelpoll::seen() && types_error::errcode_to_category(e.sqlstate) != types_error::ERRCODE_OPERATOR_INTERVENTION {
-                    true => check_for_interrupts().err().unwrap_or(e),
-                    false => e,
-                };
                 // Bake this frame's context with the throw-time stmt/text
                 // before the cleanup markers overwrite them (C's callback ran
                 // at errfinish).
