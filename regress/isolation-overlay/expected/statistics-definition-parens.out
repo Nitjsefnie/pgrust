@@ -1,0 +1,20 @@
+Parsed test spec with 1 sessions
+
+starting permutation: show alter show
+step show: SELECT stxname, pg_get_statisticsobjdef(oid), pg_get_statisticsobjdef_columns(oid)
+             FROM pg_statistic_ext WHERE stxrelid = 'sdp'::regclass ORDER BY stxname;
+stxname    |pg_get_statisticsobjdef                                                                          |pg_get_statisticsobjdef_columns               
+-----------+-------------------------------------------------------------------------------------------------+----------------------------------------------
+sdp_similar|CREATE STATISTICS public.sdp_similar ON b, SUBSTRING((a < 1) SIMILAR a ESCAPE '#'::text) FROM sdp|b, SUBSTRING(a < 1 SIMILAR a ESCAPE '#'::text)
+sdp_sum    |CREATE STATISTICS public.sdp_sum ON c, (((b * 2) + c)) FROM sdp                                  |c, (b * 2 + c)                                
+(2 rows)
+
+step alter: ALTER TABLE sdp ALTER COLUMN b TYPE bigint;
+step show: SELECT stxname, pg_get_statisticsobjdef(oid), pg_get_statisticsobjdef_columns(oid)
+             FROM pg_statistic_ext WHERE stxrelid = 'sdp'::regclass ORDER BY stxname;
+stxname    |pg_get_statisticsobjdef                                                                          |pg_get_statisticsobjdef_columns               
+-----------+-------------------------------------------------------------------------------------------------+----------------------------------------------
+sdp_similar|CREATE STATISTICS public.sdp_similar ON b, SUBSTRING((a < 1) SIMILAR a ESCAPE '#'::text) FROM sdp|b, SUBSTRING(a < 1 SIMILAR a ESCAPE '#'::text)
+sdp_sum    |CREATE STATISTICS public.sdp_sum ON c, (((b * 2) + c)) FROM sdp                                  |c, (b * 2 + c)                                
+(2 rows)
+

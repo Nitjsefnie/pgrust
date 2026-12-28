@@ -573,3 +573,4 @@ test: recheck-lateral-aggregate
 test: pgrc-moved-while-waiting
 test: row-value-held
 test: materialize-half-read-lock
+test: statistics-definition-parens

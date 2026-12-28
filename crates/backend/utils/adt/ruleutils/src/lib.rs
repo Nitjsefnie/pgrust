@@ -1728,8 +1728,10 @@ pub fn pg_get_statisticsobj_worker(
         buf.push_str(&quote_identifier(attname.as_str()));
         colno += 1;
     }
+    // the whole definition is parsed again (ALTER TABLE, a dump), so it keeps every parenthesis
+    let pretty = if columns_only { PRETTYFLAG_PAREN } else { 0 };
     for &expr in &exprs {
-        let s = deparse_expression_pretty(mcx, expr, stxrelid, false, PRETTYFLAG_PAREN)?;
+        let s = deparse_expression_pretty(mcx, expr, stxrelid, false, pretty)?;
         if colno > 0 {
             buf.push_str(", ");
         }
