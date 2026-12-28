@@ -49,7 +49,7 @@ RE_MCX_IDENT = re.compile(r"\(\s*(?:[A-Za-z_]\w*_)?mcx\s*\)$")       # (b') the 
 RE_LET = re.compile(r"\blet\s+(?:mut\s+)?[A-Za-z_]\w*\s*:([^=;]*)=[^=;]*$")  # `let x: T = ...` up to the transmute
 CANDIDATE = r"transmute"   # git grep -E: the files worth reading
 TAIL_BACK = 16             # lines above a transmute searched for the enclosing fn / closure's `-> .. Mcx .. {` (memlead note
-                           # (1): a SAFETY comment of 4+ lines between the signature and the body; blanking keeps its lines)
+# (1): a SAFETY comment of 4+ lines between the signature and the body; blanking keeps its lines)
 
 
 def in_scope(f):
@@ -251,7 +251,7 @@ def write(repo, cur):
             os.remove(os.path.join(d, n))
     os.makedirs(d, exist_ok=True)
     by = collections.defaultdict(list)
-    for (f, k, it), v in cur.items():
+    for (f, _k, it), v in cur.items():
         by[f].append((it, v))
     for f, rs in by.items():
         with open(os.path.join(d, ledger_name(f)), "w") as o:

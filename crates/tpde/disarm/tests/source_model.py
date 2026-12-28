@@ -2,7 +2,6 @@
 # SPDX-FileCopyrightText: 2024 Alexis Engelke
 # SPDX-License-Identifier: BSD-3-Clause
 
-import argparse
 from configparser import ConfigParser
 import contextlib
 import hashlib
@@ -134,4 +133,3 @@ def generate(args):
     finally:
         sys.argv = previous
         (args.output / "diagnostics.txt").write_text(diagnostics.getvalue())
-

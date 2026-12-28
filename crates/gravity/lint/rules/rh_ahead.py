@@ -276,7 +276,7 @@ def sites(src):
     listed = STRATEGIES.get(p, {})
     skip = {n for (f, n) in NOT_AHEAD if f == p}
     out = [d for d in defs(src) if (worded(d[0], d[1]) or d[1] in listed) and d[1] not in skip]
-    for name, line, (a, b) in functions(src):
+    for name, line, (a, _b) in functions(src):
         if not (worded("fn", name) or name in listed) or name in skip:
             continue
         sig_start = t.rfind("fn", 0, a)
@@ -321,8 +321,8 @@ def check_tree(ctx):
         for (fp, name), rx, where in _USES:
             if p not in where:
                 out += [(p, n, f"a use NOT_AHEAD's reason for {fp} `{name}` does not cover (USES: only "
-                                f"{', '.join(sorted(where)) or 'no file'}): read that reason again, then list this "
-                                f"file in USES or hold a Licence") for n in src.hits(rx)]
+                         f"{', '.join(sorted(where)) or 'no file'}): read that reason again, then list this "
+                         f"file in USES or hold a Licence") for n in src.hits(rx)]
         found = sites(src)
         if p in listed:
             names[p] = {n for _, n, _, _ in found}

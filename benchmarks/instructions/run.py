@@ -167,7 +167,7 @@ def measure(image, must):
     run(["pgbench", "-i", "-q", "-s", "10"])
     sql("vacuum analyze")
     for name, clients, each, kind in (("oltp: point reads", 1, 20000, ["-S"]), ("oltp: read-write", 1, 5000, []),
-                                        ("oltp: point reads, 50 connections", 50, 1000, ["-S"])):
+                                      ("oltp: point reads, 50 connections", 50, 1000, ["-S"])):
         args = ["pgbench", "-n", "-c", str(clients), "-j", "2", "-t", str(each), *kind]
         run(args)
         _, r = s.count(args)

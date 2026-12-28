@@ -313,7 +313,7 @@ class Tree:
         wrapper."""
         for x in re.findall(r"\b([a-z_]\w*)\b", pat):
             if x not in ("mut", "ref", "_", "move") and (_reads(text, r"\b" + re.escape(x) + r"\b", variant=True)
-                                                        or self._wrapped(p, text, re.compile(r"\b" + re.escape(x) + r"\b"))):
+                                                         or self._wrapped(p, text, re.compile(r"\b" + re.escape(x) + r"\b"))):
                 return True
         return False
 

@@ -482,7 +482,7 @@ def check_tree(ctx):
         if why:
             ctx.notes.append(f"RS: {ledger_loc(at, n)}: {p} `{fn}` {why}: delete the row")
     present = {f.crate for f in nodes.values()}
-    for (p, fn), why_bounded in sorted(BOUNDED.items()):
+    for p, fn in sorted(BOUNDED):
         if crate(p) not in present:
             continue                          # a tree without that crate (the selftest's)
         vs = labels.get(p, {}).get(fn)

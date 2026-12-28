@@ -22,7 +22,7 @@ SEED_CORRECTIONS reason the parent's spill.rs does not declare yet (each one mai
 counted from now on). SPILL-DEBT n is the row count."""
 import re
 
-from common import G, ledger_loc, Src, generated, in_src, walk_sources
+from common import G, Src, generated, in_src, walk_sources
 from rl_lifetime import functions
 
 ID = "RG"

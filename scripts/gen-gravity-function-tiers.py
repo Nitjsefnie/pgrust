@@ -73,7 +73,7 @@ import io
 import os
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 
 # `--check`: generate into memory and compare with the files in the tree; exit 1 naming each
 # file that differs (tests/tiers.rs runs this so a stale table fails the crate's tests).
@@ -98,6 +98,7 @@ class _Out(io.StringIO):
 
 def out_file(path):
     return _Out(path) if CHECK else open(path, 'w')
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF = os.path.join(ROOT, 'crates/postgres-18.6-reference/src/include/catalog')
@@ -930,7 +931,6 @@ class Fail(Exception):
 
 class Ctx(Exception):
     """The wrapper is context-dependent: the message is the C reason."""
-    pass
 
 
 KEYWORDS = {'as', 'break', 'const', 'continue', 'else', 'enum', 'false', 'fn', 'for', 'if', 'impl', 'in', 'let', 'loop',
@@ -1535,7 +1535,7 @@ class Translator:
         while i < len(inner):
             # pattern [if guard] => body ,
             a = inner.index('=>', i)
-            depth, a = 0, i
+            a = i
             while a < len(inner):
                 if inner[a] in OPEN:
                     a = group_end(inner, a)
@@ -1792,7 +1792,7 @@ class Translator:
         if name == 'get_fn_expr_argtype' or path.endswith('get_fn_expr_argtype::call'):
             if len(args) != 2:
                 raise Fail('get_fn_expr_argtype arity')
-            fl, k = self.expr(args[0])
+            _fl, k = self.expr(args[0])
             if k != 'flinfo':
                 raise Fail('get_fn_expr_argtype without flinfo')
             n = self.expr(args[1])[0]
@@ -1803,7 +1803,7 @@ class Translator:
             self.tyargs.add(n)
             return f't{n}__', 'val'
         if name == 'get_fn_expr_rettype' or path.endswith('get_fn_expr_rettype::call'):
-            fl, k = self.expr(args[0])
+            _fl, k = self.expr(args[0])
             if k != 'flinfo':
                 raise Fail('get_fn_expr_rettype without flinfo')
             self.tyargs.add(-1)
@@ -1978,7 +1978,7 @@ class Translator:
     def inline_fn(self, name, args, tail, tf=''):
         if self.depth > 6:
             raise Fail('inlining depth')
-        sig, body, vis = self.f['fns'][name]
+        sig, body, _vis = self.f['fns'][name]
         params, ret = self.params_of(sig)
         generics = []
         if sig and sig[0] == '<':
@@ -2037,7 +2037,6 @@ class Translator:
         return self.inline_body('closure', names, args, body, tail=False, has_return=self.has_return(body), value_only=True)[0]
 
     def has_return(self, body):
-        depth = 0
         for t in body:
             if t == '|':
                 pass
@@ -2804,6 +2803,7 @@ class Translator:
                     te = group_end(body, j)
                     x = body[j + 1:te - 1]
                     y = body[te + 2:group_end(body, te + 1) - 1] if te < len(body) and body[te] == 'else' else None
+
                     def packed_of(e):
                         if e and e[-3:] == ['as_ptr', '(', ')'] and e[-4] == '.':
                             _, kk = self.expr(e[:-4])
@@ -2881,7 +2881,8 @@ class Translator:
         """A value of type Datum -> Ret, by the result's class."""
         if self.rclass == 'byval':
             ty = byval_ty(self.rettype)
-            return f'ok({WIDEN[ty][1].format(f"{v}.{ {v: k for k, v in GETTER.items()}[ty] }()")})'
+            getter = {v: k for k, v in GETTER.items()}[ty]
+            return f'ok({WIDEN[ty][1].format(f"{v}.{getter}()")})'
         return self.ptr_ret(f'{v}.as_usize()')
 
     def ptr_ret(self, p):
@@ -3142,13 +3143,13 @@ def translate(oid, prosrc, sqlargs, rettype):
     if '::' in wname:
         head = CRATE_RENAMES.get(f['crate'], {}).get(wname.split('::')[0], wname.split('::')[0])
         head = CRATE_ALIAS.get(head, head)
-        for other, of in FILES.items():
+        for of in FILES.values():
             if of['crate'] == head and wname.split('::')[-1] in of['fns']:
                 f = of
                 break
     wname = wname.split('::')[-1]
     if wname not in f['fns']:
-        for other, of in FILES.items():
+        for of in FILES.values():
             if of['crate'] == f['crate'] and wname in of['fns'] and wname in of['locals']:
                 f = of
                 break

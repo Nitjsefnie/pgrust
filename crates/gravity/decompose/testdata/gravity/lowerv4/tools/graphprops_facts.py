@@ -33,7 +33,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from graphprops import CATDIR, GOLDEN, dat, plan_path  # noqa: E402
+from graphprops import GOLDEN, dat, plan_path  # noqa: E402
 
 INNER_VAR, OUTER_VAR = -1, -2
 IMM, STA, VOL = 0, 1, 2
@@ -922,7 +922,7 @@ def eq_of(stmt, c, pos, cat):
         return None
     coll = num(c.get("inputcollid"))
     return " eq=#%d:op%d:fam%d:%d/%d%s:%s%s" % (pos, num(c.get("opno")), op[2], type_of(outer), type_of(inner),
-                                                 "@%d" % coll if coll else "", "L" if left else "R", "" if w.raise_free else ":raises")
+                                                "@%d" % coll if coll else "", "L" if left else "R", "" if w.raise_free else ":raises")
 
 
 # ---------------------------------------------------------------------------------------------- the statement's facts

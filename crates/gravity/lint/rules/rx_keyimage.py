@@ -136,7 +136,7 @@ def check_tree(ctx):
     out = []
     text, at = ctx.ledger(DEBT)
     rows, bad = parse_debt(text) if text is not None else ({}, [])
-    hits, files = scan(ctx, rows)
+    hits, _files = scan(ctx, rows)
     out += [(*at(n), note) for n, note in bad]
     for (p, f), (n, kind) in sorted(hits.items()):
         if (p, f) not in rows:

@@ -423,10 +423,10 @@ CLEAN_TOML = ("crates/backend/access/pgrcolumnar/pgrc_read/src/partcache.rs",
 MORE_PLANTED_TOML = [(G + "hosts/src/worker_arm.rs", "use memledger::{current, enter};\nfn arm(a: Acct) {\n    let _g = enter(a);\n}\n"),
                      (G + "driver/src/mem/region.rs", "pub struct RegionBuf {\n    ptr: *mut u8,\n    acct: u32,\n}\n"),
                      {"files": [(PARTUSE_FILE, _OPENPART + "impl PartUse {\n    pub fn bare(part: Arc<OpenPart>) -> PartUse {\n"
-                                               "        PartUse { part, charge: memledger::Charge::NONE }\n    }\n}\n")],
+                                 "        PartUse { part, charge: memledger::Charge::NONE }\n    }\n}\n")],
                       "want": "a second `PartUse` constructor"},
                      {"files": [(PARTUSE_FILE, _OPENPART + "impl PartUse {\n    pub fn bare(part: Arc<OpenPart>) -> Self {\n"
-                                               "        Self { part, charge: memledger::Charge::NONE }\n    }\n}\n")],
+                                 "        Self { part, charge: memledger::Charge::NONE }\n    }\n}\n")],
                       "want": "a second `PartUse` constructor"},
                      {"files": [(PARTUSE_FILE, _OPENPART.replace("memledger::Charge::use_of(owner, release)", "memledger::Charge::NONE"))],
                       "want": "built with no owner"},

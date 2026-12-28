@@ -5,10 +5,13 @@ exact psql queries). Exit 0 = every generated row byte-matches the server row
 with the same key; scope restricted to generated oids (the server additionally
 carries catalog-rowtype composites genbki synthesizes from pg_class, which the
 mock deliberately does not serve)."""
-import re, sys, os
+import re
+import sys
+import os
 
 GEN = os.path.join(os.path.dirname(__file__), "src", "generated.rs")
 src = open(GEN).read()
+
 
 def rows(table, struct=None):
     m = re.search(rf"pub const {table}: [^=]+= &\[(.*?)\n\];", src, re.S)
@@ -26,6 +29,7 @@ def rows(table, struct=None):
             out.append([x.strip() for x in rm.group(1).split(",")])
     return out
 
+
 def norm(v):
     v = v.strip()
     if v in ("true", "t"): return "t"
@@ -38,19 +42,24 @@ def norm(v):
         pass
     return v
 
+
 def as_char(v):  # generated stores u8 codes; server prints the char
     return chr(int(v))
+
 
 def tsv(path):
     return [l.split("\t") for l in open(path).read().splitlines()]
 
+
 S = sys.argv[1]  # dir with srv_*.tsv
 bad = 0
+
 
 def report(name, key, gval, sval):
     global bad
     bad += 1
     print(f"MISMATCH {name} {key}: generated={gval!r} server={sval!r}")
+
 
 # pg_type
 srv = {r[0]: r for r in tsv(f"{S}/srv_pg_type.tsv")}

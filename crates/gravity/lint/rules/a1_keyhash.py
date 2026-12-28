@@ -76,6 +76,8 @@ def _hash_dot0(t, m):
     while j > 0 and (t[j - 1].isalnum() or t[j - 1] == "_"):
         j -= 1
     return "hash" in t[j:k].lower()
+
+
 _EMIT = re.compile(r"emit_key_hash\(|emit_route_and_full\(")
 _ABI = re.compile(r"KeyHash\s*::\s*(?:to_abi|from_abi)\b")
 

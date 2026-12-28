@@ -11,7 +11,7 @@ import shlex
 import shutil
 import subprocess
 import traceback
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 
@@ -488,8 +488,8 @@ def run(args):
         ("c-compile", [cxx, "-x", "c", "-std=c11", "-O3", "-I", str(work),
                        str(work / "driver.c"), "-o", str(work / "driver-c")]),
         ("cxx-sanitized-compile", [cxx, "-x", "c++", "-std=c++20", "-O1", "-g",
-                                 "-fsanitize=address,undefined,bounds", "-fno-sanitize-recover=all", "-I", str(work),
-                                 str(work / "driver.c"), "-o", str(work / "driver-cxx")]),
+                                   "-fsanitize=address,undefined,bounds", "-fno-sanitize-recover=all", "-I", str(work),
+                                   str(work / "driver.c"), "-o", str(work / "driver-cxx")]),
         ("rust-compile", [*rustc, *rustflags, "--edition=2024", "-C", "opt-level=0", "-C", "overflow-checks=yes",
                           str(work / "driver.rs"), *library_flags,
                           "-o", str(work / "driver-rust")]),

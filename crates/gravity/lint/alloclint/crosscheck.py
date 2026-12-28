@@ -104,6 +104,8 @@ def home_instance(title):
     """the instance's generic arguments name a home allocator at top level and no global one"""
     args = top_args(title)
     return any(HOME_ALLOC_ARG.match(x) for x in args) and not any(GLOBAL_ALLOC_ARG.match(x) for x in args)
+
+
 EXT_FROM_ALLOC = re.compile(r"^<alloc::(string::String|vec::Vec|boxed::Box|rc::Rc|sync::Arc|ffi::c_str::CString|collections::)")
 # the source text around a function-address reference that hands the function to the program or the driver (generated code's
 # hosts, the driver's protos and owner constructors, hand pipelines, the spill hook, exec's object ops in abi::Head and its
@@ -280,7 +282,7 @@ class Module:
         k = self.md.get(sid)
         if not k or depth > 64:
             return None
-        kind, fl = k
+        _kind, fl = k
         if "file" in fl and fl["file"].startswith("!"):
             fk = self.md.get(int(fl["file"][1:]))
             if fk and fk[0] == "DIFile":
@@ -312,8 +314,6 @@ class Module:
             lid = int(ia[1:]) if ia.startswith("!") else None
             seen += 1
         return out
-
-
 
 
 # a call whose inline chain passes through a home's own code is that home's allocation (O0 still inlines #[inline(always)]:
@@ -432,7 +432,7 @@ class Union:
             key = (d, stop_at_crate)
             if key not in home_memo:
                 r = False
-                for i, (f, ln, _) in enumerate(frames(d)):
+                for f, ln, _ in frames(d):
                     nf, _ = self.file_crate(f)
                     if nf and self.homes.of(nf, ln):
                         r = True
@@ -612,7 +612,6 @@ def ll_files(paths):
     return out
 
 
-
 def statement_window(src_line, f, ln):
     """the lines of the statement a finding at `ln` starts: `ln` and the lines after it up to the first that ends with ; { } ,
     (at most 12). `src_line(f, n)` is line n of file f (1-based, '' past the end)."""
@@ -766,6 +765,7 @@ def selftest():
     assert noalloc_class({("b.rs", 5)}, sl, "a.rs", 5) == "NOALLOC"
     selftest_thread_noalloc()
     print("crosscheck selftest: ok")
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -966,7 +966,7 @@ def main():
 
     # ---- call graph and phase ----
     vt_by_off = collections.defaultdict(list)
-    for name, ents in U.vtables.items():
+    for ents in U.vtables.values():
         for off, sym in ents:
             vt_by_off[off].append(sym)
     vt_by_off = {k: sorted(set(v)) for k, v in vt_by_off.items()}
@@ -1155,7 +1155,7 @@ def main():
     # the run path's calls into a plan-role crate's functions (scope.tsv role PLAN / BOTH crates other than the caller's):
     # each is plan work on the run path (a STOP-RUNTIME candidate) or a runtime island of that crate
     plan_crates = {d for d, _, role in scope if role in ("PLAN", "BOTH")} - {"crates/gravity/driver", "crates/gravity/exec",
-                                                                          "crates/gravity/hosts", "crates/gravity/fn"}
+                                                                             "crates/gravity/hosts", "crates/gravity/fn"}
     xrows = collections.Counter()
     for s in rt:
         if s not in crate_fn or s in stop_rt:
@@ -1388,7 +1388,7 @@ def main():
     rt_dep = collections.Counter(c for x, c in dep_unknown if phase.get(x) in ("RUNTIME", "BOTH"))
     w("runtime_dep_calls.tsv", sorted(((v, k) for k, v in rt_dep.items()), reverse=True), ["calls", "dependency callee (body not in the union)"])
     w("INVENTORY.tsv", inv, ["crate", "file", "line", "function", "kind", "item", "alloc_type", "phase", "family", "size_class", "ir",
-                           "runtime_entry", "paths", "tag", "cold"])
+                             "runtime_entry", "paths", "tag", "cold"])
     w("addr_taken.tsv", sorted(addr_rows), ["class", "fn", "where"])
     w("roots.tsv", sorted([("RUNTIME", dn(s), U.fn_file.get(s, "-"), "handed" if s in handed else "trait/cfg") for s in rt_roots]
                           + [("LOWERING", dn(s), U.fn_file.get(s, "-"), "cfg") for s in lw_roots]

@@ -236,7 +236,7 @@ def walk_sources(root):
             dn[:] = sorted(d for d in dn if d not in ("src", "tests", "benches", "examples", "target")
                            and not d.startswith("."))
             if os.path.isdir(os.path.join(dp, "src")) and (os.path.dirname(dp.rstrip(os.sep)) ==
-                                                            groot.rstrip(os.sep) or "Cargo.toml" in fn):
+                                                           groot.rstrip(os.sep) or "Cargo.toml" in fn):
                 crates.append(dp)
         for c in sorted(crates):
             src = os.path.join(c, "src")

@@ -29,6 +29,7 @@ def merge_pull_arm(pipes, p):
             continue
         cap = name == "limit" and "with-ties" not in body and not body.startswith("limit count=all")
         break
+
     def arm(q):
         s = q.source or ""
         f = q.op_names().index("feed")

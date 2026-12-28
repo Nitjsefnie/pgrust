@@ -60,7 +60,7 @@ import os
 import re
 import subprocess
 
-from common import G, ledger_loc
+from common import G
 from rl_lifetime import _close, functions
 from common import Src
 
@@ -690,7 +690,7 @@ def check_tree(ctx):
                                     "inside a pool claim)"))
         if carry in ("claim", "debt") and not member:
             out.append((loc, k, f"{p} {s}: a carry {carry} row names " + ("its CLAIM_REGISTRY member" if carry == "claim"
-                                                                         else "what is missing") + " in its last field"))
+                                                                          else "what is missing") + " in its last field"))
         r = parse_reset(reset)
         if r is None:
             out.append((loc, k, f"{p} {s}: reset {reset!r} is not scope:<fn> | statement:<fn> | xact:<fn> | at:<fn> | "

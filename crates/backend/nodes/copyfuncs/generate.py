@@ -78,7 +78,7 @@ def parse_c_switch():
 mod_structs = {}
 mod_variants = {}
 struct_mod = {}   # name -> module chosen for codegen
-all_variants = {} # name -> tag
+all_variants = {}  # name -> tag
 for mod in MODULES:
     structs, variants = parse_module(mod)
     mod_structs[mod] = structs
@@ -341,7 +341,7 @@ for name in arm_structs:
     cf = c_fields[name]
     # embedded supers appear as one Rust field (plan/scan/join) vs flattened C list
     if set(rf) - set(cf) - {"plan", "scan", "join", "sort"}:
-        drift.append(f"{name}: rust-only fields {sorted(set(rf) - set(cf) - {'plan','scan','join','sort'})}")
+        drift.append(f"{name}: rust-only fields {sorted(set(rf) - set(cf) - {'plan', 'scan', 'join', 'sort'})}")
     if set(cf) - set(rf):
         drift.append(f"{name}: C-only fields {sorted(set(cf) - set(rf))}")
 print(f"field drift entries: {len(drift)}")

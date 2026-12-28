@@ -2,14 +2,8 @@
 # SPDX-FileCopyrightText: 2024 Alexis Engelke
 # SPDX-License-Identifier: BSD-3-Clause
 
-import argparse
 import itertools
-import json
-from pathlib import Path
 import re
-import runpy
-import struct
-
 
 
 DEFINITION = re.compile(
@@ -171,4 +165,3 @@ def cases(params, groups, seed):
             values.append(param["domain"][state % len(param["domain"])])
         add(f"deterministic:{iteration}", values)
     return result.items()
-
