@@ -322,6 +322,44 @@ fn pull_prune(px: &mut Px<'_, '_>, ik: usize, d: &PruneDesc<'_>, n: usize, node:
     base
 }
 
+/// What an arm's feed pipeline names as read once (`once`: a WITH query's store, a hashed SubPlan's set) its inner reads, at every
+/// open: the pipeline that embeds the inner reads it too, by the program (`at`: a graph pipeline's place in it). Else the
+/// feed, which runs before that pipeline and reads nothing, is the last reader, and the rows go after it. A slot number
+/// filled again before the pipeline takes a free one.
+pub(crate) fn read_by_owners(gx: &Gx<'_, '_>, arena: gravity_program::ArenaRef, at: &dyn Fn(usize) -> Option<usize>, pipelines: &mut [gravity_program::Pipeline], protos: &mut [Proto], node: i32) {
+    use gravity_program::{lives::reads, LifeId};
+    let ps = gx.pipelines();
+    let unions: Vec<(usize, u8, Vec<usize>)> = (ps.len()..ps.end()).filter(|&ik| matches!(ps[ik].ops.first(), Some(Op::Append(AppendDesc::Union { .. })))).filter_map(|ik| crate::pipes::inner_union(gx, ik)).collect(); // alloc: Program
+    let owner = |mut k: usize| {
+        while let Some(o) = ps.owner_of(k) {
+            k = o;
+        }
+        at(k)
+    };
+    // an arm may embed another such inner: its feed names what that one reads, so the walk goes on until nothing is new
+    loop {
+        let missing = unions.iter().find_map(|(ik, slot, feeds)| {
+            let q = owner(*ik)?;
+            feeds.iter().filter_map(|&f| at(f)).filter(|&f| f < q).find_map(|f| {
+                let from = |s: u8| (0..f).rev().find(|&p| reads(pipelines, f, LifeId(p as u16)) && pipelines[p].produces() == Some(s));
+                pipelines[f].consumes.iter().filter(|&s| s != slot).filter_map(|&s| Some((s, from(s)?))).find(|&(_, p)| !reads(pipelines, q, LifeId(p as u16)))
+            }).map(|(s, p)| (q, s, p))
+        });
+        let Some((q, s, p)) = missing else { return };
+        let mut slot = s;
+        if (p + 1..=q).any(|m| pipelines[m].produces() == Some(s)) || pipelines[q].consumes.contains(&s) {
+            let used = |t: u8| pipelines.iter().any(|x| x.produces() == Some(t) || x.consumes.contains(&t));
+            let Some(to) = (0..=u8::MAX).find(|&t| !used(t)) else { crate::refuse!(node, Reason::Width { needed: 257, have: 256 }) };
+            for a in gravity_program::protos::arms_of(pipelines, protos, p, s) {
+                crate::frame::frame::rename_slot(arena, pipelines, protos, a, s, to);
+            }
+            slot = to;
+        }
+        let d = pipelines[q];
+        pipelines[q] = if d.consumes_from.len() == d.consumes.len() { d.consuming_from_in(arena, slot, LifeId(p as u16)) } else { d.consuming_in(arena, slot) };
+    }
+}
+
 /// D3789: pipeline `q` runs in no rerun set: what it fills is filled once for the statement.
 fn once(gx: &Gx<'_, '_>, q: usize) -> bool {
     !gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(q as u16)))

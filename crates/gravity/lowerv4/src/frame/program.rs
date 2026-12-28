@@ -441,6 +441,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
         mechs.iter().enumerate().for_each(|(i, m)| at[m.k] = i as u16);
         to_program(arena, &mut px.protos, &mut pipelines, &at, node);
     }
+    crate::rerun::inner_arms::read_by_owners(gx, arena, &|k| mechs.iter().position(|m| m.k == k), &mut pipelines, &mut px.protos, node);
     // D824 (V4R-298): a lazy build names its probe's pipeline, both in program order
     for &(b, q) in px.lazy.iter() {
         let at = |k: usize| mechs.iter().position(|m| m.k == k);
