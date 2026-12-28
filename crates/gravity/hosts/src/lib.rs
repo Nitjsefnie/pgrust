@@ -77,7 +77,9 @@ pub fn stash(e: Box<PgError>) -> Error {
     if cancelpoll::seen() {
         // the stop's own error, raised by the CHECK_FOR_INTERRUPTS that took it: nothing is pending for the owner any more
         // (without it the client read an internal error, which WHEN OTHERS catches as no cancel)
-        match is_interrupt(&e) {
+        // (55P03 and 53200 too: a lock_timeout's cancel and the memory watchdog's, which that check raises as well)
+        let own = is_interrupt(&e) || matches!(e.sqlstate(), types_error::ERRCODE_LOCK_NOT_AVAILABLE | types_error::ERRCODE_OUT_OF_MEMORY);
+        match own {
             true => PENDING.with(|p| p.set(Some(e))),
             false => note_dropped(&e),
         }

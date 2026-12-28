@@ -35,3 +35,5 @@ mod t_scan_pgrc_granule_late;
 mod t_scan_pgrc_merged;
 #[path = "scan_pgrc_sel_exact_window.rs"]
 mod t_scan_pgrc_sel_exact_window;
+#[path = "core_stop_keeps_its_error.rs"]
+mod t_core_stop_keeps_its_error;
