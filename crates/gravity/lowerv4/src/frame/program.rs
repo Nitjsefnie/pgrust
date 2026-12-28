@@ -572,17 +572,16 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     // (`frame::rename_slot`) when the CTE alone reads that production; else (arms, a table another pipeline also touches,
     // no free number) the CTE's whole plan is pulled, as without the bit.
     let ahead_bit = gravity_program::protos::CTE_PRODUCERS_AHEAD;
-    for i in (0..px.protos.len()).filter(|&i| px.protos[i].kind == ProtoKind::Cte && px.protos[i].arg & ahead_bit != 0).collect_in(plan_mcx) {
+    // every pulled set's members run at a pull, those of a set below included: `last_pull` asks for the readers' own sets,
+    // so the sets are marked first, and a CTE that loses the bit (from the last one: its readers are settled then) at once
+    let defer_set = |deferred: &mut [bool], pipelines: &[Pipeline], protos: &[gravity_program::protos::Proto], p: usize| gravity_program::protos::members_in(pipelines, protos, p).members.iter().for_each(|&x| deferred[x as usize] = true);
+    px.protos.iter().filter(|p| gravity_program::protos::pulled(p)).for_each(|p| defer_set(&mut deferred, &pipelines, &px.protos, p.pipeline as usize));
+    for i in (0..px.protos.len()).rev().filter(|&i| px.protos[i].kind == ProtoKind::Cte && px.protos[i].arg & ahead_bit != 0).collect_in(plan_mcx) {
         let p = px.protos[i].pipeline as usize;
         let Some(out) = pipelines[p].produces() else { crate::refuse!(node, Reason::Bug { payload: "a CTE whose producers run ahead produces no store slot" }) };
-        let next = (p + 1..pipelines.len()).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(pipelines.len());
-        let Some(last) = (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out)).max() else { crate::refuse!(node, Reason::Bug { payload: "a CTE whose producers run ahead has no reader" }) };
         // D3095: an InitPlan reader (a deferred member) pulls wherever its param is read, which may be a pipeline past the
-        // CTE's last reader: the producers are held while the store's production lives
-        let last = match (p + 1..next).any(|j| deferred[j] && pipelines[j].consumes.contains(&out)) {
-            true => next - 1,
-            false => last,
-        };
+        // CTE's last reader
+        let Some(last) = last_pull(&pipelines, &deferred, p, out) else { crate::refuse!(node, Reason::Bug { payload: "a CTE whose producers run ahead has no reader" }) };
         let mut held: PgVec<'_, (usize, u8)> = PgVec::new_in(plan_mcx);
         for &slot in pipelines[p].consumes {
             let Some(q) = (0..p).rev().find(|&q| pipelines[q].produces() == Some(slot)) else { continue };
@@ -623,6 +622,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
                 crate::refuse!(node, Reason::Bug { payload: "a streamed sort whose producer's run is filled again under its reader" });
             }
             px.protos[i].arg &= !ahead_bit;
+            defer_set(&mut deferred, &pipelines, &px.protos, p);
             continue;
         }
         for (a, _) in held {
@@ -641,7 +641,6 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
         // entry.rs `pull_nested`), keep their eligibility: exec runs each as a section at the pull when its claims are big
         // enough (gravity_parallel `nested_section`, D3137's rule for every nested producer), else on the leader as before
         for &x in m.members.iter() {
-            deferred[x as usize] = true;
             let d = &mut pipelines[x as usize];
             let producer = cte && x as usize != p && d.lazy_for < 0;
             if d.is_eligible() && !producer {
@@ -749,6 +748,16 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     l
 }
 
+/// The last pipeline beside which CTE `p` may be pulled, `out` its store's slot: its last reader, a lazy one's probe, and the
+/// program's last one for a deferred reader (an InitPlan's, another pulled set's), which runs wherever its own reader asks.
+fn last_pull(pipelines: &[Pipeline], deferred: &[bool], p: usize, out: u8) -> Option<usize> {
+    let end = pipelines.len();
+    let next = (p + 1..end).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(end);
+    let runs = |j: &usize| usize::try_from(pipelines[*j].lazy_for).ok().filter(|q| q > j && *q < end);
+    let at = |j: usize| core::iter::successors(Some(j), runs).last().filter(|&q| !deferred[j] && !deferred[q]).unwrap_or(end - 1);
+    (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out)).map(at).max()
+}
+
 /// Whether what CTE `p` shares with a pipeline outside its pulled set (`shared`) is read by the feeds of a union before its last
 /// alone (`ProtoKind::Feeds`) and runs in program order: it is made before any pull then, and what the set itself reads is held
 /// here through the CTE's last reader. A slot number another pipeline fills again before that reader is not. What only fills
@@ -759,11 +768,8 @@ fn fed_ahead(pipelines: &mut [Pipeline], protos: &[gravity_program::protos::Prot
     if !members_in(pipelines, &last_feed, p).shared.is_empty() {
         return false;
     }
-    // the store's production: a deferred reader pulls wherever its own reader asks, so to the production's end
     let Some(out) = pipelines[p].produces() else { return false };
-    let next = (p + 1..pipelines.len()).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(pipelines.len());
-    let readers = || (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out));
-    let last = if readers().any(|j| deferred[j]) { next - 1 } else { readers().max().unwrap_or(p) };
+    let last = last_pull(pipelines, deferred, p, out).unwrap_or(p);
     // what a member reads, and the earlier feeds of a union a member reads: one record
     let mut read: Vec<usize> = Vec::new(); // alloc: Program
     for r in set.shared.iter().rev().map(|&r| r as usize) {

@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: thrice twice once loop first both between
+starting permutation: thrice twice once loop first both between third fourth
 step thrice: SELECT count(*), sum(id), sum(c) FROM (WITH u0 AS (SELECT id FROM us_i UNION SELECT g FROM us_t), u1 AS (SELECT id, (SELECT count(*) FROM u0 WHERE id = q.id) AS g FROM us_i q UNION ALL SELECT id, g FROM us_c) SELECT id, (SELECT count(*) FROM u1) FROM us_t UNION ALL SELECT id, 1 FROM u0 UNION ALL SELECT id, g FROM u1) s(id, c);
 count|   sum| sum
 -----+------+----
@@ -38,5 +38,21 @@ id|  sum
  1|80416
  2|80416
  3|80416
+(3 rows)
+
+step third: WITH u0(id) AS (SELECT g FROM us_t EXCEPT SELECT 3), u1 AS MATERIALIZED (SELECT id FROM u0 UNION ALL SELECT id FROM us_t), u2 AS MATERIALIZED (SELECT count(*) FROM u1) SELECT (SELECT count FROM u2), u0.id FROM u0 JOIN us_t t ON t.id = u0.id ORDER BY 2;
+count|id
+-----+--
+   23| 1
+   23| 2
+   23| 4
+(3 rows)
+
+step fourth: WITH u0(id) AS (SELECT g FROM us_t EXCEPT SELECT 3), u1 AS MATERIALIZED (SELECT id FROM u0 UNION ALL SELECT id FROM us_t), u2 AS MATERIALIZED (SELECT id, count(*) AS c FROM u1 GROUP BY id), u3 AS MATERIALIZED (SELECT max(c) AS m FROM u2) SELECT (SELECT m FROM u3), u0.id FROM u0 JOIN us_t t ON t.id = u0.id ORDER BY 2;
+m|id
+-+--
+2| 1
+2| 2
+2| 4
 (3 rows)
 
