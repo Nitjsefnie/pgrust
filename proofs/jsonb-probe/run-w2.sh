@@ -29,9 +29,10 @@ sleep 15
 # descendant-tree RSS only (never a path-pattern grep: other lanes compile
 # this crate too and their rustc false-fires a pattern watchdog — measured)
 tree_rss() {
-  local pids=$1 out=0 new
+  local pids=$1 out=0 new rss
   while [ -n "$pids" ]; do
-    out=$((out + $(ps -o rss= -p ${=pids} 2>/dev/null | awk '{s+=$1} END {print s+0}')))
+    rss=$(ps -o rss= -p ${=pids} 2>/dev/null | awk '{s+=$1} END {print s+0}')
+    out=$((out + rss))
     new=$(pgrep -P ${pids// /,} 2>/dev/null | tr '\n' ' ')
     pids=$new
   done
