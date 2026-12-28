@@ -1,0 +1,50 @@
+Parsed test spec with 1 sessions
+
+starting permutation: scalar distinct lateral inside number taken asked rows
+step scalar: WITH w AS MATERIALIZED (SELECT 10 / (id - 5) id FROM na_t ORDER BY 1) SELECT a.id, (SELECT max(id) FROM w WHERE w.id < a.id) FROM na_t a WHERE g = 77;
+id|max
+--+---
+(0 rows)
+
+step distinct: WITH w AS MATERIALIZED (SELECT DISTINCT 10 / (id - 5) id FROM na_t) SELECT a.id FROM na_t a WHERE a.id > 99 AND (SELECT count(*) FROM w WHERE w.id = a.id) > 0;
+id
+--
+(0 rows)
+
+step lateral: WITH w AS MATERIALIZED (SELECT id FROM na_t ORDER BY 10 / (id - 5)) SELECT a.id, l.* FROM na_t a LEFT JOIN LATERAL (SELECT max(id) m FROM w WHERE w.id < a.id) l ON true WHERE g = 77;
+id|m
+--+-
+(0 rows)
+
+step inside: SELECT a.id, (WITH w AS MATERIALIZED (SELECT 10 / (id - 5) id FROM na_t ORDER BY 1) SELECT max(id) FROM w WHERE w.id < a.id) FROM na_t a WHERE g = 77;
+id|max
+--+---
+(0 rows)
+
+step number: WITH w AS MATERIALIZED (SELECT nextval('na_s') id FROM na_t ORDER BY 1) SELECT a.id, (SELECT max(id) FROM w WHERE w.id < a.id) FROM na_t a WHERE g = 77;
+id|max
+--+---
+(0 rows)
+
+step taken: SELECT is_called FROM na_s;
+is_called
+---------
+f        
+(1 row)
+
+step asked: WITH w AS MATERIALIZED (SELECT 10 / (id - 5) id FROM na_t ORDER BY 1) SELECT a.id, (SELECT max(id) FROM w WHERE w.id < a.id) FROM na_t a WHERE g = 1;
+ERROR:  division by zero
+step rows: WITH w AS MATERIALIZED (SELECT 10 / id id FROM na_t ORDER BY 1) SELECT a.id, (SELECT max(id) FROM w WHERE w.id < a.id), (SELECT count(*) FROM w WHERE w.id = a.id) FROM na_t a WHERE id < 5 ORDER BY 1;
+id|max|count
+--+---+-----
+ 1|  0|    5
+ 2|  1|    2
+ 3|  2|    1
+ 4|  3|    0
+(4 rows)
+
+
+starting permutation: hash twice
+step hash: SET enable_mergejoin = off; SET enable_nestloop = off;
+step twice: WITH w AS MATERIALIZED (SELECT 10 / (id - 1) y, id, g FROM na_t WHERE id < 9 ORDER BY id, g LIMIT 40) SELECT w.g FROM na_c t JOIN w ON w.y = t.id WHERE t.id < (SELECT max(id) FROM w);
+ERROR:  division by zero

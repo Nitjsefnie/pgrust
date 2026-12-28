@@ -71,13 +71,14 @@ pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> R
                 b.graph.cte_reads.push(crate::facts::demand::cte::CteRead { plan_id: s.plan_id, cols });
                 let open = b.plan(root)?;
                 let open = crate::ops::shared::union::settle(&mut b.graph, open);
-                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) || read_by_arm(b, s.plan_id) {
+                let f = crate::rerun::of_subplan(b.stmt, b.facts, b.arena, s);
+                let shows = !f.raise_free || f.volatility == crate::effects::Volatility::Volatile;
+                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) || read_by_arm(b, s.plan_id) || shows && read_never(b, s.plan_id) {
                     true => crate::ops::shared::breaker::close(b, open, BreakerKind::Materialize, ROW_LAYOUT, Budget::Share, Spill::Runs, Kind::CteScan, id)?,
                     false => crate::ops::shared::breaker::spool(b, open, Kind::CteScan, id)?,
                 };
                 let producer = b.graph.breakers.iter().rev().find(|d| d.breaker.slot == slot).map_or(0, |d| d.producer);
                 b.ctes.push((s.plan_id, slot));
-                let f = crate::rerun::of_subplan(b.stmt, b.facts, b.arena, s);
                 let i = InitPlan { plan_id: s.plan_id, pipeline: producer, link, param: first_param(&s.setParam), params: &s.setParam, slot: Some(slot), volatility: f.volatility, raise_free: f.raise_free, parallel_safe: f.parallel == crate::effects::Parallel::Safe, attach: id };
                 // D1934: the CTE whose CteScan is the statement's first fetch, with the exact licence of its plan's run
                 // from there (`Proof::first_fetch`; denied for a plan that acts)
@@ -263,6 +264,26 @@ fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
         }
     });
     all == 0 || (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
+}
+
+/// Whether CTE `plan_id` is scanned where no row may ever come to ask it: in a SubPlan called per row, or below a nest
+/// loop's inner side. Over the root breaker's slot (`spool`'s shortcut) its plan would run before the first outer row, and
+/// an error or a VOLATILE call of it show though PostgreSQL never starts it.
+fn read_never(b: &Builder<'_, '_>, plan_id: i32) -> bool {
+    use crate::rerun::each_node;
+    let mut hit = false;
+    let mut scan = |root: Node<'_>| each_node(root, &mut |x| hit |= x.as_cte_scan().is_some_and(|c| c.ctePlanId == plan_id));
+    crate::rerun::each_plan_node(b.stmt, &mut |n| {
+        if let Some(inner) = n.as_nest_loop().and_then(|_| n.as_plan()?.righttree) {
+            scan(inner);
+        }
+        own_lists(n, &mut |e| each_sub(e, &mut |s| {
+            if let Some(r) = crate::rerun::subplan_root(b.stmt, s.plan_id) {
+                scan(r);
+            }
+        }));
+    });
+    hit
 }
 
 /// Whether an arm of a union that may be read again (below a nest loop's inner side, or in a subplan) scans CTE `plan_id`:
