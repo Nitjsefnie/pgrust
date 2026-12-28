@@ -1,0 +1,310 @@
+Parsed test spec with 3 sessions
+
+starting permutation: hold parts b1 b2 bulk ix new w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step parts: SET pgrust.pgrc_bulk_rows = 1;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: INSERT INTO mw_c SELECT 1000, -i FROM generate_series(1, 5) i; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM mw_c WHERE id = 1000;
+id|k
+--+-
+(0 rows)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step bulk: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold parts b1 b2 bulk ix only w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step parts: SET pgrust.pgrc_bulk_rows = 1;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: INSERT INTO mw_c SELECT 1000, -i FROM generate_series(1, 5) i; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step only: SELECT count(id) FROM mw_c WHERE id = 1000;
+count
+-----
+    0
+(1 row)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step bulk: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold parts b1 b2 bulk bm new w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step parts: SET pgrust.pgrc_bulk_rows = 1;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: INSERT INTO mw_c SELECT 1000, -i FROM generate_series(1, 5) i; <waiting ...>
+step bm: SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; SET LOCAL enable_indexonlyscan = off;
+step new: SELECT id, k FROM mw_c WHERE id = 1000;
+id|k
+--+-
+(0 rows)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step bulk: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold parts vacuum b1 b2 bulk ix new w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step parts: SET pgrust.pgrc_bulk_rows = 1;
+step vacuum: VACUUM mw_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: INSERT INTO mw_c SELECT 1000, -i FROM generate_series(1, 5) i; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM mw_c WHERE id = 1000;
+id|k
+--+-
+(0 rows)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step bulk: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold rows b1 b2 bulk ix new w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step rows: SET pgrust.pgrc_bulk_rows = 1000000;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: INSERT INTO mw_c SELECT 1000, -i FROM generate_series(1, 5) i; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM mw_c WHERE id = 1000;
+id|k
+--+-
+(0 rows)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step bulk: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold rows vacuum b1 b2 bulk ix new w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step rows: SET pgrust.pgrc_bulk_rows = 1000000;
+step vacuum: VACUUM mw_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step bulk: INSERT INTO mw_c SELECT 1000, -i FROM generate_series(1, 5) i; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM mw_c WHERE id = 1000;
+id|k
+--+-
+(0 rows)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step bulk: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold parts b1 b2 upd ix new w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step parts: SET pgrust.pgrc_bulk_rows = 1;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step upd: UPDATE mw_c SET id = 1000, k = -k WHERE id < 6; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step new: SELECT id, k FROM mw_c WHERE id = 1000;
+id|k
+--+-
+(0 rows)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step upd: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: hold rows vacuum b1 b2 upd ix only w2 go c1
+step hold: SELECT pg_advisory_lock(4711);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step rows: SET pgrust.pgrc_bulk_rows = 1000000;
+step vacuum: VACUUM mw_c;
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM mw_d;
+a
+-
+1
+(1 row)
+
+step b2: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1;
+?column?
+--------
+       1
+(1 row)
+
+step upd: UPDATE mw_c SET id = 1000, k = -k WHERE id < 6; <waiting ...>
+step ix: SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
+step only: SELECT count(id) FROM mw_c WHERE id = 1000;
+count
+-----
+    0
+(1 row)
+
+step w2: INSERT INTO mw_d VALUES (2); COMMIT;
+step go: SELECT pg_advisory_unlock(4711);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step upd: <... completed>
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;

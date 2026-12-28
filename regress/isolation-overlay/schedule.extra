@@ -548,3 +548,4 @@ test: right-semi-build
 test: cte-write-merge-append
 test: pgrc-ssi-write-first
 test: cte-raising-build
+test: pgrc-ssi-mid-write

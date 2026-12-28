@@ -657,10 +657,11 @@ pub fn stats_text() -> String {
 fn fetch_id<'mcx>(mcx: Mcx<'mcx>, f: &mut PgrcIndexFetch<'mcx>, id: u64, kind: Kind, snapshot: &Snapshot<'mcx>, mut slot: Option<&mut SlotData<'mcx>>, want_dead: bool) -> PgResult<Verdict> {
     stats(|s| s.fetches += 1);
     f.memo_for(kind, snapshot)?;
-    if let (Kind::Mvcc, true, Some(s)) = (kind, ::xact::IsolationIsSerializable(), snapshot.as_deref()) {
+    if kind == Kind::Mvcc && ::xact::IsolationIsSerializable() {
         if !f.homed(id)? {
-            // SSI: a row of a part the snapshot does not see, or of a segment made since the memo
-            crate::filter::conflict_out(&f.rel, s)?;
+            // SSI: a row of a part the snapshot does not see, or of a segment made since the memo; or of a part its writer
+            // has not published yet, which looks for the table's readers once it has
+            crate::filter::predicate_lock(&f.rel, snapshot)?;
             f.memo = None;
             f.memo_for(kind, snapshot)?;
         }
