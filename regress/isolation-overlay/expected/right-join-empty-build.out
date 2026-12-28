@@ -1,0 +1,54 @@
+Parsed test spec with 1 sessions
+
+starting permutation: left
+step left: SELECT a.id, (SELECT o.note FROM re_o o LEFT JOIN re_i i ON i.ord = o.id AND i.id < 3000 WHERE o.tier >= a.tier ORDER BY i.price DESC NULLS LAST, o.id LIMIT 1) FROM re_a a ORDER BY 1;
+id|note    
+--+--------
+ 1|order 96
+ 2|order 96
+ 3|        
+ 4|order 96
+ 5|order 96
+ 6|        
+ 7|order 96
+ 8|order 96
+ 9|        
+10|order 96
+11|order 96
+12|        
+(12 rows)
+
+
+starting permutation: full
+step full: SELECT a.id, (SELECT o.note FROM (SELECT * FROM re_o WHERE tier >= a.tier) o FULL JOIN (SELECT * FROM re_i WHERE id < 0) i ON i.ord = o.id ORDER BY i.price DESC NULLS LAST, o.id LIMIT 1) FROM re_a a ORDER BY 1;
+id|note   
+--+-------
+ 1|order 1
+ 2|order 1
+ 3|       
+ 4|order 1
+ 5|order 1
+ 6|       
+ 7|order 1
+ 8|order 1
+ 9|       
+10|order 1
+11|order 1
+12|       
+(12 rows)
+
+
+starting permutation: policy
+step policy: SET ROLE regress_re_reader; SELECT id FROM re_a ORDER BY 1; RESET ROLE;
+id
+--
+ 1
+ 2
+ 4
+ 5
+ 7
+ 8
+10
+11
+(8 rows)
+

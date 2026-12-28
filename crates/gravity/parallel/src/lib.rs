@@ -656,6 +656,23 @@ pub fn publish<'g>(plan: &'g dyn Plan, f: &'g mut (dyn gravity_driver::OnDemand 
     Published { plan, prev: plan.frame(Some(frame)), _frame: core::marker::PhantomData }
 }
 
+/// The spools pipeline `p` fills hold no record: its program, whose open empties them in a run again, is not called where `p`
+/// runs empty, and a reader that does run (a RIGHT or FULL join's drain after its skipped probe) would find the rows of the run
+/// before, another outer row's.
+fn empty_spools(program: &gravity_program::Program, binding: &Binding<'_>, p: usize) {
+    use gravity_program::protos::ProtoKind;
+    let protos = program.v4.as_deref().map_or(&[][..], |d| &d.protos[..]);
+    for s in protos.iter().filter(|s| s.kind == ProtoKind::Spool && s.peer as usize == p && s.words.n > 1) {
+        // the count word stands after the handle word (exec ops/material/proto.rs)
+        let count = s.words.base as usize + 1;
+        if count < binding.parts.params.len() {
+            // SAFETY: as `with_late`'s: the execution's parameter image, which its programs write in place (a state word);
+            // no call of `p` runs, and its reader starts after it
+            unsafe { *(binding.parts.params.as_ptr() as *mut u64).add(count) = 0 };
+        }
+    }
+}
+
 /// D899: pipeline `p`'s run (`f`) under its own parameter image: the binding's words with `p`'s late key words bound now
 /// (`Plan::late_words`), so a pipeline PostgreSQL never starts never evaluates them (a lazy build under an empty outer runs
 /// only from `build_wait`; a producer an empty build masks, `runs_empty`, binds none). An evaluation error is the
@@ -673,6 +690,7 @@ pub fn run_with_late<R>(entry: &mut Entry, exec: &mut Exec, binding: &mut Bindin
     }
     // D2105: an exec-pruned arm binds no late word either (`Plan::skips_whole`)
     if exec.runs_empty(p) || pruned {
+        empty_spools(exec.node().program(), binding, p);
         return f(entry, exec, binding);
     }
     // D1702: a late step's host may run an Init's members ahead (`prerun_members`): over this call's execution
