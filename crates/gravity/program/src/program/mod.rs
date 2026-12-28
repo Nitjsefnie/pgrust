@@ -193,8 +193,8 @@ pub fn lazy_probe(ps: &[Pipeline], i: usize) -> usize {
                     todo.push(r); // alloc: Program
                 }
             }
-            // (before the first reader it is the next arm of the same production)
-            if read && ps[r].produces() == Some(s) {
+            // (before the first reader, and waiting in the same probe, it is the next arm of the same production)
+            if (read || ps[r].lazy_for != ps[q].lazy_for) && ps[r].produces() == Some(s) {
                 break;
             }
         }
