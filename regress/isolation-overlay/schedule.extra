@@ -547,3 +547,4 @@ test: subplan-marks-parts
 test: right-semi-build
 test: cte-write-merge-append
 test: pgrc-ssi-write-first
+test: cte-raising-build

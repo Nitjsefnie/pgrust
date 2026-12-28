@@ -135,6 +135,15 @@ pub struct Exec {
     /// the members running), `NO_OWNER` outside one. `defer_fed` passes it by: it keeps its members' slots for the
     /// statement (D3515) and reads none of their rows.
     nest_owner: usize,
+    /// The end of the pipelines the innermost nested run (or run ahead) runs itself, `usize::MAX` outside one: `defer_fed`
+    /// holds no error for a build past it. A WITH query pulled inside a build's own run fed that build too: its feeder's
+    /// error was held for the build that was running, and the pull went on over the slots the hold had freed.
+    nest_end: usize,
+}
+
+/// `Exec::nest_end` of a run of `members` (program order).
+fn end_of(members: &[u16]) -> usize {
+    members.last().map_or(0, |&m| m as usize + 1)
 }
 
 /// `Exec::nest_owner` outside an out-of-order run.
@@ -783,7 +792,7 @@ impl Entry {
             return Err(e);
         }
         let empty_past = past_words(program.pipelines.len());
-        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER }) // alloc: Exec
+        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER, nest_end: usize::MAX }) // alloc: Exec
     }
 
     pub fn run(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, call: Call) -> Result<Step> {
@@ -983,7 +992,7 @@ impl Entry {
         debug_assert!(q0 <= q, "a build wait for a later pipeline's lazy build");
         let program = exec.node.program().clone();
         let _demand = crate::ahead_trace::demand(crate::ahead_trace::Origin::BuildWait, &program, b);
-        let r = self.out_of_order(exec, binding, &mut (0..q).filter(|&p| fed_lazy(&program, p, b, q0)), &mut |e, x, bd, p| if p != b && x.fed_before(p) { Ok(()) } else { run(e, x, bd, p) });
+        let r = self.out_of_order(exec, binding, b + 1, &mut (0..q).filter(|&p| fed_lazy(&program, p, b, q0)), &mut |e, x, bd, p| if p != b && x.fed_before(p) { Ok(()) } else { run(e, x, bd, p) });
         match r {
             Ok(()) => {
                 exec.node.built_pending(b);
@@ -1005,14 +1014,16 @@ impl Entry {
     /// opened yet (M8: an Init read by a late step as `q` starts, L0-k) has no attachment to hold. The run takes a hosted lane
     /// of its own (D1036, `Node::nested_lane`), `q`'s ordinal back after it. D4101: `q` is the run's owner meanwhile
     /// (`Exec::nest_owner`), and a pipeline a hold passed (`hold_and_pass`: op 14's fed build and its feeders, the next
-    /// pipeline left past them) is stepped past, as the top level's runner steps past it.
-    fn out_of_order(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, pipelines: &mut dyn Iterator<Item = usize>, run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<()> {
+    /// pipeline left past them) is stepped past, as the top level's runner steps past it; none at `end` or later is
+    /// (`Exec::nest_end`).
+    fn out_of_order(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, end: usize, pipelines: &mut dyn Iterator<Item = usize>, run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<()> {
         let q = exec.next_pipeline;
         // M8 (D1036): the run's hosted calls on a lane of their own (the outer row's pending results stay whole)
         let outer = exec.node.nested_lane()?;
         let h = exec.node.is_opened(q).then(|| exec.node.hold(q));
         exec.state = ExecState::Running;
         let owner = core::mem::replace(&mut exec.nest_owner, q);
+        let end = core::mem::replace(&mut exec.nest_end, end);
         let mut r = Ok(());
         let mut passed = 0;
         for p in pipelines {
@@ -1028,7 +1039,7 @@ impl Entry {
                 passed = exec.next_pipeline;
             }
         }
-        exec.nest_owner = owner;
+        (exec.nest_owner, exec.nest_end) = (owner, end);
         if let Some(h) = h {
             let back = exec.node.reattach(q, h);
             r = r.and(back);
@@ -1076,7 +1087,7 @@ impl Entry {
         }
         let (nest, resume_next, state) = (exec.node.nest(), exec.resume_next, exec.state);
         let rows = OutRows::hold(exec);
-        let r = self.out_of_order(exec, binding, &mut members.iter().filter(|&m| !lazy(m)).map(|&m| m as usize), run);
+        let r = self.out_of_order(exec, binding, end_of(members), &mut members.iter().filter(|&m| !lazy(m)).map(|&m| m as usize), run);
         let back = rows.put_back(exec);
         exec.node.unnest(nest);
         (exec.resume_next, exec.state) = (resume_next, state);
@@ -1096,14 +1107,22 @@ impl Entry {
         let (resume_next, state) = (exec.resume_next, exec.state);
         exec.state = ExecState::Running;
         let _ahead = crate::ahead_trace::scope(crate::ahead_trace::Origin::Ahead);
+        let end = core::mem::replace(&mut exec.nest_end, end_of(members));
         let mut r = Ok(());
+        let mut passed = 0;
         for &m in members {
+            // a build a hold passed with its feeders (`out_of_order`)
+            if (m as usize) < passed {
+                continue;
+            }
             exec.next_pipeline = m as usize;
             r = run(self, exec, binding, m as usize).and_then(|()| if gravity_abi::ctx::abort_set(binding.abort_flag) { Err(Error::Cancelled) } else { Ok(()) });
             if r.is_err() {
                 break;
             }
+            passed = exec.next_pipeline;
         }
+        exec.nest_end = end;
         exec.next_pipeline = q;
         (exec.resume_next, exec.state) = (resume_next, state);
         r
@@ -1206,9 +1225,16 @@ impl Entry {
                 exec.state = ExecState::Running;
                 let program = exec.node.program().clone();
                 let lazy = |m: u16| u16::try_from(program.pipelines[m as usize].lazy_for).is_ok_and(|q| members.contains(&q));
+                let end = core::mem::replace(&mut exec.nest_end, last as usize);
+                let mut passed = 0;
                 let mut r: Result<Pulled> = 'pull: {
                     for &m in producers {
                         if exec.node.pull_ran(last, m) {
+                            continue;
+                        }
+                        // a build a hold passed with its feeders (`out_of_order`)
+                        if (m as usize) < passed {
+                            exec.node.mark_pull_ran(last, m);
                             continue;
                         }
                         // D824 in a pulled set (a CTE's): a member that is the lazy build of a member probe, or a producer fed
@@ -1234,6 +1260,7 @@ impl Entry {
                         if gravity_abi::ctx::abort_set(binding.abort_flag) {
                             break 'pull Err(Error::Cancelled);
                         }
+                        passed = exec.next_pipeline;
                         exec.node.mark_pull_ran(last, m);
                         exec.state = ExecState::Running;
                     }
@@ -1267,6 +1294,7 @@ impl Entry {
                         }
                     }
                 };
+                exec.nest_end = end;
                 match &r {
                     Ok(Pulled::Done) => exec.node.pull_over(last, true),
                     Ok(Pulled::Stopped) => {}
@@ -1535,7 +1563,8 @@ impl Entry {
     /// D4101 (k2): inside an out-of-order run (a nest's rerun set run per outer row) the run's owner (`Exec::nest_owner`)
     /// lists its members' slots among those it consumes, kept for the statement (D3515), and reads none of their rows: the
     /// walk and the read-by-nothing-past-`b` test pass it by. A top-level run has no owner, and the walk is as before.
-    /// D4800: never a lazy build `b` (`waited`): its feeders' error is the wait's, `Err(e)`.
+    /// D4800: never a lazy build `b` (`waited`): its feeders' error is the wait's, `Err(e)`. Nor one a nested run does not
+    /// run itself (`Exec::nest_end`): the error ends that run, and is held, if at all, as the error of the call it ran in.
     pub fn defer_fed<'m>(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, merge_for: &dyn Fn(usize) -> &'m dyn Merge, p: usize, e: Error) -> Result<()> {
         crate::note_ahead(exec.node.program(), p, &e);
         let n = exec.node.program().pipelines.len();
@@ -1555,7 +1584,7 @@ impl Entry {
         let mut x = p;
         let b = loop {
             let c = last(x);
-            if c <= x || c >= n || exec.node.program().pipelines[c].produces().is_none() {
+            if c <= x || c >= n.min(exec.nest_end) || exec.node.program().pipelines[c].produces().is_none() {
                 return Err(e);
             }
             if merge_for(c).defers() {
@@ -1848,7 +1877,7 @@ impl Entry {
         // D732: a COPY mark's scan emits the stopped row's stored datum alone
         node.set_copies(Some(r.positions));
         let empty_past = past_words(node.program().pipelines.len());
-        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER }; // alloc: Exec
+        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER, nest_end: usize::MAX }; // alloc: Exec
         let mut ran = Ok(());
         while exec.next_pipeline < stopped && ran.is_ok() {
             let q = exec.next_pipeline;
