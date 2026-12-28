@@ -1,0 +1,70 @@
+Parsed test spec with 1 sessions
+
+starting permutation: notin both out max
+step notin: select f.id, l.x from few f cross join lateral unnest(array[f.g, 1]) l(x) where l.x not in (select g from bad where g is not null) order by 1, 2;
+id|x
+--+-
+ 1|1
+ 1|1
+ 2|1
+ 3|1
+ 4|0
+ 4|1
+ 5|1
+ 5|1
+ 6|1
+ 7|1
+ 8|0
+ 8|1
+(12 rows)
+
+step both: select f.id, l.x from few f cross join lateral generate_series(1, f.g) l(x) where l.x not in (select g from bad where g is not null) and l.x <> f.id order by 1, 2;
+id|x
+--+-
+ 2|1
+ 3|1
+ 5|1
+ 6|1
+ 7|1
+(5 rows)
+
+step out: select f.id, l.x, l.x in (select g from bad) i from few f cross join lateral unnest(array[f.g, 1]) l(x) order by 1, 2;
+id|x|i
+--+-+-
+ 1|1| 
+ 1|1| 
+ 2|1| 
+ 2|2|t
+ 3|1| 
+ 3|3|t
+ 4|0| 
+ 4|1| 
+ 5|1| 
+ 5|1| 
+ 6|1| 
+ 6|2|t
+ 7|1| 
+ 7|3|t
+ 8|0| 
+ 8|1| 
+(16 rows)
+
+step max: select f.id, l.x from few f left join lateral unnest(array[f.g, 1]) l(x) on l.x < (select max(g) from bad) and l.x not in (select g from bad where g > 2) order by 1, 2;
+id|x
+--+-
+ 1|1
+ 1|1
+ 2|1
+ 2|2
+ 3|1
+ 4|0
+ 4|1
+ 5|1
+ 5|1
+ 6|1
+ 6|2
+ 7|1
+ 8|0
+ 8|1
+(14 rows)
+

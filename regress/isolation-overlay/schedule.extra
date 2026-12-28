@@ -563,3 +563,4 @@ test: join-held-text
 test: pgrc-dropped-column-trigger
 test: cte-shared-with-set
 test: pgrc-rewritten-trigger
+test: srf-filter-subplan
