@@ -2364,8 +2364,8 @@
     43465
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/session.rs": [
-    6451,
-    20840
+    6431,
+    20975
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/slot_events.rs": [
     902,

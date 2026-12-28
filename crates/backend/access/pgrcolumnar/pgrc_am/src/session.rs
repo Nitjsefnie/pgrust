@@ -15,15 +15,12 @@ use types_error::PgResult;
 thread_local! {
     // ONE block (TLS census +1): writer registry,
     // the once-per-backend hook-registration latch, the relcache
-    // invalidation-callback latch (inval.rs's), and the per-statement
-    // election-candidate cache (ingest.rs's — CodecCandidates is a pure
-    // function of the relation schema; rebuilt per transaction, purged with
-    // the writers). Co-located so the crate stays at exactly one census row.
+    // invalidation-callback latch (inval.rs's), and the election-candidate cache
+    // (ingest.rs's). Co-located so the crate stays at one census row.
     static WRITERS: RefCell<WriterRegistry> = RefCell::new(WriterRegistry::new());
     static HOOKS_REGISTERED: Cell<bool> = const { Cell::new(false) };
     static INVAL_REGISTERED: Cell<bool> = const { Cell::new(false) };
-    static CANDIDATES: RefCell<BTreeMap<u64, pgrc_write::elect::CodecCandidates>> =
-        const { RefCell::new(BTreeMap::new()) };
+    static CANDIDATES: RefCell<BTreeMap<u64, Candidates>> = const { RefCell::new(BTreeMap::new()) };
     // relfilenumber → folded footer facts (footer.rs — plan/ANALYZE-time
     // rows/bytes/NDV and zone columns, keyed inside the entry by the catalog
     // generation they were folded from, by identity (GENID / D1128: a
@@ -31,8 +28,7 @@ thread_local! {
     // precedes every read makes a stale serve structurally impossible, so
     // entries live for the session like the old AM's part cache; they end
     // when its thread parks for the next session or exits, end_footer_facts).
-    static FOOTER_FACTS: RefCell<BTreeMap<u64, crate::footer::SessionFacts>> =
-        const { RefCell::new(BTreeMap::new()) };
+    static FOOTER_FACTS: RefCell<BTreeMap<u64, crate::footer::SessionFacts>> = const { RefCell::new(BTreeMap::new()) };
     // front_claim.rs (D1159 c): this transaction's front writes (heap relid, subtransaction, registered epoch), and
     // committed registrations waiting for their invalidations to be sent (heap relid, epoch).
     static FRONT_SEEN: RefCell<Vec<(u32, u32, Option<u64>)>> = const { RefCell::new(Vec::new()) };
@@ -194,12 +190,16 @@ fn end_footer_facts() {
     }
 }
 
-/// Per-relfilenumber election-candidate cache accessor (ingest.rs builds
-/// entries lazily from the relation schema; cleared with the writer purge
-/// so schema lifetime is bounded by the transaction).
-pub fn with_candidates<R>(
-    f: impl FnOnce(&mut BTreeMap<u64, pgrc_write::elect::CodecCandidates>) -> R,
-) -> R {
+/// A table's election candidates, with the type, typmod and collation of each column they were made for: an ALTER or a
+/// ROLLBACK TO in the same transaction keeps the relfilenumber.
+pub struct Candidates {
+    pub columns: Vec<(types_core::Oid, i32, types_core::Oid)>,
+    pub cands: pgrc_write::elect::CodecCandidates,
+}
+
+/// The election-candidate cache by relfilenumber (ingest.rs builds its
+/// entries; cleared with the writer purge at the transaction's end).
+pub fn with_candidates<R>(f: impl FnOnce(&mut BTreeMap<u64, Candidates>) -> R) -> R {
     let r = CANDIDATES.with(|c| f(&mut c.borrow_mut()));
     refit_candidates();
     r
@@ -207,7 +207,7 @@ pub fn with_candidates<R>(
 
 fn refit_candidates() {
     const NODE: usize = 2 * size_of::<usize>();
-    refit(&CANDS_CHARGE, CANDIDATES.with(|c| c.borrow().values().map(|v| size_of::<(u64, pgrc_write::elect::CodecCandidates)>() + NODE + v.heap_bytes()).sum()));
+    refit(&CANDS_CHARGE, CANDIDATES.with(|c| c.borrow().values().map(|v| size_of::<(u64, Candidates)>() + NODE + v.columns.capacity() * size_of::<(types_core::Oid, i32, types_core::Oid)>() + v.cands.heap_bytes()).sum()));
 }
 
 /// The inval-callback latch accessor (the cell lives in this crate's single
@@ -401,7 +401,7 @@ pub(crate) mod tests {
                 .with_column(1, 0, pgrc_write::elect::ColumnPosture::default())
                 .with_column(2, 0, pgrc_write::elect::ColumnPosture::default());
             with_candidates(|m| {
-                m.insert(7, cands);
+                m.insert(7, Candidates { columns: Vec::new(), cands });
             });
             assert!(owner_row(session).committed > grown, "the election candidates too");
             purge_writers();

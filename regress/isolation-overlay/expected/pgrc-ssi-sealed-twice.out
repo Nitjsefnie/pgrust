@@ -1,0 +1,92 @@
+Parsed test spec with 3 sessions
+
+starting permutation: rb mv wb wi wc mv2 rw rs rc mc
+step rb: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS one;
+one
+---
+  1
+(1 row)
+
+step mv: VACUUM st_c;
+step wb: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM st_d;
+count
+-----
+    0
+(1 row)
+
+step wi: INSERT INTO st_c VALUES (900, 0);
+step wc: COMMIT;
+step mv2: VACUUM st_c;
+step rw: INSERT INTO st_d VALUES (1, 1);
+step rs: SELECT count(*) FROM st_c WHERE id = 900;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step rc: COMMIT;
+step mc: SELECT (SELECT count(*) FROM st_c) AS c, (SELECT count(*) FROM st_d) AS d;
+ c|d
+--+-
+31|0
+(1 row)
+
+
+starting permutation: rb mv wb wi wc rw rs rc mc
+step rb: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS one;
+one
+---
+  1
+(1 row)
+
+step mv: VACUUM st_c;
+step wb: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM st_d;
+count
+-----
+    0
+(1 row)
+
+step wi: INSERT INTO st_c VALUES (900, 0);
+step wc: COMMIT;
+step rw: INSERT INTO st_d VALUES (1, 1);
+step rs: SELECT count(*) FROM st_c WHERE id = 900;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step rc: COMMIT;
+step mc: SELECT (SELECT count(*) FROM st_c) AS c, (SELECT count(*) FROM st_d) AS d;
+ c|d
+--+-
+31|0
+(1 row)
+
+
+starting permutation: rb mv wb wq wc mv2 rs rc mc
+step rb: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS one;
+one
+---
+  1
+(1 row)
+
+step mv: VACUUM st_c;
+step wb: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM st_d;
+count
+-----
+    0
+(1 row)
+
+step wq: SELECT count(*) FROM st_c WHERE id = 5;
+count
+-----
+    1
+(1 row)
+
+step wc: COMMIT;
+step mv2: VACUUM st_c;
+step rs: SELECT count(*) FROM st_c WHERE id = 900;
+count
+-----
+    0
+(1 row)
+
+step rc: COMMIT;
+step mc: SELECT (SELECT count(*) FROM st_c) AS c, (SELECT count(*) FROM st_d) AS d;
+ c|d
+--+-
+30|0
+(1 row)
+

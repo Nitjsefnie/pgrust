@@ -13,7 +13,7 @@ use pgrc_format::manifest::{SegState, SegmentRecord};
 use tableam_vocab::{Snapshot, SO_ALLOW_PAGEMODE, SO_TYPE_SEQSCAN};
 use types_core::{ForkNumber, InvalidTransactionId, TransactionId};
 use types_error::{PgError, PgResult};
-use types_rel::Relation;
+use types_rel::{AccessShareLock, NoLock, Relation};
 use types_scan::sdir::ScanDirection;
 use types_snapshot::{SnapshotData, SnapshotType};
 use types_tuple::ItemPointerData;
@@ -129,7 +129,8 @@ pub fn predicate_lock(rel: &Relation<'_>, snap: &Snapshot<'_>) -> PgResult<()> {
     match snap.as_deref().filter(|s| s.snapshot_type != SnapshotType::SNAPSHOT_ANY && xact::IsolationIsSerializable()) {
         Some(s) => {
             predicate_seams::predicate_lock_relation::call(rel, s)?;
-            conflict_out(rel, s)
+            conflict_out(rel, s)?;
+            conflict_out_sealed(rel, snap, s)
         }
         None => Ok(()),
     }
@@ -145,6 +146,31 @@ pub(crate) fn conflict_out(rel: &Relation<'_>, snap: &SnapshotData<'_>) -> PgRes
     }
     for fxid in pgrc_am::catalog::writers(crate::ring::rel_slot(rel)) {
         conflict_out_with(rel, fxid as TransactionId, snap)?;
+    }
+    Ok(())
+}
+
+/// [`conflict_out`] with the writers of a segment that was opened and sealed after the snapshot: the scan reads neither
+/// it nor its part, and the part names only who sealed it. Its rows stay while the snapshot is in use, so a heap scan
+/// of them makes the check.
+fn conflict_out_sealed(rel: &Relation<'_>, snapshot: &Snapshot<'_>, snap: &SnapshotData<'_>) -> PgResult<()> {
+    if !predicate_seams::check_for_serializable_conflict_out_needed::call(rel, snap)? {
+        return Ok(());
+    }
+    let sealed = crate::ring::sealed_since(rel, snap)?;
+    if sealed.is_empty() {
+        return Ok(());
+    }
+    let ctx = mcx::MemoryContext::new("pgrc sealed conflicts");
+    for r in sealed {
+        let seg = table::table_open(ctx.mcx(), r.relid, AccessShareLock)?;
+        let scanned = (|| {
+            let mut scan = heapam::heap_beginscan(ctx.mcx(), &seg, snapshot.clone(), 0, PgVec::new_in(ctx.mcx()), None, SO_TYPE_SEQSCAN | SO_ALLOW_PAGEMODE)?;
+            while heapam::heap_getnext(&mut scan, ScanDirection::ForwardScanDirection)?.is_some() {}
+            heapam::heap_endscan(scan)
+        })();
+        seg.close(NoLock)?;
+        scanned?;
     }
     Ok(())
 }

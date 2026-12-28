@@ -61,6 +61,18 @@ pub fn newer_segments(rel: &Relation<'_>, view: Option<&Generation>) -> PgResult
     Ok(unlisted(view.map_or(&[][..], records), records(&newest)))
 }
 
+/// The sealed segments of the newest generation that the view of `snap` lists in no state: opened and sealed after it.
+pub(crate) fn sealed_since(rel: &Relation<'_>, snap: &types_snapshot::SnapshotData<'_>) -> PgResult<Vec<SegmentRecord>> {
+    let Some(newest) = newest(rel)?.filter(|g| records(g).iter().any(|r| r.state == SegState::Sealed)) else { return Ok(Vec::new()) };
+    let view = view_under(rel, snap)?;
+    Ok(sealed_unlisted(view.as_deref().map_or(&[][..], records), records(&newest)))
+}
+
+fn sealed_unlisted(view: &[SegmentRecord], newest: &[SegmentRecord]) -> Vec<SegmentRecord> {
+    let listed = |r: &SegmentRecord| view.iter().any(|v| v.relid == r.relid && v.part_no == r.part_no);
+    newest.iter().filter(|r| r.state == SegState::Sealed && !listed(r)).copied().collect()
+}
+
 pub(crate) fn head_is(rel: &Relation<'_>, gen: u64) -> bool {
     catalog::head(rel_slot(rel)) == Some(gen)
 }
@@ -357,6 +369,7 @@ mod tests {
         assert_eq!(slots(unlisted(&view, &newest)), vec![1, 2], "a listed segment is read already; a sealed one is a part; a reused slot is a new segment");
         assert_eq!(slots(unlisted(&[], &newest)), vec![0, 1, 2], "a snapshot that sees no generation");
         assert!(unlisted(&newest, &newest).is_empty());
+        assert_eq!(slots(sealed_unlisted(&view, &newest)), vec![3], "opened and sealed after the view: its rows are read for their writers alone");
     }
 
     #[test]
