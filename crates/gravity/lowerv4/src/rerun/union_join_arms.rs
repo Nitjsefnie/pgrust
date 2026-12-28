@@ -59,13 +59,6 @@ impl<'g> Gx<'g, '_> {
     pub(crate) fn union_feeds(&self, p: usize) -> Vec<usize> {
         crate::rerun::union_arms::union_of(&self.pipelines()[p]).map_or_else(Vec::new, |u| feeds(self, p, u.0))
     }
-
-    /// Every child of the MergeAppend pipeline `p` merges (none when it merges none): they all write the one sorted slot,
-    /// whose life (`life_of`) is the last child's alone.
-    pub(crate) fn merge_feeds(&self, p: usize) -> PgVec<'g, usize> {
-        let slot = self.pipelines()[p].ops.iter().find_map(|op| if let Op::Append(AppendDesc::Merge { slot, .. }) = op { Some(*slot) } else { None });
-        slot.and_then(|s| Some(arms_upto(self, self.life_of(p, s)?.0 as usize, s))).unwrap_or_else(|| PgVec::new_in(self.mcx))
-    }
 }
 
 /// D1486's arms rule for a union PostgreSQL may not read to its end (union_arms.rs admit): every feed is `quiet_arm`,

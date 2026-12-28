@@ -891,17 +891,33 @@ impl<'g, 'p> Gx<'g, 'p> {
         (0..k.min(self.graph.pipelines.len())).rev().find(|&i| breaker_of(&self.graph.pipelines[i].desc).is_some_and(|b| b.slot == slot)).map(|i| LifeId(i as u16))
     }
 
-    /// Pipelines `out` and, transitively, the producers of the slots they read, every arm of a union counted (D4153):
-    /// `life_of` names one producer per slot, a streamed union's last arm (its other arms write the same slot: `run_arms`)
-    /// or a settled union's or MergeAppend's last feed (`union_feeds`, `merge_feeds`), so each member's arms join the set too.
+    /// What fills the slots pipeline `q` reads, an embedded inner's among them (its owner lists them), and `q`'s own other
+    /// arms: `life_of` names one producer per slot, a streamed union's last arm (its other arms write the same slot:
+    /// `run_arms`) or a settled union's or MergeAppend's last feed, every one of which counts, whichever pipeline or inner
+    /// holds the op that reads them. A graph pipeline's feeders alone are named, `q` none of them.
+    pub(crate) fn producers_of(&self, q: usize) -> PgVec<'g, usize> {
+        let ps = self.pipelines();
+        let mut out = self.run_arms(q);
+        let src = if let Source::Breaker { slot } = ps[q].source { Some(slot) } else { None };
+        for s in ps[q].desc.consumes.iter().copied().chain(src) {
+            let Some(l) = self.life_of(q, s).map(|l| l.0 as usize).filter(|&l| l < ps.len()) else { continue };
+            if crate::rerun::union_arms::feed_of(&ps[l]) == Some(s) {
+                out.extend_in(crate::rerun::union_join_arms::arms_upto(self, l, s));
+            } else {
+                out.push_in(l);
+            }
+        }
+        out
+    }
+
+    /// Pipelines `out` and, transitively, all that fill the slots they read (`producers_of`).
     pub fn with_producers(&self, seed: impl IntoIterator<Item = usize>) -> PgVec<'g, usize> {
         let mut out: PgVec<'g, usize> = PgVec::new_in(self.mcx);
         out.extend_in(seed);
         let mut i = 0;
         while let Some(&q) = out.get(i) {
             i += 1;
-            let lives = self.pipelines()[q].desc.consumes.iter().filter_map(|&s| self.life_of(q, s)).map(|l| l.0 as usize);
-            for l in lives.chain(self.run_arms(q)).chain(self.union_feeds(q)).chain(self.merge_feeds(q)) {
+            for l in self.producers_of(q) {
                 if !out.contains(&l) {
                     out.push_in(l);
                 }

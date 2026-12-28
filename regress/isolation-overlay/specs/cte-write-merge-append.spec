@@ -18,6 +18,8 @@ step none	{ WITH d AS (INSERT INTO wma_l SELECT id FROM (SELECT id FROM wma_p OR
 step one	{ WITH d AS (INSERT INTO wma_l SELECT id FROM (SELECT id FROM wma_p ORDER BY g, id) a RETURNING id) SELECT id FROM d LIMIT 1; }
 step false	{ WITH d AS (INSERT INTO wma_l SELECT id FROM (SELECT id FROM wma_p ORDER BY g, id) a RETURNING id) SELECT id FROM d WHERE (SELECT false); }
 step distinct	{ WITH d AS (INSERT INTO wma_l SELECT DISTINCT g FROM wma_p RETURNING id) SELECT id FROM d LIMIT 0; }
+step nest	{ SET LOCAL enable_material = off; WITH d AS (INSERT INTO wma_l SELECT a.id FROM (SELECT g FROM wma_p WHERE id < 3 LIMIT 1) t, (SELECT id FROM wma_p ORDER BY g, id) a RETURNING id) SELECT id FROM d LIMIT 0; }
+step anti	{ SET LOCAL enable_material = off; SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off; WITH d AS (INSERT INTO wma_l SELECT t.i FROM generate_series(1, 14) t(i) WHERE NOT EXISTS (SELECT FROM (SELECT g, id FROM wma_p ORDER BY g, id OFFSET 0) s WHERE s.id = t.i) RETURNING id) SELECT id FROM d LIMIT 0; }
 step rows	{ SELECT count(*), sum(id) FROM wma_l; }
 teardown	{ ROLLBACK; }
 
@@ -25,3 +27,5 @@ permutation none rows
 permutation one rows
 permutation false rows
 permutation distinct rows
+permutation nest rows
+permutation anti rows
