@@ -165,11 +165,19 @@ impl ArmNode for Exec {
 
 impl Live for ArmSort {
     fn answers(&self) -> u16 {
-        crate::ops::ask::MERGE | crate::ops::ask::AFTER
+        crate::ops::ask::MERGE | crate::ops::ask::AFTER | crate::ops::ask::REOPEN
     }
 
     fn merge_for(&self, pipeline: usize) -> Option<&dyn Merge> {
         self.is_arm(pipeline).then_some(&self.run as &dyn Merge)
+    }
+
+    /// The runs held of a run that ended before its last arm (that arm's error held, `Entry::defer_fed`) are no part of the next.
+    fn reopen(&self, members: &[u16]) -> types_error::PgResult<()> {
+        if members.iter().any(|&m| self.is_arm(m as usize)) {
+            self.held.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        Ok(())
     }
     fn after_pipeline(&self, pipeline: usize, exec: &mut Exec) -> Option<Result<()>> {
         self.is_arm(pipeline).then(|| self.after(pipeline, exec))
@@ -377,6 +385,24 @@ mod tests {
         got.sort_unstable();
         assert_eq!(got, vec![1, 2, 3, 5, 7, 8, 9]); // alloc: Cold
         assert_ne!(unsafe { (*(m.leader.as_ptr() as *const SortRun)).pad[0] }, RUN_SEALED, "no sealed run beside the stream");
+    }
+
+    /// Arm 1 raised and its error was held, so no last arm took arm 0's run: a rerun of the arms starts without it.
+    #[test]
+    fn a_run_cut_short_leaves_no_rows_to_the_next() {
+        let (a, mut m) = arms(2, Some((2, 0)));
+        let cut = [run(&[9, 1, 5], 1)];
+        fold(&a, &mut m, 0, &cut);
+        a.after(0, &mut m).unwrap();
+        a.reopen(&[5]).unwrap();
+        assert_eq!(a.held.lock().unwrap().len(), 1, "a set without the arms leaves their run");
+        a.reopen(&[0, 1]).unwrap();
+        let (x, y) = ([run(&[8, 3], 2)], [run(&[4, 2], 3)]);
+        fold(&a, &mut m, 0, &x);
+        a.after(0, &mut m).unwrap();
+        fold(&a, &mut m, 1, &y);
+        a.after(1, &mut m).unwrap();
+        check(&m.leader, &[x[0].clone(), y[0].clone()]);
     }
 
     /// M3-MERGE's feeders: in the run 0..4 only 1 and 3 produce the slot; 0 and 2 are no arm (no merge, no after), the

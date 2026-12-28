@@ -1294,6 +1294,11 @@ impl Plan for RunnerPlan {
                 word.set(if drain_on_leader(exec, slot, pipe.produces()).unwrap_or(false) { word.get() | bit } else { word.get() & !bit });
             }
         }
+        // op 14, fed (`Entry::defer_fed`): its error is held and the build it feeds passed with it: its slot is free, and
+        // nothing reads what it made
+        if exec.next_pipeline() > pipeline + 1 {
+            return Ok(());
+        }
         if let Some(r) = producer_ran(&self.program.pipelines, pipeline, exec, parts_of, &mut set_total, |e| self.v4.after_pipeline(pipeline, e)) {
             return r;
         }
