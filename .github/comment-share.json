@@ -10148,8 +10148,8 @@
     4342
   ],
   "crates/gravity/decompose/src/ops/subplan/mod.rs": [
-    22799,
-    62600
+    20017,
+    57352
   ],
   "crates/gravity/decompose/src/ops/window.rs": [
     17883,
@@ -11452,8 +11452,8 @@
     7597
   ],
   "crates/gravity/exec/src/admit/mod.rs": [
-    59870,
-    153795
+    59196,
+    152477
   ],
   "crates/gravity/exec/src/admit/plan.rs": [
     596,
@@ -11692,8 +11692,8 @@
     3117
   ],
   "crates/gravity/exec/src/ops/mod.rs": [
-    11528,
-    28517
+    9997,
+    26043
   ],
   "crates/gravity/exec/src/ops/modifytable/after_query.rs": [
     3225,
@@ -14808,8 +14808,8 @@
     8912
   ],
   "crates/gravity/lowerv4/src/effects.rs": [
-    57064,
-    149469
+    51723,
+    141193
   ],
   "crates/gravity/lowerv4/src/effects/agreement.rs": [
     8027,
@@ -15068,8 +15068,8 @@
     20620
   ],
   "crates/gravity/lowerv4/src/frame/frame.rs": [
-    29581,
-    108296
+    27346,
+    102848
   ],
   "crates/gravity/lowerv4/src/frame/hoist.rs": [
     3103,
@@ -15172,8 +15172,8 @@
     3616
   ],
   "crates/gravity/lowerv4/src/frame/px.rs": [
-    28336,
-    54081
+    26428,
+    51445
   ],
   "crates/gravity/lowerv4/src/frame/raw.rs": [
     2864,
@@ -15216,8 +15216,8 @@
     49192
   ],
   "crates/gravity/lowerv4/src/hir.rs": [
-    28620,
-    82120
+    26917,
+    78362
   ],
   "crates/gravity/lowerv4/src/hir/raw.rs": [
     6322,
@@ -15672,8 +15672,8 @@
     1412
   ],
   "crates/gravity/lowerv4/src/ops/ctescan/lower.rs": [
-    31486,
-    65693
+    28428,
+    60530
   ],
   "crates/gravity/lowerv4/src/ops/ctescan/mod.rs": [
     72,
@@ -15776,8 +15776,8 @@
     14585
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/drain/lower.rs": [
-    37417,
-    84241
+    36669,
+    82770
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/drain/mod.rs": [
     80,
@@ -16072,8 +16072,8 @@
     27492
   ],
   "crates/gravity/lowerv4/src/ops/material/lower.rs": [
-    9029,
-    27238
+    8943,
+    27202
   ],
   "crates/gravity/lowerv4/src/ops/material/mod.rs": [
     73,
@@ -16264,8 +16264,8 @@
     9631
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/returning.rs": [
-    10421,
-    26911
+    8758,
+    23779
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/rowop.rs": [
     17902,
@@ -16320,8 +16320,8 @@
     6566
   ],
   "crates/gravity/lowerv4/src/ops/nestloop/lower.rs": [
-    8480,
-    29858
+    7656,
+    27515
   ],
   "crates/gravity/lowerv4/src/ops/nestloop/mod.rs": [
     73,
@@ -16788,8 +16788,8 @@
     2522
   ],
   "crates/gravity/lowerv4/src/ops/srf/project_set.rs": [
-    7830,
-    25126
+    7080,
+    23350
   ],
   "crates/gravity/lowerv4/src/ops/srf/reopen_once.rs": [
     2900,
@@ -17172,8 +17172,8 @@
     55977
   ],
   "crates/gravity/lowerv4/src/rerun/inner_arms.rs": [
-    13691,
-    41089
+    12898,
+    39417
   ],
   "crates/gravity/lowerv4/src/rerun/inner_arms_gate.rs": [
     1811,
@@ -17292,8 +17292,8 @@
     17309
   ],
   "crates/gravity/lowerv4/src/step/expr.rs": [
-    15174,
-    53172
+    14797,
+    51916
   ],
   "crates/gravity/lowerv4/src/step/expr_ext.rs": [
     3027,
@@ -19192,8 +19192,8 @@
     2405
   ],
   "scripts/ci/dependabot_allow.py": [
-    694,
-    1838
+    652,
+    1816
   ],
   "scripts/ci/instruction_budget.py": [
     830,
