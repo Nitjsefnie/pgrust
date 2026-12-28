@@ -27,8 +27,16 @@ fn binding_ref(snap: &Rc<SnapshotData<'static>>) -> BindingRef<'static> {
 fn install_bitmap() {
     install();
     if !xact_seams::isolation_is_serializable::is_installed() {
-        xact_seams::isolation_is_serializable::set(|| false);
+        xact_seams::isolation_is_serializable::set(|| {
+            assert!(!CUT.get(), "a bind cut off");
+            false
+        });
     }
+}
+
+std::thread_local! {
+    /// The seam a paged source's bind asks once its scans have begun panics, as a refused memory request does.
+    static CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A one-key probe of the fixture index over column 1 (`col <op> $1`), as a bitmap walk's recipe.
@@ -133,6 +141,25 @@ fn a_bitmap_tree_intersects_and_unions_its_probes() {
     assert_eq!(vals(&mut nested, &[590, 595, 3]), vec![3, 595]);
     nested.unbind();
     quiesced();
+}
+
+/// A bind that unwinds with the scans of a tree's leaves begun leaves a source that drops them before the context they are in.
+#[test]
+fn a_tree_whose_bind_unwound_drops_its_scans_first() {
+    let _g = serial();
+    install_bitmap();
+    reset_fixture();
+    let ctx: &'static MemoryContext = Box::leak(Box::new(MemoryContext::new("m2-bitmap-cut")));
+    let mcx = ctx.mcx();
+    load_rows(mcx, &(0..600).collect::<Vec<i32>>());
+    let snap = static_mvcc_snapshot();
+    let l = vec![leaf(mcx, OP_INT4EQ, F_INT4EQ), leaf(mcx, OP_INT4EQ, F_INT4EQ)];
+    let mut s = BitmapSource::new(l[0].clone(), None).with_tree(Tree::new(TreeRecipe { leaves: l, shape: Shape::Or(vec![Shape::Leaf(0), Shape::Leaf(1)]) })).paged(true);
+    CUT.set(true);
+    let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.bind(&binding_ref(&snap)).is_ok()));
+    CUT.set(false);
+    assert!(cut.is_err(), "the bind was cut off");
+    drop(s);
 }
 
 /// EXPLAIN ANALYZE's counters of a tree: each leaf's tuples and the builds that reached it, a NULL key's among them; an AND

@@ -69,7 +69,6 @@ pub struct BitmapSource {
     vbuf: Vec<Word>,
     nbuf: Vec<u8>,
     cur: Cursor,
-    scratch: NodeScratch,
     /// M2 (hosts v4/m2_bitmap.rs): page windows for a site that keeps an Offset lane, and a BitmapAnd / BitmapOr tree.
     page: Option<crate::ops::scan::bitmap_window::PageBatch>,
     /// The bound relation's pages are heap's: `page`'s windows read them; another AM's rows come one per window.
@@ -85,6 +84,9 @@ pub struct BitmapSource {
     /// D4528: the plain images of one seek's compressed or external search arrays (`bitmap_window::bind_words`), reset at
     /// the next seek that expands one; read only by the bitmap build that follows the seek (index_source's D2181 rule).
     seek_images: crate::ops::scan::raw::SeekImages,
+    /// The contexts the scans, the bitmap, the slot and the tree's scans live in. Last: it drops after all of them, also
+    /// where a bind did not come back (a refused memory request unwinds past `abandon_bind`).
+    scratch: NodeScratch,
 }
 
 impl BitmapSource {
