@@ -23,6 +23,10 @@
 //! The functions: srf/iter.rs's open-coded iterators (no host, no memory per element). A LIMIT after the step cuts the set
 //! loop where PG's lazy ProjectSet stops (step/limit.rs exits the pipeline after the count; srf/limit_cut.rs's rule).
 //! Owner M5-PSET.
+mod early;
+pub(crate) use early::early_entries;
+use early::{acting_subplan, plain};
+
 use gravity_decompose::effects;
 use gravity_decompose::ops::shared::srf::SrfPlace;
 use gravity_decompose::Op;
@@ -222,51 +226,6 @@ const EARLY_TYPES: [u32; 5] = [types_core::catalog::INT8OID, types_core::catalog
 /// The early entries' frame words: `WordKey::Open` indices from `EARLY_WORD` (past the iterators' and the host sets'
 /// `128 + i`), two per entry.
 const EARLY_WORD: usize = 200;
-
-/// D2032 (the user's 19:51Z ruling does not cover it: PG fixes this order under every plan): the resnos of ProjectSet op
-/// `j`'s plain entries that act and come before a set function whose arguments act, in the target list's order. PG's first
-/// call of the row evaluates the target list left to right, the entry and then those arguments; this step runs every
-/// function's arguments at its open, so it runs such an entry itself, just before them, and at each later output in its set
-/// loop, into cell `functions.len() + i` of its row. The Project reads the cell (step/project.rs `Entry::early`).
-pub(crate) fn early_entries<'g>(px: &Px<'g, '_>, k: usize, j: usize) -> PgVec<'g, i16> {
-    let mcx = px.mcx();
-    let gx = px.gx;
-    let p = &gx.pipelines()[k];
-    let Some(Op::Srf(d)) = p.ops.get(j) else { return PgVec::new_in(mcx) };
-    let ecx = effects::Cx::without_stmt(gx.facts, px.arena);
-    // evaluating it acts: a VOLATILE call (the effects home, `DECISIONS.md` 3), or a SubPlan whose step acts
-    let acting = |e| effects::of_expr(&ecx, e, &effects::PLAIN).acts || acting_subplan(p, e);
-    let (mut out, mut pending): (PgVec<'g, i16>, PgVec<'_, i16>) = (PgVec::new_in(mcx), PgVec::new_in(mcx));
-    for te in d.tlist.iter().filter_map(|n| n.as_target_entry()) {
-        match d.functions.iter().find(|f| f.resno == te.resno) {
-            Some(f) if f.args.iter().any(&acting) => out.extend_in(pending.drain(..)),
-            Some(_) => {}
-            None if !plain(te.expr) && acting(te.expr) => pending.push_in(te.resno),
-            None => {}
-        }
-    }
-    out
-}
-
-/// Whether `e` reads a SubPlan whose step acts (`SubPlanDesc::effects`): PG evaluates it again in the ending call.
-fn acting_subplan(p: &gravity_decompose::PipelineNode<'_>, e: Node<'_>) -> bool {
-    let mut hit = false;
-    gravity_decompose::expr::walk(e, &mut |x| {
-        hit |= x.as_sub_plan().is_some_and(|s| p.ops.iter().any(|o| matches!(o, Op::SubPlan(t) if t.plan_id == s.plan_id && t.effects().acts)));
-        !hit
-    });
-    hit
-}
-
-/// `e` is a Var or a Const, through any RelabelType: evaluating it cannot raise.
-fn plain(e: Node<'_>) -> bool {
-    crate::stack_check();
-    match e.node_tag() {
-        NodeTag::T_Var | NodeTag::T_Const => true,
-        NodeTag::T_RelabelType => e.as_relabel_type().is_some_and(|r| plain(r.arg)),
-        _ => false,
-    }
-}
 
 impl<'g> PSet<'g> {
     /// PG's first call of the row, in the target list's order: the plain entries that can raise before a raising open, then

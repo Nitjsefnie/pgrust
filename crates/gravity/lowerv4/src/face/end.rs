@@ -289,8 +289,6 @@ pub trait EndMech {
     fn copies_row(&self) -> bool {
         false
     }
-    /// The end rewinds the result region after a push (the out-block sink): the frame then tells it where the row of an
-    /// expanding step begins (`Env::floor`).
     fn rewinds(&self) -> bool {
         false
     }

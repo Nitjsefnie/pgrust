@@ -10,6 +10,9 @@
 //! key by value or a text key (its held copy compared past its prefix word: runs/merge_pull_cmp.rs, V4R-458), another
 //! column by value or a varlena (its held copy: runs/merge_pull_copy.rs). Any arm count whose words fit. Budget 400 lines.
 //! Owner M3-MERGE.
+mod held;
+use held::{arms_never, raise_held};
+
 use gravity_decompose::ops::shared::append::AppendDesc;
 use gravity_decompose::catalog::typefacts::TypeFacts;
 use gravity_decompose::Op;
@@ -259,17 +262,6 @@ pub(crate) fn make<'g>(px: &mut Px<'g, '_>, k: usize, m: &Merge<'_>, cols: &type
     mcx::pg_box_dyn!(mcx, Pull { arms, keys: shape.keys, tfs, node, w_left, w_last, vars, heap, reopen } => dyn SourceMech + 'g)
 }
 
-/// Bit `c` for each merge column that is never NULL in any arm of `m`: each arm's own projection before its feed.
-fn arms_never(gx: &crate::graph::Gx<'_, '_>, m: &Merge<'_>) -> u64 {
-    let Some(stmt) = gx.graph.stmt else { return 0 };
-    m.arms.iter().fold(!0, |mask, &q| {
-        let ops = &gx.pipelines()[q].ops;
-        let feed = ops.iter().position(|op| matches!(op, Op::Append(AppendDesc::Feed { .. }))).unwrap_or(0);
-        let own = ops[..feed].iter().rev().find_map(|op| if let Op::Project(l) = op { Some(*l) } else { None });
-        mask & own.map_or(0, |l| gravity_decompose::facts::notnull::columns(stmt, gx.facts, l))
-    })
-}
-
 /// The merge row over datum words `vals` (`(word, null)` per column), as runs/sort.rs's emit gives it (a varlena's until
 /// the emitting arm's next row, which it reads at the next window).
 fn word_row<'e>(tfs: &[TypeFacts], vals: PgVec<'e, (Value, Option<Value>)>, carry: Carry<'e>, next: Value, at: Value, mcx: Mcx<'e>) -> RowVals<'e> {
@@ -278,22 +270,6 @@ fn word_row<'e>(tfs: &[TypeFacts], vals: PgVec<'e, (Value, Option<Value>)>, carr
         Cell { rep: Rep::of_storage(tf.typlen, tf.byval), typid: tf.typid, num: NumTypmod::NONE, life, at: At::Slot(c as u16), null: if vals[c].1.is_none() { Nullable::Never } else { Nullable::Maybe } }
     }).collect_in(mcx);
     RowVals { row: Row { cells }, cols: (0..tfs.len() as u16).map(Some).collect_in(mcx), vals, carry, next, at }
-}
-
-/// D449's held Sort arm at its run's end: 1 from `m11_run_held` (the error its fill held, stashed again for this thread)
-/// leaves by the raise exit, where PostgreSQL's pull of the arm runs the Sort; 0 (nothing held) reads on.
-fn raise_held(b: &mut FunctionBuilder<'_>, env: &mut Env, i: u64) {
-    let flags = HostFlags { may_error: true, ..HostFlags::default() };
-    let h = b.declare_host_once("m11_run_held", &[Type::Ptr, Type::I64], Some(Type::I64), gravity_abi::host_words!(m11_run_held(ctx, k)), flags);
-    let i = b.iconst(Type::I64, i as i64);
-    let st = b.call_host(h, &[env.ctx, i], Some(Type::I64)).expect("m11_run_held returns its answer");
-    let (held, l_raise, l_on) = (b.icmp(IntCond::Ne, st, env.zero), b.create_block(&[]), b.create_block(&[]));
-    b.cond_br(held, (l_raise, &[]), (l_on, &[]));
-    b.switch_to(l_raise);
-    b.mark_cold(l_raise);
-    let e = b.iconst(Type::I64, raise::bit(raise::HOST) as i64);
-    b.br(env.l_raise, &[e]);
-    b.switch_to(l_on);
 }
 
 /// The chain of an arm's ops over `row`, `fin` at its end (the Feed's row).

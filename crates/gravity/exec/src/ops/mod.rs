@@ -3,6 +3,10 @@
 //! (runner/plan.rs) call `State`, which runs each `gravity_program::v4::Proto` a program declares through the milestone that
 //! built its kind. APPEND-ONLY: a milestone adds its module's name on its own line right above the sentinel and edits nothing
 //! else in this file.
+mod nested;
+pub use nested::nested_members;
+pub(crate) use nested::reader_runs_wide;
+
 use std::rc::Rc;
 
 use gravity_driver::{Exec, Grant, Merge};
@@ -427,80 +431,6 @@ impl State {
             return 0;
         }
         (from..program.pipelines.len().min(64)).filter(|&p| gravity_driver::is_emit(program, p) && self.pruned_whole(p)).fold(0, |m, p| m | 1 << p)
-    }
-}
-
-/// D2914 (2a): whether `reader`, an eager Init's or an AHEAD set's one reader, can run as a section, where its start
-/// runs the members ahead (runner/producers.rs `prerun_members`: not an emit, and `Section::plan` with no sink legs: an
-/// eligible pipeline with a driving site that does not end in the sink). An emit or a serial reader runs nothing ahead:
-/// its first read runs the members nested. (A reader that itself runs only nested, bound at width 0, neither:
-/// `nested_members`.)
-pub(crate) fn reader_runs_wide(program: &Program, reader: usize) -> bool {
-    reader < program.pipelines.len() && !gravity_driver::is_emit(program, reader) && {
-        let r = &program.pipelines[reader];
-        r.is_eligible() && r.driving_site >= 0 && r.ends_in != gravity_program::End::Sink
-    }
-}
-
-/// D2914 (2a): per pipeline, whether it runs only nested, on the leader through its width-1 arm (a deferred member,
-/// `Live::deferred`, that never runs ahead): a member of an Init but the eager one whose reader can run on workers (its
-/// members run ahead at the statement's width there, D1035 step 2), of a rerun set, of a LAZY hashed set's build but an
-/// AHEAD one whose reader can run on workers (run ahead as the eager Init's), and of a pulled set (a CTE's plan, a
-/// window's pulled fill, a merge join's pulled inner). The runner binds them at width 0 (runner/plan.rs
-/// `RunnerPlan::prepare`), the width they run at, as the planner prices a SubLink's subplan and a CTE's plan (planner
-/// gravity_paths.rs `gravity_width`).
-///
-/// An eager Init's or an AHEAD set's reader that itself runs only nested is bound at width 0, so it runs nothing ahead
-/// either: its members are nested too, to a fixed point (each round marks at least one more pipeline, so at most one
-/// round per pipeline).
-///
-/// D3137: with nested sections on (`sections`), a rerun set's members and an Init's keep the statement's width: their
-/// nested run is a section over a big scan (gravity_parallel `nested_section`, decided at each run), the leader alone
-/// otherwise.
-pub fn nested_members(program: &Program, sections: bool) -> Vec<bool> {
-    let protos = program.v4.as_deref().map_or(&[][..], |d| &d.protos[..]);
-    let mut nested = vec![false; program.pipelines.len()]; // alloc: Exec
-    loop {
-        let mut grew = false;
-        for p in protos {
-            if sections && matches!(p.kind, ProtoKind::Rerun | ProtoKind::Init) {
-                continue;
-            }
-            let set = match p.kind {
-                // a rerun set declares each member in a proto of its own
-                ProtoKind::Rerun => {
-                    if let Some(n) = nested.get_mut(p.pipeline as usize).filter(|n| !**n) {
-                        *n = true;
-                        grew = true;
-                    }
-                    continue;
-                }
-                ProtoKind::Init => subplan::initplan::init::runs_nested(p, program),
-                ProtoKind::SubHash => subplan::hash::builds_nested(p, program),
-                _ => gravity_program::protos::pulled(p),
-            };
-            // an eager Init or an AHEAD set whose reader runs only nested (`NONE` names none: never in `nested`)
-            let ahead = match p.kind {
-                ProtoKind::Init => subplan::initplan::init::eager(p),
-                ProtoKind::SubHash => subplan::hash::ahead(p),
-                _ => false,
-            };
-            let set = set || ahead && nested.get(p.peer as usize).copied().unwrap_or(false);
-            // D3095: with nested sections on, a CTE's pulled producers keep the width (the pull runs each whole, as a section
-            // when `nested_section` says so, runner/producers.rs `pull_members`): its pulled pipeline and lazy builds alone run nested
-            let cte = sections && p.kind == ProtoKind::Cte;
-            if set && (p.pipeline as usize) < nested.len() {
-                for m in program.members(p.pipeline as usize).members {
-                    if cte && m != p.pipeline && program.pipelines[m as usize].lazy_for < 0 {
-                        continue;
-                    }
-                    grew |= !core::mem::replace(&mut nested[m as usize], true);
-                }
-            }
-        }
-        if !grew {
-            return nested;
-        }
     }
 }
 

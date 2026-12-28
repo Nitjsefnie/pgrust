@@ -1,3 +1,7 @@
+mod probes;
+pub use probes::lazy_probe;
+use probes::last_consumer_in;
+
 use core::hash::{Hash, Hasher};
 
 use gravity_abi::ctx::{ctx_size, lane};
@@ -169,51 +173,6 @@ impl LockSite {
 
     pub const fn arg(site: usize, i: usize) -> u64 {
         site as u64 | ((i as u64 + 1) << LockSite::SHIFT)
-    }
-}
-
-/// The last pipeline a lazy pipeline's work runs beside (D2495): `lazy_for`'s chain (a lazy build fed into another lazy
-/// build) to the outermost probe; `i` itself when it is not lazy. Where several pipelines read what a lazy one makes (the
-/// arms of a UNION ALL probe one table), the first with a row runs it, so it is the last of them.
-pub fn lazy_probe(ps: &[Pipeline], i: usize) -> usize {
-    let next = |q: usize| usize::try_from(ps[q].lazy_for).ok().filter(|&next| next > q && next < ps.len());
-    let (mut last, mut seen, mut todo) = (i, Vec::new(), vec![i]); // alloc: Program
-    while let Some(q) = todo.pop() {
-        last = last.max(q);
-        let Some(probe) = next(q).filter(|_| !seen.contains(&q)) else { continue };
-        seen.push(q); // alloc: Program
-        todo.push(probe); // alloc: Program
-        let Some(s) = ps[q].produces() else { continue };
-        let mut read = false;
-        for r in q + 1..ps.len() {
-            if ps[r].consumes.contains(&s) {
-                read = true;
-                last = last.max(r);
-                if next(r).is_some() {
-                    todo.push(r); // alloc: Program
-                }
-            }
-            // (before the first reader, and waiting in the same probe, it is the next arm of the same production)
-            if (read || ps[r].lazy_for != ps[q].lazy_for) && ps[r].produces() == Some(s) {
-                break;
-            }
-        }
-    }
-    last
-}
-
-fn last_consumer_in(ps: &[Pipeline], producer: usize) -> usize {
-    let Some(slot) = ps[producer].produces() else { return producer };
-    let next = (producer + 1..ps.len()).find(|&k| ps[k].produces() == Some(slot)).unwrap_or(ps.len());
-    let held = usize::try_from(ps[producer].live_through).map_or(producer, |k| k.min(next.saturating_sub(1)));
-    let readers = || (producer + 1..next).filter(|&k| ps[k].consumes.contains(&slot));
-    let last = readers().max().unwrap_or(producer).max(held);
-    // a lazy build reads the slot inside its probe, after the readers between the two in program order (a CTE read by a
-    // streamed UNION ALL arm and by the hash build of the next arm); of several builds the one whose probe is last
-    let probe = |k: usize| lazy_probe(ps, k).min(next - 1);
-    match readers().filter(|&k| k < last).map(probe).max() {
-        Some(q) if q >= probe(last) => q.max(last),
-        _ => last,
     }
 }
 

@@ -5,6 +5,9 @@
 //! found as the executor finds them (through the operator's opfamily, never by the operator's OID: D1371-R6 S2). `Ok`
 //! means no user code is reached, not the key's semantics: a row still compares with the resolved FUNCTION 1, collation
 //! and NULLS order (D2051). G2 adds `acts()` and `volatile_order()` to this file.
+mod ordered;
+pub(crate) use ordered::{json_reparsed, json_text, ordered_fed, ordered_fed_acting};
+
 use gravity_decompose::ops::window::running::RunningDesc;
 use gravity_decompose::catalog::typefacts::FIRST_NORMAL_OID;
 use types_core::catalog::{RECORDARRAYOID, RECORDOID};
@@ -1536,126 +1539,6 @@ pub(crate) fn type_free(c: &dyn Catalog<'_>, t: u32, depth: u8) -> bool {
 pub(crate) fn rowless(c: &dyn Catalog<'_>, t: u32) -> bool {
     let pseudo = |typtype: i8| typtype == b'p' as i8;
     c.type_facts(t).map_or(true, |f| pseudo(f.typtype) || (f.elem != 0 && c.type_facts(f.elem).map_or(true, |e| pseudo(e.typtype))))
-}
-
-/// D2824 (`still`'s JSON arm): whether JSON collect `r` parses a json argument's text again per row: jsonb_agg (a jsonb
-/// result: datum_to_jsonb reads JSONTYPE_JSON text with the json parser, a `\u0000` escape raises), not json_agg (a json
-/// result: datum_to_json_internal appends that text as is).
-pub(crate) fn json_reparsed(r: &Aggref<'_>) -> bool {
-    r.aggtype != types_core::JSONOID
-}
-
-/// aggtrans overfit OIDW-7: a value of type `t` holds json text, which jsonb_agg parses again per row (a `\u0000` escape
-/// raises): PostgreSQL's json_categorize_type JSONTYPE_JSON (through a domain: it reads the base type), an array of such
-/// (array_to_json reads each element by its category) or, AGC-22, a composite with such a column (composite_to_jsonb reads
-/// each column by its category; dropped columns skipped), at most 8 levels deep; a type the catalog cannot read is one
-/// (fail closed).
-pub(crate) fn json_text(c: &dyn Catalog<'_>, t: u32) -> bool {
-    json_text_in(c, t, 0)
-}
-
-fn json_text_in(c: &dyn Catalog<'_>, t: u32, depth: u8) -> bool {
-    crate::stack_check();
-    let Some((b, f)) = c.base_type(t, &mut -1).ok().and_then(|b| Some((b, c.type_facts(b).ok()?))).filter(|_| depth < 8) else { return true };
-    let field = |a: i16| c.support(Support::Field { typid: b, attno: a }).map_or(true, |ft| ft != 0 && json_text_in(c, ft, depth + 1));
-    match f.typtype as u8 {
-        _ if b == types_core::JSONOID => true,
-        _ if f.elem != 0 => json_text_in(c, f.elem, depth + 1),
-        b'c' => c.support(Support::Natts(b)).map_or(true, |n| (1..=n.min(1600) as i16).any(field)),
-        _ => false,
-    }
-}
-
-/// aggtrans T6k (main's perf debt 20:20Z: ordered aggregates in D1289 groups at 1.3x / 2.1x rowexec; fold/hosted.rs
-/// `arena_word`'s agg.arena bit, the effects home's read of the plan's order fields): whether group `g` feeds its host-sorted
-/// aggregates in the order PostgreSQL's Agg reads them (G10's `fed_in_order`: the drain of the Sort PostgreSQL put under its
-/// Agg, through projections alone, every pipeline width 1 under the serial arena) and one of them is aggpresorted:
-/// PostgreSQL then runs its transfn per row in that order, so the host advances it per row too (rows tied on every Sort key
-/// in an order PostgreSQL leaves free, as G10's riders and D1428's final sort). An ORDER BY aggregate PostgreSQL sorts
-/// itself (not aggpresorted) keeps its run and final sort. (b): with no such feed, a group whose every aggpresorted ORDER BY
-/// aggregate orders by its group key columns alone (`on_keys`): all of a group's rows tie on it, so whatever order they
-/// come in is a tie order. Every aggpresorted ORDER BY aggregate of `g` must be `still` (the caller's: #530's array or
-/// string collect, JSON over built-in types but json, no user code by type or comparator): its transitions raise and act
-/// on nothing, so running them as the rows come, also in groups PG's GroupAggregate never reaches (a LIMIT above, a later
-/// group's raise: the keyed table reads every row before its first group), shows nothing PG does not; a user or raising
-/// one keeps the final-time fold (D1371), which runs only for the groups the emit hands on. (c): or the group reads
-/// PostgreSQL's own scan order with no Sort between (hosted.rs `scan_order`: a btree index scan, ties in heap TID order),
-/// the order PostgreSQL's Agg reads and presorted by. A float sum or average (`SumF32`, `SumF64`, `AvgF64`: float4pl /
-/// float8pl / float8_accum, whose only raise is the out-of-range check of the row's result) and an array_agg over arrays
-/// (`ArrayOfArrays`: array_agg_array_transfn, whose raises are a null, an empty or a mismatched array of the row, built-in
-/// code over the input's images alone) ride too, in a plain group fed in PostgreSQL's order ((a) or (c)) with no Limit in
-/// the program: PostgreSQL's Agg reads every row of its one group before its one output row, so its transfn raises at the
-/// same row as the host's; only a Limit over the Agg (LIMIT 0 asks it for no row) leaves PostgreSQL's rows unread.
-pub(crate) fn ordered_fed(gx: &Gx<'_, '_>, g: &gravity_decompose::ops::shared::agg::GroupDecl<'_>, still: &dyn Fn(&gravity_decompose::ops::shared::agg::AggDecl<'_>) -> bool) -> bool {
-    use gravity_decompose::ops::shared::agg::{AggDecl, GroupForm};
-    use gravity_decompose::ops::shared::agg_class::{Class, Collect};
-    let presorted = |d: &&AggDecl<'_>| crate::ops::shared::agg::sort_cols(d) && d.node.as_aggref().is_some_and(|r| r.aggpresorted);
-    let form = matches!(g.form, GroupForm::Plain | GroupForm::Sorted) && g.set.is_none() && g.two_pass.is_none() && g.hints.iter().all(Option::is_none);
-    let in_order = crate::ops::group::regroup::fed_in_order(gx.graph, g) || form && crate::ops::agg::trans::hosted::scan_order(gx, g);
-    let once = g.form == GroupForm::Plain && in_order && !gx.pipelines().iter().any(|p| crate::frame::iface::holds_limit(&p.ops));
-    let rides = |d: &AggDecl<'_>| still(d) || once && matches!(d.class, Class::SumF32 | Class::SumF64 | Class::AvgF64 | Class::Collect(Collect::ArrayOfArrays));
-    let mut fed = g.aggs.iter().filter(presorted).peekable();
-    fed.peek().is_some() && g.aggs.iter().filter(presorted).all(rides) && (in_order || form && fed.all(|d| on_keys(gx.facts, g, d)))
-}
-
-/// D3374 (D1371's presorted user aggregates, T6k (d)): whether group `g` advances its aggpresorted ORDER BY aggregates
-/// per row whatever their transitions do (a user transfn's NOTICE or write, a raise). PostgreSQL's Agg reads its rows
-/// once (no Limit in the program) from the drain of the full Sort it put under it (presorted.rs `full_feed`: that Sort
-/// reads its whole input first; an incremental one reads it between the Agg's rows), so every row meets its per-row
-/// transition (ExecBuildAggTrans: each aggregate's FILTER, arguments and transfn in aggno order; a presorted call's ORDER BY
-/// columns are not evaluated), as the end or the stream steps its folds per row (trans/plain.rs `lower`; the host's
-/// `fed_row` calls the transfn at once). The calls, NOTICEs, writes and first error are then PostgreSQL's for the same rows.
-/// A plain group runs each final after the last row in aggno order, as PostgreSQL; a streamed sorted group (D1071) hands
-/// each group on, its finals, HAVING and projection, when the next group's first row comes, as agg_retrieve_direct (a
-/// keyed end that does not stream runs every row's transitions before its first group leaves, which a cursor's FETCH n
-/// would see: it keeps D1371's final-time fold). Every host-sorted aggregate must be such a call (none sorts and folds at its final, D1371's order
-/// rule; no DISTINCT, D1596's), its ORDER BY's resjunk columns `calm` (the end evaluates them per row, PostgreSQL does
-/// not) and every projection between the Sort's drain and the end `calm` (it runs ahead of the row's transitions). Rows
-/// tied on every Sort key come in an order PostgreSQL leaves free (DECISIONS 5).
-pub(crate) fn ordered_fed_acting(gx: &Gx<'_, '_>, g: &gravity_decompose::ops::shared::agg::GroupDecl<'_>) -> bool {
-    use gravity_decompose::ops::shared::agg::{AggDecl, GroupForm};
-    let calm = |n: Node<'_>| raise_free(gx, n) && !user_or_volatile(gx, n) && !user_typed(gx, n);
-    let fed = |d: &AggDecl<'_>| d.mods.distinct == 0 && crate::ops::shared::agg::sort_cols(d) && d.node.as_aggref().is_some_and(|r| r.aggpresorted);
-    let junk = |d: &AggDecl<'_>| d.node.as_aggref().is_some_and(|r| r.args.iter().filter_map(|t| t.as_target_entry()).filter(|t| t.resjunk).all(|t| calm(t.expr)));
-    let (ps, k) = (gx.pipelines(), g.producer.0 as usize);
-    let stream = gx.streams().position(|s| core::ptr::eq(s, g));
-    let form = matches!(g.form, GroupForm::Plain | GroupForm::Sorted) && g.set.is_none() && g.two_pass.is_none() && g.hints.iter().all(Option::is_none);
-    // D1371 (v0.4 refusals): or every fed call orders by its group's key columns or by constants alone (`on_keys`,
-    // `const_order`): all of a group's rows tie on its ORDER BY, so any order they come in is a tie order (DECISIONS 5)
-    // and PostgreSQL, which needs no sort for it (aggpresorted), advances it per row as they come
-    let ties = form && g.aggs.iter().filter(|d| fed(d)).all(|d| on_keys(gx.facts, g, d) || const_order(d));
-    // D1371 (v0.4 refusals): or a CteScan over a CTE whose store fills from a full Sort's drain (PG 17+ hands the CTE's
-    // pathkeys up, so PostgreSQL presorted the call by the CTE's own Sort): the reader's pull (ops/ctescan, one row per
-    // pull where the CTE calls user or VOLATILE code) runs the CTE's per-row target list as PostgreSQL's CteScan does,
-    // one row ahead of that row's transitions
-    let cte = || match ps.get(k).map(|p| &p.source) {
-        Some(gravity_decompose::Source::Breaker { slot }) => gx.life_of(k, *slot).map(|l| l.0 as usize).is_some_and(|o| o < gx.graph.pipelines.len() && gx.spool_kind(o) == crate::face::kinds::KindId::NestCte && crate::ops::group::presorted::sorted_fill(gx.graph, o)),
-        _ => false,
-    };
-    let once = form && (crate::ops::group::presorted::full_feed(gx.graph, g) || ties || cte()) && !ps.iter().any(|p| crate::frame::iface::holds_limit(&p.ops));
-    let upto = |p: &gravity_decompose::PipelineNode<'_>| stream.and_then(|i| p.ops.iter().position(|o| matches!(o, Op::GroupRun(r) if *r as usize == i))).unwrap_or(p.ops.len());
-    // a filter there (`full_feed`: a SubqueryScan's qual over the ordered subquery) is PostgreSQL's per-row qual below the
-    // Agg, evaluated per row before the row's transitions as the pipeline does, whatever it calls
-    // (and, in the tie case, a FROM function's rows: PG's FunctionScan reads the call whole at its first fetch, a
-    // calm call shows nothing there)
-    let srf = |d: &gravity_decompose::ops::shared::srf::SrfDesc<'_>| {
-        matches!(d.place, gravity_decompose::ops::shared::srf::SrfPlace::From { .. }) && d.functions.iter().all(|f| calm(f.node)) && d.tlist.iter().all(calm)
-    };
-    let ops = ps.get(k).is_some_and(|p| p.ops[..upto(p)].iter().all(|o| match o {
-        Op::Project(l) => l.iter().all(calm),
-        Op::Filter(_) => true,
-        Op::Srf(d) => ties && srf(d),
-        _ => false,
-    }));
-    let held = g.form == GroupForm::Plain || stream.is_some();
-    // D1371 (v0.4 refusals): beside the fed calls, an ORDER BY or DISTINCT aggregate PostgreSQL sorts itself (not
-    // aggpresorted) keeps its run and folds at the final, where PostgreSQL's finalize_aggregates runs its
-    // process_ordered_aggregate_* (folds_ahead puts every sorted fold before the finals where a final may act); per row
-    // PostgreSQL only evaluates its arguments and FILTER into its sort, which must then call no user or VOLATILE code
-    // (their calls would interleave with the fed transfns' in aggno order)
-    let still = |n: Node<'_>| !user_or_volatile(gx, n) && !user_typed(gx, n) && !gravity_decompose::expr::has_subplan(n);
-    let own = |d: &AggDecl<'_>| !fed(d) && d.node.as_aggref().is_some_and(|r| r.args.iter().chain(r.aggdirectargs.iter()).all(still) && r.aggfilter.is_none_or(still));
-    once && ops && held && g.aggs.iter().any(fed) && g.aggs.iter().filter(|d| crate::ops::shared::agg::sorted(d)).all(|d| fed(d) && junk(d) || own(d))
 }
 
 /// D3374 (an acting window argument SubPlan, decompose subplan.rs `attach_window_args`): whether the one acting SubPlan

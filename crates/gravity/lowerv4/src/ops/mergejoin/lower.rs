@@ -24,6 +24,9 @@
 //! it only once an outer row needs it: D1236) and a RIGHT join's outer that may act past its first NULLS LAST NULL key
 //! (D1289) refuse by name, except a Sort-ended inner, which runs lazily at INITIALIZE_INNER as PG's does (MERGE R3 (ii),
 //! D824's lazy build; merge/machine.rs; an acting outer: merge/lazy_outer.rs; RIGHT / RIGHT ANTI also at ENDOUTER: `fills`).
+mod sets;
+pub(crate) use sets::{fills, later_set, three};
+
 pub(crate) use core::cell::{Cell as VCell, RefCell};
 
 pub(crate) use gravity_abi::breaker::BreakerKind;
@@ -362,17 +365,6 @@ pub(crate) fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn
     mcx::pg_box_dyn!(mcx, Merge { mcx, node, jt, single, clauses: cs, const_false, qual, held, ex, run, offset, w, n: VCell::new(None), cells: RefCell::new(None), outer: RefCell::new(None), lazy, pull, cosplit, ahead } => dyn StepMech + 'g)
 }
 
-/// W8-D1236-CLASSA: RIGHT / RIGHT ANTI over a quiet outer. PG's node, once called, reads its whole inner (INITIALIZE_INNER's
-/// fetch, else ENDOUTER's over an empty or unmatchable outer) and hands nothing on before: so PG must surely call it and v4
-/// reach its input's end, where `flush` waits (a LIMIT or gate before it ends the pipeline there). FULL fills outer first.
-/// D2026: a UNION ALL's arms on either side are not this form (lower.rs's other roads take the merge).
-pub(crate) fn fills(gx: &Gx<'_, '_>, (k, j): (usize, usize), jt: JoinType, (before, all): (&[usize], &[usize])) -> bool {
-    let ops = &gx.pipelines()[k].ops[..j];
-    let arms = crate::ops::mergejoin::lazy_outer::arms(gx, before) || crate::ops::mergejoin::lazy_outer::arms(gx, all) || ops.iter().any(|op| matches!(op, Op::Append(_)));
-    matches!(jt, JoinType::JOIN_RIGHT | JoinType::JOIN_RIGHT_ANTI) && !arms
-        && ops.iter().all(|op| matches!(op, Op::Filter(_) | Op::Project(_) | Op::Join(JoinDesc::Nest { .. })) || crate::frame::iface::limit_bounds(op).is_some_and(|(count, _)| matches!(count, Bound::All))) && crate::ops::mergejoin::lazy_outer::reached(gx, k, j + 1)
-}
-
 impl Merge<'_> {
     pub(crate) fn fill_outer(&self) -> bool {
         matches!(self.jt, JoinType::JOIN_LEFT | JoinType::JOIN_ANTI | JoinType::JOIN_FULL)
@@ -458,33 +450,6 @@ impl Merge<'_> {
         b.switch_to(l_end);
         b.block_params(l_end)[0]
     }
-}
-
-/// D688: a later expanding step's offset word is set (it stopped inside the row handed on: re-enter it); `None` without one.
-pub(crate) fn later_set(b: &mut FunctionBuilder<'_>, env: &Env) -> Option<Value> {
-    let mut set = None;
-    for &(_, o) in env.expands.iter().filter(|e| env.step.is_some_and(|j| e.0 > j)) {
-        let w = env.load_word(b, o);
-        set = Some(set.map_or(w, |a| b.int_bin(IntBinOp::Or, a, w)));
-    }
-    Some(b.icmp(IntCond::Ne, set?, env.zero))
-}
-
-/// A three-way branch on a verdict (`MATCHABLE` / `NONMATCHABLE` / else) or a compare (`== 0` / `< 0` / `> 0`).
-pub(crate) fn three(b: &mut FunctionBuilder<'_>, v: Value, (a, n, e): (Block, Block, Block), cmp: bool, cp: &[Value]) {
-    let z = b.iconst(Type::I64, MATCHABLE); // 0: also a compare's tie
-    let first = b.icmp(IntCond::Eq, v, z);
-    let l_rest = b.create_block(&[]);
-    b.cond_br(first, (a, cp), (l_rest, &[]));
-    b.switch_to(l_rest);
-    let second = match cmp {
-        true => b.icmp(IntCond::Slt, v, z),
-        false => {
-            let nm = b.iconst(Type::I64, NONMATCHABLE);
-            b.icmp(IntCond::Eq, v, nm)
-        }
-    };
-    b.cond_br(second, (n, cp), (e, cp));
 }
 
 impl StepMech for Merge<'_> {

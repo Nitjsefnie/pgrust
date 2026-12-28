@@ -310,8 +310,6 @@ pub trait StepMech {
     fn expand(&self) -> Option<Expand> {
         None
     }
-    /// An expanding step that gives each row's region bytes back itself, once the row is through (D2967); the frame does it
-    /// for the others in front of an end that rewinds (`EndMech::rewinds`).
     fn gives_back(&self) -> bool {
         false
     }

@@ -379,7 +379,6 @@ fn make_reader<'g, 'p>(px: &mut Px<'g, 'p>, ik: usize, slot: u8) -> PgBox<'g, dy
             d
         });
         let Some(draft) = draft else { shape(node, LOUD_CHILD) };
-        // numbered here, where exec admit pairs it with the fill pipeline's own source (nest/spool_site.rs)
         let site = crate::rerun::spool::site::walk_site(px, ik, kf, draft);
         crate::rerun::spool::site::pin_shared(px, site, kf);
         px.set_pipeline_site(kf, Some(site)); // a row mark's recheck finds the marked relation's producer here (marks.rs)

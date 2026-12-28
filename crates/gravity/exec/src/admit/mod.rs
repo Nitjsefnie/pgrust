@@ -2,6 +2,9 @@
 //! relcache, the program cache probed by the graph's content key, the lowerer and the backend on a miss, the words
 //! bound by node locators, the host recipes from the program's sites. A typed refusal is the statement's error (`hand_off`).
 
+mod read_only;
+pub use read_only::prevent_write_if_read_only;
+
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -1117,47 +1120,6 @@ fn serial_over_temp_sources(program: &mut Program, mcx: Mcx<'static>) -> PgResul
         }
     }
     Ok(())
-}
-
-/// `ExecCheckXactReadOnly` for every served statement, whatever its command (D733), run as standard_ExecutorStart runs
-/// it: only in a read-only transaction (its parallel-mode arm is unreachable here: the entry refuses in parallel mode). A
-/// relation whose permission info asks more than ACL_SELECT (a write's target; a SELECT's FOR UPDATE / NO KEY UPDATE /
-/// SHARE / KEY SHARE, which transformLockingClause adds ACL_UPDATE for) refuses the statement unless it is temporary
-/// (PostgreSQL exempts the temp namespaces: `transactions.sql`'s READ ONLY block writes temptest). A plain SELECT's infos
-/// ask ACL_SELECT alone: the walk is a mask test per relation, and nothing is opened.
-pub fn prevent_write_if_read_only(pstmt: &PlannedStmt<'_>, cmd: gravity_program::Cmd, mcx: Mcx<'_>) -> PgResult<()> {
-    if !xact::XactReadOnly() {
-        return Ok(());
-    }
-    for pi in pstmt.permInfos.iter().filter_map(|n| n.as_rte_permission_info()) {
-        if pi.requiredPerms & !types_nodes::parsenodes::ACL_SELECT == 0 {
-            continue;
-        }
-        let rel = table::table_open(mcx, pi.relid, NoLock)?;
-        let temp = rel.uses_local_buffers();
-        rel.close(NoLock)?;
-        if !temp {
-            return xact::PreventCommandIfReadOnly(command_name(pstmt, cmd));
-        }
-    }
-    Ok(())
-}
-
-/// `CreateCommandName(plannedstmt)` as ExecCheckXactReadOnly names the statement (D733): a SELECT's tag is its first row
-/// mark's strength (CreateCommandTag's "not 100% but probably close enough"; no mark, or a first mark that locks nothing:
-/// SELECT); a write's is its command's.
-fn command_name(pstmt: &PlannedStmt<'_>, cmd: gravity_program::Cmd) -> &'static str {
-    use types_nodes::nodes_enums::{CmdType, LockClauseStrength::*};
-    if pstmt.commandType != CmdType::CMD_SELECT {
-        return cmd.tag();
-    }
-    match pstmt.rowMarks.iter().next().and_then(|n| n.as_plan_row_mark()).map(|r| r.strength) {
-        Some(LCS_FORKEYSHARE) => "SELECT FOR KEY SHARE",
-        Some(LCS_FORSHARE) => "SELECT FOR SHARE",
-        Some(LCS_FORNOKEYUPDATE) => "SELECT FOR NO KEY UPDATE",
-        Some(LCS_FORUPDATE) => "SELECT FOR UPDATE",
-        _ => "SELECT",
-    }
 }
 
 /// This transaction has made combo CIDs (it inserted and then deleted or updated a tuple), so a

@@ -23,6 +23,10 @@
 //! decompose streams into an Append's arms, V4R-214) each arm projects its own target's list over its target's row, which
 //! the multi-target host hands back through the site every arm shares (write.route's `TargetsRoad`), a moved row the move
 //! host's (V4R-349); a MERGE of several and OLD through the root (R4c) by name.
+mod steps;
+pub(crate) use steps::{merge_ret_steps, ret_only_sub, returning_and_checks, returning_only};
+use steps::ret_steps_only;
+
 use gravity_abi::program::WRITE_DELETE;
 use gravity_decompose::ops::shared::modifytable::{Member, Target, WriteDesc};
 use gravity_decompose::{Op, PipelineNode};
@@ -83,61 +87,6 @@ pub(crate) fn proj_at(p: &PipelineNode<'_>, j: usize) -> usize {
 pub(crate) fn ret_write(p: &PipelineNode<'_>, j: usize) -> Option<usize> {
     let i = (0..j).rev().find(|&i| !matches!(p.ops[i], Op::SubPlan(_)))?;
     (matches!(&p.ops[i], Op::Write(w) if w.returning.is_some()) && matches!(p.ops.get(proj_at(p, i)), Some(Op::Project(_)))).then_some(i)
-}
-
-/// D1112 (nest.subplan B4's RETURNING part): every SubPlan of write `w`'s own lists is its RETURNING list's (none in a
-/// check, ON CONFLICT or a MERGE action), over one target: each is a step after the write (`proj_at`). A MERGE's
-/// RETURNING (write.merge's continuation) keeps B4.
-pub(crate) fn returning_only(w: &WriteDesc<'_>) -> bool {
-    use gravity_decompose::expr::has_subplan;
-    let list = |l: &types_nodes::NodeList<'_>| l.iter().any(has_subplan);
-    let oc = w.on_conflict.as_ref().is_some_and(|oc| list(oc.set) || oc.filter.is_some_and(has_subplan));
-    // a SubPlan under a view column's OLD / NEW image (PG 18's ReturningExpr) is the RETURNING list's too (decompose
-    // ops/subplan `walk_ret` places its step before the projection)
-    let ret = |l: &types_nodes::NodeList<'_>| l.iter().any(ret_sub);
-    matches!(w.cmd, Cmd::Insert | Cmd::Update | Cmd::Delete) && w.merge.is_none() && w.targets.len() == 1 && w.returning.is_some_and(ret) && !oc && !w.checks.iter().any(|c| has_subplan(c.qual))
-}
-
-/// D1112 (rxnested): every SubPlan of write `w`'s own lists is its RETURNING list's or a check option's (an INSERT's or
-/// UPDATE's over one target, none in ON CONFLICT or a MERGE action), both kinds present: each is served as it is alone, a
-/// check's at the host qual's read before the row is written (write/rowop_sub.rs, its step placed before the write) and
-/// the list's as a step after the write (`proj_at`), so PostgreSQL's order holds (ExecWithCheckOptions inside the row op,
-/// then ExecProcessReturning).
-pub(crate) fn returning_and_checks(w: &WriteDesc<'_>) -> bool {
-    use gravity_decompose::expr::has_subplan;
-    // a check's qual is an implicit-AND list after the planner (has_subplan opens no list)
-    let sub = |n: types_nodes::Node<'_>| n.as_list().map_or_else(|| has_subplan(n), |l| l.iter().any(has_subplan));
-    matches!(w.cmd, Cmd::Insert | Cmd::Update) && w.merge.is_none() && w.on_conflict.is_none() && w.targets.len() == 1 && w.returning.is_some_and(|l| l.iter().any(ret_sub)) && w.checks.iter().any(|c| sub(c.qual))
-}
-
-/// `returning_and_checks`' write op `j` of `p`: only steps of SubPlans its RETURNING list alone reads stand between the write
-/// and the list's projection (`ret_only_sub`; the checks' steps sit before the write).
-fn ret_steps_only(p: &PipelineNode<'_>, j: usize, w: &WriteDesc<'_>) -> bool {
-    returning_and_checks(w) && p.ops[j + 1..proj_at(p, j)].iter().all(|o| matches!(o, Op::SubPlan(d) if ret_only_sub(w, d.plan_id)))
-}
-
-/// Whether `n` holds a SubPlan, a ReturningExpr opened to its expression (ret_cols.rs `walk`).
-fn ret_sub(n: types_nodes::Node<'_>) -> bool {
-    use types_nodes::NodeTag;
-    let mut found = false;
-    crate::ops::modifytable::ret_cols::walk(n, &mut |x| {
-        found |= matches!(x.node_tag(), NodeTag::T_SubPlan | NodeTag::T_AlternativeSubPlan);
-        !found
-    });
-    found
-}
-
-/// writesubplan (D1112, B4's MERGE RETURNING part): SubPlan `id` is read by write `w`'s RETURNING list and by none of its
-/// pre-write lists (actions, checks, ON CONFLICT: decompose `refers`), so decompose places its step after the write.
-pub(crate) fn ret_only_sub(w: &WriteDesc<'_>, id: i32) -> bool {
-    w.reads_own(id) && !gravity_decompose::ops::shared::modifytable::refers(w, id)
-}
-
-/// writesubplan: a MERGE over one target whose ops between write op `j` and its RETURNING projection are steps of
-/// SubPlans only that list reads (`ret_only_sub`): each runs per returned row over the row write.merge's continuation
-/// hands on (merge/ret.rs: OLD, NEW, `merge_action()`), as ExecProcessReturning evaluates the list after the action.
-pub(crate) fn merge_ret_steps(p: &PipelineNode<'_>, j: usize, w: &WriteDesc<'_>) -> bool {
-    w.merge.is_some() && w.targets.len() == 1 && p.ops[j + 1..proj_at(p, j)].iter().all(|o| matches!(o, Op::SubPlan(d) if ret_only_sub(w, d.plan_id)))
 }
 
 /// Write op `j` of pipeline `k`, the target whose RETURNING list the projection right after it reads (the pipeline's

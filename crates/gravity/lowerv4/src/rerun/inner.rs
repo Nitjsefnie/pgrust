@@ -15,6 +15,9 @@
 //! gates and before the source opens, under a Memoize at a miss only; a site-less emit keeps its own position, a single
 //! emit is one window, whose end completes a Memoize's entry). No program pipeline, section, grant draw or pool wake.
 //! Owner M8-NEST.
+mod instr;
+use instr::instr_plan;
+
 use gravity_abi::ctx::site_off;
 use gravity_abi::site::site;
 use gravity_decompose::join::JoinDesc;
@@ -435,59 +438,6 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
     }
     let below = instr_plan(gx, k, ik, union.as_ref(), m.or(gates.last().map(|g| g.2)));
     Inner { node, k: ik, source, steps, site, pos, expands, gates, at, shut, ex, words, resets, rerun, rearm, memo, limit, probe, copy, held, below, ahead }
-}
-
-/// EXPLAIN ANALYZE (frame/instr.rs `plan_inner`): an inner counts its nodes at its boundaries, its loops at each re-open (the
-/// members of its rerun set count theirs in their own functions); a union streamed arm by arm (`union`, nest/inner_arms.rs)
-/// counts each arm's as it opens (`instr::arm_key`: an arm with a one-time gate is not counted). A spool's reader counts the Materialize as PostgreSQL's ExecMaterial does: one loop per re-open
-/// (ExecReScanMaterial per outer row), the rows it hands on (its child's rows are its fill pipeline's own). Returns
-/// the nodes below op `split` (a Memoize's, or the lowest one-time gate's), whose loops count only where the source
-/// opens.
-fn instr_plan<'g>(gx: &crate::graph::Gx<'g, '_>, k: usize, ik: usize, union: Option<&(usize, u8, Vec<usize>)>, split: Option<usize>) -> PgVec<'g, i32> {
-    use crate::frame::instr;
-    let mcx = gx.mcx;
-    if !instr::on() {
-        return PgVec::new_in(mcx);
-    }
-    let ip = &gx.pipelines()[ik];
-    let entries = ip.node_ops.iter().map(|n| (n.node_id, n.first_op, n.producer_top)).collect_in(mcx);
-    // an arm's own nodes: not the union's, whose feed op ends the arm
-    let entries_of = |p: &PipelineNode<'_>| p.node_ops.iter().filter(|n| !entries.iter().any(|e| e.0 == n.node_id)).map(|n| (n.node_id, n.first_op, n.producer_top)).collect_in(mcx);
-    let arms: &[usize] = match union {
-        Some(u) => &u.2,
-        None => &[],
-    };
-    let spool = matches!(ip.source, Source::Breaker { .. }) && gx.source_kind(ik) == KindId::NestSpool;
-    // D3814: nest.selfspool's synthetic Materialize (no plan node: its fill runs the inner node's own ops under its id, where
-    // a plan Material's fill runs its child's): PostgreSQL rescans that node per outer row, so its loops are this reader's
-    if let (true, Source::Breaker { slot }, Some(&(t, _, _))) = (spool, &ip.source, entries.first()) {
-        let fill = gx.life_of(ik, *slot).map(|l| &gx.pipelines()[l.0 as usize]);
-        if fill.is_some_and(|f| f.node_ops.iter().any(|n| n.node_id == t && !n.producer_top)) {
-            instr::reader_owned(t);
-        }
-    }
-    let lead = ip.ops.iter().take_while(|op| matches!(op, Op::Filter(_))).count();
-    // the boundaries by step (`chain`'s index): a one-time gate is no step (`Inner::gates`), so an op's step is its index
-    // less the gates before it
-    let gates = ip.ops.iter().enumerate().filter(|(_, op)| matches!(op, Op::Gate(_))).map(|(i, _)| i).collect_in(mcx);
-    let step_of = |op: u16| op - gates.iter().filter(|&&g| g < op as usize).count() as u16;
-    let by_step = entries.iter().map(|&(n, op, top)| (n, step_of(op), top)).collect_in(mcx);
-    instr::plan_inner(ik, k, &by_step[..], ip.ops.len() - gates.len(), lead);
-    // each arm's nodes but the union's own (the arm's last op feeds it), counted where the arm runs (inner_arms.rs `pull`)
-    for &kf in arms {
-        let fp = &gx.pipelines()[kf];
-        let body = fp.ops.len().saturating_sub(1);
-        let es = entries_of(fp);
-        if fp.ops[..body].iter().any(|op| matches!(op, Op::Gate(_))) {
-            instr::uncounted(es.iter().map(|e| e.0));
-            continue;
-        }
-        let lead = fp.ops[..body].iter().take_while(|op| matches!(op, Op::Filter(_))).count();
-        instr::plan_inner(instr::arm_key(kf), ik, &es[..], body, lead);
-    }
-    let Some(split) = split else { return PgVec::new_in(mcx) };
-    let owner = entries.iter().rposition(|e| e.1 as usize <= split).unwrap_or(0);
-    entries[..owner].iter().map(|e| e.0).collect_in(mcx)
 }
 
 /// The environment one side of the nest lowers under: what `enter` swaps in for the inner and `leave` restores.

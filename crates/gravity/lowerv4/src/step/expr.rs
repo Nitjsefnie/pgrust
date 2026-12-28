@@ -6,6 +6,10 @@
 //! its raise; a host call runs under a branch), so it cannot raise (D237). A filter's quals stay separate expressions
 //! (`quals`), evaluated in plan order and stopping at the first false or NULL, as `ExecQual`. VOLATILE calls, whole-row
 //! references and `= ANY` lists are M2's kinds, reached through face/step.rs's faces. Budget 340 lines. Owner M1-STEP.
+mod pred;
+pub(crate) use pred::{pred, pred_err, raise_if};
+use pred::value3;
+
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -645,39 +649,6 @@ pub(crate) fn life_over(env: &Env, row: &RowVals, id: ExId, cell: &Cell) -> Cell
         });
         if bytes.until < life.until { bytes } else { life }
     })
-}
-
-/// `[value, valid, err]` of the expression over the row, the raise word not yet taken.
-fn value3(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &RowVals, id: ExId) -> [Value; 3] {
-    emit3(b, env, node, row, id, |c, b, refs| c.emit(b, refs).map(|l| [l.value, l.valid, l.err]))
-}
-
-/// The predicate over the row: true only when the value is true and not NULL.
-pub(crate) fn pred(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &RowVals, id: ExId) -> Value {
-    let [cond, valid, err] = emit3(b, env, node, row, id, |c, b, refs| c.emit_pred(b, refs).map(|p| [p.cond, p.valid, p.err]));
-    raise_if(b, env, row, err);
-    b.int_bin(IntBinOp::And, cond, valid)
-}
-
-/// `pred` without the raise (road `mask.rows`, frame/mask_rows.rs): `(cond AND valid, err)`, the caller decides the row.
-pub(crate) fn pred_err(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &RowVals, id: ExId) -> (Value, Value) {
-    let [cond, valid, err] = emit3(b, env, node, row, id, |c, b, refs| c.emit_pred(b, refs).map(|p| [p.cond, p.valid, p.err]));
-    (b.int_bin(IntBinOp::And, cond, valid), err)
-}
-
-/// A nonzero raise mask leaves through the row's raise block (the out count and the row's cursor written back), or the
-/// function's raise block outside a row loop.
-pub(crate) fn raise_if(b: &mut FunctionBuilder<'_>, env: &Env, row: &RowVals, err: Value) {
-    if b.const_of(err).is_some_and(|(_, c)| c == 0) {
-        return;
-    }
-    let raised = b.icmp(IntCond::Ne, err, env.zero);
-    let l_ok = b.create_block(&[]);
-    match env.l_raise_row {
-        Some(l) => b.cond_br(raised, (l, &[err, row.carry.out, row.next]), (l_ok, &[])),
-        None => b.cond_br(raised, (env.l_raise, &[err]), (l_ok, &[])),
-    }
-    b.switch_to(l_ok);
 }
 
 #[cfg(test)]

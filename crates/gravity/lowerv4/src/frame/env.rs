@@ -140,9 +140,7 @@ pub struct Env<'e, 'p> {
     pub l_raise: Block,
     pub l_raise_row: Option<Block>,
     pub l_cancel: Block,
-    /// The pipeline's end rewinds the region (`EndMech::rewinds`).
     pub rewinds: bool,
-    /// The begin of the row the innermost expanding step handed on (frame.rs `chain`); `None` outside one.
     pub floor: Option<crate::hir::Floor>,
     /// The end's per-claim state slot (`EndMech::state_bytes`).
     pub state: Option<Value>,
@@ -176,7 +174,6 @@ pub struct Env<'e, 'p> {
     /// The JIT map's tags (frame/jit.rs): the body form being lowered and the pipeline end's mechanism.
     pub jit_body: &'static str,
     pub jit_end: &'static str,
-    /// The pipeline's end is lowered over a recheck's stored row too (`SourceMech::copy_entry`): what it keeps has one form.
     pub copied: bool,
     /// D3194: the body `StepMech::rowfilter_guard` versions, where step j tests its build's Bloom words (join.rowfilter).
     pub rowfilter: Option<usize>,

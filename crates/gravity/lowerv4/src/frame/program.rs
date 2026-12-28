@@ -1,6 +1,9 @@
 //! The program (lowerv4 plan §2.1): the mechanisms resolved in one compile context, every pipeline's function emitted and
 //! verified (IR, cancel back edges), and the descriptors `assemble` takes: the write plan a row-op end declares (a SELECT
 //! otherwise), the program's v4 protocols. The lowering stops between pipelines on a pending interrupt (D231).
+mod assembles;
+use assembles::{assembles, fed_ahead};
+
 use gravity_ir::builder::ProgramBuilder;
 use gravity_ir::{Block, Func};
 use gravity_lower::{Descs, LowerOpts, Lowered, WordPlan};
@@ -756,61 +759,6 @@ fn last_pull(pipelines: &[Pipeline], deferred: &[bool], p: usize, out: u8) -> Op
     let next = (p + 1..end).find(|&j| pipelines[j].produces() == Some(out)).unwrap_or(end);
     let at = |j: usize| Some(gravity_program::lazy_probe(pipelines, j)).filter(|&q| !deferred[j] && !deferred[q]).unwrap_or(end - 1);
     (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out)).map(at).max()
-}
-
-/// Whether what CTE `p` shares with a pipeline outside its pulled set (`shared`) is read by the feeds of a union before its last
-/// alone (`ProtoKind::Feeds`) and runs in program order: it is made before any pull then, and what the set itself reads is held
-/// here through the CTE's last reader. A slot number another pipeline fills again before that reader is not. What only fills
-/// that (another CTE's union below its store) was read when the store was made: its number is free again.
-fn fed_ahead(pipelines: &mut [Pipeline], protos: &[gravity_program::protos::Proto], deferred: &[bool], p: usize, set: &gravity_program::protos::Members) -> bool {
-    use gravity_program::protos::{arms_of, members_in, producers_in, ProtoKind};
-    let last_feed: Vec<_> = protos.iter().filter(|x| x.kind != ProtoKind::Feeds).copied().collect(); // alloc: Program
-    if !members_in(pipelines, &last_feed, p).shared.is_empty() {
-        return false;
-    }
-    let Some(out) = pipelines[p].produces() else { return false };
-    let last = last_pull(pipelines, deferred, p, out).unwrap_or(p);
-    // what a member reads, and the earlier feeds of a union a member reads: one record
-    let mut read: Vec<usize> = Vec::new(); // alloc: Program
-    for r in set.shared.iter().rev().map(|&r| r as usize) {
-        if set.members.iter().any(|&m| producers_in(pipelines, protos, m as usize).any(|x| x == r)) || protos.iter().any(|x| x.kind == ProtoKind::Feeds && x.peer as usize == r && read.contains(&(x.pipeline as usize))) {
-            read.push(r); // alloc: Program
-        }
-    }
-    let held = |r: usize| {
-        let arms = |s: u8| arms_of(pipelines, protos, r, s);
-        pipelines[r].produces().is_none_or(|s| !(r + 1..=last).any(|j| pipelines[j].produces() == Some(s) && !arms(s).contains(&j)))
-    };
-    if set.shared.iter().any(|&r| deferred[r as usize] || pipelines[r as usize].lazy_for >= 0) || !read.iter().all(|&r| held(r)) {
-        return false;
-    }
-    for r in read {
-        pipelines[r].live_through = pipelines[r].live_through.max(last as i16);
-    }
-    true
-}
-
-/// D296: the descriptors through `gravity_lower::assemble` itself (stub codes) inside the catch. Its rules (with_pipelines'
-/// sink, admits, kernel words and validate_dag) otherwise first run in exec after the backend, where a panic is XX000, not a
-/// refusal the fallback takes. A broken rule is `Reason::Bug` at its pipeline's plan node (`nodes`, program order), logged.
-fn assembles(l: &Lowered, nodes: &[i32], root: i32) {
-    gravity_abi::host! {
-        #[unwind]
-        fn never(_: *mut gravity_abi::Ctx) -> i64 {
-            0
-        }
-    }
-    let codes = l.descs.pipelines.iter().map(|_| gravity_program::Code::hand(never)).collect(); // alloc: Program
-    let Err(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(gravity_lower::assemble(l, codes)))) else { return }; // unwind-ok: c-callback
-    if p.is::<types_error::PgError>() || p.is::<Box<types_error::PgError>>() || p.is::<types_error::PanicExitThread>() {
-        std::panic::resume_unwind(p);
-    }
-    let msg = p.downcast_ref::<String>().map(String::as_str).or_else(|| p.downcast_ref::<&str>().copied()).unwrap_or("");
-    let at = msg.strip_prefix("pipeline ").and_then(|t| t.split(|c: char| !c.is_ascii_digit()).next()?.parse::<usize>().ok());
-    let node = at.and_then(|i| nodes.get(i).copied()).unwrap_or(root);
-    eprintln!("gravity lowerv4: the program's descriptors break assemble's rules (Reason::Bug) node={node}: {msg}");
-    crate::admit::refusal::BUGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    crate::admit::refusal::raise(node, Reason::Bug { payload: "the program's pipelines break Program::with_pipelines's rules (logged)" });
 }
 
 /// Program order is `resolve`'s (each pass right after its `after`): every make-time pipeline reference, a graph index or a

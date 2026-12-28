@@ -71,7 +71,6 @@ pub fn is_interrupt(e: &PgError) -> bool {
     types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_OPERATOR_INTERVENTION || e.level() >= types_error::FATAL
 }
 
-/// `e` is raised once and by no second try: an interrupt, a lock not granted, a deadlock's victim, memory refused.
 pub fn comes_once(e: &PgError) -> bool {
     is_interrupt(e) || matches!(e.sqlstate(), types_error::ERRCODE_LOCK_NOT_AVAILABLE | types_error::ERRCODE_T_R_DEADLOCK_DETECTED | types_error::ERRCODE_OUT_OF_MEMORY)
 }

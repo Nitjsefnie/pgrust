@@ -121,7 +121,7 @@ pub(crate) fn pre_claim<'p>(px: &mut Px<'_, 'p>, at: (usize, usize), node: Node<
     attach(px, at, node, c, ex, cl, std::iter::once(crate::frame::iface::ext_impl(&id, k).0).chain(roads))
 }
 
-/// A volatile call's held words (`Ex::held`) and `len`, its result's type length (`Ex::held_len`: 0 by value):
+/// A volatile call's held words and their length:
 /// `NotBuilt(expr.volatile)` until its mechanism is registered.
 pub(crate) fn held(px: &mut Px<'_, '_>, at: (usize, usize), c: &Compiled<'_>, ex: ExId, id: i32, len: i16) -> (Vec<i32>, i16) {
     let h = crate::frame::iface::volatile_impl(&id).0.plan(px, at, c, ex);

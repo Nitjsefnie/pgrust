@@ -29,6 +29,10 @@
 //! Result or VALUES (D2015), a rerun set beyond the arms and the slots they read that no set fills (D2016, nest/inner.rs;
 //! a union the set refills is the eager form's, S2r: union_arms.rs `refilled`), a cstring column whose bytes may not
 //! outlive the next read (D2020). Registers nest.loop's source maker (the feeds' `Empty`). Owner M8-NEST.
+mod owners;
+pub(crate) use owners::read_by_owners;
+use owners::{hold_inners, took_inners};
+
 use core::cell::RefCell;
 
 use gravity_abi::ctx::site_off;
@@ -322,44 +326,6 @@ fn pull_prune(px: &mut Px<'_, '_>, ik: usize, d: &PruneDesc<'_>, n: usize, node:
     base
 }
 
-/// What an arm's feed pipeline names as read once (`once`: a WITH query's store, a hashed SubPlan's set) its inner reads, at every
-/// open: the pipeline that embeds the inner reads it too, by the program (`at`: a graph pipeline's place in it). Else the
-/// feed, which runs before that pipeline and reads nothing, is the last reader, and the rows go after it. A slot number
-/// filled again before the pipeline takes a free one.
-pub(crate) fn read_by_owners(gx: &Gx<'_, '_>, arena: gravity_program::ArenaRef, at: &dyn Fn(usize) -> Option<usize>, pipelines: &mut [gravity_program::Pipeline], protos: &mut [Proto], node: i32) {
-    use gravity_program::{lives::reads, LifeId};
-    let ps = gx.pipelines();
-    let unions: Vec<(usize, u8, Vec<usize>)> = (ps.len()..ps.end()).filter(|&ik| matches!(ps[ik].ops.first(), Some(Op::Append(AppendDesc::Union { .. })))).filter_map(|ik| crate::pipes::inner_union(gx, ik)).collect(); // alloc: Program
-    let owner = |mut k: usize| {
-        while let Some(o) = ps.owner_of(k) {
-            k = o;
-        }
-        at(k)
-    };
-    // an arm may embed another such inner: its feed names what that one reads, so the walk goes on until nothing is new
-    loop {
-        let missing = unions.iter().find_map(|(ik, slot, feeds)| {
-            let q = owner(*ik)?;
-            feeds.iter().filter_map(|&f| at(f)).filter(|&f| f < q).find_map(|f| {
-                let from = |s: u8| (0..f).rev().find(|&p| reads(pipelines, f, LifeId(p as u16)) && pipelines[p].produces() == Some(s));
-                pipelines[f].consumes.iter().filter(|&s| s != slot).filter_map(|&s| Some((s, from(s)?))).find(|&(_, p)| !reads(pipelines, q, LifeId(p as u16)))
-            }).map(|(s, p)| (q, s, p))
-        });
-        let Some((q, s, p)) = missing else { return };
-        let mut slot = s;
-        if (p + 1..=q).any(|m| pipelines[m].produces() == Some(s)) || pipelines[q].consumes.contains(&s) {
-            let used = |t: u8| pipelines.iter().any(|x| x.produces() == Some(t) || x.consumes.contains(&t));
-            let Some(to) = (0..=u8::MAX).find(|&t| !used(t)) else { crate::refuse!(node, Reason::Width { needed: 257, have: 256 }) };
-            for a in gravity_program::protos::arms_of(pipelines, protos, p, s) {
-                crate::frame::frame::rename_slot(arena, pipelines, protos, a, s, to);
-            }
-            slot = to;
-        }
-        let d = pipelines[q];
-        pipelines[q] = if d.consumes_from.len() == d.consumes.len() { d.consuming_from_in(arena, slot, LifeId(p as u16)) } else { d.consuming_in(arena, slot) };
-    }
-}
-
 /// D3789: pipeline `q` runs in no rerun set: what it fills is filled once for the statement.
 fn once(gx: &Gx<'_, '_>, q: usize) -> bool {
     !gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(q as u16)))
@@ -534,44 +500,6 @@ fn make_arm<'g>(px: &mut Px<'g, '_>, ik: usize, kf: usize, a: usize) -> Arm<'g> 
     }
     let expands = steps.iter().enumerate().filter_map(|(i, s)| s.expand().map(|e| (i, e.offset))).collect_in(mcx);
     Arm { src, steps, gates, lenders, lent: RefCell::new(PgVec::new_in(mcx)), site, pos, words, expands, node: fp.node_id, k: kf, skip: None }
-}
-
-/// D4062: the site numbers feed `kf`'s own make (`make_empty`'s pipeline, dead code made in graph order before the union's
-/// owner) placed for the inners its ops embed (a correlated SubPlan's scan), held for the arm's remake of them (pipes.rs
-/// `place_site`): each such scan keeps one number, which exec admit pairs with its own source. A second number of that
-/// (relation, index) would take the first source of its key exec admit finds, another arm's SubPlan's (D1633's class).
-/// Only the first remake takes them (a remade owner's arms number theirs anew, as any remade inner does). `(held, fresh)`:
-/// each `(inner, number)` held, and the inners numbered nothing so far.
-fn hold_inners<'g>(px: &mut Px<'g, '_>, kf: usize) -> (PgVec<'g, (usize, usize)>, PgVec<'g, usize>) {
-    let mcx = px.mcx();
-    let n = px.gx.pipelines().len();
-    let w = crate::rerun::inner_arms_index::entries(px.gx);
-    let Some(own) = w.iter().position(|e| e.0 == kf) else { return (PgVec::new_in(mcx), PgVec::new_in(mcx)) };
-    let (mut held, mut fresh) = (PgVec::new_in(mcx), PgVec::new_in(mcx));
-    for x in w[own + 1..].iter().take_while(|e| e.0 >= n).map(|e| e.0) {
-        let Some(s) = px.pipeline_site(x) else {
-            fresh.push_in(x);
-            continue;
-        };
-        let ext = px.ext_mut::<NestExt>(Face::Nest);
-        if !ext.arm_sites.contains(&x) && !ext.sites.iter().any(|h| h.0 == x) {
-            ext.arm_sites.push(x); // alloc: Program
-            ext.sites.push((x, s)); // alloc: Program
-            held.push_in((x, s));
-        }
-    }
-    (held, fresh)
-}
-
-/// D4062: every number `hold_inners` held was taken by its own inner's remake, and no inner it found unnumbered got one
-/// (a feed made after the arm would number it again), else the arm refuses (D2015); a number left held is dropped.
-fn took_inners<'g>(px: &mut Px<'g, '_>, (held, fresh): (PgVec<'g, (usize, usize)>, PgVec<'g, usize>), node: i32) {
-    let ext = px.ext_mut::<NestExt>(Face::Nest);
-    let left = ext.sites.iter().any(|h| held.contains(h));
-    ext.sites.retain(|h| !held.contains(h));
-    if left || held.iter().any(|&(x, s)| px.pipeline_site(x) != Some(s)) || fresh.iter().any(|&x| px.pipeline_site(x).is_some()) {
-        shape(node, UNION_ARM_BEYOND_FORMS);
-    }
 }
 
 /// The environment an arm lowers under, and what it replaced.

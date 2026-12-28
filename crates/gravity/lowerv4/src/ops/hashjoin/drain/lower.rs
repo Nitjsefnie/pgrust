@@ -13,6 +13,9 @@
 //! with no pruning (D1187) or an inner probe built before the join (a LEFT / ANTI one on PG's outer-first path too); any other refuses by name, as does an end that adds a pass. A build end, an owner-less keyed end or a pipeline
 //! between the probe and the drain reading the end's slot is the seeded form not built yet (D1187: other pipelines between,
 //! such as another partition's join, are served); any other end has no partial form (M8 by the defer rule).
+mod refusals;
+use refusals::{a2a_refusal, conflict_refusal};
+
 use gravity_decompose::ops::shared::append::AppendDesc;
 use gravity_decompose::join::JoinDesc;
 use types_nodes::jointype::JoinType;
@@ -579,41 +582,8 @@ fn right_once(gx: &Gx<'_, '_>, k: usize) -> bool {
     !cols.is_empty() && crate::ops::shared::unique::unique_on(gx, relid, &cols[..])
 }
 
-/// D3752: why drain `d`'s write, a heap INSERT .. ON CONFLICT that would be row A2a's but for it, is no A2a write
-/// (rerun/spool/upsert.rs `order_free`'s names); none for any other write.
-fn conflict_refusal(gx: &Gx<'_, '_>, d: usize) -> Option<&'static str> {
-    let ops = &gx.pipelines()[d].ops;
-    let (j, w) = ops.iter().enumerate().find_map(|(j, o)| if let Op::Write(w) = o { Some((j, w)) } else { None })?;
-    let plain = w.cmd == Cmd::Insert && w.merge.is_none() && w.targets.len() == 1 && w.targets[0].kind == TargetKind::Heap && w.route.is_none();
-    let lone = plain && w.mark_descs.iter().all(|m| m.lock == LockKind::None) && !ops.iter().any(|o| matches!(o, Op::Lock(_)));
-    if !lone || w.on_conflict.is_none() {
-        return None;
-    }
-    crate::rerun::spool::upsert::order_free(gx, ops, j, w).err()
-}
-
 /// Row A2a's own refusal, asked before join/drain_spool.rs's (the name is its A2END's: a test pins it).
 const A2END: &str = "a spooled drain under an end the spooled form does not take (D2136)";
-
-/// Why drain `d`'s A2a write is refused on its own path, or `None` (also when it is no A2a write): design r3 (2), the write
-/// reads only the projection before it (nothing carried from a target scan, every row mark's junk column one of its items).
-/// writesubplan (regress with#242 / #244 / #245 / #247): review r2 F4's CTE name (D2178, fail closed) is lifted as the
-/// spooled form's (join/drain_spool.rs `no_widen`): the CTE's readers pull its one store (ctescan/lower.rs, ROOTFIX-CTE-PARK),
-/// an InitPlan's value is the statement's, and a recheck reruns the producers below the write, not the CTE.
-fn a2a_refusal(gx: &Gx<'_, '_>, d: usize) -> Option<&'static str> {
-    let ops = &gx.pipelines()[d].ops;
-    let j = gx.a2a_write(d)?;
-    let Op::Write(w) = &ops[j] else { return Some(A2END) };
-    let proj = ops[..j].iter().rev().find_map(|o| if let Op::Project(l) = o { Some(*l) } else { None });
-    let item = |c: i16| proj.is_some_and(|l| l.iter().any(|n| n.as_target_entry().is_some_and(|t| t.resno == c)));
-    // an UPDATE of the drained build rows (`drained_build_target`) carries its old row from the target's own scan, the
-    // build whose records the drain hands on (carry.rs reads them from the projection as over a plain hash join)
-    let carried = !w.old_cols.is_empty() && gx.drained_build_target(d).is_none() && gx.hashed_union_build(d).is_none();
-    if carried || w.mark_descs.iter().any(|m| m.ctid_col != 0 && !item(m.ctid_col)) {
-        return Some(A2END);
-    }
-    None
-}
 
 /// The Drain op: the union its pipeline's ops after it share with the probe's tail, then join.inner's identity.
 fn step<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech + 'g> {

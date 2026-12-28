@@ -20,9 +20,6 @@ gravity_abi::host! {
     }
 }
 
-/// `f` over the bytes that stand for the by-reference datum at `datum` (`typlen` as `spool_keep`'s) once it is copied: its
-/// own, or an expanded or indirect varlena's flattened ones, charged to `ctx`'s owner (0: to none) for the call. `ERROR`
-/// with the error stashed when the flattening fails.
 /// # Safety — `datum` is a live datum of that length form; `ctx` is 0 or a bound ctx.
 pub(crate) unsafe fn with_image(
     ctx: u64,

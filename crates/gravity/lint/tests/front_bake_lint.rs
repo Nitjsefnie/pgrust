@@ -106,7 +106,7 @@ const IR_READS: &[(&str, usize, ByValue, &str)] = &[
     ("expr/src/nodes/konst.rs", 1, ByValue::Keyed, "`fields`: the percode key's walk (D341; its one caller is percode.rs)"),
     ("expr/src/nodes/mod.rs", 1, ByValue::ByRef, "guarded `!c.byval && !c.is_null()`"),
     ("expr/src/percode.rs", 4, ByValue::Keyed, "`fields` and `put_image`'s word arm write the word into the percode key (D1100); `with_const_bytes`'s read feeds by-reference callers (text, numeric, interval) and `put_image`; `text_search`'s int4 compare word: both keys hold its class (lower key.rs `textpos_class`, E2); NEW-72 entry C: `code_set` and `code_range` bind their text constants per execution, never read here"),
-    ("lowerv4/src/hir.rs", 1, ByValue::ByRef, "B2 `catalog_site`: a conversion body's constant encoding name (a `name` Const, by reference: `k.typ == NAMEOID` first); its image picks the claim's armed conversion pair"),
+    ("lowerv4/src/hir/pool.rs", 1, ByValue::ByRef, "B2 `catalog_site`: a conversion body's constant encoding name (a `name` Const, by reference: `k.typ == NAMEOID` first); its image picks the claim's armed conversion pair"),
     ("lowerv4/src/ops/scan/pgrc/raw.rs", 2, ByValue::ByRef, "`const_inline`: a jsonb key's image (`k.byval` returns first; the caller wants a by-reference key); `const_text_elems`: a jsonb path's text[] image (STEP-12, `k.byval` returns first)"),
     ("lowerv4/src/step/raw/mod.rs", 2, ByValue::ByRef, "`const_inline_bytes` for text_like.rs `const_bytes`: the value is used only under `!byval && typlen == -1`"),
 ];

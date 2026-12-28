@@ -54,6 +54,9 @@
 //! - D2059: a CTE whose rerun set reads a kept-whole once-run producer is served with any number of readers. A later
 //!   reader's pull resumes the parked plan at the exact row: the re-read heap page (2,184 rows for PG's 1,999) was D2178's
 //!   swept scan site, root-fixed by ROOTFIX-CTE-PARK (a parked pull keeps its sites across a reader's hold).
+mod rearm;
+pub(crate) use rearm::{rearm_set, rearmed_inner, rearms};
+
 use core::cell::Cell as Once;
 
 use gravity_abi::breaker::BreakerKind;
@@ -409,27 +412,6 @@ fn reader_facts(px: &Px<'_, '_>, k: usize) -> Option<(bool, bool, bool, bool)> {
     Some((quietly, whole_readers, stops, early))
 }
 
-/// The rerun set that would re-arm CTE `k` (`rearms` decides whether it does): the one set holding it. D2300 (three
-/// recursive levels, a union inside a term that is itself inside an outer union's term): every set holding it a recursive
-/// union's term set, the innermost of them, whose members every other one holds. The outer term's run re-arms the middle
-/// union's CTE (its own `rearms`), whose next pull re-runs the middle term, which re-arms this one, as PG's
-/// ExecReScanRecursiveUnion reaches the inner union through the middle one's chgParam.
-pub(crate) fn rearm_set(gx: &Gx<'_, '_>, k: usize) -> Option<usize> {
-    let rs = &gx.graph.reruns;
-    let holds = |i: &usize| rs[*i].pipelines.contains(&(k as u16));
-    let all = || (0..rs.len()).filter(holds);
-    let mut sets = all();
-    let (first, second) = (sets.next()?, sets.next());
-    if second.is_none() {
-        return Some(first);
-    }
-    let inside = |a: usize, b: usize| rs[a].pipelines.iter().all(|m| rs[b].pipelines.contains(m));
-    if !all().all(|i| rs[i].plan_id == RECURSIVE_SET) {
-        return None;
-    }
-    all().find(|&i| all().all(|j| j == i || inside(i, j)))
-}
-
 /// Whether pipeline `p` is a CTE's (an InitPlan's `Cte` link fills its store).
 pub(crate) fn is_cte(gx: &Gx<'_, '_>, p: usize) -> bool {
     gx.graph.init_plans.iter().any(|i| i.pipeline as usize == p && matches!(i.link, SubLink::Cte))
@@ -444,72 +426,6 @@ pub(crate) fn stored(gx: &Gx<'_, '_>, p: usize) -> bool {
 /// Whether CTE `k` takes D1385's eager form (`cte_of` admitted it): a member of a rerun set, not re-armed (`rearms`).
 fn rerun_member(gx: &Gx<'_, '_>, k: usize) -> bool {
     gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(k as u16))) && !rearms(gx, k)
-}
-
-/// setop_rec-0043: CTE `k` takes the RE-ARM form (the module doc's D1385 paragraph): a member of one nest's or SubPlan's
-/// rerun set and of no other, not D1385's eager form, writing and locking nothing, whose whole plan the set re-runs (every
-/// pipeline feeding it is the set's, or a recursive union's term set inside it), and every graph pipeline reading its store
-/// a member of the set (an embedded inner, the SubPlan's own CteScan, re-opens after the owner's run). PG's
-/// ExecReScanCteScan clears the store and re-runs the plan lazily at the next read (chgParam): the owner's run re-arms the
-/// CTE's pull (exec ops/ctescan/proto.rs `rearm`: the store and its pulled set start again), never runs it.
-/// subselect#316 / #317: the set may be a recursive union's term set too (a CTE inside the term, read twice, whose plan
-/// reads the working table: PG's ExecRecursiveUnion puts `wtParam` in the term's chgParam at every generation, so the
-/// CTE's store is cleared and its plan re-run at the next read). The working table's filler (the seed) feeds it but is
-/// the union driver's (`work`): the driver swaps each generation in, and the CTE's pull never runs the seed again
-/// (program protos.rs `producers_in` stops there too).
-pub(crate) fn rearms(gx: &Gx<'_, '_>, k: usize) -> bool {
-    let Some(i) = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte)) else { return false };
-    let Some(r) = rearm_set(gx, k).map(|s| &gx.graph.reruns[s]) else { return false };
-    if eager(gx, k, i).is_some() || drains(gx, k) || feeds(gx, k, |op| matches!(op, Op::Lock(_))) {
-        return false;
-    }
-    // with#45: a recursive union inside a recursive term is re-armed by the outer term set too: its table counts are that
-    // set's owner-run words (ops/setop/recursive.rs `rearm_resets`, rerun/sets.rs `rearming_set`), emptied before every
-    // outer generation, as PG's ExecReScanRecursiveUnion empties both tables when `wtParam` reaches it
-    let body = fed(gx, k);
-    let term = |q: usize| gx.graph.reruns.iter().any(|t| t.plan_id == RECURSIVE_SET && t.pipelines.contains(&(q as u16)) && t.pipelines.iter().all(|&m| body.contains(&(m as usize))));
-    let ps = gx.pipelines();
-    // a graph pipeline outside the set reads the store only through embedded inners whose re-open runs the set first (the
-    // SubPlan's or nest's own CteScan inner: `owner_set`)
-    let via_owner = |p: usize| {
-        let mut ins = (ps.len()..ps.end()).filter(|&i| root_of(gx, i) == p && reads(gx, i).contains(&k)).peekable();
-        ins.peek().is_some() && ins.all(|i| crate::rerun::sets::owner_set(gx, i) == Some((r.node_id, r.plan_id)))
-    };
-    // subselect#316 / #317: the working table of the union whose term set `r` is, which the CTE's plan reads through its
-    // WorkTableScan: filled by the seed `q` and swapped in per generation by the union's driver, never by the CTE's pull
-    let work = |q: usize| r.plan_id == RECURSIVE_SET && (0..ps.len()).any(|p| ps[p].ops.iter().any(|o| matches!(o, Op::SetOp(SetDesc::Iter(d)) if r.pipelines.contains(&d.body) && gx.life_of(p, d.work).is_some_and(|l| l.0 as usize == q))));
-    // with#170 / #171: another CTE no rerun set re-runs, read inside the plan (a Hash over its CteScan), with its plan: its
-    // own pull fills its store once and only appends (lifetime/cte.rs `kept_whole`), never re-armed here
-    let once = |q: usize| !gx.graph.reruns.iter().any(|t| t.pipelines.contains(&(q as u16)));
-    let apart: PgVec<'_, usize> = body.iter().copied().filter(|&c| c != k && is_cte(gx, c) && once(c)).flat_map(|c| fed(gx, c)).collect_in(gx.mcx);
-    // with#170 / #171: a once-run producer of the term set's plan (a Hash build over that other CTE's store, read by a
-    // member's probe) is kept: the set's decomposer left it out (no node of it reads `wtParam`, PG keeps its one-batch
-    // table), its slot is the set's, and a re-arm leaves it run (exec ops/ctescan/proto.rs `rearmed`)
-    let kept = |q: usize| r.plan_id == RECURSIVE_SET && q != k && once(q);
-    body.iter().all(|&q| r.pipelines.contains(&(q as u16)) || term(q) || work(q) || apart.contains(&q) || kept(q)) && (0..ps.len()).filter(|&p| p != k && reads(gx, p).contains(&k)).all(|p| r.pipelines.contains(&(p as u16)) || via_owner(p))
-}
-
-/// The graph pipeline embedding pipeline `q` (`q` itself when it is a graph pipeline, else the root of its inners' chain).
-fn root_of(gx: &Gx<'_, '_>, mut q: usize) -> usize {
-    let ps = gx.pipelines();
-    while q >= ps.len() {
-        q = ps.inners()[q - ps.len()].0 .0;
-    }
-    q
-}
-
-/// setop_rec-0043: whether embedded inner `ik` is a CteScan over a CTE its owner's set re-arms (`rearms`, the CTE a member
-/// of the set the re-open runs): each re-open re-arms the CTE before the inner opens, so the inner's read pointer (nest/cte.rs
-/// `CteRows`, reset at every re-open) reads the store its next pull fills again from the plan's start. subselect#316 /
-/// #317: or an inner with no set of its own (a nest's plain CteScan inner) whose graph pipeline is a member of the set
-/// re-arming the CTE: each run of the set re-arms the CTE before that pipeline runs again, and the inner's re-opens inside
-/// one run read the one store, rewound, as PG's CteScan rescan without a changed parameter rewinds its read pointer.
-pub(crate) fn rearmed_inner(gx: &Gx<'_, '_>, ik: usize) -> bool {
-    let Source::Breaker { slot } = gx.pipelines()[ik].source else { return false };
-    let Some(k) = gx.life_of(ik, slot).map(|l| l.0 as usize) else { return false };
-    let set = crate::rerun::sets::owner_set(gx, ik);
-    let holds = |r: &gravity_decompose::graph::Rerun| Some((r.node_id, r.plan_id)) == set || set.is_none() && r.pipelines.contains(&(root_of(gx, ik) as u16));
-    rearms(gx, k) && gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(k as u16)) && holds(r))
 }
 
 /// The CTE whose pipeline is `k`: its InitPlan (link `Cte`).

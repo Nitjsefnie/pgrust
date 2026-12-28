@@ -11,6 +11,10 @@
 //! entry: a resumed call re-enters the same outer row, and a NestLoopParam is a Var of it (a volatile one refuses).
 //! A pgrc inner's dictionary and window cells are made site-free under the inner's site before the join qual reads them
 //! (`site_free`): the owner's continuation renders through its own site. A nest's pipeline runs serially (`StepMech::serial`) unless `widen` marks its inner site one a worker probes (D3014O nest.parallel) or finds its inner an eager spool filled whole ahead of the outer (D4532), and an instrumented one refuses. Owner M8-NEST.
+mod rows;
+pub(crate) use rows::{joined, null_row};
+use rows::{any_set, later_set};
+
 use gravity_decompose::join::JoinDesc;
 use gravity_decompose::Op;
 use gravity_ir::builder::{FunctionBuilder, ProgramBuilder};
@@ -131,40 +135,6 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
     let wide = spool || super::widen::mark(px, k, j, &inner, lazy.is_some(), regroup, keep);
     let share = lean && inner.walks_once();
     mcx::pg_box_dyn!(mcx, Loop { mcx, node, jt, single, params: ps, qual, ex, inner, offset, held, keep, shape: core::cell::RefCell::new(None), lazy, fill_ahead, regroup, wide, share } => dyn StepMech + 'g)
-}
-
-/// D688: a later expanding step's offset word is set (it stopped inside the row handed on: re-enter it); `None` without one.
-fn later_set(b: &mut FunctionBuilder<'_>, env: &Env) -> Option<Value> {
-    let later: PgVec<'_, i32> = env.expands.iter().filter(|e| env.step.is_some_and(|j| e.0 > j)).map(|e| e.1).collect_in(env.mcx);
-    any_set(b, env, later)
-}
-
-/// Whether any of offset words `offs` is set; `None` without one.
-fn any_set(b: &mut FunctionBuilder<'_>, env: &Env, offs: impl IntoIterator<Item = i32>) -> Option<Value> {
-    let mut set = None;
-    for o in offs {
-        let w = env.load_word(b, o);
-        set = Some(set.map_or(w, |a| b.int_bin(IntBinOp::Or, a, w)));
-    }
-    Some(b.icmp(IntCond::Ne, set?, env.zero))
-}
-
-/// The outer row joined to inner cells `(cells, vals, cols)`: the outer's cells then the inner's, each inner cell's life
-/// at most the row (the inner's window moves on with the next outer row), and the map of the inner's columns into it
-/// (`env.inner`). The row resumes at the outer row (`next = at`: a stop re-enters it).
-pub(crate) fn joined<'r, 'm>(outer: &RowVals<'r>, inner: (&[Cell], &[(Value, Option<Value>)], &[Option<u16>]), carry: &Carry, mcx: Mcx<'m>) -> (RowVals<'r>, PgVec<'m, Option<u16>>) {
-    let base = outer.row.cells.len();
-    let mut r = RowVals { row: outer.row.clone(), vals: outer.vals.clone(), cols: outer.cols.clone(), carry: carry.copy_in(*outer.vals.allocator()), next: outer.at, at: outer.at };
-    for (c, &v) in inner.0.iter().zip(inner.1.iter()) {
-        let mut c = *c;
-        if matches!(c.life.until, Until::Window | Until::Part | Until::Life) {
-            c.life.until = Until::Row;
-        }
-        r.row.cells.push_in(c);
-        r.vals.push_in(v);
-    }
-    let map = inner.2.iter().map(|c| c.map(|k| (base + k as usize) as u16)).collect_in(mcx);
-    (r, map)
 }
 
 impl Loop<'_> {
@@ -536,25 +506,6 @@ impl<'g> Loop<'g> {
         env.store_word(b, self.offset, zero);
         Carry::from_params(b.block_params(l_out), env.mcx)
     }
-}
-
-/// An inner row's NULL-extended form over its shape (its cells and their values' types): each cell NULL, its life the row.
-/// A lane cell's value is its element's address, which a reader loads before it tests NULL (rep/mod.rs `datum_word`): the
-/// NULL cell is its column's value instead, a zero word; any other cell keeps its value's type. `final_row`'s (D3818: the
-/// EvalPlanQual redo's NULL-extended row keeps the joined row's form instead, epq_ir.rs `left_merge`).
-pub(crate) fn null_row<'e>(b: &mut FunctionBuilder<'_>, env: &Env<'e, '_>, cells: &[Cell], types: &[Type]) -> (PgVec<'e, Cell>, PgVec<'e, (Value, Option<Value>)>) {
-    let t = b.bconst(true);
-    let vals: PgVec<'e, (Value, Option<Value>)> = cells.iter().zip(types.iter()).map(|(c, &ty)| match c.at {
-        At::Lane(_) => (env.zero, Some(t)),
-        _ => (b.const_raw(ty, 0), Some(t)),
-    }).collect_in(env.mcx);
-    let cells: PgVec<'e, _> = cells.iter().map(|&c| Cell {
-        life: CellLife { until: Until::Row, home: CellHome::FrameSlot },
-        at: match c.at { At::Lane(l) => At::Value(l.attno), a => a },
-        null: Nullable::Maybe,
-        ..c
-    }).collect_in(env.mcx);
-    (cells, vals)
 }
 
 impl StepMech for Loop<'_> {

@@ -5,6 +5,9 @@
 //! tail, a failed guard, every other window). A resumed call re-enters the window loop at the cursor its stop wrote back;
 //! an expanding step (H32) stops with the cursor at its row (`RowVals::at`) and continues at its offset word (H17 c). The
 //! frame alone writes the per-open words and emits the cancel checks.
+mod slots;
+pub(crate) use slots::{rename_slot, renumber_deferred};
+
 use gravity_ir::builder::{FunctionBuilder, ProgramBuilder};
 use gravity_ir::{Block, Func, IntBinOp, IntCond, IntUnOp, Type, Value};
 use gravity_program::Pipeline;
@@ -1404,60 +1407,6 @@ fn rowfilter_block(b: &mut FunctionBuilder<'_>, env: &mut Env, m: &Mechs<'_>, wi
     m.steps[r].block_rowfilter(b, env, &row, j, mask, &mut |b, env, cols| src.fill_late_cols(b, env, win, (j, mask), cols))
 }
 
-/// D1005: a deferred pipeline (`deferred[x]`: a lazy build or its producer, `lazy_for` set; M8 may add on-demand runs) fills
-/// its slot out of program order, after the pipelines between its last reader and its runner ran; decompose frees a slot at
-/// its life's end, so one of those (or the runner's own end) may hold its number then. Each deferred slot takes the lowest
-/// number no pipeline uses (a pending one, a lazy build's, below 64), its readers and protocols with it, but a lazy build
-/// its probe's pipeline reads when that pipeline is not deferred: its life spans that probe, so none reuses it.
-/// D3219: the arms of one production are read off the protocols as `tail::merge_arms` leaves them (renumber_seeded runs it
-/// after this pass): a seeded drain's run (the probe .. the drain) that is an arm of an Append's run is one production with
-/// the Append's other arms (D1187). Read off the seeded run's own protocol, the run took one number at the drain and the
-/// Append's later arms another: two productions, each folded by its own owner, the second over the region the first sealed
-/// (kind 2), and the reader of the union read the later arms only.
-pub(crate) fn renumber_deferred(arena: gravity_program::ArenaRef, deferred: &[bool], pipelines: &mut [Pipeline], protos: &mut [gravity_program::protos::Proto], node: i32, mcx: mcx::Mcx<'_>) {
-    let seeded = protos.iter().any(|f| f.kind == gravity_program::protos::ProtoKind::Follows);
-    for x in (0..pipelines.len()).filter(|&x| deferred.get(x) == Some(&true)) {
-        let Some(s) = pipelines[x].produces() else { continue };
-        // D393 (append.arms): arms that fold into one production of `s` take one number together, at the last arm; so do
-        // the feeds of a settled union (`ProtoKind::Feeds`: a union of 300 partitions takes one, not 300)
-        let mut arms: Vec<usize> = feeds_at(protos, x).into_iter().flat_map(|f| pipelines[f].produces().map_or_else(Vec::new, |s| arms_at(pipelines, protos, seeded, f, s, mcx))).collect(); // alloc: Program
-        arms.sort_unstable();
-        if arms.last() != Some(&x) {
-            continue;
-        }
-        let q = usize::try_from(pipelines[x].lazy_for).ok();
-        let build = q.is_some_and(|q| (0..q).rev().find(|&k| pipelines[k].produces() == Some(s)) == Some(x) && pipelines[q].consumes.contains(&s));
-        if build && q.is_some_and(|q| deferred.get(q) != Some(&true)) {
-            continue;
-        }
-        let used = |t: u8| pipelines.iter().any(|p| p.produces() == Some(t) || p.consumes.contains(&t));
-        let Some(to) = (0..=u8::MAX).find(|&t| !used(t)).filter(|&t| !build || t < 64) else {
-            crate::refuse!(node, crate::admit::refusal::Reason::Width { needed: 257, have: if build { 64 } else { 256 } })
-        };
-        for &a in &arms {
-            if let Some(s) = pipelines[a].produces() {
-                rename_slot(arena, pipelines, protos, a, s, to);
-            }
-        }
-    }
-    // D3907 (c-random seed 7 rnd-1414: a CTE's kept run filled at the nest's first outer row, rerun/inner_once.rs
-    // `kept_run_lazy`, under an ORDER BY .. LIMIT): a pipeline run in program order that feeds a deferred one (a producer
-    // the lazy group leaves out) keeps its life to that reader's run inside runner `q`, but decompose freed its number at
-    // the reader's place, so a pipeline after it up to `q` (the runner's own sort end) produced the live number again
-    // (driver `open_slot`: L3). Such a production takes the lowest number no pipeline uses, its readers and protocols with it.
-    for x in (0..pipelines.len()).filter(|&x| deferred.get(x) != Some(&true)) {
-        let Some(s) = pipelines[x].produces() else { continue };
-        let arms = arms_at(pipelines, protos, seeded, x, s, mcx);
-        let Some(q) = deferred_runner(deferred, pipelines, x, s).filter(|_| arms.last() == Some(&x)) else { continue };
-        if !(x + 1..=q.min(pipelines.len() - 1)).any(|z| deferred.get(z) != Some(&true) && pipelines[z].produces() == Some(s)) {
-            continue;
-        }
-        let used = |t: u8| pipelines.iter().any(|p| p.produces() == Some(t) || p.consumes.contains(&t));
-        let Some(to) = (0..=u8::MAX).find(|&t| !used(t)) else { crate::refuse!(node, crate::admit::refusal::Reason::Width { needed: 257, have: 256 }) };
-        arms.iter().for_each(|&a| rename_slot(arena, pipelines, protos, a, s, to));
-    }
-}
-
 /// The feeds of the settled union whose last feed is pipeline `x` (`ProtoKind::Feeds` names each one's feed before it);
 /// `[x]` for any other pipeline, none for a feed another follows (they move with the last).
 fn feeds_at(protos: &[gravity_program::protos::Proto], x: usize) -> Vec<usize> {
@@ -1483,67 +1432,6 @@ fn arms_at(pipelines: &[Pipeline], protos: &[gravity_program::protos::Proto], se
     let mut merged = mcx::to_vec_in(protos, mcx);
     crate::frame::tail::merge_arms(&mut merged[..]);
     gravity_program::protos::arms_of(pipelines, &merged[..], x, s)
-}
-
-/// D3907: the last runner (`lazy_probe`) of a deferred pipeline reading pipeline `x`'s life of slot `s`, if any.
-fn deferred_runner(deferred: &[bool], pipelines: &[Pipeline], x: usize, s: u8) -> Option<usize> {
-    let mut runner = None;
-    for (m, d) in pipelines.iter().enumerate().skip(x + 1) {
-        let reads = d.consumes.iter().position(|&c| c == s).is_some_and(|i| d.consumes_from.get(i).is_none_or(|l| l.0 as usize == x));
-        if reads && deferred.get(m) == Some(&true) {
-            runner = runner.max(usize::try_from(d.lazy_for).ok().map(|_| gravity_program::lazy_probe(pipelines, m)));
-        }
-        if d.produces() == Some(s) {
-            break;
-        }
-    }
-    runner
-}
-
-/// Slot `s` of pipeline `x`'s life renamed `to`: `x`'s breaker, each reader of that life (its consumed slot, a spill
-/// partition claim) and the protocols that name it: those pipelines' (not `Facts`' lane nor `Verdicts`' kind) and any
-/// filter fed from `x`'s region (the domain filter of an aggregate the build's probe reads, a pass 2, a heads pass).
-/// D3511: a reader that also produces `s` (a seeded drain's probe reading the life its own run's number reuses, D1188's
-/// case) keeps the `Arms` protocol of its own production: that run is a later life, renamed with its own arms.
-pub(crate) fn rename_slot(arena: gravity_program::ArenaRef, pipelines: &mut [Pipeline], protos: &mut [gravity_program::protos::Proto], x: usize, s: u8, to: u8) {
-    if let Some(b) = crate::frame::iface::breaker_of_mut(&mut pipelines[x]) {
-        *b = b.in_slot(to);
-    }
-    let mut at = vec![x]; // alloc: Program
-    for m in x + 1..pipelines.len() {
-        let d = pipelines[m];
-        if let Some(i) = d.consumes.iter().position(|&c| c == s) {
-            let reads = d.consumes_from.get(i).map_or_else(|| (x + 1..m).all(|k| pipelines[k].produces() != Some(s)), |l| l.0 as usize == x);
-            if reads {
-                let mut n = Pipeline { consumes: &[], consumes_from: &[], ..d };
-                for (j, &c) in d.consumes.iter().enumerate() {
-                    let c = if j == i { to } else { c };
-                    n = match d.consumes_from.get(j) {
-                        Some(&l) => n.consuming_from_in(arena, c, l),
-                        None => n.consuming_in(arena, c),
-                    };
-                }
-                if n.claims == (gravity_program::ClaimKind::SpillPartitions { slot: s }) {
-                    n.claims = gravity_program::ClaimKind::SpillPartitions { slot: to };
-                }
-                // D3024 (b): a wide build drain names the build it walks (ops/hashjoin/drain/source.rs)
-                if n.claims == (gravity_program::ClaimKind::BuildRecords { slot: s }) {
-                    n.claims = gravity_program::ClaimKind::BuildRecords { slot: to };
-                }
-                pipelines[m] = n;
-                at.push(m); // alloc: Program
-            }
-        }
-        if d.produces() == Some(s) {
-            break;
-        }
-    }
-    let own = |p: &gravity_program::protos::Proto| p.kind == gravity_program::protos::ProtoKind::Arms && p.pipeline as usize != x && pipelines[p.pipeline as usize].produces() == Some(s);
-    // a filter over `x`'s finished region names its slot by `peer` alone: its own pipeline may consume no slot of `x`
-    use gravity_program::protos::ProtoKind::{Facts, Heads, RtFilter, TwoPass, Verdicts};
-    let read = |p: &gravity_program::protos::Proto| matches!(p.kind, RtFilter | TwoPass | Heads) && p.peer as usize == x;
-    let named = |p: &gravity_program::protos::Proto| p.slot == s && !matches!(p.kind, Facts | Verdicts) && (read(p) || at.contains(&(p.pipeline as usize)) && !own(p));
-    protos.iter_mut().filter(|p| named(p)).for_each(|p| p.slot = to);
 }
 
 #[cfg(test)]

@@ -91,67 +91,7 @@ pub enum WordKey {
 /// The Runs face's pipeline words (`WordKey::Open { face: Runs, k, j: u64::MAX, i }`): one index per role, so two
 /// mechanisms of one pipeline (a run reader feeding a sort or top end) never pick the same number (D482; open.rs refuses
 /// two roles on one word). A new role takes the next free index here; mergeappend keys by its op `j`, not these.
-pub mod runs_word {
-    pub const READER_MODE: u8 = 0;
-    pub const READER_CURSOR: u8 = 1;
-    pub const READER_TOTAL: u8 = 2;
-    pub const END_RUN: u8 = 3;
-    pub const TOP_N: u8 = 4;
-    pub const TOP_SOFT: u8 = 5;
-    pub const BOUND_ARMED: u8 = 6;
-    pub const BOUND_FLAGS: u8 = 7;
-    pub const BOUND_WORD: u8 = 8;
-    pub const GROUPS_ARRIVALS: u8 = 9;
-    pub const INC_START: u8 = 10;
-    pub const INC_DISORDER: u8 = 11;
-    /// V4R-179: a bounded incremental sort's stop counts the rows it has seen here; the row before's prefix pairs, two words
-    /// per prefix key and any number of keys, are keyed by the Sort op's position (ops/sort/topk_rows.rs `Stop`). 13..28: free
-    pub const TOP_SEEN: u8 = 12;
-    /// D1634: a top's computed bounds `[value, flags]`, count then offset, which the Limit over its breaker reads too
-    /// (params_bound.rs `top_words`)
-    pub const TOP_BOUND: u8 = 29;
-    /// jmerge-0012: a pulled slot run reader's run base, re-read at each open (a pull's growth moves the run), past
-    /// TOP_BOUND's four words; keyed `j: usize::MAX - 1 - slot` (one per slot a pipeline's merges read)
-    pub const SLOT_BASE: u8 = 33;
-    /// group_core-0259: an unbounded incremental sort's stop (ops/sort/incremental.rs `Batches`, past SLOT_BASE): the open
-    /// batch's rows, its load mode, its closed groups' distinct rows, the distinct rows handed on
-    pub const INC_ROWS: u8 = 34;
-    pub const INC_MODE: u8 = 35;
-    pub const INC_HELD: u8 = 36;
-    pub const INC_OUT: u8 = 37;
-    /// lockrows INCSTREAM (ops/sort/inc_stream.rs, past INC_OUT): a streamed incremental sort's closed rows and end flag, and
-    /// its reader's pull (the closed rows it wants) and the closed count it pulled at
-    pub const INC_CLOSED: u8 = 38;
-    pub const INC_DONE: u8 = 39;
-    pub const INC_WANT: u8 = 40;
-    pub const INC_BASE: u8 = 41;
-    /// D2432 (past INCSTREAM's words): the open prefix group's parts put while it was still open (a group past a run's
-    /// room): the most distinct rows of one part and their sum (a lower and an upper bound of the group's); the upper
-    /// bounds of the rows handed on and of the batch's closed groups; a group closed by a put (its distinct rows plus one,
-    /// 0 when none)
-    pub const INC_SPLIT_LO: u8 = 42;
-    pub const INC_SPLIT_HI: u8 = 43;
-    pub const INC_OUT_HI: u8 = 44;
-    pub const INC_HELD_HI: u8 = 45;
-    pub const INC_PEND: u8 = 46;
-    /// D2690 (past D2432's words): a top-K DISTINCT open group's last cut, `2 n + full` (its `n` ordered rows; 0: none)
-    pub const INC_BOUND: u8 = 47;
-    /// CAP-25 (past INC_BOUND): a fetch top's gathered rows `[from, to)` (ops/sort/strategies/fetch.rs), which a call resumed
-    /// inside them reads from the fetch site's lanes again, never gathering them twice
-    pub const FETCH_FROM: u8 = 48;
-    pub const FETCH_TO: u8 = 49;
-    /// NEW-43 (past FETCH_TO): an INCSTREAM producer's run filled, so the stream fell back to the breaker form (its runs put,
-    /// its reader reading the host merge past the rows it handed on: ops/sort/inc_stream.rs `spilled`); 2 once the producer
-    /// put the runs and stopped at the next prefix group's first row (inc_stream.rs `stopped`), 0 again once its reader
-    /// re-armed the region past the merge
-    pub const INC_SPILL: u8 = 50;
-    /// NEW-43 (past INC_SPILL): the rows an INCSTREAM reader handed on before its last re-arm (the merges it read whole);
-    /// each pull after one asks for its budget less them
-    pub const INC_HANDED: u8 = 51;
-    /// C1 part 2 (past INC_HANDED): the rows an INCSTREAM cursor reader's last pull asked for (ops/sort/inc_stream.rs
-    /// `cursor_pull`)
-    pub const INC_ASKED: u8 = 52;
-}
+pub mod runs_word;
 
 /// A protocol's `site` naming its own pipeline's drafted site, which `Mechs::new` replaces with the site's number.
 pub const DRAFT_SITE: i16 = -2;

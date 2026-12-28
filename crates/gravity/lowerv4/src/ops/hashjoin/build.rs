@@ -12,6 +12,9 @@
 //! records' tail `[N, N + KEPT)`); a build its probe marks (decompose `marks: true`) lays one mark byte per record after
 //! the records (`MARKS`) and only the KeyHash form, so a match always has its record's address.
 //! The region's runtime (merge, grow, lay-out) is build_rt.rs. Budget 400 lines. Owner M1-JOIN.
+mod marks;
+pub(crate) use marks::{mark, marked, marks_base, region};
+
 use std::rc::Rc;
 
 use gravity_abi::breaker::{Breaker, BreakerKind, Spill};
@@ -127,51 +130,6 @@ pub(crate) const LOW: u64 = u32::MAX as u64;
 pub(crate) const IDX: u64 = LOW;
 pub(crate) const D_VARLENA: u16 = u16::MAX;
 pub(crate) const D_CSTR: u16 = u16::MAX - 1;
-
-/// The region of this pipeline (`None`) or of its consumed slot at position `i` of `Pipeline::consumes`.
-pub(crate) fn region(b: &mut FunctionBuilder<'_>, env: &Env, consumed: Option<usize>) -> Value {
-    let pb = b.load(Type::Ptr, env.ctx, hdr::PROGRAM as i32);
-    let pp = b.load(Type::Ptr, pb, prog::PARTIAL as i32);
-    match consumed {
-        None => b.load(Type::Ptr, pp, partials::OWN as i32),
-        Some(i) if i < 2 => b.load(Type::Ptr, pp, (partials::CONSUMED + 8 * i) as i32),
-        Some(i) => {
-            let m = b.load(Type::Ptr, pp, partials::MORE as i32);
-            b.load(Type::Ptr, m, (8 * i) as i32)
-        }
-    }
-}
-
-/// L0-d: mark byte 0's address (`I64`) of the build whose region's address is `base` (`I64`; `MARKS` is its offset).
-#[allow(dead_code)] // M7-PROBE's walk (B1) and join/drain_src.rs (M7-DRAIN B2) call it
-pub(crate) fn marks_base(b: &mut FunctionBuilder<'_>, base: Value) -> Value {
-    let p = b.conv(ConvOp::IntToPtr, Type::Ptr, base);
-    let off = b.load(Type::I64, p, MARKS as i32);
-    b.int_bin(IntBinOp::Add, base, off)
-}
-
-/// L0-d: the mark byte (`Ptr`) of the record at `rec`, records of `size` bytes from `recs` (each `I64` or `Ptr`).
-fn mark_at(b: &mut FunctionBuilder<'_>, marks: Value, recs: Value, rec: Value, size: u32) -> Value {
-    let (rec, recs, marks) = (b.conv(ConvOp::PtrToInt, Type::I64, rec), b.conv(ConvOp::PtrToInt, Type::I64, recs), b.conv(ConvOp::PtrToInt, Type::I64, marks));
-    let (off, size) = (b.int_bin(IntBinOp::Sub, rec, recs), b.iconst(Type::I64, size as i64));
-    let i = b.int_bin(IntBinOp::Udiv, off, size);
-    let a = b.int_bin(IntBinOp::Add, marks, i);
-    b.conv(ConvOp::IntToPtr, Type::Ptr, a)
-}
-
-/// L0-d: marks the record at `rec` matched (the straight form: a plain store; every worker stores the same byte).
-#[allow(dead_code)] // M7-PROBE's walk (B1)
-pub(crate) fn mark(b: &mut FunctionBuilder<'_>, marks: Value, recs: Value, rec: Value, size: u32) {
-    let (p, one) = (mark_at(b, marks, recs, rec, size), b.iconst(Type::I8, 1));
-    b.store(p, 0, one);
-}
-
-/// L0-d: whether the record at `rec` is marked (`Bool`): RIGHT SEMI's test before its join qual (walk.rs `hand_on`, D2003).
-pub(crate) fn marked(b: &mut FunctionBuilder<'_>, marks: Value, recs: Value, rec: Value, size: u32) -> Value {
-    let p = mark_at(b, marks, recs, rec, size);
-    let (v, z) = (b.load_zext(Type::I8, p, 0), b.iconst(Type::I64, 0));
-    b.icmp(IntCond::Ne, v, z)
-}
 
 struct BuildEnd<'g> {
     sh: Rc<Shape>,
