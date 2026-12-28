@@ -365,10 +365,20 @@ fn fills_alone(px: &Px<'_, '_>, k: usize) -> bool {
         return false;
     }
     let loud = crate::ops::ctescan::wholefill::licensable(px, k);
-    if !cte_whole_gate(gx, k, false, true, loud) {
+    if !cte_whole_gate(gx, k, false, true, loud) || shared_with_a_set(gx, k) {
         return false;
     }
     reader_facts(px, k).is_some_and(|(quietly, whole, stops, early)| whole && (quietly || loud && !stops && !early))
+}
+
+/// Whether a hashed SubPlan's set that runs at its first probe holds one of CTE `k`'s readers and not all of them: the filled
+/// store's pipeline would be a member of the set that another pipeline also reads. Pulled, the CTE is no member.
+fn shared_with_a_set(gx: &Gx<'_, '_>, k: usize) -> bool {
+    let readers = readers_of(gx, k);
+    (0..gx.pipelines().len()).filter(|&kb| crate::ops::subplan::hashed::on_demand(gx, kb)).any(|kb| {
+        let set = fed(gx, kb);
+        readers.iter().any(|p| set.contains(p)) && !readers.iter().all(|p| set.contains(p))
+    })
 }
 
 /// D3336 (A2 (iii)): CTE `k`'s fill (`fills_parallel`) is `cte.wholefill`'s alone: D3040's own gate and test refuse it, so

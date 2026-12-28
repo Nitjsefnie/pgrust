@@ -1,0 +1,21 @@
+Parsed test spec with 1 sessions
+
+starting permutation: win sets arms
+step win: WITH w AS MATERIALIZED (SELECT g id, id g FROM cs_t), r AS (SELECT (row_number() OVER (PARTITION BY g % 5 ORDER BY g))::int n FROM w WHERE g < 20) SELECT count(*), sum(a.g) FROM w a WHERE a.g NOT IN (SELECT n FROM r WHERE n IS NOT NULL);
+count| sum
+-----+----
+   56|1820
+(1 row)
+
+step sets: WITH w AS MATERIALIZED (SELECT g id, id g FROM cs_t) SELECT count(*), sum(a.id) FROM cs_t a WHERE a.id NOT IN (SELECT id FROM w WHERE id IS NOT NULL GROUP BY id) AND a.id NOT IN (SELECT id + 9 FROM w WHERE id IS NOT NULL GROUP BY id);
+count| sum
+-----+----
+   47|1725
+(1 row)
+
+step arms: WITH w AS (SELECT id, g FROM cs_t WHERE id < 40 INTERSECT SELECT g, g FROM cs_t) SELECT count(*) FROM cs_t a WHERE a.id NOT IN (SELECT id FROM (SELECT g id, count(*)::int g FROM w GROUP BY g UNION ALL SELECT id, g FROM cs_t WHERE id % 2 = 0) z WHERE id IS NOT NULL) AND a.id NOT IN (SELECT id FROM (SELECT g id, count(*)::int g FROM w GROUP BY g UNION ALL SELECT id, g FROM cs_t WHERE id < 9) z WHERE id IS NOT NULL);
+count
+-----
+   26
+(1 row)
+

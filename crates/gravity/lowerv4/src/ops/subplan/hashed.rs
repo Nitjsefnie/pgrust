@@ -326,6 +326,16 @@ fn waits(gx: &Gx<'_, '_>, kb: usize, d: &SubPlanDesc<'_>) -> bool {
     crate::ops::sort::sort_noproc::no_proc_set(gx, kb) || crate::rerun::sets::asked_by_gate(gx, kb, d.plan_id)
 }
 
+/// Whether pipeline `kb` builds a hashed SubPlan's set that runs at a probe (`SUBHASH_LAZY`, `make_end`'s choice): its plan's
+/// pipelines are then its members, and no other pipeline may read what they produce.
+pub(crate) fn on_demand(gx: &Gx<'_, '_>, kb: usize) -> bool {
+    let p = &gx.pipelines()[kb];
+    build_of(p, None).is_some_and(|d| {
+        let user = |(t, id)| matches!(test_of(gx, Some(t), id, p.node_id).1, KeyCol::User { .. } | KeyCol::Canon { raise: true, .. });
+        lazy_build(d) || waits(gx, kb, d) || crate::ops::subplan::ahead::reader(gx, d.plan_id, kb).is_some() || tests_of(gx, d, p.node_id).into_iter().zip(d.ids.iter()).any(user)
+    })
+}
+
 /// The end of pipeline `k`, a hashed SubPlan's set (graph.rs `set_kind`).
 pub(crate) fn make_end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
     let gx = px.gx;
