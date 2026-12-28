@@ -87,7 +87,7 @@ pub(crate) fn mark<'mcx>(mcx: mcx::Mcx<'mcx>, subplan: Node<'mcx>, relid: u32, q
         return Ok(());
     }
     let column = |n: Node<'mcx>| -> Option<&'mcx Var<'mcx>> { n.as_var().filter(|v| v.varno == scan.scan.scanrelid as i32 && v.varlevelsup == 0 && v.varattno > 0) };
-    let mut keys = Vec::with_capacity(w.partColIdx.len()); // alloc: planner
+    let mut keys = mcx::vec_with_capacity_in(mcx, w.partColIdx.len())?;
     for (&i, &coll) in w.partColIdx.iter().zip(w.partCollations) {
         let key = sort.plan.targetlist.nth(i as usize - 1).as_target_entry().and_then(|t| column(t.expr));
         match key {
@@ -95,7 +95,7 @@ pub(crate) fn mark<'mcx>(mcx: mcx::Mcx<'mcx>, subplan: Node<'mcx>, relid: u32, q
             _ => return Ok(()),
         }
     }
-    let mut outputs = Vec::with_capacity(w.plan.targetlist.len()); // alloc: planner
+    let mut outputs = mcx::vec_with_capacity_in(mcx, w.plan.targetlist.len())?;
     for t in &w.plan.targetlist {
         let e = t.as_target_entry().expect("tlist cell").expr;
         let e = alone(mcx, e)?.unwrap_or(e);
@@ -182,7 +182,7 @@ fn differ<'mcx>(run: &mut PlannerRun<'mcx>, mcx: mcx::Mcx<'mcx>, a: i16, b: i16)
         _ => return Ok(None),
     };
     let Some(window) = parse.windowClause.iter().filter_map(|w| w.as_window_clause()).find(|w| w.winref == winref) else { return Ok(None) };
-    let mut keys = Vec::with_capacity(window.partitionClause.len()); // alloc: planner
+    let mut keys = mcx::vec_with_capacity_in(mcx, window.partitionClause.len())?;
     for c in &window.partitionClause {
         let e = crate::pathkeys::get_sortgroupclause_expr(c.as_sort_group_clause().expect("partitionClause cell"), &parse.targetList);
         keys.push((run.intern_expr(e), e));

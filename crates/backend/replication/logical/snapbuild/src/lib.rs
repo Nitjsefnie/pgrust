@@ -300,7 +300,7 @@ impl SnapBuild {
         // until those in the snapshot have left the procarray.
         if !transam_xlog::RecoveryInProgress() {
             let running = procarray::GetRunningTransactionData(|running| {
-                let xids = running.xids[..running.xcnt].to_vec();
+                let xids = mcx::slice_in(sb_mcx(), &running.xids[..running.xcnt])?;
                 lwlock::LWLockRelease(lwlock::main_lock(procarray::PROC_ARRAY_LOCK))?;
                 lwlock::LWLockRelease(lwlock::main_lock(procarray::XID_GEN_LOCK))?;
                 Ok(xids)

@@ -97,7 +97,9 @@ impl<'a> DeadTids<'a> {
         if blocks > items.len() || u32::try_from(items.len()).is_err() {
             return dead;
         }
-        dead.first.reserve_exact(blocks + 1);
+        if dead.first.try_reserve_exact(blocks + 1).is_err() {
+            return dead; // `contains` searches the whole list
+        }
         let mut at = 0;
         for b in 0..blocks as BlockNumber {
             dead.first.push(at as u32);

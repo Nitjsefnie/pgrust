@@ -53,7 +53,7 @@ cap	crates/backend/access/pgrcolumnar/pgrc_scan/src/scan.rs	2
 cap	crates/backend/access/pgrcolumnar/pgrc_scan/src/spans.rs	2
 # --- crates/backend/access/pgrcolumnar/pgrc_write (52 sites) ---
 cap	crates/backend/access/pgrcolumnar/pgrc_write/src/bankplane.rs	3
-cap	crates/backend/access/pgrcolumnar/pgrc_write/src/dict.rs	4
+cap	crates/backend/access/pgrcolumnar/pgrc_write/src/dict.rs	3
 cap	crates/backend/access/pgrcolumnar/pgrc_write/src/elect.rs	8
 cap	crates/backend/access/pgrcolumnar/pgrc_write/src/ingest.rs	1
 cap	crates/backend/access/pgrcolumnar/pgrc_write/src/par.rs	3
@@ -194,7 +194,7 @@ reserve	crates/contrib/pgcrypto/src/pgp/compress.rs	1
 # --- crates/backend/access/heap/heapam_xlog (3 sites) ---
 collect	crates/backend/access/heap/heapam_xlog/src/lib.rs	3
 # --- crates/backend/access/heap/vacuumlazy (1 sites) ---
-collect	crates/backend/access/heap/vacuumlazy/src/morsels.rs	1
+collect	crates/backend/access/heap/vacuumlazy/src/morsels.rs	2	ALLOC-REVIEW(claude): +1 = split_ring copies a slice of the GUC-bounded ring (vacuum_buffer_usage_limit), as freelist.rs builds it
 # --- crates/backend/access/pgrcolumnar/pgrc_am (1 sites) ---
 collect	crates/backend/access/pgrcolumnar/pgrc_am/src/footer.rs	1
 # --- crates/backend/access/pgrcolumnar/pgrc_batch (1 sites) ---
@@ -287,3 +287,4 @@ collect	crates/contrib/pgcrypto/src/pgp/pubkey.rs	1
 collect	crates/contrib/seg/src/parse.rs	1
 # --- crates/contrib/sslinfo (1 sites) ---
 collect	crates/contrib/sslinfo/src/lib.rs	1
+reserve	crates/backend/utils/adt/numeric/src/var.rs	1	ALLOC-REVIEW(claude): NumericImage::from_words copies the image of one integer, a few words in a pooled buffer

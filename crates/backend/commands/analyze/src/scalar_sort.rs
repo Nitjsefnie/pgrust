@@ -211,8 +211,7 @@ fn sort_by_weights(
     let mut first_level = |text: &[u8], out: &mut PgVec<'_, u8>| -> PgResult<usize> {
         let mut room = (8 * text.len() + 16).max(image.len());
         loop {
-            mcx::pgvec_reserve(&mut image, room)?;
-            image.resize(room, 0);
+            mcx::pgvec_resize(&mut image, room, 0)?;
             let len = locale.pg_strnxfrm(&mut image, text)?;
             if len < room {
                 let n = image[..len].iter().position(|&b| b == SEPARATOR).unwrap_or(len);

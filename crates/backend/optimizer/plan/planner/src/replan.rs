@@ -73,7 +73,7 @@ pub(crate) fn plan<'mcx>(mcx: Mcx<'mcx>, parse: &'mcx mut Query<'mcx>, query_str
 #[cold]
 #[inline(never)]
 fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
-    let mut plans = Vec::with_capacity(SETTINGS.len()); // alloc: Cold
+    let mut plans = Vec::new(); // alloc: Cold
     for set in SETTINGS {
         let input = mcx::leak_in(mcx::alloc_in(mcx, copyfuncs::copy_query(mcx, q)?)?);
         let nest = guc::NewGUCNestLevel();
