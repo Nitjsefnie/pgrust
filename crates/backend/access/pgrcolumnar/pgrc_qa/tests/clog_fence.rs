@@ -18,7 +18,7 @@ use pgrc_format::dirlayout::{manifest_file_name, part_file_name};
 use pgrc_format::manifest::Manifest;
 use pgrc_read::manifest_walk::{resolve_effective, TableExpect};
 use pgrc_write::cleanup::cleanup_dir;
-use pgrc_write::publish::{effective_manifest, TxnVerdict};
+use pgrc_write::publish::{effective_manifest, TxnProbe, TxnVerdict};
 use pgrc_write::walmodel::{RecordingSink, SharedLog, WalLog};
 use pgrc_write::writer::{PartCutPolicy, TableWriter};
 use pgrc_write::wvfs::WriteVfs;
@@ -155,6 +155,65 @@ fn a_kept_in_progress_generation_keeps_its_parts() {
             p.part_no,
             report.removed
         );
+    }
+}
+
+/// Generations 1 (committed), then two prepared ones, 2 and 4, each with a rolled-back load on top, 3 and 5: after a crash
+/// `CURRENT` names 4, the newest a COMMIT PREPARED can still commit, and its chain is whole down to 1. Named 1, the rows
+/// of 2 and 4 were lost at COMMIT PREPARED; without 3's manifest the table could not be read.
+#[test]
+fn prepared_loads_stay_on_the_chain_past_rolled_back_ones() {
+    use pgrc_format::dirlayout::CURRENT_FILE_NAME;
+    use pgrc_format::manifest::CommitPointer;
+    /// A bulk load's probe: it chains on another transaction's generation in progress.
+    struct Stacks<'a>(&'a Probe);
+    impl TxnProbe for Stacks<'_> {
+        fn verdict(&self, fxid: u64) -> TxnVerdict {
+            TxnProbe::verdict(self.0, fxid)
+        }
+        fn stacks(&self) -> bool {
+            true
+        }
+    }
+    let fx = fence_fixture();
+    let mut vfs = SimVfs::new();
+    vfs.mkdir_path(&fx.dir).expect("mkdir");
+    let log = WalLog::shared();
+    let mut probe = Probe::new(TxnVerdict::Aborted);
+    for fxid in 11..=15 {
+        probe.mark(fxid, TxnVerdict::InProgress);
+        let mut w = logged(&fx, fxid, &log);
+        append_fixture_rows(&mut vfs, &mut w, &fx, (fxid - 11) * 100, (fxid - 10) * 100).expect("rows");
+        finish(&mut vfs, &mut w, &fx).expect("finish");
+        w.publish(&mut vfs, &Stacks(&probe)).expect("publish");
+        if fxid == 11 {
+            lock(&log).commit(fxid);
+            probe.mark(fxid, TxnVerdict::Committed);
+        }
+    }
+    vfs.crash_and_revive(&mut XorShift::new(0x14));
+    let upto = lock(&log).records.len();
+    replay(&mut vfs, &log, upto).expect("replay");
+    let after = |committed: &[u64]| {
+        let p = Probe::new(TxnVerdict::Aborted).set(12, TxnVerdict::InProgress).set(14, TxnVerdict::InProgress);
+        committed.iter().fold(p, |p, x| p.set(*x, TxnVerdict::Committed))
+    };
+    let probe = after(&[11]);
+    for _ in 0..2 {
+        cleanup_dir(&mut vfs, &mut RecordingSink::new(&fx.dir, log.clone()), &fx.dir, &probe).expect("recover");
+        let files = vfs.snapshot_dir(&fx.dir);
+        assert_eq!(CommitPointer::decode(&files[CURRENT_FILE_NAME]).expect("CURRENT").gen, 4);
+        assert!(!files.contains_key(&manifest_file_name(5)), "nothing prepared chains on it");
+        let mut g = 4;
+        while g != 1 {
+            let m = Manifest::decode(files.get(&manifest_file_name(g)).expect("on the chain")).expect("decodes");
+            assert!(m.parts.iter().all(|p| files.contains_key(&part_file_name(p.part_no))), "generation {g} is whole");
+            g = m.header.prev_gen;
+        }
+        let eff = resolve_effective(&memdir_of(&files), &after(&[11, 12, 14]), &TableExpect::default()).expect("walk").expect("present");
+        assert_eq!(eff.manifest.header.gen, 4, "both committed");
+        let eff = resolve_effective(&memdir_of(&files), &after(&[11, 12]), &TableExpect::default()).expect("walk").expect("present");
+        assert_eq!(eff.manifest.header.gen, 2, "the lower one committed");
     }
 }
 

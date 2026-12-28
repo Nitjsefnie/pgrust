@@ -2622,15 +2622,15 @@ pub fn committed_parts(slot: RelSlot, probe: &dyn TxnProbe) -> std::collections:
 }
 
 /// End-of-recovery cleanup unlinked, without WAL, the files of every generation whose publisher `probe` calls
-/// aborted (an in-flight publish at promotion): those generations leave the entry too, and `head` becomes the newest
-/// one kept, the generation `CURRENT` names again. Returns how many left.
+/// aborted (an in-flight publish at promotion) but those below a prepared one: the same generations leave the entry too,
+/// and `head` becomes the newest one kept, the generation `CURRENT` names again. Returns how many left.
 pub fn drop_uncommitted(slot: RelSlot, probe: &dyn TxnProbe) -> u32 {
     let plock = crate::inval::publish_lock(slot.2);
     let _guard = pgsync::lock(&plock);
     let mut c = pgsync::lock(&CATALOG);
     let Some(e) = c.rels.get_mut(&slot) else { return 0 };
-    let (aborted, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut e.gens).into_iter().partition(|g| probe.verdict(g.publisher_fxid) == TxnVerdict::Aborted);
-    e.gens = kept;
+    let live = e.gens.iter().rposition(|g| probe.verdict(g.publisher_fxid) != TxnVerdict::Aborted).map_or(0, |i| i + 1);
+    let aborted = e.gens.split_off(live);
     e.refit();
     e.head = e.gens.last().map_or(0, |g| g.gen);
     drop_views(slot);
@@ -2666,7 +2666,7 @@ pub struct Loaded {
 /// The generations a load keeps, newest first: walking `CURRENT`'s chain (`link`: a
 /// generation's publisher and `prev_gen`), every generation whose publisher is still in
 /// progress (a prepared transaction's) and then the effective one, the first committed; aborted
-/// ones are skipped (a publish chains only on the effective generation, so they sit at the top).
+/// ones are skipped.
 pub(crate) fn kept_chain(head: u64, probe: &dyn TxnProbe, link: &mut dyn FnMut(u64) -> PgResult<(u64, u64)>) -> PgResult<Vec<u64>> {
     let mut out = Vec::new();
     let mut g = head;
@@ -2949,7 +2949,7 @@ mod tests {
     fn the_bridge_serves_no_generation_without_parts() {
         let slot = (1663, 5, 9_006);
         install(slot, vec![gen(1, 0, 10)], 1);
-        let Lookup::Gen(g) = visible(slot, &Committed(vec![10])).unwrap() else { panic!("gen 1 visible") };
+        let Lookup::Gen(g) = visible(slot, &self::Committed(vec![10])).unwrap() else { panic!("gen 1 visible") };
         assert!(g.manifest.parts.is_empty());
         assert!(matches!(crate::scan::bridge_generation(Lookup::Gen(g)), Ok(None)), "part-less: the empty table");
         assert!(matches!(crate::scan::bridge_generation(visible(slot, &Committed(vec![])).unwrap()), Ok(None)), "none visible");
@@ -2997,7 +2997,7 @@ mod tests {
         assert_eq!(pick(&[12]), Some(3));
         assert!(matches!(visible((1663, 5, 9_999), &Committed(vec![])).unwrap(), Lookup::Unknown));
         remove_dir("t/9001");
-        assert!(matches!(visible(slot, &Committed(vec![10])).unwrap(), Lookup::Unknown), "a removed directory leaves the table");
+        assert!(matches!(visible(slot, &self::Committed(vec![10])).unwrap(), Lookup::Unknown), "a removed directory leaves the table");
     }
 
     /// K1-MEM: a part opened through the process's part registry under device id `dev` (distinctive per test: the
@@ -3371,9 +3371,10 @@ mod tests {
         let slot = (1663, 5, 9_005);
         install(slot, vec![gen(1, 0, 10), gen(2, 1, 11), gen(3, 2, 12), gen(4, 3, 13)], 4);
         let probe = Verdicts([(10, Committed), (11, Aborted), (12, InProgress), (13, Aborted)].into());
-        assert_eq!(drop_uncommitted(slot, &probe), 2);
+        assert_eq!(drop_uncommitted(slot, &probe), 1);
         let (gens, head) = generations(slot).unwrap();
-        assert_eq!((gens.iter().map(|g| g.gen).collect::<Vec<_>>(), head), (vec![1, 3], 3));
+        assert_eq!((gens.iter().map(|g| g.gen).collect::<Vec<_>>(), head), (vec![1, 2, 3], 3), "the prepared one's chain is whole");
+        assert!(matches!(visible(slot, &self::Committed(vec![10])).unwrap(), Lookup::Gen(g) if g.gen == 1));
         assert_eq!(drop_uncommitted((1663, 5, 9_999), &probe), 0, "a relation the catalog does not hold");
         remove_dir("t/9005");
     }

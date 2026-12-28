@@ -158,14 +158,16 @@ fn whole_file_intact(vfs: &mut dyn WriteVfs, path: &str, cur: Option<&CommitPoin
 }
 
 /// The #462 repoint law: the reader walk is scan-free, so `CURRENT` must never name a generation the removal pass
-/// reclaims. It is normalized to the effective generation first; a `CURRENT` naming an intact in-progress
-/// generation (a prepared transaction's) is the legal pre-commit state and stays.
+/// reclaims. A `CURRENT` naming an intact in-progress generation (a prepared transaction's) is the legal pre-commit
+/// state and stays; any other is normalized to the newest generation kept: `pending`, the newest in-progress one (named
+/// by nothing else, its rows would be lost at COMMIT PREPARED), else the effective one.
 fn normalize_current(
     vfs: &mut dyn WriteVfs,
     sink: &mut dyn WalSink,
     dir: &str,
     eff: Option<&Manifest>,
     eff_gen: u64,
+    pending: u64,
     probe: &dyn TxnProbe,
 ) -> WriteResult<bool> {
     let cur_path = full_path(dir, CURRENT_FILE_NAME);
@@ -185,19 +187,20 @@ fn normalize_current(
             };
             survives && pointer_matches_manifest(vfs, dir, cp)?
         }
-        None => !exists && eff.is_none(),
+        None => !exists && eff.is_none() && pending == 0,
     };
     if safe {
         return Ok(false);
     }
-    match eff {
-        Some(_) => {
-            let mpath = full_path(dir, &manifest_file_name(eff_gen));
-            let (mbytes, s0) = read_front_bytes(&mut |len| vfs.read_prefix(&mpath, len))?;
-            write_current(vfs, dir, eff_gen, &mbytes[..s0])?;
-        }
-        None if exists => vfs.unlink_path(&cur_path)?,
-        None => return Ok(false),
+    let newest = eff_gen.max(pending);
+    if newest != 0 {
+        let mpath = full_path(dir, &manifest_file_name(newest));
+        let (mbytes, s0) = read_front_bytes(&mut |len| vfs.read_prefix(&mpath, len))?;
+        write_current(vfs, dir, newest, &mbytes[..s0])?;
+    } else if exists {
+        vfs.unlink_path(&cur_path)?;
+    } else {
+        return Ok(false);
     }
     sink.register(CURRENT_FILE_NAME)?;
     Ok(true)
@@ -205,7 +208,8 @@ fn normalize_current(
 
 /// Remove dead writer temps, parts (and their sidecars) that neither the effective generation nor an in-progress
 /// (prepared) one names, DVs of dead compiles, generations whose publisher did not commit, their sections and stats planes, and
-/// `CURRENT.tmp`. Every change is registered through `sink` for the
+/// `CURRENT.tmp`. A rolled-back generation below an in-progress one stays whole, as on a server that did not restart:
+/// the prepared one's `prev_gen` leads through it; a reclaim takes it once a later generation is committed. Every change is registered through `sink` for the
 /// end-of-recovery checkpoint; nothing is logged. Precondition: no concurrent publisher on this directory.
 pub fn cleanup_dir(vfs: &mut dyn WriteVfs, sink: &mut dyn WalSink, dir: &str, probe: &dyn TxnProbe) -> WriteResult<CleanupReport> {
     cleanup_dir_keeping(vfs, sink, dir, probe, &BTreeSet::new())
@@ -225,12 +229,20 @@ pub fn cleanup_dir_keeping(
     let eff = effective_manifest(vfs, dir, probe, None)?;
     let eff_gen = eff.as_ref().map_or(0, |m| m.header.gen);
 
-    let current_repointed = normalize_current(vfs, sink, dir, eff.as_ref(), eff_gen, probe)?;
-    let mut report = CleanupReport { effective_gen: eff_gen, current_repointed, ..CleanupReport::default() };
     let names = vfs.list_dir(dir)?;
+    let mut pending = 0;
+    for g in names.iter().filter_map(|n| parse_manifest_file_name(n)).filter(|g| *g > eff_gen) {
+        if read_manifest(vfs, dir, g).is_some_and(|m| probe.verdict(m.header.publisher_fxid) == TxnVerdict::InProgress) {
+            pending = g.max(pending);
+        }
+    }
+    let current_repointed = normalize_current(vfs, sink, dir, eff.as_ref(), eff_gen, pending, probe)?;
+    let mut report = CleanupReport { effective_gen: eff_gen, current_repointed, ..CleanupReport::default() };
     let manifest_names: BTreeSet<&String> = names.iter().filter(|n| parse_manifest_file_name(n).is_some()).collect();
-    let in_progress = |vfs: &mut dyn WriteVfs, g: u64| {
-        matches!(read_manifest(vfs, dir, g).map(|m| probe.verdict(m.header.publisher_fxid)), Some(TxnVerdict::InProgress))
+    let kept = |vfs: &mut dyn WriteVfs, g: u64| match read_manifest(vfs, dir, g).map(|m| probe.verdict(m.header.publisher_fxid)) {
+        Some(TxnVerdict::InProgress) => true,
+        Some(TxnVerdict::Aborted) => g < pending,
+        _ => false,
     };
     let mut live_parts: BTreeSet<u32> = eff.as_ref().map(|m| m.parts.iter().map(|p| p.part_no).collect()).unwrap_or_default();
     live_parts.extend(held.iter().copied());
@@ -242,14 +254,14 @@ pub fn cleanup_dir_keeping(
     for g in names.iter().filter_map(|n| parse_manifest_file_name(n)).filter(|g| *g > eff_gen) {
         if let Some(m) = read_manifest(vfs, dir, g) {
             match probe.verdict(m.header.publisher_fxid) {
-                TxnVerdict::InProgress => {
+                TxnVerdict::Aborted if g > pending => {}
+                TxnVerdict::InProgress | TxnVerdict::Aborted => {
                     live_parts.extend(m.parts.iter().map(|p| p.part_no));
                     live_runs.extend(run_reverses(&m)?);
                 }
                 // D2876 (trunk 9afaaac28b5, ported): a committed generation above the effective one is refused before
                 // anything is unlinked (its parts are in no live set: the removal loop below would take them first)
                 TxnVerdict::Committed => return Err(WriteError::ManifestChain { at: "committed generation above effective" }),
-                TxnVerdict::Aborted => {}
             }
         }
     }
@@ -263,7 +275,7 @@ pub fn cleanup_dir_keeping(
             !live_parts.contains(&pn)
         } else if let Some((pn, kind, g)) = dirlayout::parse_sidecar_file_name(name) {
             // a DV is named at its compile's generation: one above the effective one from a dead compile goes
-            !live_parts.contains(&pn) || (kind == SidecarKind::Dv && g > eff_gen && !in_progress(vfs, g))
+            !live_parts.contains(&pn) || (kind == SidecarKind::Dv && g > eff_gen && !kept(vfs, g))
         } else if let Some(g) = parse_manifest_file_name(name) {
             if g <= eff_gen {
                 false
@@ -271,7 +283,7 @@ pub fn cleanup_dir_keeping(
                 match read_manifest(vfs, dir, g) {
                     Some(m) => match probe.verdict(m.header.publisher_fxid) {
                         TxnVerdict::InProgress => false,
-                        TxnVerdict::Aborted => true,
+                        TxnVerdict::Aborted => g > pending,
                         TxnVerdict::Committed => {
                             return Err(WriteError::ManifestChain { at: "committed generation above effective" })
                         }
@@ -280,14 +292,14 @@ pub fn cleanup_dir_keeping(
                 }
             }
         } else if let Some(g) = pgrc_format::bankstats::parse_bankstats_file_name(name) {
-            g != eff_gen && (g < eff_gen || !in_progress(vfs, g))
+            g != eff_gen && (g < eff_gen || !kept(vfs, g))
         } else if let Some((g, _)) = dirlayout::parse_run_file_name(name) {
             // a stats run is named at its writer's generation: one above the effective one from a dead publish goes
-            g > eff_gen && !in_progress(vfs, g)
+            g > eff_gen && !kept(vfs, g)
         } else if let Some(run) = dirlayout::parse_runrev_file_name(name) {
             !live_runs.contains(&run)
         } else if let Some(g) = dirlayout::parse_sections_file_name(name) {
-            !manifest_names.contains(&manifest_file_name(g)) || (g > eff_gen && !in_progress(vfs, g))
+            !manifest_names.contains(&manifest_file_name(g)) || (g > eff_gen && !kept(vfs, g))
         } else {
             name.ends_with(".pgrcf") || name.ends_with(".pgrcx.tmp") || name == CURRENT_TMP_FILE_NAME || name.ends_with(".pgrcbs.tmp") || name.ends_with(".pgrcr.tmp")
         };
