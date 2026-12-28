@@ -271,8 +271,8 @@ fn a_registry_of_pinned_parts_skips_its_janitor_until_a_pin_drops() {
 fn the_registrys_own_bytes_are_on_the_part_cache() {
     let b = small_part();
     std::thread::spawn(move || {
-        memledger::bind_backend(4537, 9000 + 4537);
-        let a = memledger::Acct::backend(4537);
+        memledger::bind_backend(2597, 9000 + 2597);
+        let a = memledger::Acct::backend(2597);
         let ((), _) = super::door1(|| {
             memledger::fold();
             let before = memledger::account_row(a).account_bytes;
