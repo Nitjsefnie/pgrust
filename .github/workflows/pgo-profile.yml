@@ -1,0 +1,46 @@
+# Trains the server of `main` (docker/pgrust/Dockerfile, stage `profile`) and keeps the profile in the Actions cache, where the
+# trained builds of docker-image.yml, a release's among them, find it: they then compile the server once, not twice. Only a run
+# on `main` writes a cache that a tag or another branch reads.
+name: pgo profile
+
+on:
+  push:
+    branches: [main]
+    paths: [crates/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo/**, benchmarks/pgo/**, docker/pgrust/**, .github/workflows/pgo-profile.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # one at a time, and the newest commit next: cancelling would leave a busy day without a profile
+  group: pgo-profile-${{ github.ref }}
+
+jobs:
+  profile:
+    name: profile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/pgrust/Dockerfile
+          target: profile
+          build-args: |
+            PGO=1
+          outputs: type=local,dest=pgo-profile
+
+      # the path is part of a cache's identity: docker-image.yml restores the same one
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pgo-profile
+          key: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}

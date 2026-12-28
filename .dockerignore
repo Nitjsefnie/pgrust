@@ -8,3 +8,4 @@ mutants.out*
 *.profraw
 # C reference tree is only read by tests and fuzz rigs, not by the server build.
 crates/postgres-*-reference
+pgo-profile

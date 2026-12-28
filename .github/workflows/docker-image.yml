@@ -1,5 +1,5 @@
 # Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64 on every pushed branch and
-# tag v*; a tag's build is trained (docker/pgrust/pgo-train.sh) and fully link-optimized. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
+# tag v*; a tag's build is trained (docker/pgrust/pgo-train.sh, by pgo-profile.yml ahead of it) and fully link-optimized. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
 # the image to ghcr.io/<owner>/pgrust as <tag> and latest. A manual run builds another cargo
 # profile of a branch (`profiling`: release codegen with symbols, for perf attribution).
 #
@@ -21,7 +21,7 @@ on:
         default: release
       # a tag's image is always built this way, in the profile `dist`
       pgo:
-        description: train the server on benchmarks/pgo and build it again with that profile
+        description: build with the profile of a server trained on benchmarks/pgo (the newest of main's, or made here)
         type: boolean
         default: false
       # never a tag's: its build has no inputs
@@ -50,7 +50,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # A hosted runner promises 14 GiB free and mostly has far more; a trained build's two target directories need about 20.
+      # A hosted runner promises 14 GiB free and mostly has far more; a build that trains needs about 20 for two target directories.
       # Removing the toolchains takes one to three minutes, so only where the space is short.
       - name: Free disk space
         run: |
@@ -67,6 +67,16 @@ jobs:
       - name: Build id
         run: echo "BUILD_ID=${GITHUB_SHA::10}" >> "$GITHUB_ENV"
 
+      # This commit's profile or else the newest of `main`; functions changed since it was made are built without one.
+      # With none at all the Dockerfile trains here.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: pgo
+        if: github.ref_type == 'tag' || inputs.pgo
+        with:
+          path: pgo-profile
+          key: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -76,6 +86,7 @@ jobs:
             CARGO_PROFILE=${{ github.ref_type == 'tag' && 'dist' || inputs.cargo_profile || 'release' }}
             PGO=${{ (inputs.pgo || github.ref_type == 'tag') && '1' || '0' }}
             FEATURES=${{ inputs.features }}
+          build-contexts: ${{ steps.pgo.outputs.cache-matched-key && 'profile=pgo-profile' || '' }}
           tags: pgrust:built
           outputs: type=docker,dest=${{ runner.temp }}/pgrust-image.tar
 

@@ -5,8 +5,11 @@
 #   docker build -f docker/pgrust/Dockerfile -t pgrust .
 #
 # Stages:
-#   build    Debian + the C/C++ build dependencies + the Rust toolchain rust-toolchain.toml pins,
-#            then cargo build of postgres, initdb, psql and pg_isready
+#   source   Debian + the C/C++ build dependencies + the Rust toolchain rust-toolchain.toml pins + the sources
+#   train    the server with counters, run on the training corpus (benchmarks/pgo)
+#   profile  what the counters say, one file; `--target profile` makes it alone, `--build-context profile=DIR` takes an
+#            earlier one from DIR and skips the training
+#   build    cargo build of postgres, initdb, psql and pg_isready
 #   runtime  debian:trixie-slim with the four binaries, their share/ directory and an entrypoint
 #            that honours the official postgres image's main environment variables
 #
@@ -14,16 +17,16 @@
 #   RUST_VERSION    must match rust-toolchain.toml
 #   CARGO_PROFILE   release (default) | fast-profile (no LTO, faster to build) | dist (fat LTO)
 #                   | profiling (release with symbols and line tables)
-#   PGO             1: the server is built twice, first with counters, to run the training corpus (benchmarks/pgo) on it, then
-#                   with what they say
+#   PGO             1: the server is built with the profile of the stage `profile`
 #   FEATURES        cargo features beyond the default ones, for a test image (main_main/refuse-nth)
 #   PGRUST_BUILD_ID short commit stamped into version(); .git is not in the build context
 #
 # Native builds only: the image is built on a runner of its own architecture.
 
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+ARG PGO=0
 
-FROM ${DEBIAN_IMAGE} AS build
+FROM ${DEBIAN_IMAGE} AS source
 ARG RUST_VERSION=1.96.0
 # perl + make: vendored OpenSSL's Configure. libre2-dev pulls libabsl-dev; pkg-config resolves both.
 RUN set -eux; \
@@ -47,44 +50,73 @@ RUN set -eux; \
     /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}"; \
     rm /tmp/rustup-init; \
     rustc --version; cargo --version
-ARG CARGO_PROFILE=release
-ARG PGO=0
-ARG FEATURES=""
+WORKDIR /src
+COPY . .
+
+FROM source AS train
 # pgbench and a full psql for the training run (its server is ours); gawk: mawk takes minutes for the corpus's overlap check.
-RUN set -eux; [ "${PGO}" = 1 ] || exit 0; \
+RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-17 gawk; \
     rm -rf /var/lib/apt/lists/*; \
     rustup component add llvm-tools
-ARG PGRUST_BUILD_ID=""
-ENV PGRUST_BUILD_ID=${PGRUST_BUILD_ID}
-WORKDIR /src
-COPY . .
+# The counters are placed before link-time optimization, which this build leaves out: it doubles its time. By RUSTFLAGS, not by
+# another cargo profile: cargo hashes the profile into every symbol's name, and a profile is matched by name.
 RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=pgrust-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=pgrust-target,target=/src/target \
     set -eux; \
+    mkdir -p /pgo/build /pgo/raw /pgo/corpus /pgo/bin; \
+    LLVM_PROFILE_FILE=/pgo/build/%p-%m.profraw CARGO_TARGET_DIR=target/pgo \
+        RUSTFLAGS="-Cprofile-generate=/pgo/raw -Clinker-plugin-lto=no -Clto=off" \
+        cargo build --locked --profile dist -p main_main -p initdb -p pg_isready; \
+    rm -rf /pgo/build; \
+    PGRUST_PGO_FIXTURE_EVENTS=1000000 PGRUST_PGO_FIXTURE_TENANTS=4000 benchmarks/pgo/gen-corpus.sh /pgo/corpus; \
+    cp -r target/pgo/dist/share /pgo/bin/; \
+    for b in postgres initdb pg_isready; do cp "target/pgo/dist/$b" /pgo/bin/; done; \
+    chown -R postgres /pgo; \
+    setpriv --reuid=postgres --regid=postgres --init-groups env HOME=/pgo LLVM_PROFILE_FILE=/pgo/raw/%p-%m.profraw \
+        PATH=/usr/lib/postgresql/17/bin:/usr/bin:/bin docker/pgrust/pgo-train.sh /pgo/bin /pgo/corpus; \
+    "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata merge -o /pgo/merged.profdata /pgo/raw
+
+FROM scratch AS profile-0
+FROM scratch AS profile-1
+COPY --from=train /pgo/merged.profdata /
+FROM profile-${PGO} AS profile
+
+FROM source AS build
+ARG CARGO_PROFILE=release
+ARG PGO=0
+ARG FEATURES=""
+ARG PGRUST_BUILD_ID=""
+ENV PGRUST_BUILD_ID=${PGRUST_BUILD_ID}
+# With the profile every cargo profile is built as `dist`, whose symbols it names, its own settings by RUSTFLAGS.
+# Thin link-time optimization in place of fat goes to the server's last step alone: rustc refuses that option for a library.
+RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=pgrust-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=pgrust-target,target=/src/target \
+    --mount=from=profile,target=/profile \
+    set -eux; \
+    p="${CARGO_PROFILE}"; server="-p main_main"; \
     if [ "${PGO}" = 1 ]; then \
-        mkdir -p /pgo/build /pgo/raw /pgo/corpus; \
-        LLVM_PROFILE_FILE=/pgo/build/%p-%m.profraw RUSTFLAGS="-Cprofile-generate=/pgo/raw" CARGO_TARGET_DIR=target/pgo \
-            cargo build --locked --profile "${CARGO_PROFILE}" -p main_main -p initdb -p pg_isready; \
-        rm -rf /pgo/build; \
-        PGRUST_PGO_FIXTURE_EVENTS=1000000 PGRUST_PGO_FIXTURE_TENANTS=4000 benchmarks/pgo/gen-corpus.sh /pgo/corpus; \
-        cp -r "target/pgo/${CARGO_PROFILE}/share" /pgo/share; \
-        mkdir /pgo/bin; mv /pgo/share /pgo/bin/; \
-        for b in postgres initdb pg_isready; do cp "target/pgo/${CARGO_PROFILE}/$b" /pgo/bin/; done; \
-        chown -R postgres /pgo; \
-        setpriv --reuid=postgres --regid=postgres --init-groups env HOME=/pgo LLVM_PROFILE_FILE=/pgo/raw/%p-%m.profraw \
-            PATH=/usr/lib/postgresql/17/bin:/usr/bin:/bin docker/pgrust/pgo-train.sh /pgo/bin /pgo/corpus; \
-        ls -la /pgo/raw | head; \
-        "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata merge -o /pgo/merged.profdata /pgo/raw; \
-        export RUSTFLAGS="-Cprofile-use=/pgo/merged.profdata"; \
+        case "$p" in \
+            dist) f="" ;; \
+            release) f=""; server="" ;; \
+            profiling) f="-Cdebuginfo=1 -Cstrip=none"; server="" ;; \
+            fast-profile) f="-Clinker-plugin-lto=no -Clto=off -Ccodegen-units=16 -Cstrip=none" ;; \
+            *) echo "no trained build of the cargo profile $p"; exit 1 ;; \
+        esac; \
+        p=dist; export RUSTFLAGS="-Cprofile-use=/profile/merged.profdata $f"; \
     fi; \
-    cargo build --locked --profile "${CARGO_PROFILE}" ${FEATURES:+--features "${FEATURES}"} -p main_main -p initdb -p psql -p pg_isready; \
+    if [ -z "$server" ]; then \
+        cargo rustc --locked --profile "$p" ${FEATURES:+--features "${FEATURES}"} -p main_main --bin postgres -- -Clto=thin; \
+        FEATURES=""; \
+    fi; \
+    cargo build --locked --profile "$p" ${FEATURES:+--features "${FEATURES}"} $server -p initdb -p psql -p pg_isready; \
     mkdir -p /out/bin; \
-    cp "target/${CARGO_PROFILE}/postgres" "target/${CARGO_PROFILE}/initdb" "target/${CARGO_PROFILE}/psql" \
-        "target/${CARGO_PROFILE}/pg_isready" /out/bin/; \
-    cp -a "target/${CARGO_PROFILE}/share" /out/bin/share; \
+    cp "target/$p/postgres" "target/$p/initdb" "target/$p/psql" \
+        "target/$p/pg_isready" /out/bin/; \
+    cp -a "target/$p/share" /out/bin/share; \
     /out/bin/postgres --version; ldd /out/bin/postgres
 
 FROM ${DEBIAN_IMAGE} AS runtime
