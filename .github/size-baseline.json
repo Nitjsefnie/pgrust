@@ -943,7 +943,7 @@
     "crates/backend/utils/adt/rowtypes/src/lib.rs": 1923,
     "crates/backend/utils/adt/ruleutils/src/deparse.rs": 3135,
     "crates/backend/utils/adt/ruleutils/src/functiondef.rs": 607,
-    "crates/backend/utils/adt/ruleutils/src/lib.rs": 1872,
+    "crates/backend/utils/adt/ruleutils/src/lib.rs": 1870,
     "crates/backend/utils/adt/ruleutils/src/query.rs": 2577,
     "crates/backend/utils/adt/ruleutils/src/tests.rs": 843,
     "crates/backend/utils/adt/scalar/src/builtins.rs": 653,
