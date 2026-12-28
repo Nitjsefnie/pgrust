@@ -1,0 +1,96 @@
+name: tests
+
+# The workspace's tests, by Nitjsefnie-Actions/test-ratchet: `plan` spreads the packages over the shards by their recorded times,
+# `report` comments on the pull request and keeps the times on main. Rust's line coverage is not measured: with its counters
+# the heaviest package alone takes half an hour.
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    # the last two are what the ratchets commit
+    paths-ignore: ['**/*.md', LICENSE, .gitignore, .github/*.json, pyright-baseline.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # On main one at a time and the newest commit next, for it takes ten runners; a pull request's older run is cancelled by its caller.
+  group: ${{ github.workflow == 'tests' && format('tests-{0}', github.ref) || format('tests-called-{0}', github.run_id) }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        uses: Nitjsefnie-Actions/test-ratchet/plan@ef07f26642fd9425f4ee06d1e0742aff7690a693 # v2.8.0
+        with:
+          tests: |
+            crates/**/Cargo.toml
+            !crates/**/bench/rig/Cargo.toml
+          times: .github/test-times.json
+          shards: 10
+
+  test:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix).shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: never
+      # No line tables: a test's name is what a failure is found by, and they cost a third of the build.
+      CARGO_PROFILE_CHECK_TEST_DEBUG: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Install what the server links
+        run: |
+          .github/scripts/retry.sh sudo apt-get update
+          .github/scripts/retry.sh sudo apt-get install -y --no-install-recommends libre2-dev libabsl-dev
+      - uses: Nitjsefnie-Actions/test-ratchet/run@ef07f26642fd9425f4ee06d1e0742aff7690a693 # v2.8.0
+        with:
+          runner: cargo
+          tests: |
+            crates/**/Cargo.toml
+            !crates/**/bench/rig/Cargo.toml
+          times: .github/test-times.json
+          cell: ubuntu-latest
+          shard: ${{ matrix.shard }}
+          args: --locked --profile check-test
+
+  report:
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && format('{0}-push', github.event.repository.default_branch) || '' }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Nitjsefnie-Actions/test-ratchet/report@ef07f26642fd9425f4ee06d1e0742aff7690a693 # v2.8.0
+        with:
+          github-token: ${{ github.token }}
+          cell: ubuntu-latest
+          times: .github/test-times.json
+          push-key: ${{ secrets.MASTER_PUSH_DEPLOY_KEY }}
