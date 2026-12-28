@@ -1444,7 +1444,7 @@ impl<'mcx> PgrcScanDescData<'mcx> {
         }
         let Some(gen) = &self.gen else { return };
         let key = crate::rowcache::GranuleKey { gen: gen.view_key(), part: self.cur_part as u32, granule: self.cur_granule };
-        crate::rowcache::offer(self.rs_base.rs_rd.rd_id, key, self.rows_in_granule, &mut self.cols);
+        crate::rowcache::offer(self.rs_base.rs_rd.rd_id, key, &self.schemas, self.rows_in_granule, &mut self.cols);
         self.rows_in_granule = 0;
     }
 

@@ -34,8 +34,23 @@ const PER_REL: usize = 2;
 struct Entry {
     relid: Oid,
     key: GranuleKey,
+    /// The columns `cols` were decoded for: one a dependency's cascade drops (or a ROLLBACK TO brings back) changes the
+    /// reader's columns and leaves the generation's key as it was.
+    attnos: Vec<u32>,
     rows: u32,
     cols: Vec<ColBuf>,
+}
+
+impl Entry {
+    fn holds(&self, relid: Oid, key: GranuleKey, schemas: &[ColSchema]) -> bool {
+        self.relid == relid && self.key == key && self.attnos.iter().copied().eq(schemas.iter().map(|s| s.attno))
+    }
+}
+
+fn attnos_of(schemas: &[ColSchema]) -> PgResult<Vec<u32>> {
+    let mut out = crate::alloc::try_vec(schemas.len(), "pgrc row cache")?; // alloc: Cold
+    out.extend(schemas.iter().map(|s| s.attno));
+    Ok(out)
 }
 
 #[derive(Default)]
@@ -122,17 +137,19 @@ fn take_slot(c: &mut Cache, relid: Oid, ncols: usize) -> Vec<ColBuf> {
     }
 }
 
-/// The scan's decoded granule `key` (`rows` rows in `cols`) as it leaves it: when `relid` is armed and the granule is
-/// not held, `cols` go into the cache and a spare set of the same width comes back.
-pub(crate) fn offer(relid: Oid, key: GranuleKey, rows: u32, cols: &mut Vec<ColBuf>) {
+/// The scan's decoded granule `key` (`rows` rows in `cols`, one for each of `schemas`) as it leaves it: when `relid` is
+/// armed and the granule is not held, `cols` go into the cache and a spare set of the same width comes back.
+pub(crate) fn offer(relid: Oid, key: GranuleKey, schemas: &[ColSchema], rows: u32, cols: &mut Vec<ColBuf>) {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if !c.armed.contains(&relid) || c.entries.iter().any(|e| e.relid == relid && e.key == key) {
+        if !c.armed.contains(&relid) || c.entries.iter().any(|e| e.holds(relid, key, schemas)) {
             return;
         }
+        // without memory for its name the granule is not kept: a refetch decodes it
+        let Ok(attnos) = attnos_of(schemas) else { return };
         let spare = take_slot(&mut c, relid, cols.len());
         let full = std::mem::replace(cols, spare);
-        c.entries.push(Entry { relid, key, rows, cols: full });
+        c.entries.push(Entry { relid, key, attnos, rows, cols: full });
     });
 }
 
@@ -142,7 +159,7 @@ pub(crate) fn offer(relid: Oid, key: GranuleKey, rows: u32, cols: &mut Vec<ColBu
 pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, key: GranuleKey, row: u32, slot: &mut SlotData<'mcx>) -> PgResult<()> {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let at = match c.entries.iter().position(|e| e.relid == relid && e.key == key) {
+        let at = match c.entries.iter().position(|e| e.holds(relid, key, schemas)) {
             Some(i) => i,
             None => {
                 let mut cols = take_slot(&mut c, relid, schemas.len());
@@ -156,7 +173,7 @@ pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &
                 let fills = present.as_ref().map(|_| crate::fastadd::fills(desc, schemas)).transpose()?;
                 let lacks = present.as_deref().zip(fills.as_deref()).map(|(present, fills)| crate::scan::Lacks { present, fills });
                 let rows = decode_granule(cursors_for(&mut c, relid, &part.part), codec_binding(), schemas, key.granule, &mut cols, lacks)?;
-                c.entries.push(Entry { relid, key, rows, cols });
+                c.entries.push(Entry { relid, key, attnos: attnos_of(schemas)?, rows, cols });
                 c.entries.len() - 1
             }
         };
@@ -468,11 +485,15 @@ mod tests {
         c
     }
 
+    fn two() -> [ColSchema; 2] {
+        [crate::tests::ino_reuse::int8_schema(1), crate::tests::ino_reuse::int8_schema(2)]
+    }
+
     #[test]
     fn an_unarmed_relation_keeps_its_buffers() {
         disarm_all();
         let mut c = cols(11);
-        offer(1, key(0), 5, &mut c);
+        offer(1, key(0), &two(), 5, &mut c);
         assert_eq!(c[0].datums[0], 11);
         assert!(held(1).is_empty());
     }
@@ -482,19 +503,36 @@ mod tests {
         disarm_all();
         arm(2);
         let mut c = cols(21);
-        offer(2, key(0), 5, &mut c);
+        offer(2, key(0), &two(), 5, &mut c);
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].datums[0], 0, "a spare set came back");
         c[0].datums[0] = 22;
-        offer(2, key(1), 5, &mut c);
+        offer(2, key(1), &two(), 5, &mut c);
         c[0].datums[0] = 23;
-        offer(2, key(2), 5, &mut c);
+        offer(2, key(2), &two(), 5, &mut c);
         assert_eq!(held(2), vec![key(1), key(2)]);
         assert_eq!(c[0].datums[0], 21, "the evicted granule's buffers are the spare: nothing allocated once warm");
-        offer(2, key(2), 5, &mut c);
+        offer(2, key(2), &two(), 5, &mut c);
         assert_eq!(held(2), vec![key(1), key(2)], "a held granule is not offered twice");
         disarm_all();
         assert!(held(2).is_empty());
+    }
+
+    /// A column dropped by a cascade publishes no generation: the granule held for the columns before it answers no
+    /// reader of the columns after it, whatever their number.
+    #[test]
+    fn a_granule_answers_only_for_the_columns_it_was_decoded_for() {
+        use crate::tests::ino_reuse::int8_schema;
+        disarm_all();
+        arm(4);
+        offer(4, key(0), &two(), 5, &mut cols(41));
+        let found = |schemas: &[ColSchema]| CACHE.with(|c| c.borrow().entries.iter().any(|e| e.holds(4, key(0), schemas)));
+        assert!(found(&two()));
+        assert!(!found(&[int8_schema(2)]), "the first column dropped");
+        assert!(!found(&[int8_schema(1), int8_schema(3)]), "another column dropped after a ROLLBACK TO");
+        offer(4, key(0), &[int8_schema(2)], 5, &mut vec![ColBuf::new()]);
+        assert!(found(&[int8_schema(2)]) && found(&two()));
+        disarm_all();
     }
 
     #[test]

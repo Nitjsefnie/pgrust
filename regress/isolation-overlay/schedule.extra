@@ -560,3 +560,4 @@ test: epq-grouped-lazy-build
 test: cte-late-readers
 test: epq-build-constant
 test: join-held-text
+test: pgrc-dropped-column-trigger

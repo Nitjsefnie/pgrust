@@ -1,0 +1,136 @@
+Parsed test spec with 1 sessions
+
+starting permutation: b two a more del log rows r
+step b: BEGIN;
+step two: UPDATE dt SET k = k || 'x' WHERE id < 3;
+s1: NOTICE:  drop cascades to column a of table dt
+step a: DROP DOMAIN dt_a CASCADE;
+step more: UPDATE dt SET k = k || 'y' WHERE id IN (5, 6);
+step del: DELETE FROM dt WHERE id = 7 RETURNING *;
+id|b |k 
+--+--+--
+ 7|bb|v7
+(1 row)
+
+step log: SELECT w FROM dt_log ORDER BY w;
+w                           
+----------------------------
+(5,bb,v5) > (5,bb,v5y)      
+(6,bb,v6) > (6,bb,v6y)      
+(aa,1,bb,v1) > (aa,1,bb,v1x)
+(aa,2,bb,v2) > (aa,2,bb,v2x)
+(4 rows)
+
+step rows: SELECT * FROM dt WHERE id < 9 ORDER BY id;
+id|b |k  
+--+--+---
+ 1|bb|v1x
+ 2|bb|v2x
+ 3|bb|v3 
+ 4|bb|v4 
+ 5|bb|v5y
+ 6|bb|v6y
+ 8|bb|v8 
+(7 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b two bb more del log rows r
+step b: BEGIN;
+step two: UPDATE dt SET k = k || 'x' WHERE id < 3;
+s1: NOTICE:  drop cascades to column b of table dt
+step bb: DROP DOMAIN dt_b CASCADE;
+step more: UPDATE dt SET k = k || 'y' WHERE id IN (5, 6);
+step del: DELETE FROM dt WHERE id = 7 RETURNING *;
+a |id|k 
+--+--+--
+aa| 7|v7
+(1 row)
+
+step log: SELECT w FROM dt_log ORDER BY w;
+w                           
+----------------------------
+(aa,1,bb,v1) > (aa,1,bb,v1x)
+(aa,2,bb,v2) > (aa,2,bb,v2x)
+(aa,5,v5) > (aa,5,v5y)      
+(aa,6,v6) > (aa,6,v6y)      
+(4 rows)
+
+step rows: SELECT * FROM dt WHERE id < 9 ORDER BY id;
+a |id|k  
+--+--+---
+aa| 1|v1x
+aa| 2|v2x
+aa| 3|v3 
+aa| 4|v4 
+aa| 5|v5y
+aa| 6|v6y
+aa| 8|v8 
+(7 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b two sp a more back more log rows r
+step b: BEGIN;
+step two: UPDATE dt SET k = k || 'x' WHERE id < 3;
+step sp: SAVEPOINT s;
+s1: NOTICE:  drop cascades to column a of table dt
+step a: DROP DOMAIN dt_a CASCADE;
+step more: UPDATE dt SET k = k || 'y' WHERE id IN (5, 6);
+step back: ROLLBACK TO s;
+step more: UPDATE dt SET k = k || 'y' WHERE id IN (5, 6);
+step log: SELECT w FROM dt_log ORDER BY w;
+w                           
+----------------------------
+(aa,1,bb,v1) > (aa,1,bb,v1x)
+(aa,2,bb,v2) > (aa,2,bb,v2x)
+(aa,5,bb,v5) > (aa,5,bb,v5y)
+(aa,6,bb,v6) > (aa,6,bb,v6y)
+(4 rows)
+
+step rows: SELECT * FROM dt WHERE id < 9 ORDER BY id;
+a |id|b |k  
+--+--+--+---
+aa| 1|bb|v1x
+aa| 2|bb|v2x
+aa| 3|bb|v3 
+aa| 4|bb|v4 
+aa| 5|bb|v5y
+aa| 6|bb|v6y
+aa| 7|bb|v7 
+aa| 8|bb|v8 
+(8 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b sp a two back bb more log rows r
+step b: BEGIN;
+step sp: SAVEPOINT s;
+s1: NOTICE:  drop cascades to column a of table dt
+step a: DROP DOMAIN dt_a CASCADE;
+step two: UPDATE dt SET k = k || 'x' WHERE id < 3;
+step back: ROLLBACK TO s;
+s1: NOTICE:  drop cascades to column b of table dt
+step bb: DROP DOMAIN dt_b CASCADE;
+step more: UPDATE dt SET k = k || 'y' WHERE id IN (5, 6);
+step log: SELECT w FROM dt_log ORDER BY w;
+w                     
+----------------------
+(aa,5,v5) > (aa,5,v5y)
+(aa,6,v6) > (aa,6,v6y)
+(2 rows)
+
+step rows: SELECT * FROM dt WHERE id < 9 ORDER BY id;
+a |id|k  
+--+--+---
+aa| 1|v1 
+aa| 2|v2 
+aa| 3|v3 
+aa| 4|v4 
+aa| 5|v5y
+aa| 6|v6y
+aa| 7|v7 
+aa| 8|v8 
+(8 rows)
+
+step r: ROLLBACK;
