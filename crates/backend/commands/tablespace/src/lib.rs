@@ -1354,6 +1354,9 @@ pub fn tblspc_redo(record: &mut xlogreader_seams::XLogReaderState) -> PgResult<(
         );
         procsignal::WaitForProcSignalBarrier(gen)?;
 
+        // minRecoveryPoint must cover this record before the directories go: a crash after that could reach consistency short of the drop.
+        transam_xlog::write::XLogFlush(record.EndRecPtr)?;
+
         if !destroy_tablespace_directories(ts_id, true)? {
             standby::ResolveRecoveryConflictWithTablespace(ts_id)?;
             if !destroy_tablespace_directories(ts_id, true)? {
