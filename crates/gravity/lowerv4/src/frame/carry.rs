@@ -76,6 +76,16 @@ pub(crate) fn through<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, ro
     let past = b.icmp(IntCond::Eq, p[1], row.next);
     let at = b.icmp(IntCond::Eq, p[1], row.at);
     let known = b.int_bin(IntBinOp::Or, past, at);
+    // a row made inside an expanding step has one cursor for both (`row.next` = `row.at`): a later expanding step that
+    // stopped inside it re-enters it, so it is through only where none did
+    let past = match crate::ops::hashjoin::walk::later_set(b, env) {
+        Some(inside) => {
+            let t = b.bconst(true);
+            let out = b.int_bin(IntBinOp::Xor, inside, t);
+            b.int_bin(IntBinOp::And, past, out)
+        }
+        None => past,
+    };
     let (l_known, l_bad, l_count, l_on) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[]), b.create_block(&[]));
     b.cond_br(known, (l_known, &[]), (l_bad, &[]));
     b.switch_to(l_bad);

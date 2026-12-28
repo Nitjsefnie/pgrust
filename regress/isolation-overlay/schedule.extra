@@ -531,3 +531,4 @@ test: kept-group-subplan
 test: gate-own-fills
 test: setop-skipped-gate
 test: right-join-past-lazy-set
+test: cursor-lateral-limit

@@ -22,7 +22,7 @@ use crate::frame::frame::{Next, StepMaker};
 use crate::frame::open::{Base, OpenWord, OpenWords, Scope};
 use crate::frame::px::{key_j, ExId, Px, WordKey};
 use crate::frame::row::{Carry, RowVals};
-use crate::ops::group::strategies::per_group::{run_keys, through, RunKeys};
+use crate::ops::group::strategies::per_group::{run_keys, RunKeys};
 use crate::ops::window::lower::shape;
 use crate::ops::window::rows::{datum_of, ev, Ev};
 use crate::ops::Table;
@@ -249,8 +249,7 @@ impl StepMech for Running<'_> {
                 b.store(st, off, v);
             }
         };
-        let mcx = env.mcx;
-        let c = through(b, env, &out, next, &store, mcx);
+        let c = crate::frame::carry::through(b, env, &out, next, &store);
         store(b);
         c
     }

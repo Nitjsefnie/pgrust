@@ -1,0 +1,25 @@
+Parsed test spec with 1 sessions
+
+starting permutation: inset
+step inset: SELECT cl_rows('SELECT a.id, l.id, b.id FROM cl_t a, LATERAL (SELECT o.id FROM cl_o o WHERE o.g = a.g AND o.g IN (SELECT id FROM cl_o) LIMIT 2) l, cl_t b');
+cl_rows
+-------
+    126
+(1 row)
+
+
+starting permutation: ordered
+step ordered: SELECT cl_rows('SELECT a.id, l.id, b.id FROM cl_t a, LATERAL (SELECT o.id FROM cl_o o WHERE o.g = a.g AND o.g IN (SELECT id FROM cl_o) ORDER BY 1 LIMIT 1) l, cl_t b');
+cl_rows
+-------
+     63
+(1 row)
+
+
+starting permutation: offset
+step offset: SELECT cl_rows('SELECT a.id, l.id, b.id FROM cl_t a, LATERAL (SELECT o.id FROM cl_o o WHERE o.g = a.g AND o.g IN (SELECT id FROM cl_o) LIMIT 2 OFFSET 1) l, cl_t b');
+cl_rows
+-------
+    126
+(1 row)
+
