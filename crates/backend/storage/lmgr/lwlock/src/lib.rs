@@ -1176,6 +1176,12 @@ pub fn ForEachLWLockHeldByMe(mut callback: impl FnMut(&LWLock, LWLockMode)) {
     }
 }
 
+/// Whether this backend holds any LWLock: after an error, until the abort releases them, code that runs on the way out must
+/// not wait for one.
+pub fn LWLockHoldsAny() -> bool {
+    with_held(|held| held.num_held > 0)
+}
+
 pub fn LWLockHeldByMe(lock: &LWLock) -> bool {
     with_held(|held| {
         held.locks[..held.num_held]

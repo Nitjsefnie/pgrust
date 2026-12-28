@@ -1743,6 +1743,10 @@ pub(crate) fn bt_killitems<R: BtReadRel + ?Sized>(
     debug_assert!(BTScanPosIsValid(&so.currPos));
 
     so.numKilled = 0;
+    // a scan dropped by an error that left a page locked, this one perhaps: the marks are hints, waiting would never end
+    if lwlock::LWLockHoldsAny() {
+        return Ok(());
+    }
 
     let (buf, owned) = if !so.dropPin {
         debug_assert!(BTScanPosIsPinned(&so.currPos));

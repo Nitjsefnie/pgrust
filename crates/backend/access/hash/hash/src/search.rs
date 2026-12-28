@@ -483,6 +483,10 @@ pub(crate) fn _hash_kill_items(ctx: &mut HashScanCtx<'_, '_>) -> PgResult<()> {
     let num_killed = so.numKilled as usize;
     // Reset so we don't chase the same items on another page.
     so.numKilled = 0;
+    // as in nbtree's bt_killitems: a scan dropped by an error that left a page locked waits for none
+    if lwlock::LWLockHoldsAny() {
+        return Ok(());
+    }
 
     let blkno = so.currPos.currPage;
     let mut have_pin = false;

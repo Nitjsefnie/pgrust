@@ -9333,6 +9333,7 @@ dependencies = [
  "hashfn",
  "init_small",
  "lsyscache",
+ "lwlock",
  "mcx",
  "nbtree",
  "postgres_seams",

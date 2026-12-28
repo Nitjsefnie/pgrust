@@ -125,12 +125,12 @@ fn release_all_and_foreach() {
             (&slots[1].lock as *const LWLock, LW_EXCLUSIVE)
         ]
     );
-    assert!(LWLockAnyHeldByMe(&slots));
+    assert!(LWLockAnyHeldByMe(&slots) && LWLockHoldsAny());
 
     globals::HoldInterrupts(); // error recovery owns the holdoff balance
     globals::HoldInterrupts();
     LWLockReleaseAll().unwrap();
-    assert!(!LWLockAnyHeldByMe(&slots));
+    assert!(!LWLockAnyHeldByMe(&slots) && !LWLockHoldsAny());
     assert_eq!(state(&slots[0].lock), LW_FLAG_RELEASE_OK);
     assert_eq!(state(&slots[1].lock), LW_FLAG_RELEASE_OK);
 }
