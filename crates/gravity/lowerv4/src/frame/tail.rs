@@ -34,6 +34,12 @@ impl<'g> Px<'g, '_> {
         }
     }
 
+    /// The slots a maker declared for the pipeline being made, graph pipeline `k`; none declared, none.
+    pub(crate) fn declared(&self, k: usize) -> PgVec<'g, u8> {
+        let ident = self.ident(k);
+        self.tails.iter().find(|t| t.ident == ident).map_or_else(|| PgVec::new_in(self.mcx()), |t| mcx::to_vec_in(&t.consumes[..], self.mcx()))
+    }
+
     /// Opens a tail of graph pipeline `shape`'s ops for the pipeline being made (its end's maker): the steps are made next
     /// under `making(shape, ident)` and handed in by `set_tail`; `resolve` appends them before the end.
     pub fn open_tail(&mut self, shape: usize, consumes: Vec<u8>) {

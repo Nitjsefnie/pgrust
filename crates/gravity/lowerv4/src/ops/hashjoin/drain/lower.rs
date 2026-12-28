@@ -900,8 +900,14 @@ fn end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
         consumes.retain(|&s| s != *matches);
         consumes.push_in(*matches);
     }
+    // a source that reads more than the graph names (a top over groups sorted in place: the groups' own slot) declared its list
+    let declared = px.declared(k);
+    if declared.iter().any(|s| !consumes.contains(s)) {
+        consumes = declared;
+    }
     let own = consumes.len();
-    consumes.extend_in(pd.desc.consumes.iter().copied().filter(|&s| s != m.slot && !gx.pipelines()[k].desc.consumes.contains(&s)));
+    let own_slots = mcx::to_vec_in(&consumes[..], px.mcx());
+    consumes.extend_in(pd.desc.consumes.iter().copied().filter(|&s| s != m.slot && !own_slots.contains(&s)));
     let lives: mcx::PgVec<'_, Option<LifeId>> = consumes.iter().enumerate().map(|(i, &s)| gx.life_of(if i < own { k } else { d }, s)).collect_in(px.mcx());
     px.open_tail(d, consumes.to_vec());
     let ident = px.ident(k);
@@ -1086,11 +1092,12 @@ impl EndMech for Fused<'_> {
             true if base.build_rows == 0 => Pipeline { build_rows: drain.end_rows.max(1), ..base },
             _ => base,
         };
-        let d = self.inner.pipeline_desc(px, k, base);
-        let mut n = Pipeline { consumes: &[], consumes_from: &[], ..d };
+        let source = |s: u8| d.consumes.iter().position(|&c| c == s).and_then(|i| d.consumes_from.get(i).copied());
+        let end = self.inner.pipeline_desc(px, k, base);
+        let mut n = Pipeline { consumes: &[], consumes_from: &[], ..end };
         for (&s, l) in self.consumes.iter().zip(self.lives.iter()) {
-            n = match l {
-                Some(l) => n.consuming_from_in(px.arena, s, *l),
+            n = match l.or_else(|| source(s)) {
+                Some(l) => n.consuming_from_in(px.arena, s, l),
                 None => crate::refuse!(px.gx.pipelines()[k].node_id, Reason::Bug { payload: "a fused drain's slot with no producer" }),
             };
         }
