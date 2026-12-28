@@ -55,3 +55,11 @@ count
     0
 (1 row)
 
+
+starting permutation: twice
+step twice: WITH w AS (SELECT id, g FROM cl_p ORDER BY g, id LIMIT 3), v AS MATERIALIZED (SELECT a.id, (SELECT count(*) FROM w b WHERE b.id = a.id) c FROM cl_t a ORDER BY 2) SELECT count(*), sum(b.c) FROM v a JOIN v b ON a.id = b.id;
+count|sum
+-----+---
+   30|  3
+(1 row)
+

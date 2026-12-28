@@ -1790,11 +1790,18 @@ pub(crate) fn pipeline_acts<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRe
     use gravity_decompose::effects::{of_expr, of_list, of_source, Cx, PLAIN};
     use gravity_decompose::join::JoinDesc;
     use gravity_decompose::ops::shared::append::AppendDesc;
+    use gravity_decompose::ops::shared::setop::SetDesc;
     use gravity_decompose::Source;
     let cx = Cx::without_stmt(gx.facts, arena);
     let p = &gx.pipelines()[k];
     let bound = |b: &gravity_decompose::graph::Bound<'p>| matches!(b, gravity_decompose::graph::Bound::Expr(e) if of_expr(&cx, *e, &PLAIN).acts);
+    let eq = |keys: &[gravity_decompose::ops::shared::sort::EqKey]| keys.iter().all(|key| eq_raise_free(gx, key.opno));
     let same = |t: &gravity_decompose::ops::TieDesc| t.keys.iter().all(|key| eq_raise_free(gx, key.opno));
+    // the plan's target list holds the window functions with their arguments and FILTERs
+    let window = |w: &gravity_decompose::ops::window::WindowDesc<'p>| {
+        let offsets = [w.plan.startOffset, w.plan.endOffset].into_iter().flatten();
+        !eq(&w.partition) || !eq(&w.order) || offsets.chain(w.tlist.iter()).chain(w.run_condition.iter()).any(|n| of_expr(&cx, n, &PLAIN).acts)
+    };
     let op = |o: &Op<'p>| match o {
         Op::Limit { count, offset, ties } => bound(count) || bound(offset) || !ties.as_ref().is_none_or(same),
         Op::FirstOfRun(t) => !same(t),
@@ -1803,10 +1810,21 @@ pub(crate) fn pipeline_acts<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRe
         Op::Join(JoinDesc::Build { keys, .. }) => of_list(&cx, keys, &PLAIN).acts,
         Op::Join(JoinDesc::Probe { clauses, keys, qual, .. }) => [clauses, keys, qual].iter().any(|l| of_list(&cx, l, &PLAIN).acts),
         Op::Append(AppendDesc::Feed { .. } | AppendDesc::Arm { .. } | AppendDesc::Union { .. }) => false,
+        Op::Window(w) => window(w),
+        Op::Running(r) => window(&r.win) || !same(&r.part),
+        Op::Srf(d) => d.functions.iter().any(|f| of_expr(&cx, f.node, &PLAIN).acts) || of_list(&cx, d.tlist, &PLAIN).acts,
+        Op::SetOp(SetDesc::Identity { keys }) => !eq(keys),
+        Op::SetOp(SetDesc::Set { keys, tlist, .. }) => !eq(keys) || of_list(&cx, tlist, &PLAIN).acts,
         o => op_effects(gx, &cx, o).acts,
     };
+    let source = match &p.source {
+        Source::Breaker { .. } => false,
+        Source::Values { lists, .. } => of_list(&cx, lists, &PLAIN).acts,
+        Source::Sample { sample, .. } => sample.handler >= types_core::catalog::FirstNormalObjectId || of_list(&cx, sample.args, &PLAIN).acts || sample.repeatable.is_some_and(|r| of_expr(&cx, r, &PLAIN).acts),
+        s => of_source(&cx, s, &PLAIN).acts,
+    };
     matches!(gx.end_kind(k), crate::graph::EndKind::RowOp(_))
-        || !matches!(p.source, Source::Breaker { .. }) && of_source(&cx, &p.source, &PLAIN).acts
+        || source
         || p.ops.iter().any(op)
         || gx.group_at(k).is_some_and(|g| visible::group::acts(gx, g))
 }

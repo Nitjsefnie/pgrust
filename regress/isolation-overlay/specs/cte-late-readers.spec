@@ -7,9 +7,13 @@ setup
  INSERT INTO cl_t SELECT i, i % 4 FROM generate_series(1, 30) i;
  CREATE TABLE cl_x (id int PRIMARY KEY, g int);
  INSERT INTO cl_x SELECT * FROM cl_t;
- ANALYZE cl_t, cl_x;
+ CREATE TABLE cl_p (id int, g int) PARTITION BY LIST (g);
+ CREATE TABLE cl_p0 PARTITION OF cl_p FOR VALUES IN (0, 1);
+ CREATE TABLE cl_p1 PARTITION OF cl_p DEFAULT;
+ INSERT INTO cl_p SELECT * FROM cl_t;
+ ANALYZE cl_t, cl_x, cl_p;
 }
-teardown	{ DROP TABLE cl_t, cl_x; }
+teardown	{ DROP TABLE cl_t, cl_x, cl_p; }
 
 session s1
 step begin	{ BEGIN; }
@@ -25,8 +29,10 @@ step inner	{ WITH w AS (SELECT id, count(*)::int g FROM cl_t WHERE id % 2 = 0 GR
 step second	{ WITH w AS MATERIALIZED (SELECT id, g FROM cl_t ORDER BY id LIMIT 1), v AS MATERIALIZED (SELECT id, g FROM w WHERE EXISTS (SELECT)) SELECT count(*) FROM (SELECT g FROM w GROUP BY 1) a JOIN (SELECT id, g FROM v UNION ALL SELECT id, g FROM v) b ON a.g = b.id; }
 step reset	{ RESET ALL; }
 step unasked	{ WITH w AS (SELECT id, g FROM cl_t ORDER BY g, id LIMIT 3), v AS MATERIALIZED (SELECT a.id, (SELECT count(*) FROM w b WHERE b.id = a.id) c FROM cl_t a ORDER BY 2) SELECT count(o.id) FROM cl_t o WHERE o.id = 1 AND o.id = 2 AND (SELECT count(*) FROM v WHERE v.id = o.id) > 0; }
+step twice	{ WITH w AS (SELECT id, g FROM cl_p ORDER BY g, id LIMIT 3), v AS MATERIALIZED (SELECT a.id, (SELECT count(*) FROM w b WHERE b.id = a.id) c FROM cl_t a ORDER BY 2) SELECT count(*), sum(b.c) FROM v a JOIN v b ON a.id = b.id; }
 
 permutation begin open fetch commit arms
 permutation hash sorted absent
 permutation nest inner second reset
 permutation unasked
+permutation twice

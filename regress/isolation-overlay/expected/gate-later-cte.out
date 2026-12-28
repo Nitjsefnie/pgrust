@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: yes no through each group avg sorted raises volatile first any on ins log
+starting permutation: yes no through each group avg sorted raises volatile first any on func win sum inter srf vals sample winraises ins log
 step yes: WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w z ON z.id = o.id WHERE (SELECT k FROM c) = 5;
 count
 -----
@@ -76,6 +76,53 @@ id
  2
  3
 (3 rows)
+
+step func: WITH w AS MATERIALIZED (SELECT i id FROM generate_series(1, 9) i), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+    9
+(1 row)
+
+step win: WITH w AS MATERIALIZED (SELECT id, row_number() OVER (PARTITION BY id % 3 ORDER BY id) r FROM glc_t), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+   30
+(1 row)
+
+step sum: WITH w AS MATERIALIZED (SELECT id, sum(id) OVER (ORDER BY id)::int r FROM glc_t), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+   30
+(1 row)
+
+step inter: WITH w AS MATERIALIZED (SELECT id FROM glc_t INTERSECT SELECT n FROM glc_c), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+    5
+(1 row)
+
+step srf: WITH w AS MATERIALIZED (SELECT id, generate_series(1, 2) s FROM glc_t), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+   60
+(1 row)
+
+step vals: WITH w(id) AS MATERIALIZED (VALUES (1), (2), (40)), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+    2
+(1 row)
+
+step sample: WITH w AS MATERIALIZED (SELECT id FROM glc_t TABLESAMPLE bernoulli (100)), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1;
+count
+-----
+   30
+(1 row)
+
+step winraises: WITH w AS MATERIALIZED (SELECT id, sum(10 / (id - 7)) OVER (ORDER BY id) y FROM glc_t), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT o.id FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 2;
+id
+--
+(0 rows)
 
 step ins: WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) INSERT INTO glc_l SELECT o.id FROM glc_t o JOIN w z ON z.id = o.id WHERE (SELECT k FROM c) = 5;
 step log: SELECT count(*), sum(id) FROM glc_l;

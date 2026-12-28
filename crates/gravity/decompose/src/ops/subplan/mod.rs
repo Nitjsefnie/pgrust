@@ -69,11 +69,13 @@ pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> R
             SubLink::Cte => {
                 let cols = crate::facts::demand::cte::cte_cols(b, s.plan_id);
                 b.graph.cte_reads.push(crate::facts::demand::cte::CteRead { plan_id: s.plan_id, cols });
+                let sets = b.graph.reruns.len();
                 let open = b.plan(root)?;
                 let open = crate::ops::shared::union::settle(&mut b.graph, open);
                 let f = crate::rerun::of_subplan(b.stmt, b.facts, b.arena, s);
+                let sorted = sorted_run(b, &open) && !reruns_over_a_run(b, sets);
                 let shows = !f.raise_free || f.volatility == crate::effects::Volatility::Volatile;
-                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) || read_by_arm(b, s.plan_id) || shows && (read_never(b, s.plan_id) || gated(b, s.plan_id)) {
+                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted) || read_by_arm(b, s.plan_id) || shows && (read_never(b, s.plan_id) || gated(b, s.plan_id)) {
                     true => crate::ops::shared::breaker::close(b, open, BreakerKind::Materialize, ROW_LAYOUT, Budget::Share, Spill::Runs, Kind::CteScan, id)?,
                     false => crate::ops::shared::breaker::spool(b, open, Kind::CteScan, id)?,
                 };
@@ -209,6 +211,23 @@ fn reprojects(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
 fn sorted_run(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
     let Source::Breaker { slot } = &open.source else { return false };
     crate::breakers::decl_of(&b.graph, *slot).is_some_and(|d| matches!(d.breaker.kind, BreakerKind::Sort | BreakerKind::TopK) && d.breaker.spill == Spill::Runs)
+}
+
+/// Whether a rerun set of the CTE's plan (those from `sets` on) reads rows that a pipeline outside the set made once and that
+/// a pull does not keep whole (lowerv4 lifetime/cte.rs `kept_whole`): with a store of its own the CTE is refused by that name
+/// (D2081), so it keeps the shortcut onto its sort's run.
+fn reruns_over_a_run(b: &Builder<'_, '_>, sets: usize) -> bool {
+    let g = &b.graph;
+    let whole = |s: u8, d: &crate::graph::BreakerDecl<'_>| {
+        let sort = d.breaker.kind == BreakerKind::Sort && d.breaker.spill == Spill::None;
+        sort || matches!(d.breaker.kind, BreakerKind::HashBuild | BreakerKind::PlainAgg) || b.ctes.iter().any(|c| c.1 == s)
+    };
+    g.reruns[sets..].iter().filter(|r| r.plan_id != crate::ops::shared::setop::RECURSIVE_SET).any(|r| {
+        r.pipelines.iter().filter_map(|&q| g.pipelines.get(q as usize)).any(|p| {
+            let own = if let Source::Breaker { slot } = p.source { Some(slot) } else { None };
+            p.desc.consumes.iter().copied().chain(own).any(|s| crate::breakers::decl_of(g, s).is_some_and(|d| !r.pipelines.contains(&d.producer) && !whole(s, d)))
+        })
+    })
 }
 
 /// D3373 (D3095's sorted form): CTE `plan_id` is read inside an InitPlan that is no CTE (a scalar subquery over it, run
