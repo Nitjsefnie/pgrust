@@ -22,7 +22,6 @@ pub struct ExecSlot {
     live: bool,
     /// C4 PortalPins: what the bound portal pins until its PortalDrop (its run, snapshot, owner, relations).
     pub(super) pins: PortalPins,
-    pub(super) run_natts: usize,
     pub(super) served: u64,
     /// D307: the bound portal's run has ended (PostgreSQL's `atEnd`): a later Execute sends no row and completes with 0
     /// (a write without RETURNING: the portal cannot be run again). Cleared at Bind.
@@ -65,7 +64,6 @@ impl ExecSlot {
             wire: gravity_wire::WireNode::new(),
             live: false,
             pins: PortalPins::new(),
-            run_natts: 0,
             served: 0,
             ended: false,
             rechecked: 0,

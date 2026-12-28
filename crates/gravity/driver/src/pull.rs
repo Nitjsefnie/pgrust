@@ -200,6 +200,11 @@ impl<'a> PullAdapter<'a> {
         PullAdapter { buf: Box::new(PullBuffer::new_on(natts, cap_rows, owner)), binding: Box::new(None), exec: None, entries: 0, partial: 0, started: false, failed: None, external: false, volatile: false, owed: false, stepwise: false, ready: usize::MAX, locked: Vec::new() } // alloc: Exec
     }
 
+    /// Whether its buffer holds one batch of `program`.
+    pub fn fits(&self, program: &Program) -> bool {
+        self.buf.natts == program.out.len() && self.buf.cap >= program.layout.out_rows as usize
+    }
+
     pub fn open(&mut self, entry: &mut Entry, key: Option<PlanKey>, program: &Arc<Program>, derive: &mut dyn Derive, parts: BindingParts<'a>, lease: std::rc::Rc<crate::mem::grant::Reservation>) -> Result<()> {
         assert!(self.exec.is_none(), "adapter already open");
         let sink: &'a mut PullBuffer = raw::lend_buffer(&mut self.buf);

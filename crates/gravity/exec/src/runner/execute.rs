@@ -170,14 +170,13 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         slot.pins.owner = owner;
         slot.served = 0;
         slot.rechecked = 0;
-        if slot.pins.run.as_ref().is_none_or(|_| slot.run_natts != a.program.out.len()) {
+        if !slot.pins.run.as_ref().is_some_and(|r| r.fits(&a.program)) {
             // memsig E-pub: the slot keeps its adapter from Bind to Bind (past each portal's end), so its buffer is the
             // session's, whose backend holds the slot
             let acct = memledger::current();
             let session = acct.is_backend().then_some((memledger::Owner::Session(acct), memledger::Kind::Region));
             super::drive::install_held_hooks();
             slot.pins.run = Some(PullAdapter::new_on(a.program.out.len(), a.program.layout.out_rows as usize, session));
-            slot.run_natts = a.program.out.len();
         }
         slot.wired = false;
         if a.graph.as_ref().is_some_and(|g| !g.inits.is_empty()) {
