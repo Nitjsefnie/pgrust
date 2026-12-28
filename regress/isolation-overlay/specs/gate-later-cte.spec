@@ -17,6 +17,10 @@ step no		{ WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SEL
 step through	{ WITH w AS (SELECT id % 3 g FROM glc_t GROUP BY 1), c AS MATERIALIZED (SELECT max(n) m FROM glc_c), d AS MATERIALIZED (SELECT m FROM c) SELECT count(*) FROM w JOIN glc_t o ON o.id = w.g WHERE (SELECT m FROM d) > 0; }
 step each	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t), v(id) AS MATERIALIZED (SELECT 1) SELECT o.id, (SELECT sum(w.id) FROM w WHERE w.id = o.id) FROM glc_t o WHERE (SELECT id FROM v) = 1 AND o.id < 4 ORDER BY 1; }
 step ins	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) INSERT INTO glc_l SELECT o.id FROM glc_t o JOIN w z ON z.id = o.id WHERE (SELECT k FROM c) = 5; }
+step group	{ WITH w AS MATERIALIZED (SELECT id % 3 g, sum(id) / count(*) av FROM glc_t GROUP BY 1), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.g = o.id WHERE (SELECT k FROM c) = 5; }
+step avg	{ WITH w AS MATERIALIZED (SELECT id % 3 g, avg(id) av FROM glc_t GROUP BY 1), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.g = o.id WHERE (SELECT k FROM c) = 5; }
+step sorted	{ WITH w AS MATERIALIZED (SELECT id, 6 / id av FROM glc_t ORDER BY id), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT k FROM c) = 5; }
+step volatile	{ WITH w AS MATERIALIZED (SELECT id, random() r FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT k FROM c) = 5; }
 step log	{ SELECT count(*), sum(id) FROM glc_l; }
 
-permutation yes no through each ins log
+permutation yes no through each group avg sorted volatile ins log

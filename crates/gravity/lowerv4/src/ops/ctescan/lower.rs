@@ -196,6 +196,45 @@ fn first_fetch_exact(gx: &Gx<'_, '_>, k: usize) -> Option<Licence> {
     gravity_decompose::effects::exact(gravity_decompose::effects::Effects::of_init_plan(i), proof).ok()
 }
 
+/// The graph pipeline at whose place in program order pipeline `k` runs at the earliest: its own, but for one a pulled CTE's
+/// plan holds, which runs at the CTE's first reader. The innermost CTE with a store decides (one without is never pulled;
+/// one filled, or whose producers run ahead: program order), its readers by where they run themselves; a reader run on
+/// demand may pull at any time: `k`'s own place.
+pub(crate) fn runs_at(px: &Px<'_, '_>, k: usize) -> usize {
+    let (gx, ps) = (px.gx, px.gx.pipelines());
+    let fills = fill_set(px);
+    let on = on_demand(gx);
+    let mut known: PgVec<'_, Option<usize>> = mcx::pg_vec![in gx.mcx; None; ps.len()];
+    fn at(px: &Px<'_, '_>, fills: &[usize], on: &[usize], known: &mut [Option<usize>], k: usize) -> usize {
+        crate::stack_check();
+        let (gx, ps) = (px.gx, px.gx.pipelines());
+        if let Some(Some(p)) = known.get(k) {
+            return *p;
+        }
+        let mut place = || {
+            let c = (k..ps.len()).find(|&c| stored(gx, c) && (c == k || fed(gx, c).contains(&k)))?;
+            if fills.contains(&c) || c != k && (producers_ahead(px, c).is_some() || plan_late(px, c) != Late::No) {
+                return None;
+            }
+            let mut first = usize::MAX;
+            for r in readers_of(gx, c) {
+                let r = if r < ps.len() { r } else { ps.inners().iter().nth(r - ps.len())?.0 .0 };
+                if r <= c || on.contains(&r) || gx.graph.reruns.iter().any(|s| s.pipelines.contains(&(r as u16))) {
+                    return None;
+                }
+                first = first.min(at(px, fills, on, known, r));
+            }
+            (first != usize::MAX).then_some(first)
+        };
+        let p = place().unwrap_or(k);
+        if let Some(w) = known.get_mut(k) {
+            *w = Some(p);
+        }
+        p
+    }
+    at(px, &fills, &on, &mut known, k)
+}
+
 /// D3095: the pipelines reading CTE `k`'s store (graph pipelines and embedded inners).
 fn readers_of<'g>(gx: &Gx<'g, '_>, k: usize) -> PgVec<'g, usize> {
     (0..gx.pipelines().end()).filter(|&p| p != k && reads(gx, p).contains(&k)).collect_in(gx.mcx)

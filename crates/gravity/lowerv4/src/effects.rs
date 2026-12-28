@@ -1783,6 +1783,26 @@ pub(crate) fn pipeline_effects(gx: &Gx<'_, '_>, arena: gravity_program::ArenaRef
     e
 }
 
+/// Whether a run of graph pipeline `k` PostgreSQL never makes would show: it writes, or a source, op, join key or aggregate
+/// of it calls code that acts (`Effects::acts`). A group's, a window fill's or a hash build's end shows nothing by itself; an
+/// op with no reading here counts as acting.
+pub(crate) fn pipeline_acts<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRef, k: usize) -> bool {
+    use gravity_decompose::effects::{of_list, of_source, Cx, PLAIN};
+    use gravity_decompose::join::JoinDesc;
+    use gravity_decompose::Source;
+    let cx = Cx::without_stmt(gx.facts, arena);
+    let p = &gx.pipelines()[k];
+    let op = |o: &Op<'p>| match o {
+        Op::Join(JoinDesc::Build { keys, .. }) => of_list(&cx, keys, &PLAIN).acts,
+        Op::Join(JoinDesc::Probe { clauses, keys, qual, .. }) => [clauses, keys, qual].iter().any(|l| of_list(&cx, l, &PLAIN).acts),
+        o => op_effects(gx, &cx, o).acts,
+    };
+    matches!(gx.end_kind(k), crate::graph::EndKind::RowOp(_))
+        || !matches!(p.source, Source::Breaker { .. }) && of_source(&cx, &p.source, &PLAIN).acts
+        || p.ops.iter().any(op)
+        || gx.group_at(k).is_some_and(|g| visible::group::acts(gx, g))
+}
+
 /// `pipeline_effects`' reading of one op: decompose's `of_ops` (filters, gates, projections, nested loops; any other op
 /// unknown), a full Sort by its keys' comparators (`sort_compare`) and its target list read as code.
 fn op_effects<'p>(gx: &Gx<'_, 'p>, cx: &gravity_decompose::effects::Cx<'_, 'p>, o: &Op<'p>) -> gravity_decompose::effects::Effects {

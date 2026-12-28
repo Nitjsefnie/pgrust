@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: yes no through each ins log
+starting permutation: yes no through each group avg sorted volatile ins log
 step yes: WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w z ON z.id = o.id WHERE (SELECT k FROM c) = 5;
 count
 -----
@@ -26,6 +26,30 @@ id|sum
  2|  2
  3|  3
 (3 rows)
+
+step group: WITH w AS MATERIALIZED (SELECT id % 3 g, sum(id) / count(*) av FROM glc_t GROUP BY 1), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.g = o.id WHERE (SELECT k FROM c) = 5;
+count
+-----
+    2
+(1 row)
+
+step avg: WITH w AS MATERIALIZED (SELECT id % 3 g, avg(id) av FROM glc_t GROUP BY 1), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.g = o.id WHERE (SELECT k FROM c) = 5;
+count
+-----
+    2
+(1 row)
+
+step sorted: WITH w AS MATERIALIZED (SELECT id, 6 / id av FROM glc_t ORDER BY id), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT k FROM c) = 5;
+count
+-----
+   30
+(1 row)
+
+step volatile: WITH w AS MATERIALIZED (SELECT id, random() r FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT k FROM c) = 5;
+count
+-----
+   30
+(1 row)
 
 step ins: WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) INSERT INTO glc_l SELECT o.id FROM glc_t o JOIN w z ON z.id = o.id WHERE (SELECT k FROM c) = 5;
 step log: SELECT count(*), sum(id) FROM glc_l;

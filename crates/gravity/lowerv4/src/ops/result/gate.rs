@@ -380,8 +380,8 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
                 // D1755: a qual over a per-execution parameter (an InitPlan's) too, but not where a mask may skip `q`, nor one
                 // whose value `k` may not have (`held`): the gate's own step alone checks it then
                 Op::Gate(n) if feeds_alone(gx, k, q, j, false) && held(&gx.graph, k, *n) => {
-                    if waits(gx, k, *n) {
-                        if crate::effects::pipeline_effects(gx, px.arena, k, false).acts {
+                    if waits(gx, k, *n) && waits(gx, crate::ops::ctescan::lower::runs_at(px, k), *n) {
+                        if crate::effects::pipeline_acts(gx, px.arena, k) {
                             crate::refuse!(qp.node_id, Reason::Shape { why: ShapeWhy(WAITING_GATE) });
                         }
                         continue;
@@ -467,7 +467,8 @@ fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_node
 }
 
 /// Whether one-time qual `n` reads an InitPlan that reads, itself or through another InitPlan, a WITH query's store made past
-/// pipeline `k`: the runner opens the store when it steps past the pipeline that fills it, so `k`'s feeder cannot ask yet.
+/// pipeline `k`: the runner opens the store when it steps past the pipeline that fills it, so the feeder of a pipeline that
+/// runs at `k`'s place (ctescan `runs_at`) cannot ask yet.
 fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> bool {
     let inits = &gx.graph.init_plans;
     if !inits.iter().any(|i| i.slot.is_some() && i.pipeline as usize > k) {
