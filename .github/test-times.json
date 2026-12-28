@@ -39,7 +39,8 @@
         0.16
       ],
       "crates/_support/pagegive/Cargo.toml": [
-        2.07
+        2.07,
+        3.35
       ],
       "crates/_support/pagepool/Cargo.toml": [
         39.57
@@ -393,7 +394,8 @@
         8.72
       ],
       "crates/backend/access/pgrcolumnar/pgrc_front/Cargo.toml": [
-        3.35
+        3.35,
+        2.11
       ],
       "crates/backend/access/pgrcolumnar/pgrc_front_seams/Cargo.toml": [
         0.07
@@ -1155,7 +1157,8 @@
         0.4
       ],
       "crates/backend/libpq/hba/Cargo.toml": [
-        3.18
+        3.18,
+        2.15
       ],
       "crates/backend/libpq/hba_seams/Cargo.toml": [
         0.01
@@ -1908,7 +1911,8 @@
         0.07
       ],
       "crates/backend/utils/adt/geo/Cargo.toml": [
-        4.45
+        4.45,
+        7.14
       ],
       "crates/backend/utils/adt/hbafuncs/Cargo.toml": [
         0.14
@@ -1968,7 +1972,8 @@
         0.43
       ],
       "crates/backend/utils/adt/numeric/Cargo.toml": [
-        18.33
+        18.33,
+        12.61
       ],
       "crates/backend/utils/adt/numutils/Cargo.toml": [
         0.21
@@ -2067,7 +2072,8 @@
         0.24
       ],
       "crates/backend/utils/adt/tsquery_core/Cargo.toml": [
-        18.48
+        18.48,
+        29.37
       ],
       "crates/backend/utils/adt/tsquery_rewrite/Cargo.toml": [
         0.24
@@ -2541,7 +2547,8 @@
         0.1
       ],
       "crates/contrib/ltree/Cargo.toml": [
-        3.86
+        3.86,
+        1.65
       ],
       "crates/contrib/moddatetime/Cargo.toml": [
         0.15
@@ -2664,7 +2671,8 @@
         4.84
       ],
       "crates/gravity/decompose/Cargo.toml": [
-        60.55
+        60.55,
+        45.34
       ],
       "crates/gravity/deps/Cargo.toml": [
         0.49
@@ -2679,16 +2687,19 @@
         0.0
       ],
       "crates/gravity/exec/Cargo.toml": [
-        106.99
+        106.99,
+        63.9
       ],
       "crates/gravity/expr/Cargo.toml": [
-        20.88
+        20.88,
+        15.3
       ],
       "crates/gravity/fn/Cargo.toml": [
         33.1
       ],
       "crates/gravity/hosts/Cargo.toml": [
-        53.64
+        53.64,
+        67.1
       ],
       "crates/gravity/hosts_it/Cargo.toml": [
         1.35
@@ -2727,7 +2738,8 @@
         0.29
       ],
       "crates/gravity/program/Cargo.toml": [
-        6.86
+        6.86,
+        4.97
       ],
       "crates/gravity/wire/Cargo.toml": [
         0.68
@@ -2736,7 +2748,8 @@
         9.37
       ],
       "crates/pl/plpgsql/Cargo.toml": [
-        4.46
+        4.46,
+        2.82
       ],
       "crates/port/crc32c/Cargo.toml": [
         0.1
