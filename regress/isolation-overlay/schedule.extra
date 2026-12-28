@@ -550,3 +550,4 @@ test: pgrc-ssi-write-first
 test: cte-raising-build
 test: pgrc-ssi-mid-write
 test: right-semi-nest-inner
+test: gate-later-cte

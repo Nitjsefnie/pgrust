@@ -690,7 +690,7 @@ pub(crate) fn reads_param(p: &gravity_decompose::PipelineNode<'_>) -> bool {
 /// `reads_param` where `param` names an expression that reads one; `union`: a settled union's Union op reads one only when
 /// its pruning is one `union` names (rowsecurity#343, the emit filling the Material the arm copies read: it reads its
 /// feeds' record; `None`: every Union op reads one).
-fn reads_param_in(p: &gravity_decompose::PipelineNode<'_>, union: Option<&dyn Fn(&PruneDesc<'_>) -> bool>, param: &dyn Fn(Node<'_>) -> bool) -> bool {
+pub(crate) fn reads_param_in(p: &gravity_decompose::PipelineNode<'_>, union: Option<&dyn Fn(&PruneDesc<'_>) -> bool>, param: &dyn Fn(Node<'_>) -> bool) -> bool {
     crate::stack_check(); // D3832
     use gravity_decompose::ops::shared::append::AppendDesc;
     use gravity_decompose::ops::shared::sort::SortForm;

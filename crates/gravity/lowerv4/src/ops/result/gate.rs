@@ -291,6 +291,8 @@ fn masks<'g>(gx: &crate::graph::Gx<'g, '_>) -> PgVec<'g, Mask> {
     kept.iter().map(|&(bits, q, j)| Mask { bits, q: q as usize, j: j as usize }).collect_in(gx.mcx)
 }
 
+const WAITING_GATE: &str = "a one-time filter over a WITH query written after one that acts and that the filter would stop";
+
 /// D2115 x D1911 (semantics): a grouping-sets phase's spool walk computes every input row's aggregate arguments, a
 /// SubPlan's among them, as pipeline `k` runs (subplan/per_row.rs `order` reads such a SubPlan lazily there, in PG's
 /// per-row order). Under a Limit whose count may be zero (a constant 0 or a parameter: `limit_stopping`) PG runs none of it, as
@@ -378,6 +380,12 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
                 // D1755: a qual over a per-execution parameter (an InitPlan's) too, but not where a mask may skip `q`, nor one
                 // whose value `k` may not have (`held`): the gate's own step alone checks it then
                 Op::Gate(n) if feeds_alone(gx, k, q, j, false) && held(&gx.graph, k, *n) => {
+                    if waits(gx, k, *n) {
+                        if crate::effects::pipeline_effects(gx, px.arena, k, false).acts {
+                            crate::refuse!(qp.node_id, Reason::Shape { why: ShapeWhy(WAITING_GATE) });
+                        }
+                        continue;
+                    }
                     let (exec, rf) = n.as_list().map_or_else(|| (has_exec(*n), crate::effects::raise_free(gx, *n)), |l| (l.iter().any(has_exec), l.iter().all(|c| crate::effects::raise_free(gx, c))));
                     let g = (!exec).then(|| gate(px, q, j));
                     if let Some(g) = g.as_ref().filter(|_| masked && !rf) {
@@ -456,6 +464,39 @@ fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_node
         None => read(n),
     }
     all
+}
+
+/// Whether one-time qual `n` reads an InitPlan that reads, itself or through another InitPlan, a WITH query's store made past
+/// pipeline `k`: the runner opens the store when it steps past the pipeline that fills it, so `k`'s feeder cannot ask yet.
+fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> bool {
+    let inits = &gx.graph.init_plans;
+    if !inits.iter().any(|i| i.slot.is_some() && i.pipeline as usize > k) {
+        return false;
+    }
+    let names = |i: &gravity_decompose::graph::InitPlan<'_>, n: types_nodes::Node<'_>| {
+        let mut hit = false;
+        let known = gravity_decompose::expr::walk(n, &mut |x| {
+            hit |= x.as_param().is_some_and(|p| p.paramkind == types_nodes::primnodes::ParamKind::PARAM_EXEC && (p.paramid == i.param || i.params.iter().any(|q| q == p.paramid)));
+            !hit
+        });
+        hit || !known
+    };
+    let mut asked: PgVec<'_, usize> = (0..inits.len()).filter(|&i| n.as_list().map_or_else(|| names(&inits[i], n), |l| l.iter().any(|c| names(&inits[i], c)))).collect_in(gx.mcx);
+    let mut at = 0;
+    while let Some(&i) = asked.get(at) {
+        at += 1;
+        for f in (0..gx.pipelines().len()).filter(|&f| crate::frame::px::feeds(gx, inits[i].pipeline as usize, f)) {
+            if f > k && inits.iter().any(|c| c.slot.is_some() && c.pipeline as usize == f) {
+                return true;
+            }
+            for o in 0..inits.len() {
+                if !asked.contains(&o) && crate::rerun::spool::form::reads_param_in(&gx.pipelines()[f], None, &|x| names(&inits[o], x)) {
+                    asked.push_in(o);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Bit `x` of a run_empty mask.
