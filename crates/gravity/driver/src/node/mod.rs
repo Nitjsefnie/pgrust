@@ -868,6 +868,15 @@ impl Node {
         }
     }
 
+    /// A pulled set's store that rerun member `m` reads is the statement's, not `m`'s to end (D2498), as `defer_rerun` has
+    /// it for a member the runner steps past itself: a member that is a lazy build steps past with its probe
+    /// (`Entry::skip_lazy`), so the store it alone reads was freed after the set's first run.
+    pub(crate) fn keep_stores(&mut self, m: usize) {
+        for &s in self.program.pipelines[m].consumes {
+            self.slot_life.keep_store(s);
+        }
+    }
+
     /// D1339 row C (DEV): set `set`'s run starts (`Entry::rerun_nested`): its last run's pins unpinned (the chunks to the free
     /// tail, nothing reads them past the reset), and `reattach` at this depth files this run's; the previous keep back after.
     /// D2641: a pin under the running call's floor (a pull's, a lazy build's or an Init run's `reattach` kept it under the

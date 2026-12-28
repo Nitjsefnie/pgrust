@@ -1177,6 +1177,7 @@ impl Entry {
             // CAND-M03: a member an earlier run's empty build masked (D276, `run_empty`) runs again with its claims; the
             // mask is that run's (PG skips the outer of an empty build per rescan), never the statement's
             exec.runs_again(m as usize);
+            exec.node.keep_stores(m as usize);
         }
         // D1902 (errorhold): the call's held errors are its own (a member build's, raised by a member probe at the call's
         // first row, PG's rebuild per rescan); one an earlier call held for a member's region, reset above, is dropped

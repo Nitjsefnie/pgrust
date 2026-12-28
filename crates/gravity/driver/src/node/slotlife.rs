@@ -165,8 +165,13 @@ impl SlotLives {
     pub(super) fn keep_consumed(&mut self, slot: u8, every: bool) {
         self.kept.set(slot);
         if every {
-            self.readers_left.retain(|&(x, _)| x != slot);
+            self.keep_store(slot);
         }
+    }
+
+    /// Slot `slot`, when it is a pulled set's store, is freed after none of its readers (D2498): it ends with the statement.
+    pub(super) fn keep_store(&mut self, slot: u8) {
+        self.readers_left.retain(|&(x, _)| x != slot);
     }
 
     /// M8 (RT-2e / RT-2f): rerun member slot `slot` stepped past (`Node::defer_rerun`) is kept for the statement and marked

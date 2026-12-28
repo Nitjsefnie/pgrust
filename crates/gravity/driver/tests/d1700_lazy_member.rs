@@ -200,3 +200,42 @@ fn a_feeder_outside_the_set_runs_in_one_wait_and_after_an_empty_one() {
     assert_eq!(entry.run_pipeline(&mut exec, &mut b, Call::batch(4)).unwrap(), Step::Done);
     entry.end(exec, true);
 }
+
+/// A set's lazy build that alone reads a WITH query's table (a pulled set's store): every run of the set reads it, though
+/// the build steps past with its probe and not as a member of its own.
+/// Pipelines: 0 the WITH query's plan (slot 1), 1 the lazy build over it (slot 0), 2 its probe (slot 2), 3 the set's owner.
+#[test]
+fn a_pulled_store_a_lazy_member_reads_outlives_the_sets_first_run() {
+    let _g = serial();
+    let st = Arena::new(1 << 14);
+    let sites = [SiteDesc::range_source(st.handle(), 2001, &[1, 2])];
+    let agg = |slot: u8| End::Breaker(Breaker::sized(BreakerKind::PlainAgg, COUNT_SUM_BYTES).in_slot(slot));
+    let none = |end: End| Pipeline::serial(-1, end, Reason::NoDrivingSite);
+    let mut build = none(agg(0)).consuming(&[1]);
+    build.lazy_for = 2;
+    let pipes = [
+        (Pipeline::serial(0, agg(1), Reason::Host), Code::hand(k_build)),
+        (build, Code::hand(k_fed_build)),
+        (none(agg(2)).consuming(&[0]), Code::hand(k_probe)),
+        (none(End::Sink).consuming(&[2]), Code::hand(k_noop)),
+    ];
+    let cols: [OutCol; 1] = [OutCol::new("c0", 20, -1, 8, true)];
+    let program = Arc::new(rerun_set(Program::with_pipelines(Layout { nsites: 1, out_natts: 1, out_rows: 4, scratch_bytes: 0, exec_bytes: 0 }, &sites, &cols, WritePlan::SELECT, pipes), &[1, 2]));
+    let mut derive = FakeDerive::ranges(RangeTable::new(24, 10));
+    let mut entry = Entry::new(2);
+    let flag = AtomicU8::new(0);
+    let mut sink = LegSink::new();
+    let mut b = binding(&THR, &[0], &mut sink, &flag);
+    let mut exec = entry.start(Some(PlanKey { handle: Handle(39), generation: Generation(1) }), &program, &mut derive, &mut b, lease(Grant::of(8 << 20))).unwrap();
+    entry.skip_pulled(&mut exec, &[1]).unwrap();
+    assert!(entry.skip_lazy(&mut exec).unwrap(), "the lazy build steps past in order");
+    entry.skip_rerun(&mut exec, 3).unwrap();
+    PROBE_ROW.store(true, Relaxed);
+    assert_eq!(entry.pull_nested(&mut exec, &mut b, &[0], &mut run_whole), Ok(gravity_driver::Pulled::Done));
+    for i in 0..3 {
+        FED.store(-1, Relaxed);
+        entry.rerun_nested(&mut exec, &mut b, &[1, 2], &mut run_member).unwrap();
+        assert!(FED.load(Relaxed) > 0, "run {i}: the build reads the WITH query's rows");
+    }
+    entry.end(exec, true);
+}
