@@ -1,5 +1,5 @@
-//! pppress card V: `free_present` reads the pool's present pages in runs that hold no live block, and `cache_present` its
-//! present pages in CACHE-tag allocations holding one, both classified in the same sweep that counts `present`. A free
+//! pppress card V: `free_present` reads the pool's present pages in runs with no live block, `cache_present` those in
+//! CACHE-tag allocations with one, both from the sweep that counts `present`. A free
 //! run's touched pages count, a live block's pages never do (touched or not), a dead run's count until released, a
 //! released run reads 0, and both stay within `present` while other threads take, write and give. Its own binary: the
 //! pool's sweep reads the whole pool, so the tests run one at a time, each body on a thread of its own, joined (as
@@ -22,6 +22,11 @@ fn one(body: impl FnOnce() + Send) {
             std::panic::resume_unwind(p);
         }
     });
+}
+
+/// Less the zero pages a split huge page leaves.
+fn resident(p: usize, len: usize) -> usize {
+    residency_seam(p, len, false).expect("a reading").0
 }
 
 /// A fresh sweep: (present, free, cache), one read of it.
