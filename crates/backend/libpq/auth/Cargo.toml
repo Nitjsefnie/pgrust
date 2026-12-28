@@ -9,36 +9,36 @@ name = "auth"
 path = "src/lib.rs"
 
 [dependencies]
-pg_clock = { path = "../../../port/pg_clock" }
-auth_oauth = { path = "../auth_oauth" }
-auth_sasl = { path = "../auth_sasl" }
-auth_scram = { path = "../auth_scram" }
-auth_seams = { path = "../auth_seams" }
-be_secure = { path = "../be_secure" }
-be_gssapi_common = { path = "../be_gssapi_common" }
-crypt = { path = "../crypt" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-pg_strong_random = { path = "../../../port/pg_strong_random" }
-timingsafe_bcmp = { path = "../../../port/timingsafe_bcmp" }
-pgsync = { path = "../../../_support/pgsync" }
-backend_startup = { path = "../../tcop/backend_startup" }
-elog = { path = "../../utils/error/elog" }
-hba = { path = "../hba" }
-init_small = { path = "../../utils/init/init_small" }
-ip = { path = "../../../common/ip" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
+pg_clock = { workspace = true }
+auth_oauth = { workspace = true }
+auth_sasl = { workspace = true }
+auth_scram = { workspace = true }
+auth_seams = { workspace = true }
+be_secure = { workspace = true }
+be_gssapi_common = { workspace = true }
+crypt = { workspace = true }
+guc_tables = { workspace = true }
+pg_strong_random = { workspace = true }
+timingsafe_bcmp = { workspace = true }
+pgsync = { workspace = true }
+backend_startup = { workspace = true }
+elog = { workspace = true }
+hba = { workspace = true }
+init_small = { workspace = true }
+ip = { workspace = true }
+ipc_seams = { workspace = true }
 libc = "0.2"
-mcx = { path = "../../../_support/mcx" }
-miscinit = { path = "../../utils/init/miscinit" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-pqcomm = { path = "../pqcomm" }
-pqformat = { path = "../pqformat" }
-pg_md5 = { path = "../../../common/md5" }
-stringinfo = { path = "../../../_support/types/stringinfo" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_startup = { path = "../../../_support/types/types_startup" }
-walsender_seams = { path = "../../replication/walsender_seams" }
+mcx = { workspace = true }
+miscinit = { workspace = true }
+postgres_seams = { workspace = true }
+pqcomm = { workspace = true }
+pqformat = { workspace = true }
+pg_md5 = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_startup = { workspace = true }
+walsender_seams = { workspace = true }
 
 # openssl-src (vendored C) does not compile for wasm32; the LDAP client's
 # TLS (ldaps / StartTLS, the OpenLDAP tls_o.c port in ldapber) lives behind
@@ -49,18 +49,18 @@ openssl-sys = "0.9"
 foreign-types = "0.3"
 
 [dev-dependencies]
-acl_seams = { path = "../../utils/adt/acl_seams" }
-fd = { path = "../../storage/file/fd" }
-hba_seams = { path = "../hba_seams" }
-latch = { path = "../../storage/ipc/latch" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-pgstat_seams = { path = "../../utils/activity/pgstat_seams" }
-pqcomm_seams = { path = "../pqcomm_seams" }
-types_dest = { path = "../../../_support/types/types_dest" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
-waiteventset = { path = "../../storage/ipc/waiteventset" }
-pg_b64 = { path = "../../../common/base64" }
-pg_hmac = { path = "../../../common/hmac" }
-scram_common = { path = "../../../common/scram_common" }
-syscache_seams = { path = "../../utils/cache/syscache_seams" }
-transam_xlog = { path = "../../access/transam/transam_xlog" }
+acl_seams = { workspace = true }
+fd = { workspace = true }
+hba_seams = { workspace = true }
+latch = { workspace = true }
+miscinit_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+pqcomm_seams = { workspace = true }
+types_dest = { workspace = true }
+waitevent_seams = { workspace = true }
+waiteventset = { workspace = true }
+pg_b64 = { workspace = true }
+pg_hmac = { workspace = true }
+scram_common = { workspace = true }
+syscache_seams = { workspace = true }
+transam_xlog = { workspace = true }

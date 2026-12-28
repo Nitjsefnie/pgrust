@@ -9,35 +9,35 @@ name = "guc"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../../../_support/types/types_error" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_guc = { path = "../../../../_support/types/types_guc" }
-types_dest = { path = "../../../../_support/types/types_dest" }
-mcx = { path = "../../../../_support/mcx" }
-memledger = { path = "../../../../_support/memledger" }
-pgsync = { path = "../../../../_support/pgsync" }
-guc_tables = { path = "../guc_tables" }
-stack_depth_core = { path = "../stack_depth_core" }
-adt_float = { path = "../../adt/float" }
-guc_seams = { path = "../guc_seams" }
-elog = { path = "../../error/elog" }
-init_small = { path = "../../init/init_small" }
-miscinit = { path = "../../init/miscinit" }
-parser_small1 = { path = "../../../parser/parser_small1" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-transam_xlog_seams = { path = "../../../access/transam/transam_xlog_seams" }
-pqcomm_seams = { path = "../../../libpq/pqcomm_seams" }
-mbutils_seams = { path = "../../mb/mbutils_seams" }
-scalar_seams = { path = "../../adt/scalar_seams" }
-aclchk_seams = { path = "../../../catalog/aclchk_seams" }
-acl_seams = { path = "../../adt/acl_seams" }
-superuser_seams = { path = "../superuser_seams" }
-guc_file = { path = "../guc_file" }
-timestamp_seams = { path = "../../adt/timestamp_seams" }
-pgtz = { path = "../../../timezone/pgtz" }
+types_error = { workspace = true }
+types_core = { workspace = true }
+types_guc = { workspace = true }
+types_dest = { workspace = true }
+mcx = { workspace = true }
+memledger = { workspace = true }
+pgsync = { workspace = true }
+guc_tables = { workspace = true }
+stack_depth_core = { workspace = true }
+adt_float = { workspace = true }
+guc_seams = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+miscinit = { workspace = true }
+parser_small1 = { workspace = true }
+xact_seams = { workspace = true }
+transam_xlog_seams = { workspace = true }
+pqcomm_seams = { workspace = true }
+mbutils_seams = { workspace = true }
+scalar_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+acl_seams = { workspace = true }
+superuser_seams = { workspace = true }
+guc_file = { workspace = true }
+timestamp_seams = { workspace = true }
+pgtz = { workspace = true }
 
 [dev-dependencies]
-conffiles_seams = { path = "../conffiles_seams" }
+conffiles_seams = { workspace = true }
 
 # `pgrust_sim` mirrors vfs's declaration (contract §1.2): non-default cfg set
 # only by the sim harness's RUSTFLAGS; gates the file_copy_method=clone

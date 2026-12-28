@@ -20,98 +20,98 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pgrust_sim)'] }
 test-crash-primitive = []
 
 [dependencies]
-pg_sema_seams = { path = "../../port/pg_sema_seams" }
+pg_sema_seams = { workspace = true }
 be_secure = { path = "../../libpq/be_secure", default-features = false }
-guc = { path = "../../utils/misc/guc" }
-pmsignal = { path = "../../storage/ipc/pmsignal" }
-types_core = { path = "../../../_support/types/types_core" }
-types_startup = { path = "../../../_support/types/types_startup" }
-init_small = { path = "../../utils/init/init_small" }
-types_dest = { path = "../../../_support/types/types_dest" }
-fd = { path = "../../storage/file/fd" }
-dfmgr = { path = "../../utils/fmgr/dfmgr" }
-pgtz = { path = "../../timezone/pgtz" }
-objectaccess = { path = "../../catalog/objectaccess" }
-hba = { path = "../../libpq/hba" }
-miscinit = { path = "../../utils/init/miscinit" }
-runtime = { path = "../../executor/runtime" }
+guc = { workspace = true }
+pmsignal = { workspace = true }
+types_core = { workspace = true }
+types_startup = { workspace = true }
+init_small = { workspace = true }
+types_dest = { workspace = true }
+fd = { workspace = true }
+dfmgr = { workspace = true }
+pgtz = { workspace = true }
+objectaccess = { workspace = true }
+hba = { workspace = true }
+miscinit = { workspace = true }
+runtime = { workspace = true }
 # cpuaff: the page pool's helper threads follow the workers' NUMA node (pagepool::set_helper_cpus).
-pagepool = { path = "../../../_support/pagepool" }
+pagepool = { workspace = true }
 # loadstats (c): hands the runtime pool to pgrc_am for ANALYZE's sample windows (pgrc_am::scan::install_sample_pool).
-pgrc_am = { path = "../../access/pgrcolumnar/pgrc_am" }
-gravity_pool = { path = "../../../gravity/pool" }
-gravity_parallel = { path = "../../../gravity/parallel" }
-gravity_hosts = { path = "../../../gravity/hosts" }
-gravity_prewarm = { path = "../../../gravity/prewarm" }
-bgjobs = { path = "../bgjobs" }
-stack_depth = { path = "../../utils/misc/stack_depth" }
-backend_startup = { path = "../../tcop/backend_startup" }
-ip = { path = "../../../common/ip" }
-timestamp_seams = { path = "../../utils/adt/timestamp_seams" }
-timeout_seams = { path = "../../utils/misc/timeout_seams" }
-autovacuum = { path = "../autovacuum" }
-bgworker = { path = "../bgworker" }
-bgwriter = { path = "../bgwriter" }
-io_worker = { path = "../io_worker" }
-checkpointer = { path = "../checkpointer" }
-pgarch = { path = "../pgarch" }
-walsummarizer = { path = "../walsummarizer" }
-walreceiver = { path = "../../replication/walreceiver" }
-slotsync = { path = "../../replication/slotsync" }
-postmaster_startup = { path = "../startup" }
-walwriter = { path = "../walwriter" }
-instaux = { path = "../instaux" }
-pmchild_seams = { path = "../pmchild_seams" }
-postmaster_seams = { path = "../postmaster_seams" }
-startup_seams = { path = "../startup_seams" }
-interrupt = { path = "../interrupt" }
-procsignal = { path = "../../storage/ipc/procsignal" }
-ipc = { path = "../../storage/ipc/ipc" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-parallel = { path = "../../access/transam/parallel" }
-postinit = { path = "../../utils/init/postinit" }
-xact = { path = "../../access/transam/xact" }
-backend_status = { path = "../../utils/activity/backend_status" }
-ps_status = { path = "../../utils/misc/ps_status" }
-elog = { path = "../../utils/error/elog" }
-types_error = { path = "../../../_support/types/types_error" }
+pgrc_am = { workspace = true }
+gravity_pool = { workspace = true }
+gravity_parallel = { workspace = true }
+gravity_hosts = { workspace = true }
+gravity_prewarm = { workspace = true }
+bgjobs = { workspace = true }
+stack_depth = { workspace = true }
+backend_startup = { workspace = true }
+ip = { workspace = true }
+timestamp_seams = { workspace = true }
+timeout_seams = { workspace = true }
+autovacuum = { workspace = true }
+bgworker = { workspace = true }
+bgwriter = { workspace = true }
+io_worker = { workspace = true }
+checkpointer = { workspace = true }
+pgarch = { workspace = true }
+walsummarizer = { workspace = true }
+walreceiver = { workspace = true }
+slotsync = { workspace = true }
+postmaster_startup = { workspace = true }
+walwriter = { workspace = true }
+instaux = { workspace = true }
+pmchild_seams = { workspace = true }
+postmaster_seams = { workspace = true }
+startup_seams = { workspace = true }
+interrupt = { workspace = true }
+procsignal = { workspace = true }
+ipc = { workspace = true }
+lmgr_proc = { workspace = true }
+parallel = { workspace = true }
+postinit = { workspace = true }
+xact = { workspace = true }
+backend_status = { workspace = true }
+ps_status = { workspace = true }
+elog = { workspace = true }
+types_error = { workspace = true }
 # PERMIT-S1 (WS-CORE): the spawn-door registration surface. Native/loom
 # builds see an (effectively empty) support crate; only `--cfg pgrust_sim`
 # compiles the scheduler arm.
-pgsync = { path = "../../../_support/pgsync" }
-pagegive = { path = "../../../_support/pagegive" }
+pgsync = { workspace = true }
+pagegive = { workspace = true }
 # SIMVFS-SHARED (s2 §6 item 1): shared-universe capture/adopt at the spawn
 # doors — sim-only code paths; vfs is a leaf crate (no cycle).
-vfs = { path = "../../storage/file/vfs" }
-sinval = { path = "../../storage/ipc/sinval" }
-mcx = { path = "../../../_support/mcx" }
-memledger = { path = "../../../_support/memledger" }
-mempolicy = { path = "../../../_support/mempolicy" }
-pqcomm = { path = "../../libpq/pqcomm" }
-pgstat = { path = "../../utils/activity/pgstat" }
-mbutils = { path = "../../utils/mb/mbutils" }
-catalog_namespace = { path = "../../catalog/catalog_namespace" }
-superuser = { path = "../../utils/misc/superuser" }
-attoptcache = { path = "../../utils/cache/attoptcache" }
-cache_evtcache = { path = "../../utils/cache/cache_evtcache" }
-adt_acl = { path = "../../utils/adt/acl" }
-mcxt_stats = { path = "../../utils/mmgr/mcxt_stats" }
-waiteventset = { path = "../../storage/ipc/waiteventset" }
-waiteventset_seams = { path = "../../storage/ipc/waiteventset_seams" }
+vfs = { workspace = true }
+sinval = { workspace = true }
+mcx = { workspace = true }
+memledger = { workspace = true }
+mempolicy = { workspace = true }
+pqcomm = { workspace = true }
+pgstat = { workspace = true }
+mbutils = { workspace = true }
+catalog_namespace = { workspace = true }
+superuser = { workspace = true }
+attoptcache = { workspace = true }
+cache_evtcache = { workspace = true }
+adt_acl = { workspace = true }
+mcxt_stats = { workspace = true }
+waiteventset = { workspace = true }
+waiteventset_seams = { workspace = true }
 libc = "0.2"
 
-syslogger_seams = { path = "../syslogger_seams" }
+syslogger_seams = { workspace = true }
 
 # env-to-guc train: read the process-global `pgrust.runtime` GUC backing cell to
 # gate the runtime-pool spawn (rtpool::start_if_enabled). Was dev-only.
-guc_tables = { path = "../../utils/misc/guc_tables" }
+guc_tables = { workspace = true }
 
 [dev-dependencies]
-xact_seams = { path = "../../access/transam/xact_seams" }
-scalar_seams = { path = "../../utils/adt/scalar_seams" }
-types_guc = { path = "../../../_support/types/types_guc" }
-ip = { path = "../../../common/ip" }
-libpq_pqsignal = { path = "../../libpq/libpq_pqsignal" }
-pqcomm_seams = { path = "../../libpq/pqcomm_seams" }
-types_storage = { path = "../../../_support/types/types_storage" }
+xact_seams = { workspace = true }
+scalar_seams = { workspace = true }
+types_guc = { workspace = true }
+ip = { workspace = true }
+libpq_pqsignal = { workspace = true }
+pqcomm_seams = { workspace = true }
+types_storage = { workspace = true }
 libc = "0.2"

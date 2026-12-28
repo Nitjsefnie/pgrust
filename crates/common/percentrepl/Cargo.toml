@@ -9,5 +9,5 @@ name = "percentrepl"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../_support/types/types_error" }
-elog = { path = "../../backend/utils/error/elog" }
+types_error = { workspace = true }
+elog = { workspace = true }

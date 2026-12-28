@@ -5,17 +5,17 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-pg_string = { path = "../../../common/string" }
-types_fmgr = { path = "../../../_support/types/fmgr" }
-mcx = { path = "../../../_support/mcx" }
-pg_qsort = { path = "../../../_support/pg_qsort" }
-datum = { path = "../../../_support/types/datum" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-ts_locale = { path = "../ts_locale" }
-ts_cache = { path = "../../utils/cache/ts_cache" }
-adt_regproc = { path = "../../utils/adt/regproc" }
-mbutils = { path = "../../utils/mb/mbutils" }
+pg_string = { workspace = true }
+types_fmgr = { workspace = true }
+mcx = { workspace = true }
+pg_qsort = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+ts_locale = { workspace = true }
+ts_cache = { workspace = true }
+adt_regproc = { workspace = true }
+mbutils = { workspace = true }
 
 [dev-dependencies]
-pg_locale = { path = "../../utils/adt/pg_locale" }
+pg_locale = { workspace = true }

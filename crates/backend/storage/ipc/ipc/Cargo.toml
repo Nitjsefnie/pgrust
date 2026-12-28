@@ -9,14 +9,14 @@ name = "ipc"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-types_error = { path = "../../../../_support/types/types_error" }
-elog = { path = "../../../utils/error/elog" }
-init_small = { path = "../../../utils/init/init_small" }
-lwlock = { path = "../../lmgr/lwlock" }
-dsm_core = { path = "../dsm_core" }
-ipc_seams = { path = "../ipc_seams" }
-ipc_portal_seams = { path = "../ipc_portal_seams" }
+datum = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+lwlock = { workspace = true }
+dsm_core = { workspace = true }
+ipc_seams = { workspace = true }
+ipc_portal_seams = { workspace = true }
 
 [dev-dependencies]
-pgstat_seams = { path = "../../../utils/activity/pgstat_seams" }
+pgstat_seams = { workspace = true }

@@ -5,17 +5,17 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_relscan = { path = "../../index/relscan" }
-types_spgist = { path = "../../../../_support/types/types_spgist" }
-index_amvalidate = { path = "../../index/index_amvalidate" }
-lsyscache = { path = "../../../utils/cache/lsyscache" }
-syscache_seams = { path = "../../../utils/cache/syscache_seams" }
-fmgr_seams = { path = "../../../utils/fmgr/fmgr_seams" }
-elog = { path = "../../../utils/error/elog" }
-adt_regproc = { path = "../../../utils/adt/regproc" }
-format_type = { path = "../../../utils/adt/format_type" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_relscan = { workspace = true }
+types_spgist = { workspace = true }
+index_amvalidate = { workspace = true }
+lsyscache = { workspace = true }
+syscache_seams = { workspace = true }
+fmgr_seams = { workspace = true }
+elog = { workspace = true }
+adt_regproc = { workspace = true }
+format_type = { workspace = true }

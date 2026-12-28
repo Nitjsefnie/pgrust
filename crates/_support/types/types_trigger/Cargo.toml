@@ -8,5 +8,5 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../mcx" }
-types_core = { path = "../types_core" }
+mcx = { workspace = true }
+types_core = { workspace = true }

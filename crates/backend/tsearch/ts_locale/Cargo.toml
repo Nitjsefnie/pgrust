@@ -5,14 +5,14 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-types_core = { path = "../../../_support/types/types_core" }
-mbutils = { path = "../../utils/mb/mbutils" }
-wchar = { path = "../../../common/wchar" }
-pg_locale = { path = "../../utils/adt/pg_locale" }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_core = { workspace = true }
+mbutils = { workspace = true }
+wchar = { workspace = true }
+pg_locale = { workspace = true }
 oracle_compat = { package = "adt_oracle_compat", path = "../../utils/adt/oracle_compat" }
-pg_path = { path = "../../../port/pg_path" }
-init_small = { path = "../../utils/init/init_small" }
-elog = { path = "../../utils/error/elog" }
+pg_path = { workspace = true }
+init_small = { workspace = true }
+elog = { workspace = true }
 libc = "0.2"

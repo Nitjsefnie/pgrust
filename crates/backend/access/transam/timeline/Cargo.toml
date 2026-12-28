@@ -9,22 +9,22 @@ name = "timeline"
 path = "src/lib.rs"
 
 [dependencies]
-init_small = { path = "../../../utils/init/init_small" }
-miscinit = { path = "../../../utils/init/miscinit" }
+init_small = { workspace = true }
+miscinit = { workspace = true }
 libc = "0.2"
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-elog = { path = "../../../utils/error/elog" }
-fd = { path = "../../../storage/file/fd" }
-timeline_seams = { path = "../timeline_seams" }
-xlogarchive_seams = { path = "../xlogarchive_seams" }
-xlogrecovery_seams = { path = "../xlogrecovery_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
+timeline_seams = { workspace = true }
+xlogarchive_seams = { workspace = true }
+xlogrecovery_seams = { workspace = true }
+waitevent_seams = { workspace = true }
 
 [dev-dependencies]
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-xact_seams = { path = "../xact_seams" }
-pgstat_seams = { path = "../../../utils/activity/pgstat_seams" }
-ipc_seams = { path = "../../../storage/ipc/ipc_seams" }
-init_small_seams = { path = "../../../utils/init/init_small_seams" }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+ipc_seams = { workspace = true }
+init_small_seams = { workspace = true }

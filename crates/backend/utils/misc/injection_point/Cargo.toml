@@ -9,11 +9,11 @@ name = "injection_point"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../../../_support/pgsync" }
-elog = { path = "../../error/elog" }
-types_error = { path = "../../../../_support/types/types_error" }
-condition_variable = { path = "../../../storage/lmgr/condition_variable" }
-waitevent = { path = "../../activity/waitevent" }
+pgsync = { workspace = true }
+elog = { workspace = true }
+types_error = { workspace = true }
+condition_variable = { workspace = true }
+waitevent = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

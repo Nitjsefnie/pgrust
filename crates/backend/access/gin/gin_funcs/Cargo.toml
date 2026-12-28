@@ -5,18 +5,18 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-types_rel = { path = "../../../../_support/types/rel" }
-gin = { path = "../gin" }
-aclchk = { path = "../../../catalog/aclchk" }
-elog = { path = "../../../utils/error/elog" }
-fmgr_core = { path = "../../../utils/fmgr/fmgr_core" }
-indexam_seams = { path = "../../index/indexam_seams" }
-miscinit = { path = "../../../utils/init/miscinit" }
-transam_xlog_seams = { path = "../../transam/transam_xlog_seams" }
-types_nbtree = { path = "../../../../_support/types/types_nbtree" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_nodes = { workspace = true }
+types_rel = { workspace = true }
+gin = { workspace = true }
+aclchk = { workspace = true }
+elog = { workspace = true }
+fmgr_core = { workspace = true }
+indexam_seams = { workspace = true }
+miscinit = { workspace = true }
+transam_xlog_seams = { workspace = true }
+types_nbtree = { workspace = true }

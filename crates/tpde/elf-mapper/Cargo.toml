@@ -6,16 +6,16 @@ publish.workspace = true
 license = "Apache-2.0 WITH LLVM-exception"
 
 [dependencies]
-tpde_assembler = { path = "../assembler" }
-tpde_util = { path = "../util" }
-tpde_disarm = { path = "../disarm" }
-tpde_fadec = { path = "../fadec" }
-mcx = { path = "../../_support/mcx" }
+tpde_assembler = { workspace = true }
+tpde_util = { workspace = true }
+tpde_disarm = { workspace = true }
+tpde_fadec = { workspace = true }
+mcx = { workspace = true }
 # G1-A: the code arena's chunks are door 2 of the memory ledger (ProgramCaches account).
-memledger = { path = "../../_support/memledger" }
-mempolicy = { path = "../../_support/mempolicy" }
-pagegive = { path = "../../_support/pagegive" }
-types_error = { path = "../../_support/types/types_error" }
+memledger = { workspace = true }
+mempolicy = { workspace = true }
+pagegive = { workspace = true }
+types_error = { workspace = true }
 libc = "0.2.189"
 
 [features]

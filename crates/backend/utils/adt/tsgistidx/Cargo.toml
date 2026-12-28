@@ -5,21 +5,21 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-types_gist = { path = "../../../../_support/types/gist" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_scan = { path = "../../../../_support/types/types_scan" }
-adt_tsvector_core = { path = "../tsvector_core" }
-crc32c = { path = "../../../../port/crc32c" }
-pg_qsort = { path = "../../../../_support/pg_qsort" }
-detoast = { path = "../../../access/common/detoast" }
-reloptions = { path = "../../../access/common/reloptions" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+types_gist = { workspace = true }
+types_storage = { workspace = true }
+types_scan = { workspace = true }
+adt_tsvector_core = { workspace = true }
+crc32c = { workspace = true }
+pg_qsort = { workspace = true }
+detoast = { workspace = true }
+reloptions = { workspace = true }
 
 [dev-dependencies]
-adt_tsquery_core = { path = "../tsquery_core" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
+adt_tsquery_core = { workspace = true }
+postgres_seams = { workspace = true }

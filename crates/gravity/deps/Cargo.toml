@@ -11,8 +11,8 @@ doctest = false
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-types_core = { path = "../../_support/types/types_core" }
-l2cache = { path = "../../backend/utils/cache/l2cache" }
-pgsync = { path = "../../_support/pgsync" } # C3 D4010: the setting probe's one-time install
-init_small = { path = "../../backend/utils/init/init_small" } # C3: a dependency's generation is this database's (MyDatabaseId)
+leader_tls = { workspace = true }
+types_core = { workspace = true }
+l2cache = { workspace = true }
+pgsync = { workspace = true } # C3 D4010: the setting probe's one-time install
+init_small = { workspace = true } # C3: a dependency's generation is this database's (MyDatabaseId)

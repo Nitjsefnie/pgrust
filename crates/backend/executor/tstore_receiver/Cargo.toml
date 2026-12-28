@@ -8,13 +8,13 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../../_support/types/datum" }
-detoast = { path = "../../access/common/detoast" }
-exectuples = { path = "../exectuples" }
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-types_portal = { path = "../../../_support/types/portal" }
-types_slot = { path = "../../../_support/types/types_slot" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-tuplestore = { path = "../../utils/sort/tuplestore" }
-tupdesc = { path = "../../access/common/tupdesc" }
+datum = { workspace = true }
+detoast = { workspace = true }
+exectuples = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_portal = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+tuplestore = { workspace = true }
+tupdesc = { workspace = true }

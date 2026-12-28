@@ -9,21 +9,21 @@ name = "pmchild"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-elog = { path = "../../utils/error/elog" }
-init_small = { path = "../../utils/init/init_small" }
-miscinit = { path = "../../utils/init/miscinit" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-pmsignal = { path = "../../storage/ipc/pmsignal" }
-procsignal = { path = "../../storage/ipc/procsignal" }
-launch_backend = { path = "../launch_backend" }
-pmchild_seams = { path = "../pmchild_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+miscinit = { workspace = true }
+guc_tables = { workspace = true }
+pmsignal = { workspace = true }
+procsignal = { workspace = true }
+launch_backend = { workspace = true }
+pmchild_seams = { workspace = true }
 
 [dev-dependencies]
-shmem = { path = "../../storage/ipc/shmem" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-s_lock_seams = { path = "../../storage/lmgr/s_lock_seams" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
-pg_sema_seams = { path = "../../port/pg_sema_seams" }
+shmem = { workspace = true }
+lmgr_proc = { workspace = true }
+s_lock_seams = { workspace = true }
+ipc_seams = { workspace = true }
+pg_sema_seams = { workspace = true }

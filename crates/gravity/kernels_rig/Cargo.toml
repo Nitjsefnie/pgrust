@@ -16,13 +16,13 @@ test = false
 doctest = false
 
 [dependencies]
-gravity_kernels = { path = "../kernels" }
-gravity_abi = { path = "../abi" }
-gravity_dict = { path = "../dict" }
-gravity_fn = { path = "../fn" }
-cost_profile = { path = "../../_support/cost_profile" }
-gravity_program = { path = "../program" }
-pg_locale_seams = { path = "../../backend/utils/adt/pg_locale_seams" }
+gravity_kernels = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_dict = { workspace = true }
+gravity_fn = { workspace = true }
+cost_profile = { workspace = true }
+gravity_program = { workspace = true }
+pg_locale_seams = { workspace = true }
 
 [features]
 hand-kernels = ["gravity_kernels/hand-kernels"]

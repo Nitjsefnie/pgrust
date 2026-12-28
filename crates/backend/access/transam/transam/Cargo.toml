@@ -9,23 +9,23 @@ name = "transam"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-elog = { path = "../../../utils/error/elog" }
-clog = { path = "../clog" }
-subtrans = { path = "../subtrans" }
-procarray = { path = "../../../storage/ipc/procarray" }
-transam_seams = { path = "../transam_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+clog = { workspace = true }
+subtrans = { workspace = true }
+procarray = { workspace = true }
+transam_seams = { workspace = true }
 
 [dev-dependencies]
 libc = "0.2"
-init_small = { path = "../../../utils/init/init_small" }
-shmem_seams = { path = "../../../storage/ipc/shmem_seams" }
-file_seams = { path = "../../../storage/file/file_seams" }
-sync_seams = { path = "../../../storage/sync/sync_seams" }
-pgstat_seams = { path = "../../../utils/activity/pgstat_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-transam_xlog_seams = { path = "../transam_xlog_seams" }
-xlogutils_seams = { path = "../xlogutils_seams" }
-xloginsert_seams = { path = "../xloginsert_seams" }
-varsup_seams = { path = "../varsup_seams" }
+init_small = { workspace = true }
+shmem_seams = { workspace = true }
+file_seams = { workspace = true }
+sync_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+transam_xlog_seams = { workspace = true }
+xlogutils_seams = { workspace = true }
+xloginsert_seams = { workspace = true }
+varsup_seams = { workspace = true }

@@ -8,7 +8,7 @@ publish.workspace = true
 # facade only PostgreSQL's interrupt seams and the error type), so the part reader, the dictionary hosts and the Gravity
 # driver may all call it.
 [dependencies]
-pg_clock = { path = "../../port/pg_clock" }
-pgsync = { path = "../pgsync" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-types_error = { path = "../types/types_error" }
+pg_clock = { workspace = true }
+pgsync = { workspace = true }
+postgres_seams = { workspace = true }
+types_error = { workspace = true }

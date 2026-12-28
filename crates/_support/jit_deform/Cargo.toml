@@ -5,10 +5,10 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-datum = { path = "../types/datum" }
-mcx = { path = "../mcx" }
+datum = { workspace = true }
+mcx = { workspace = true }
 # G1-A: JIT code mappings are door 2 of the memory ledger.
-memledger = { path = "../memledger" }
-mempolicy = { path = "../mempolicy" }
-types_tuple = { path = "../types/types_tuple" }
+memledger = { workspace = true }
+mempolicy = { workspace = true }
+types_tuple = { workspace = true }
 libc = "0.2"

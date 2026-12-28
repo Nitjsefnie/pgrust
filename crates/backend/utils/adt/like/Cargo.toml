@@ -5,19 +5,19 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-types_nodes = { path = "../../../../_support/types/nodes" }
-adt_oracle_compat = { path = "../oracle_compat" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-mbutils = { path = "../../mb/mbutils" }
-pg_locale = { path = "../pg_locale" }
-stack_depth = { path = "../../misc/stack_depth" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-wchar = { path = "../../../../common/wchar" }
+types_nodes = { workspace = true }
+adt_oracle_compat = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+mbutils = { workspace = true }
+pg_locale = { workspace = true }
+stack_depth = { workspace = true }
+postgres_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+wchar = { workspace = true }
 
 [dev-dependencies]
-syscache_seams = { path = "../../cache/syscache_seams" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
+syscache_seams = { workspace = true }
+types_tuple = { workspace = true }

@@ -11,10 +11,10 @@ publish.workspace = true
 boxed_relids = []
 
 [dependencies]
-mcx = { path = "../../mcx" }
-types_core = { path = "../types_core" }
-datum = { path = "../datum" }
-types_hash = { path = "../hash" }
-types_nodes = { path = "../nodes" }
-types_error = { path = "../types_error" }
-types_portal = { path = "../portal" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+datum = { workspace = true }
+types_hash = { workspace = true }
+types_nodes = { workspace = true }
+types_error = { workspace = true }
+types_portal = { workspace = true }

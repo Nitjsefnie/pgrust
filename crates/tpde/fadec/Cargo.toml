@@ -6,7 +6,7 @@ publish = false
 license = "BSD-3-Clause"
 
 [build-dependencies]
-tpde_fadec_gen = { path = "../fadec-gen" }
+tpde_fadec_gen = { workspace = true }
 
 [features]
 upstream-oracle = []

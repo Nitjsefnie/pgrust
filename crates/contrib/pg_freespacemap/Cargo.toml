@@ -9,12 +9,12 @@ name = "pg_freespacemap"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-types_rel = { path = "../../_support/types/rel" }
-relation = { path = "../../backend/access/common/relation" }
-freespace = { path = "../../backend/storage/freespace/freespace" }
-pg_class_seams = { path = "../../backend/catalog/pg_class_seams" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_rel = { workspace = true }
+relation = { workspace = true }
+freespace = { workspace = true }
+pg_class_seams = { workspace = true }
+dfmgr = { workspace = true }

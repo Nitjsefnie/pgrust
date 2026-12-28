@@ -10,40 +10,40 @@ name = "gravity_wasm"
 path = "src/lib.rs"
 
 [dependencies]
-gravity_ir = { path = "../../ir" }
-stack_depth_core = { path = "../../../backend/utils/misc/stack_depth_core" }
-gravity_program = { path = "../../program" }
-gravity_abi = { path = "../../abi" }
+gravity_ir = { workspace = true }
+stack_depth_core = { workspace = true }
+gravity_program = { workspace = true }
+gravity_abi = { workspace = true }
 wasm-encoder = "0.259"
 
 [dev-dependencies]
 gravity_ir = { path = "../../ir", features = ["text-loader"] }
 wasm-encoder = "0.259"
-gravity_interp = { path = "../interp" }
-gravity_decompose = { path = "../../decompose" }
-gravity_expr = { path = "../../expr" }
-gravity_fn = { path = "../../fn" }
-gravity_kernels = { path = "../../kernels" }
-gravity_backend = { path = ".." }
-datum = { path = "../../../_support/types/datum" }
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
-types_portal = { path = "../../../_support/types/portal" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-fmgr_core = { path = "../../../backend/utils/fmgr/fmgr_core" }
-miscinit_seams = { path = "../../../backend/utils/init/miscinit_seams" }
-aclchk_seams = { path = "../../../backend/catalog/aclchk_seams" }
-syscache_seams = { path = "../../../backend/utils/cache/syscache_seams" }
-namespace_seams = { path = "../../../backend/catalog/namespace_seams" }
-postgres_seams = { path = "../../../backend/tcop/postgres_seams" }
-relcache_seams = { path = "../../../backend/utils/cache/relcache_seams" }
-pg_locale = { path = "../../../backend/utils/adt/pg_locale" }
-mbutils = { path = "../../../backend/utils/mb/mbutils" }
-regex_core = { path = "../../../backend/regex/regex_core" }
-adt_regexp = { path = "../../../backend/utils/adt/regexp" }
-gravity_dict = { path = "../../dict" }
+gravity_interp = { workspace = true }
+gravity_decompose = { workspace = true }
+gravity_expr = { workspace = true }
+gravity_fn = { workspace = true }
+gravity_kernels = { workspace = true }
+gravity_backend = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_portal = { workspace = true }
+types_tuple = { workspace = true }
+fmgr_core = { workspace = true }
+miscinit_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+syscache_seams = { workspace = true }
+namespace_seams = { workspace = true }
+postgres_seams = { workspace = true }
+relcache_seams = { workspace = true }
+pg_locale = { workspace = true }
+mbutils = { workspace = true }
+regex_core = { workspace = true }
+adt_regexp = { workspace = true }
+gravity_dict = { workspace = true }
 wasmtime = { version = "48", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,

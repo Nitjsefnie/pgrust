@@ -9,25 +9,25 @@ name = "xloginsert"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_rel = { path = "../../../../_support/types/rel" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-elog = { path = "../../../utils/error/elog" }
-crc32c = { path = "../../../../port/crc32c" }
-pglz = { path = "../../../../common/pglz" }
-lz4_block = { path = "../../../../common/lz4_block" }
-init_small = { path = "../../../utils/init/init_small" }
-miscinit = { path = "../../../utils/init/miscinit" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-bufmgr = { path = "../../../storage/buffer/bufmgr" }
-xact = { path = "../xact" }
-origin_seams = { path = "../../../replication/origin_seams" }
-transam_xlog = { path = "../transam_xlog" }
-xloginsert_seams = { path = "../xloginsert_seams" }
-xlogreader_seams = { path = "../xlogreader_seams" }
-mcx = { path = "../../../../_support/mcx" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+types_rel = { workspace = true }
+postgres_seams = { workspace = true }
+elog = { workspace = true }
+crc32c = { workspace = true }
+pglz = { workspace = true }
+lz4_block = { workspace = true }
+init_small = { workspace = true }
+miscinit = { workspace = true }
+guc_tables = { workspace = true }
+bufmgr = { workspace = true }
+xact = { workspace = true }
+origin_seams = { workspace = true }
+transam_xlog = { workspace = true }
+xloginsert_seams = { workspace = true }
+xlogreader_seams = { workspace = true }
+mcx = { workspace = true }
 
 
 # zstd links C (zstd-sys); on wasm the zstd arm is C's !USE_ZSTD branch.
@@ -36,14 +36,14 @@ zstd = { version = "0.13", default-features = false }  # D4503: default features
 
 [dev-dependencies]
 lz4_flex = "0.11"
-fd = { path = "../../../storage/file/fd" }
-lwlock = { path = "../../../storage/lmgr/lwlock" }
-shmem = { path = "../../../storage/ipc/shmem" }
-aio_seams = { path = "../../../storage/aio/aio_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-xact_seams = { path = "../xact_seams" }
-xlogreader = { path = "../xlogreader" }
-controldata_utils = { path = "../../../../common/controldata_utils" }
-mcxt_stats = { path = "../../../utils/mmgr/mcxt_stats" }
-xlogutils = { path = "../xlogutils" }
+fd = { workspace = true }
+lwlock = { workspace = true }
+shmem = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+xact_seams = { workspace = true }
+xlogreader = { workspace = true }
+controldata_utils = { workspace = true }
+mcxt_stats = { workspace = true }
+xlogutils = { workspace = true }
 libc = "0.2"

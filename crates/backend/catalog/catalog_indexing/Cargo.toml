@@ -7,14 +7,14 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-types_rel = { path = "../../../_support/types/rel" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-types_slot = { path = "../../../_support/types/types_slot" }
-heaptuple = { path = "../../access/common/heaptuple" }
-heapam = { path = "../../access/heap/heapam" }
-xact_seams = { path = "../../access/transam/xact_seams" }
-tableam_vocab = { path = "../../access/table/tableam_vocab" }
-exectuples = { path = "../../executor/exectuples" }
-execindexing = { path = "../../executor/execindexing" }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+types_tuple = { workspace = true }
+types_slot = { workspace = true }
+heaptuple = { workspace = true }
+heapam = { workspace = true }
+xact_seams = { workspace = true }
+tableam_vocab = { workspace = true }
+exectuples = { workspace = true }
+execindexing = { workspace = true }

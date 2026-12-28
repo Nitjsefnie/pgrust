@@ -5,8 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-guc_tables = { path = "../guc_tables" }
-init_small = { path = "../../init/init_small" }
-miscinit = { path = "../../init/miscinit" }
-ps_status_seams = { path = "../ps_status_seams" }
+types_core = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+miscinit = { workspace = true }
+ps_status_seams = { workspace = true }

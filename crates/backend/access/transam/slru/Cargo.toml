@@ -9,21 +9,21 @@ name = "slru"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-elog = { path = "../../../utils/error/elog" }
-init_small = { path = "../../../utils/init/init_small" }
-lwlock = { path = "../../../storage/lmgr/lwlock" }
-lmgr_proc_seams = { path = "../../../storage/lmgr/lmgr_proc_seams" }
-pgstat_seams = { path = "../../../utils/activity/pgstat_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-file_seams = { path = "../../../storage/file/file_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+lwlock = { workspace = true }
+lmgr_proc_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+file_seams = { workspace = true }
 # DST P1: the SLRU transient-fd data plane rides the Vfs trait directly
 # (plain dep on the leaf vfs crate; opens stay on file_seams).
-vfs = { path = "../../../storage/file/vfs" }
-sync_seams = { path = "../../../storage/sync/sync_seams" }
-shmem_seams = { path = "../../../storage/ipc/shmem_seams" }
-transam_xlog_seams = { path = "../transam_xlog_seams" }
-xlogutils_seams = { path = "../xlogutils_seams" }
+vfs = { workspace = true }
+sync_seams = { workspace = true }
+shmem_seams = { workspace = true }
+transam_xlog_seams = { workspace = true }
+xlogutils_seams = { workspace = true }
 libc = "0.2"

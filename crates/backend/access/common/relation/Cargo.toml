@@ -5,20 +5,20 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-rel_vocab = { path = "../../../../_support/types/rel_vocab" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_rel = { path = "../../../../_support/types/rel" }
-relation_seams = { path = "../relation_seams" }
-relcache_seams = { path = "../../../utils/cache/relcache_seams" }
-syscache_seams = { path = "../../../utils/cache/syscache_seams" }
-inval_seams = { path = "../../../utils/cache/inval_seams" }
-lmgr_seams = { path = "../../../storage/lmgr/lmgr_seams" }
-namespace_seams = { path = "../../../catalog/namespace_seams" }
-xact_seams = { path = "../../transam/xact_seams" }
-pgstat_seams = { path = "../../../utils/activity/pgstat_seams" }
-miscinit_seams = { path = "../../../utils/init/miscinit_seams" }
+mcx = { workspace = true }
+rel_vocab = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+relation_seams = { workspace = true }
+relcache_seams = { workspace = true }
+syscache_seams = { workspace = true }
+inval_seams = { workspace = true }
+lmgr_seams = { workspace = true }
+namespace_seams = { workspace = true }
+xact_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+miscinit_seams = { workspace = true }
 
 [dev-dependencies]
-types_tuple = { path = "../../../../_support/types/types_tuple" }
+types_tuple = { workspace = true }

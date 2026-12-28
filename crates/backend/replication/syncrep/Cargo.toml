@@ -9,24 +9,24 @@ name = "syncrep"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../../_support/pgsync" }
-elog = { path = "../../utils/error/elog" }
-guc = { path = "../../utils/misc/guc" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-init_small = { path = "../../utils/init/init_small" }
-latch = { path = "../../storage/ipc/latch" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-lwlock = { path = "../../storage/lmgr/lwlock" }
-mcx = { path = "../../../_support/mcx" }
-ps_status_seams = { path = "../../utils/misc/ps_status_seams" }
-syncrep_seams = { path = "../syncrep_seams" }
-types_core = { path = "../../../_support/types/types_core" }
-types_guc = { path = "../../../_support/types/types_guc" }
-types_dest = { path = "../../../_support/types/types_dest" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-walsender = { path = "../walsender" }
-walsender_config = { path = "../walsender_config" }
+pgsync = { workspace = true }
+elog = { workspace = true }
+guc = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+latch = { workspace = true }
+lmgr_proc = { workspace = true }
+lwlock = { workspace = true }
+mcx = { workspace = true }
+ps_status_seams = { workspace = true }
+syncrep_seams = { workspace = true }
+types_core = { workspace = true }
+types_guc = { workspace = true }
+types_dest = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+walsender = { workspace = true }
+walsender_config = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

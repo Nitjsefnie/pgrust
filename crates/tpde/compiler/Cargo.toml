@@ -7,13 +7,13 @@ license = "Apache-2.0 WITH LLVM-exception"
 autotests = false
 
 [dependencies]
-tpde_core = { path = "../core" }
-tpde_function_writer = { path = "../function-writer" }
-tpde_assembler = { path = "../assembler" }
+tpde_core = { workspace = true }
+tpde_function_writer = { workspace = true }
+tpde_assembler = { workspace = true }
 tpde_base = { path = "../base", default-features = false }
-tpde_util = { path = "../util" }
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
+tpde_util = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
 
 [features]
 upstream-oracle = []
@@ -29,7 +29,7 @@ name = "branches"
 name = "fixed_register_backup"
 
 [dev-dependencies]
-tpde_test_ir = { path = "../test-ir" }
+tpde_test_ir = { workspace = true }
 
 [[test]]
 name = "compiler_fixture"

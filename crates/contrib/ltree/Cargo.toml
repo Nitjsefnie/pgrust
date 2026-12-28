@@ -9,29 +9,29 @@ name = "ltree"
 path = "src/lib.rs"
 
 [dependencies]
-pg_string = { path = "../../common/string" }
-pg_qsort = { path = "../../_support/pg_qsort" }
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-types_gist = { path = "../../_support/types/gist" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-varlena = { path = "../../backend/utils/adt/varlena" }
-detoast = { path = "../../backend/access/common/detoast" }
-reloptions = { path = "../../backend/access/common/reloptions" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-ts_locale = { path = "../../backend/tsearch/ts_locale" }
-pg_locale = { path = "../../backend/utils/adt/pg_locale" }
-crc32c = { path = "../../port/crc32c" }
-stack_depth = { path = "../../backend/utils/misc/stack_depth" }
-hashfn = { path = "../../common/hashfn" }
-pqformat = { path = "../../backend/libpq/pqformat" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
-init_small = { path = "../../backend/utils/init/init_small" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
+pg_string = { workspace = true }
+pg_qsort = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_gist = { workspace = true }
+types_tuple = { workspace = true }
+varlena = { workspace = true }
+detoast = { workspace = true }
+reloptions = { workspace = true }
+mbutils = { workspace = true }
+ts_locale = { workspace = true }
+pg_locale = { workspace = true }
+crc32c = { workspace = true }
+stack_depth = { workspace = true }
+hashfn = { workspace = true }
+pqformat = { workspace = true }
+dfmgr = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
 
 [dev-dependencies]
-stringinfo = { path = "../../_support/types/stringinfo" }
-mbutils_seams = { path = "../../backend/utils/mb/mbutils_seams" }
+stringinfo = { workspace = true }
+mbutils_seams = { workspace = true }

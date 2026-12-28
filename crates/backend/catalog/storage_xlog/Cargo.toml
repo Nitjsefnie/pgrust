@@ -7,20 +7,20 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-elog = { path = "../../utils/error/elog" }
-fd = { path = "../../storage/file/fd" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
 libc = "0.2"
-pgrc_format = { path = "../../access/pgrcolumnar/pgrc_format" }
+pgrc_format = { workspace = true }
 # D3150: the publish generation stamp (pgrc_am walgen.rs: record payload + WALGEN file).
-pgrc_am = { path = "../../access/pgrcolumnar/pgrc_am" }
-relpath_seams = { path = "../../../common/relpath_seams" }
-types_storage = { path = "../../../_support/types/types_storage" }
-smgr = { path = "../../storage/smgr/smgr" }
-freespace = { path = "../../storage/freespace/freespace" }
-visibilitymap = { path = "../../access/heap/visibilitymap" }
-xlogreader_seams = { path = "../../access/transam/xlogreader_seams" }
-transam_xlog = { path = "../../access/transam/transam_xlog" }
-xlogutils = { path = "../../access/transam/xlogutils" }
-init_small = { path = "../../utils/init/init_small" }
+pgrc_am = { workspace = true }
+relpath_seams = { workspace = true }
+types_storage = { workspace = true }
+smgr = { workspace = true }
+freespace = { workspace = true }
+visibilitymap = { workspace = true }
+xlogreader_seams = { workspace = true }
+transam_xlog = { workspace = true }
+xlogutils = { workspace = true }
+init_small = { workspace = true }

@@ -5,24 +5,24 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-pg_clock = { path = "../../../../port/pg_clock" }
-adt_datetime = { path = "../adt_datetime" }
-adt_timestamp = { path = "../adt_timestamp" }
-datum = { path = "../../../../_support/types/datum" }
+pg_clock = { workspace = true }
+adt_datetime = { workspace = true }
+adt_timestamp = { workspace = true }
+datum = { workspace = true }
 libc = "0.2"
-pg_strong_random = { path = "../../../../port/pg_strong_random" }
-hashfn = { path = "../../../../common/hashfn" }
-hyperloglog = { path = "../../../lib/hyperloglog" }
-mcx = { path = "../../../../_support/mcx" }
-pqformat = { path = "../../../libpq/pqformat" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-elog = { path = "../../error/elog" }
-guc_tables = { path = "../../misc/guc_tables" }
+pg_strong_random = { workspace = true }
+hashfn = { workspace = true }
+hyperloglog = { workspace = true }
+mcx = { workspace = true }
+pqformat = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+elog = { workspace = true }
+guc_tables = { workspace = true }
 
 [dev-dependencies]
-fd = { path = "../../../storage/file/fd" }
-pgtz = { path = "../../../timezone/pgtz" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
+fd = { workspace = true }
+pgtz = { workspace = true }
+xact_seams = { workspace = true }

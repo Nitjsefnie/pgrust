@@ -8,18 +8,18 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-aclchk_seams = { path = "../../catalog/aclchk_seams" }
-execmain_seams = { path = "../execmain_seams" }
-execscan = { path = "../execscan" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-indexam = { path = "../../access/index/indexam" }
-lsyscache = { path = "../../utils/cache/lsyscache" }
-mcx = { path = "../../../_support/mcx" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-portalmem = { path = "../../utils/mmgr/portalmem" }
-syscache_seams = { path = "../../utils/cache/syscache_seams" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
-types_portal = { path = "../../../_support/types/portal" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
+aclchk_seams = { workspace = true }
+execmain_seams = { workspace = true }
+execscan = { workspace = true }
+guc_tables = { workspace = true }
+indexam = { workspace = true }
+lsyscache = { workspace = true }
+mcx = { workspace = true }
+miscinit_seams = { workspace = true }
+portalmem = { workspace = true }
+syscache_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_portal = { workspace = true }
+types_tuple = { workspace = true }

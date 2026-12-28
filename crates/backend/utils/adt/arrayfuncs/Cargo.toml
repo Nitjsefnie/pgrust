@@ -5,30 +5,30 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-hashfn = { path = "../../../../common/hashfn" }
-mcx = { path = "../../../../_support/mcx" }
-mbutils = { path = "../../mb/mbutils" }
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-fmgr_seams = { path = "../../fmgr/fmgr_seams" }
-funcapi_srf = { path = "../../fmgr/funcapi_srf" }
-lsyscache = { path = "../../cache/lsyscache" }
-format_type = { path = "../format_type" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-typcache = { path = "../../cache/typcache" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-pqformat = { path = "../../../libpq/pqformat" }
-detoast_seams = { path = "../../../access/common/detoast_seams" }
-arrayutils = { path = "../arrayutils" }
-numutils = { path = "../numutils" }
-guc_tables = { path = "../../misc/guc_tables" }
-pg_string = { path = "../../../../common/string" }
+hashfn = { workspace = true }
+mcx = { workspace = true }
+mbutils = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+fmgr_seams = { workspace = true }
+funcapi_srf = { workspace = true }
+lsyscache = { workspace = true }
+format_type = { workspace = true }
+types_nodes = { workspace = true }
+typcache = { workspace = true }
+stringinfo = { workspace = true }
+pqformat = { workspace = true }
+detoast_seams = { workspace = true }
+arrayutils = { workspace = true }
+numutils = { workspace = true }
+guc_tables = { workspace = true }
+pg_string = { workspace = true }
 
 [dev-dependencies]
-adt_int = { path = "../int" }
-syscache_seams = { path = "../../cache/syscache_seams" }
-detoast = { path = "../../../access/common/detoast" }
-toast_internals_seams = { path = "../../../access/common/toast_internals_seams" }
-pglz = { path = "../../../../common/pglz" }
+adt_int = { workspace = true }
+syscache_seams = { workspace = true }
+detoast = { workspace = true }
+toast_internals_seams = { workspace = true }
+pglz = { workspace = true }

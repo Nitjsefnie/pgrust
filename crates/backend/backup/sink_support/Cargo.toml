@@ -9,8 +9,8 @@ name = "sink_support"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-sink = { path = "../sink" }
-backend_progress = { path = "../../utils/activity/backend_progress" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+sink = { workspace = true }
+backend_progress = { workspace = true }

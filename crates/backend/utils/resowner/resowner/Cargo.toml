@@ -5,19 +5,19 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-predicate_seams = { path = "../../../storage/lmgr/predicate_seams" }
-datum = { path = "../../../../_support/types/datum" }
-elog = { path = "../../error/elog" }
-hashfn = { path = "../../../../common/hashfn" }
-ipc_seams = { path = "../../../storage/ipc/ipc_seams" }
-lmgr_proc = { path = "../../../storage/lmgr/lmgr_proc" }
-lock_seams = { path = "../../../storage/lmgr/lock_seams" }
-mcx = { path = "../../../../_support/mcx" }
-resowner_portal_seams = { path = "../resowner_portal_seams" }
-resowner_seams = { path = "../resowner_seams" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_resowner = { path = "../../../../_support/types/types_resowner" }
-types_snapshot = { path = "../../../../_support/types/snapshot" }
-snapmgr_seams = { path = "../../time/snapmgr_seams" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-aio_seams = { path = "../../../storage/aio/aio_seams" }
+predicate_seams = { workspace = true }
+datum = { workspace = true }
+elog = { workspace = true }
+hashfn = { workspace = true }
+ipc_seams = { workspace = true }
+lmgr_proc = { workspace = true }
+lock_seams = { workspace = true }
+mcx = { workspace = true }
+resowner_portal_seams = { workspace = true }
+resowner_seams = { workspace = true }
+types_error = { workspace = true }
+types_resowner = { workspace = true }
+types_snapshot = { workspace = true }
+snapmgr_seams = { workspace = true }
+types_storage = { workspace = true }
+aio_seams = { workspace = true }

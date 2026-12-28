@@ -9,14 +9,14 @@ name = "guc_file"
 path = "src/lib.rs"
 
 [dependencies]
-conffiles = { path = "../conffiles" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_guc = { path = "../../../../_support/types/types_guc" }
-elog = { path = "../../error/elog" }
-init_small = { path = "../../init/init_small" }
-guc_seams = { path = "../guc_seams" }
-guc_file_seams = { path = "../guc_file_seams" }
-conffiles_seams = { path = "../conffiles_seams" }
+conffiles = { workspace = true }
+types_error = { workspace = true }
+types_guc = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+guc_seams = { workspace = true }
+guc_file_seams = { workspace = true }
+conffiles_seams = { workspace = true }
 
 [dev-dependencies]
-guc_tables = { path = "../guc_tables" }
+guc_tables = { workspace = true }

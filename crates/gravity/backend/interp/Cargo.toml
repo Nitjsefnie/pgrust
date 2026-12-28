@@ -9,8 +9,8 @@ name = "gravity_interp"
 path = "src/lib.rs"
 
 [dependencies]
-gravity_abi = { path = "../../abi" }
-gravity_ir = { path = "../../ir" }
+gravity_abi = { workspace = true }
+gravity_ir = { workspace = true }
 
 [dev-dependencies]
 gravity_ir = { path = "../../ir", features = ["text-loader"] }

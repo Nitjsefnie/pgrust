@@ -9,24 +9,24 @@ name = "pqcomm"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-stringinfo = { path = "../../../_support/types/stringinfo" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_startup = { path = "../../../_support/types/types_startup" }
-types_storage = { path = "../../../_support/types/types_storage" }
-ip = { path = "../../../common/ip" }
-elog = { path = "../../utils/error/elog" }
-init_small = { path = "../../utils/init/init_small" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
-waiteventset_seams = { path = "../../storage/ipc/waiteventset_seams" }
-latch_seams = { path = "../../storage/ipc/latch_seams" }
-pqcomm_seams = { path = "../pqcomm_seams" }
-be_secure_seams = { path = "../be_secure_seams" }
+mcx = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_startup = { workspace = true }
+types_storage = { workspace = true }
+ip = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+guc_tables = { workspace = true }
+miscinit_seams = { workspace = true }
+ipc_seams = { workspace = true }
+waiteventset_seams = { workspace = true }
+latch_seams = { workspace = true }
+pqcomm_seams = { workspace = true }
+be_secure_seams = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-pgstat_seams = { path = "../../utils/activity/pgstat_seams" }
-types_dest = { path = "../../../_support/types/types_dest" }
+pgstat_seams = { workspace = true }
+types_dest = { workspace = true }

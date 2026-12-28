@@ -9,33 +9,33 @@ name = "bgworker"
 path = "src/lib.rs"
 
 [dependencies]
-shm_mq = { path = "../../storage/ipc/shm_mq" }
-bgworker_seams = { path = "../bgworker_seams" }
-elog = { path = "../../utils/error/elog" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-init_small = { path = "../../utils/init/init_small" }
-ipc = { path = "../../storage/ipc/ipc" }
-latch = { path = "../../storage/ipc/latch" }
+shm_mq = { workspace = true }
+bgworker_seams = { workspace = true }
+elog = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+ipc = { workspace = true }
+latch = { workspace = true }
 libc = "0.2"
-libpq_pqsignal = { path = "../../libpq/libpq_pqsignal" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-mcx = { path = "../../../_support/mcx" }
-miscinit = { path = "../../utils/init/miscinit" }
-pgsync = { path = "../../../_support/pgsync" }
-pmchild_seams = { path = "../pmchild_seams" }
-pmsignal = { path = "../../storage/ipc/pmsignal" }
-postmaster_seams = { path = "../postmaster_seams" }
-postgres = { path = "../../tcop/postgres" }
-postinit = { path = "../../utils/init/postinit" }
-procsignal = { path = "../../storage/ipc/procsignal" }
-ps_status_seams = { path = "../../utils/misc/ps_status_seams" }
-shmem = { path = "../../storage/ipc/shmem" }
-sinval = { path = "../../storage/ipc/sinval" }
-timeout_seams = { path = "../../utils/misc/timeout_seams" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_startup = { path = "../../../_support/types/types_startup" }
-types_storage = { path = "../../../_support/types/types_storage" }
+libpq_pqsignal = { workspace = true }
+lmgr_proc = { workspace = true }
+mcx = { workspace = true }
+miscinit = { workspace = true }
+pgsync = { workspace = true }
+pmchild_seams = { workspace = true }
+pmsignal = { workspace = true }
+postmaster_seams = { workspace = true }
+postgres = { workspace = true }
+postinit = { workspace = true }
+procsignal = { workspace = true }
+ps_status_seams = { workspace = true }
+shmem = { workspace = true }
+sinval = { workspace = true }
+timeout_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_startup = { workspace = true }
+types_storage = { workspace = true }
 
 [dev-dependencies]
 

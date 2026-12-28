@@ -7,10 +7,10 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-bufmask = { path = "../../access/common/bufmask" }
-xlogutils = { path = "../../access/transam/xlogutils" }
-xlogreader_seams = { path = "../../access/transam/xlogreader_seams" }
-bufmgr_seams = { path = "../../storage/buffer/bufmgr_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+bufmask = { workspace = true }
+xlogutils = { workspace = true }
+xlogreader_seams = { workspace = true }
+bufmgr_seams = { workspace = true }

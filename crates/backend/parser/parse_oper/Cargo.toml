@@ -9,30 +9,30 @@ name = "parse_oper"
 path = "src/lib.rs"
 
 [dependencies]
-cache_syscache = { path = "../../utils/cache/cache_syscache" }
-catalog_namespace = { path = "../../catalog/catalog_namespace" }
-coerce = { path = "../coerce" }
-datum = { path = "../../../_support/types/datum" }
-elog = { path = "../../utils/error/elog" }
-format_type = { path = "../../utils/adt/format_type" }
-gravity_deps = { path = "../../../gravity/deps" }
-inval = { path = "../../utils/cache/inval" }
-lsyscache = { path = "../../utils/cache/lsyscache" }
-mbutils = { path = "../../utils/mb/mbutils" }
-mcx = { path = "../../../_support/mcx" }
-parse_func = { path = "../parse_func" }
-parser_small1 = { path = "../parser_small1" }
-syscache_seams = { path = "../../utils/cache/syscache_seams" }
-typcache = { path = "../../utils/cache/typcache" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
+cache_syscache = { workspace = true }
+catalog_namespace = { workspace = true }
+coerce = { workspace = true }
+datum = { workspace = true }
+elog = { workspace = true }
+format_type = { workspace = true }
+gravity_deps = { workspace = true }
+inval = { workspace = true }
+lsyscache = { workspace = true }
+mbutils = { workspace = true }
+mcx = { workspace = true }
+parse_func = { workspace = true }
+parser_small1 = { workspace = true }
+syscache_seams = { workspace = true }
+typcache = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
 
-parse_utilcmd = { path = "../parse_utilcmd" }
+parse_utilcmd = { workspace = true }
 
 [dev-dependencies]
-namespace_seams = { path = "../../catalog/namespace_seams" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-indexcmds_seams = { path = "../../commands/indexcmds_seams" }
-pg_inherits_seams = { path = "../../catalog/pg_inherits_seams" }
+namespace_seams = { workspace = true }
+types_tuple = { workspace = true }
+miscinit_seams = { workspace = true }
+indexcmds_seams = { workspace = true }
+pg_inherits_seams = { workspace = true }

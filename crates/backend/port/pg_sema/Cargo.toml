@@ -9,8 +9,8 @@ name = "pg_sema"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../_support/types/types_core" }
-pg_sema_seams = { path = "../pg_sema_seams" }
-shmem_seams = { path = "../../storage/ipc/shmem_seams" }
-types_error = { path = "../../../_support/types/types_error" }
-waiter = { path = "../../storage/ipc/waiter" }
+types_core = { workspace = true }
+pg_sema_seams = { workspace = true }
+shmem_seams = { workspace = true }
+types_error = { workspace = true }
+waiter = { workspace = true }

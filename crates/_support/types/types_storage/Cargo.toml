@@ -8,16 +8,16 @@ publish.workspace = true
 # PageAddItemExtended's elog(WARNING) arms (bufpage.c:235/292/299) report on
 # elog's ereport_msg seam from inside the page code, as C does; seam-only
 # dependency (seam_core + types_error), no cycle.
-elog_seams = { path = "../../../backend/utils/error/elog_seams" }
+elog_seams = { workspace = true }
 libc = { version = "0.2", default-features = false }
-mcx = { path = "../../mcx" }
+mcx = { workspace = true }
 # THE single lock library (permit-s1): latch.rs's atomics ride pgsync so the
 # latch protocol is directly loom-modelable. Native/sim = std re-exports
 # (zero cost); pgsync's deps (pg_clock, pg_strong_random) are leaf port
 # crates — no cycle.
-pgsync = { path = "../../pgsync" }
-types_core = { path = "../types_core" }
-types_error = { path = "../types_error" }
+pgsync = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(pgrust_sim)"] }

@@ -5,15 +5,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-wchar = { path = "../../../../common/wchar" }
-mbutils_seams = { path = "../mbutils_seams" }
-fmgr_seams = { path = "../../fmgr/fmgr_seams" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-namespace_seams = { path = "../../../catalog/namespace_seams" }
-catcache_seams = { path = "../../cache/catcache_seams" }
-sinval_seams = { path = "../../../storage/ipc/sinval_seams" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+wchar = { workspace = true }
+mbutils_seams = { workspace = true }
+fmgr_seams = { workspace = true }
+xact_seams = { workspace = true }
+namespace_seams = { workspace = true }
+catcache_seams = { workspace = true }
+sinval_seams = { workspace = true }

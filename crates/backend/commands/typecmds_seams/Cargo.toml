@@ -7,9 +7,9 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
-seam_core = { path = "../../../_support/seam_core" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-mcx = { path = "../../../_support/mcx" }
-types_nodes = { path = "../../../_support/types/nodes" }
-pg_depend = { path = "../../catalog/pg_depend" }
+seam_core = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+mcx = { workspace = true }
+types_nodes = { workspace = true }
+pg_depend = { workspace = true }

@@ -9,4 +9,4 @@ name = "locale"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../mcx" }
+mcx = { workspace = true }

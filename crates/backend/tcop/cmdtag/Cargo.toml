@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-types_core = { path = "../../../_support/types/types_core" }
-types_portal = { path = "../../../_support/types/portal" }
-numutils = { path = "../../utils/adt/numutils" }
-pgstrcasecmp = { path = "../../../port/pgstrcasecmp" }
+types_core = { workspace = true }
+types_portal = { workspace = true }
+numutils = { workspace = true }
+pgstrcasecmp = { workspace = true }

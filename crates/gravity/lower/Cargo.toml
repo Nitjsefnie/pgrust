@@ -11,47 +11,47 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-pgsync = { path = "../../_support/pgsync" }
-fires = { path = "../../_support/fires" }
-fmgr_core = { path = "../../backend/utils/fmgr/fmgr_core" }
-gravity_abi = { path = "../abi" }
-gravity_kernels = { path = "../kernels" }
-gravity_fn = { path = "../fn" }
-gravity_dict = { path = "../dict" }
-types_portal = { path = "../../_support/types/portal" }
-gravity_program = { path = "../program" }
-gravity_decompose = { path = "../decompose" }
-gravity_expr = { path = "../expr" }
-gravity_ir = { path = "../ir" }
-gravity_backend = { path = "../backend" }
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_nodes = { path = "../../_support/types/nodes" }
-types_storage = { path = "../../_support/types/types_storage" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-typcache = { path = "../../backend/utils/cache/typcache" }
-detoast_seams = { path = "../../backend/access/common/detoast_seams" }
-coerce = { path = "../../backend/parser/coerce" }
-format_type = { path = "../../backend/utils/adt/format_type" }
+leader_tls = { workspace = true }
+pgsync = { workspace = true }
+fires = { workspace = true }
+fmgr_core = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_kernels = { workspace = true }
+gravity_fn = { workspace = true }
+gravity_dict = { workspace = true }
+types_portal = { workspace = true }
+gravity_program = { workspace = true }
+gravity_decompose = { workspace = true }
+gravity_expr = { workspace = true }
+gravity_ir = { workspace = true }
+gravity_backend = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_storage = { workspace = true }
+types_tuple = { workspace = true }
+typcache = { workspace = true }
+detoast_seams = { workspace = true }
+coerce = { workspace = true }
+format_type = { workspace = true }
 
 [dev-dependencies]
-gravity_lint = { path = "../lint" }
-gravity_tpde = { path = "../backend/tpde" }
-tpde_disarm = { path = "../../tpde/disarm" }
-gravity_exec = { path = "../exec" }
-adt_numeric = { path = "../../backend/utils/adt/numeric" }
-miscinit_seams = { path = "../../backend/utils/init/miscinit_seams" }
-aclchk_seams = { path = "../../backend/catalog/aclchk_seams" }
-syscache_seams = { path = "../../backend/utils/cache/syscache_seams" }
-namespace_seams = { path = "../../backend/catalog/namespace_seams" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-pg_locale = { path = "../../backend/utils/adt/pg_locale" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-regex_core = { path = "../../backend/regex/regex_core" }
-adt_regexp = { path = "../../backend/utils/adt/regexp" }
+gravity_lint = { workspace = true }
+gravity_tpde = { workspace = true }
+tpde_disarm = { workspace = true }
+gravity_exec = { workspace = true }
+adt_numeric = { workspace = true }
+miscinit_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+syscache_seams = { workspace = true }
+namespace_seams = { workspace = true }
+postgres_seams = { workspace = true }
+pg_locale = { workspace = true }
+mbutils = { workspace = true }
+regex_core = { workspace = true }
+adt_regexp = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # gravity_lower_suite (tests/gravity_lower_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct runs it

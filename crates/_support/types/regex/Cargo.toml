@@ -9,5 +9,5 @@ name = "regex"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../types_core" }
-mcx = { path = "../../mcx" }
+types_core = { workspace = true }
+mcx = { workspace = true }

@@ -9,18 +9,18 @@ name = "pgtz"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-localtime = { path = "../localtime" }
-pgtz_seams = { path = "../pgtz_seams" }
-fd = { path = "../../storage/file/fd" }
-elog = { path = "../../utils/error/elog" }
-init_small = { path = "../../utils/init/init_small" }
-types_storage = { path = "../../../_support/types/types_storage" }
-pg_path = { path = "../../../port/pg_path" }
-pgstrcasecmp = { path = "../../../port/pgstrcasecmp" }
-mcx = { path = "../../../_support/mcx" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+localtime = { workspace = true }
+pgtz_seams = { workspace = true }
+fd = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+types_storage = { workspace = true }
+pg_path = { workspace = true }
+pgstrcasecmp = { workspace = true }
+mcx = { workspace = true }
 
 [dev-dependencies]
-guc_tables = { path = "../../utils/misc/guc_tables" }
-xact_seams = { path = "../../access/transam/xact_seams" }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }

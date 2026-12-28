@@ -8,23 +8,23 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
-lsyscache = { path = "../../utils/cache/lsyscache" }
-format_type = { path = "../../utils/adt/format_type" }
-outfuncs = { path = "../outfuncs" }
-copyfuncs = { path = "../copyfuncs" }
-elog = { path = "../../utils/error/elog" }
-stack_depth_core = { path = "../../utils/misc/stack_depth_core" }
-fmgr_seams = { path = "../../utils/fmgr/fmgr_seams" }
-types_fmgr = { path = "../../../_support/types/fmgr" }
-datum = { path = "../../../_support/types/datum" }
-types_pathnodes = { path = "../../../_support/types/pathnodes" }
-types_slot = { path = "../../../_support/types/types_slot" }
-printtup = { path = "../../access/common/printtup" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+lsyscache = { workspace = true }
+format_type = { workspace = true }
+outfuncs = { workspace = true }
+copyfuncs = { workspace = true }
+elog = { workspace = true }
+stack_depth_core = { workspace = true }
+fmgr_seams = { workspace = true }
+types_fmgr = { workspace = true }
+datum = { workspace = true }
+types_pathnodes = { workspace = true }
+types_slot = { workspace = true }
+printtup = { workspace = true }
 
 [dev-dependencies]
-syscache_seams = { path = "../../utils/cache/syscache_seams" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
+syscache_seams = { workspace = true }
+types_tuple = { workspace = true }

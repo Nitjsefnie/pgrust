@@ -9,10 +9,10 @@ name = "dsm_registry"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-elog = { path = "../../../utils/error/elog" }
-init_small = { path = "../../../utils/init/init_small" }
-lwlock = { path = "../../lmgr/lwlock" }
-shmem = { path = "../shmem" }
-dsm_core = { path = "../dsm_core" }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+lwlock = { workspace = true }
+shmem = { workspace = true }
+dsm_core = { workspace = true }

@@ -5,8 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../mcx" }
-types_core = { path = "../types_core" }
-datum = { path = "../datum" }
-types_tuple = { path = "../types_tuple" }
-jit_deform = { path = "../../jit_deform" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+datum = { workspace = true }
+types_tuple = { workspace = true }
+jit_deform = { workspace = true }

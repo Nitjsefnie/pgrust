@@ -10,21 +10,21 @@ name = "gravity_dict"
 path = "src/lib.rs"
 
 [dependencies]
-gravity_abi = { path = "../abi" }
+gravity_abi = { workspace = true }
 memchr = { version = "2", default-features = false }
 
 [dev-dependencies]
-adt_like = { path = "../../backend/utils/adt/like" }
-adt_regexp = { path = "../../backend/utils/adt/regexp" }
-regex_core = { path = "../../backend/regex/regex_core" }
-types_core = { path = "../../_support/types/types_core" }
-regexp_alt = { path = "../../backend/utils/adt/regexp_alt" }
+adt_like = { workspace = true }
+adt_regexp = { workspace = true }
+regex_core = { workspace = true }
+types_core = { workspace = true }
+regexp_alt = { workspace = true }
 regex_spencer = { path = "../../_support/types/regex", package = "regex" }
-guc_tables = { path = "../../backend/utils/misc/guc_tables" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-wchar = { path = "../../common/wchar" }
-mcx = { path = "../../_support/mcx" }
+guc_tables = { workspace = true }
+mbutils = { workspace = true }
+postgres_seams = { workspace = true }
+wchar = { workspace = true }
+mcx = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # gravity_dict_suite (tests/gravity_dict_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct runs it

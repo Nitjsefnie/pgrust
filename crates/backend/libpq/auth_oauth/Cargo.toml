@@ -9,13 +9,13 @@ name = "auth_oauth"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../../_support/pgsync" }
-auth_sasl = { path = "../auth_sasl" }
-dfmgr = { path = "../../utils/fmgr/dfmgr" }
-elog = { path = "../../utils/error/elog" }
-hba = { path = "../hba" }
-miscinit = { path = "../../utils/init/miscinit" }
-stringinfo = { path = "../../../_support/types/stringinfo" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_startup = { path = "../../../_support/types/types_startup" }
+pgsync = { workspace = true }
+auth_sasl = { workspace = true }
+dfmgr = { workspace = true }
+elog = { workspace = true }
+hba = { workspace = true }
+miscinit = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_startup = { workspace = true }

@@ -5,19 +5,19 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-dynahash = { path = "../../hash/dynahash" }
-types_hash = { path = "../../../../_support/types/hash" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-funcapi = { path = "../../fmgr/funcapi" }
-mcxt_stats = { path = "../../mmgr/mcxt_stats" }
-mbutils = { path = "../../mb/mbutils" }
-varlena = { path = "../varlena" }
-elog = { path = "../../error/elog" }
-lmgr_proc = { path = "../../../storage/lmgr/lmgr_proc" }
-procarray = { path = "../../../storage/ipc/procarray" }
-procsignal = { path = "../../../storage/ipc/procsignal" }
+dynahash = { workspace = true }
+types_hash = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_storage = { workspace = true }
+funcapi = { workspace = true }
+mcxt_stats = { workspace = true }
+mbutils = { workspace = true }
+varlena = { workspace = true }
+elog = { workspace = true }
+lmgr_proc = { workspace = true }
+procarray = { workspace = true }
+procsignal = { workspace = true }

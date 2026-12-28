@@ -8,11 +8,11 @@ autotests = false
 
 [dependencies]
 tpde_base = { path = "../base", default-features = false }
-tpde_core = { path = "../core" }
-tpde_compiler = { path = "../compiler" }
-tpde_util = { path = "../util" }
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
+tpde_core = { workspace = true }
+tpde_compiler = { workspace = true }
+tpde_util = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
 
 [features]
 upstream-oracle = []

@@ -17,28 +17,28 @@ name = "pgrc_scan"
 path = "src/lib.rs"
 
 [dependencies]
-pagegive = { path = "../../../../_support/pagegive" }
-memledger = { path = "../../../../_support/memledger" }
-datum = { path = "../../../../_support/types/datum" }
-pgrc_batch = { path = "../pgrc_batch" }
-pgrc_claim = { path = "../pgrc_claim" }
-pgrc_codec = { path = "../pgrc_codec" }
-pgrc_format = { path = "../pgrc_format" }
-pgrc_meta = { path = "../pgrc_meta" }
-pgrc_read = { path = "../pgrc_read" }
+pagegive = { workspace = true }
+memledger = { workspace = true }
+datum = { workspace = true }
+pgrc_batch = { workspace = true }
+pgrc_claim = { workspace = true }
+pgrc_codec = { workspace = true }
+pgrc_format = { workspace = true }
+pgrc_meta = { workspace = true }
+pgrc_read = { workspace = true }
 # THE single lock library (determinism-lint rawsync law): native world is a
 # verbatim std re-export — identical types, zero cost.
-pgsync = { path = "../../../../_support/pgsync" }
+pgsync = { workspace = true }
 
 # Real-sealed-part fixtures + the full codec binding (the qa adapters are
 # the current v4 binding meeting point; the product binding is M4's).
 [dev-dependencies]
-pgrc_qa = { path = "../pgrc_qa" }
-pgrc_write = { path = "../pgrc_write" }
+pgrc_qa = { workspace = true }
+pgrc_write = { workspace = true }
 # The shred read-supply twins feed REAL jsonb images (jsonb_in) through the
 # production shred source — the same dev-dep set pgrc_write's shred tests
 # carry.
-adt_jsonb = { path = "../../../utils/adt/jsonb" }
-mcx = { path = "../../../../_support/mcx" }
-mbutils = { path = "../../../utils/mb/mbutils" }
-wchar = { path = "../../../../common/wchar" }
+adt_jsonb = { workspace = true }
+mcx = { workspace = true }
+mbutils = { workspace = true }
+wchar = { workspace = true }

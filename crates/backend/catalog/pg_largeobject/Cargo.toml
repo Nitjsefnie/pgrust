@@ -9,20 +9,20 @@ name = "pg_largeobject"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-datum = { path = "../../../_support/types/datum" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_rel = { path = "../../../_support/types/rel" }
-types_scan = { path = "../../../_support/types/types_scan" }
-types_snapshot = { path = "../../../_support/types/snapshot" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-heaptuple = { path = "../../access/common/heaptuple" }
-detoast = { path = "../../access/common/detoast" }
-table = { path = "../../access/table/table" }
-genam = { path = "../../access/index/genam" }
-catalog = { path = "../catalog" }
-catalog_indexing = { path = "../catalog_indexing" }
-miscinit = { path = "../../utils/init/miscinit" }
-fmgr_seams = { path = "../../utils/fmgr/fmgr_seams" }
-aclchk_seams = { path = "../aclchk_seams" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+types_scan = { workspace = true }
+types_snapshot = { workspace = true }
+types_tuple = { workspace = true }
+heaptuple = { workspace = true }
+detoast = { workspace = true }
+table = { workspace = true }
+genam = { workspace = true }
+catalog = { workspace = true }
+catalog_indexing = { workspace = true }
+miscinit = { workspace = true }
+fmgr_seams = { workspace = true }
+aclchk_seams = { workspace = true }

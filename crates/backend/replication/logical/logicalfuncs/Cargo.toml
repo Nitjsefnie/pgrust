@@ -9,31 +9,31 @@ name = "logicalfuncs"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-elog = { path = "../../../utils/error/elog" }
-funcapi = { path = "../../../utils/fmgr/funcapi" }
-arrayfuncs = { path = "../../../utils/adt/arrayfuncs" }
-varlena = { path = "../../../utils/adt/varlena" }
-adt_regproc = { path = "../../../utils/adt/regproc" }
-detoast = { path = "../../../access/common/detoast" }
-inval = { path = "../../../utils/cache/inval" }
-transam_xlog = { path = "../../../access/transam/transam_xlog" }
-xlogrecovery_seams = { path = "../../../access/transam/xlogrecovery_seams" }
-xlogreader = { path = "../../../access/transam/xlogreader" }
-slot = { path = "../../slot" }
-logical = { path = "../logical" }
-logical_decode = { path = "../logical_decode" }
-logical_message = { path = "../logical_message" }
-resowner_seams = { path = "../../../utils/resowner/resowner_seams" }
-types_resowner = { path = "../../../../_support/types/types_resowner" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-init_small = { path = "../../../utils/init/init_small" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+elog = { workspace = true }
+funcapi = { workspace = true }
+arrayfuncs = { workspace = true }
+varlena = { workspace = true }
+adt_regproc = { workspace = true }
+detoast = { workspace = true }
+inval = { workspace = true }
+transam_xlog = { workspace = true }
+xlogrecovery_seams = { workspace = true }
+xlogreader = { workspace = true }
+slot = { workspace = true }
+logical = { workspace = true }
+logical_decode = { workspace = true }
+logical_message = { workspace = true }
+resowner_seams = { workspace = true }
+types_resowner = { workspace = true }
+postgres_seams = { workspace = true }
+init_small = { workspace = true }
 
 [dev-dependencies]
-tupdesc = { path = "../../../access/common/tupdesc" }
-tuplestore = { path = "../../../utils/sort/tuplestore" }
+tupdesc = { workspace = true }
+tuplestore = { workspace = true }

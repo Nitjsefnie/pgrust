@@ -7,13 +7,13 @@ license = "Apache-2.0 WITH LLVM-exception"
 autotests = false
 
 [dependencies]
-tpde_function_writer = { path = "../function-writer" }
-tpde_assembler = { path = "../assembler" }
-tpde_core = { path = "../core" }
-tpde_disarm = { path = "../disarm" }
-tpde_util = { path = "../util" }
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
+tpde_function_writer = { workspace = true }
+tpde_assembler = { workspace = true }
+tpde_core = { workspace = true }
+tpde_disarm = { workspace = true }
+tpde_util = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
 
 [features]
 upstream-oracle = []

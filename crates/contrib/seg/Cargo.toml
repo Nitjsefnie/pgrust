@@ -9,11 +9,11 @@ name = "contrib_seg"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-pg_qsort = { path = "../../_support/pg_qsort" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-types_gist = { path = "../../_support/types/gist" }
-adt_float = { path = "../../backend/utils/adt/float" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
+datum = { workspace = true }
+mcx = { workspace = true }
+pg_qsort = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_gist = { workspace = true }
+adt_float = { workspace = true }
+dfmgr = { workspace = true }

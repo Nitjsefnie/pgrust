@@ -9,15 +9,15 @@ name = "xml2"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-adt_xml = { path = "../../backend/utils/adt/xml" }
-spi = { path = "../../backend/executor/spi" }
-elog = { path = "../../backend/utils/error/elog" }
-funcapi = { path = "../../backend/utils/fmgr/funcapi" }
-varlena = { path = "../../backend/utils/adt/varlena" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+adt_xml = { workspace = true }
+spi = { workspace = true }
+elog = { workspace = true }
+funcapi = { workspace = true }
+varlena = { workspace = true }
+dfmgr = { workspace = true }
 
 [dev-dependencies]

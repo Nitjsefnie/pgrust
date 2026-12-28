@@ -9,19 +9,19 @@ name = "auxprocess"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../../_support/types/datum" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-backend_status_seams = { path = "../../utils/activity/backend_status_seams" }
-condition_variable_seams = { path = "../../storage/lmgr/condition_variable_seams" }
-init_small = { path = "../../utils/init/init_small" }
-ipc = { path = "../../storage/ipc/ipc" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-lwlock = { path = "../../storage/lmgr/lwlock" }
-pagepool = { path = "../../../_support/pagepool" }
-miscinit = { path = "../../utils/init/miscinit" }
-postinit = { path = "../../utils/init/postinit" }
-procsignal = { path = "../../storage/ipc/procsignal" }
-ps_status = { path = "../../utils/misc/ps_status" }
-resowner = { path = "../../utils/resowner/resowner" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+backend_status_seams = { workspace = true }
+condition_variable_seams = { workspace = true }
+init_small = { workspace = true }
+ipc = { workspace = true }
+lmgr_proc = { workspace = true }
+lwlock = { workspace = true }
+pagepool = { workspace = true }
+miscinit = { workspace = true }
+postinit = { workspace = true }
+procsignal = { workspace = true }
+ps_status = { workspace = true }
+resowner = { workspace = true }
+waitevent_seams = { workspace = true }

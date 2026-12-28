@@ -10,9 +10,9 @@ name = "pgrc_wal_seams"
 path = "src/lib.rs"
 
 [dependencies]
-seam_core = { path = "../../../../_support/seam_core" }
-pgrc_format = { path = "../pgrc_format" }
-pgrc_write = { path = "../pgrc_write" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_rel = { path = "../../../../_support/types/rel" }
+seam_core = { workspace = true }
+pgrc_format = { workspace = true }
+pgrc_write = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }

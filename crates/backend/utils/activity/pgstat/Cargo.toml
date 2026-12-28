@@ -11,29 +11,29 @@ path = "src/lib.rs"
 [dependencies]
 hashbrown = { version = "0.14", default-features = false, features = ["allocator-api2", "ahash", "inline-more"] }
 rustc-hash = { version = "2", default-features = false }
-mcx = { path = "../../../../_support/mcx" }
+mcx = { workspace = true }
 # the shared stats map in its holder's home (memsig c2, D4702)
-memledger = { path = "../../../../_support/memledger" }
-pgsync = { path = "../../../../_support/pgsync" }
-backend_status_seams = { path = "../backend_status_seams" }
-catalog_seams = { path = "../../../catalog/catalog_seams" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_rel = { path = "../../../../_support/types/rel" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-transam_xlog_seams = { path = "../../../access/transam/transam_xlog_seams" }
-guc_tables = { path = "../../misc/guc_tables" }
-init_small = { path = "../../init/init_small" }
-miscinit = { path = "../../init/miscinit" }
-fd = { path = "../../../storage/file/fd" }
+memledger = { workspace = true }
+pgsync = { workspace = true }
+backend_status_seams = { workspace = true }
+catalog_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+types_storage = { workspace = true }
+transam_xlog_seams = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+miscinit = { workspace = true }
+fd = { workspace = true }
 libc = "0.2"
-datum = { path = "../../../../_support/types/datum" }
-ipc_seams = { path = "../../../storage/ipc/ipc_seams" }
-slot_seams = { path = "../../../replication/slot_seams" }
-pgstat_seams = { path = "../pgstat_seams" }
-timestamp_seams = { path = "../../adt/timestamp_seams" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-twophase_seams = { path = "../../../access/transam/twophase_seams" }
-elog = { path = "../../error/elog" }
-inval_seams = { path = "../../cache/inval_seams" }
-syscache_seams = { path = "../../cache/syscache_seams" }
+datum = { workspace = true }
+ipc_seams = { workspace = true }
+slot_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+timestamp_seams = { workspace = true }
+xact_seams = { workspace = true }
+twophase_seams = { workspace = true }
+elog = { workspace = true }
+inval_seams = { workspace = true }
+syscache_seams = { workspace = true }

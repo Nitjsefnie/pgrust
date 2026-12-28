@@ -9,24 +9,24 @@ name = "basebackup_incremental"
 path = "src/lib.rs"
 
 [dependencies]
-blkreftable = { path = "../../../common/blkreftable" }
-elog = { path = "../../utils/error/elog" }
-fd = { path = "../../storage/file/fd" }
+blkreftable = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
 libc = "0.2"
-manifest = { path = "../manifest" }
-mcx = { path = "../../../_support/mcx" }
-parse_manifest = { path = "../../../common/parse_manifest" }
-timeline_seams = { path = "../../access/transam/timeline_seams" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-walsummarizer = { path = "../../postmaster/walsummarizer" }
-xlogbackup = { path = "../../access/transam/xlogbackup" }
+manifest = { workspace = true }
+mcx = { workspace = true }
+parse_manifest = { workspace = true }
+timeline_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+walsummarizer = { workspace = true }
+xlogbackup = { workspace = true }
 
 [dev-dependencies]
-pg_sha2 = { path = "../../../common/sha2" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-xact_seams = { path = "../../access/transam/xact_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-aio_seams = { path = "../../storage/aio/aio_seams" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
+pg_sha2 = { workspace = true }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }
+postgres_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }

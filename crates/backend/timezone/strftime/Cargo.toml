@@ -9,4 +9,4 @@ name = "strftime"
 path = "src/lib.rs"
 
 [dependencies]
-localtime = { path = "../localtime" }
+localtime = { workspace = true }

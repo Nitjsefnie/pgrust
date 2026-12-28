@@ -12,8 +12,8 @@ name = "allocarena"
 path = "src/lib.rs"
 
 [dependencies]
-memledger = { path = "../memledger" }
-pagegive = { path = "../pagegive" }
+memledger = { workspace = true }
+pagegive = { workspace = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libmimalloc-sys = { version = "0.1", features = ["extended", "no_thp"] }
@@ -21,4 +21,4 @@ libc = "0.2"
 
 [dev-dependencies]
 mimalloc = "0.1"
-init_small = { path = "../../backend/utils/init/init_small" }
+init_small = { workspace = true }

@@ -12,13 +12,13 @@ path = "src/lib.rs"
 # All kernel interaction routes through the sanctioned Vfs choke (the
 # determinism-lint law); under --cfg pgrust_sim the governor self-disarms
 # (see resolve()), so the sim harness never sees governor-injected ops.
-vfs = { path = "../vfs" }
-elog = { path = "../../../utils/error/elog" }
+vfs = { workspace = true }
+elog = { workspace = true }
 # THE single lock library (three worlds); native = verbatim std re-exports.
-pgsync = { path = "../../../../_support/pgsync" }
+pgsync = { workspace = true }
 # D3808: the budget is the memory policy's (mempolicy::load::write_budget);
 # the crate depends on pgsync only.
-mempolicy = { path = "../../../../_support/mempolicy" }
+mempolicy = { workspace = true }
 libc = "0.2"
 
 [lints.rust]

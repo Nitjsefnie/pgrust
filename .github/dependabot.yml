@@ -22,8 +22,8 @@ updates:
   # The workspace and the crash simulator. The proofs' lock files are left out: some eighty of them, and nothing they build ships.
   - package-ecosystem: cargo
     directories: [/, /crash-simulator]
-    # What the manifests take from a registry, held to them by scripts/ci/dependabot_allow.py: a check takes about a minute, and
-    # the workspace's own crates would each get one.
+    # What the manifests take from a registry, held to them by scripts/ci/dependabot_allow.py: each check reads every manifest
+    # again, and the workspace's own crates would each get one.
     allow:
       - dependency-name: aes
       - dependency-name: antithesis-instrumentation

@@ -10,30 +10,30 @@ name = "gravity_driver"
 path = "src/lib.rs"
 
 [dependencies]
-gravity_abi = { path = "../abi" }
-stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
-gravity_program = { path = "../program" }
-mcx = { path = "../../_support/mcx" }
+gravity_abi = { workspace = true }
+stack_depth_core = { workspace = true }
+gravity_program = { workspace = true }
+mcx = { workspace = true }
 # D3887: the abort poll of host loops and the poll-gap probe.
-cancelpoll = { path = "../../_support/cancelpoll" }
-fires = { path = "../../_support/fires" }
-pgsync = { path = "../../_support/pgsync" }
-memledger = { path = "../../_support/memledger" }
+cancelpoll = { workspace = true }
+fires = { workspace = true }
+pgsync = { workspace = true }
+memledger = { workspace = true }
 # pagepool P3 (PGRUST_POOL_GRAVITY=1): regions and arena chunks from the page pool
-pagepool = { path = "../../_support/pagepool" }
+pagepool = { workspace = true }
 # D4692: the reaper's landing credit counts the cache runs waiting for the page releaser (allocarena::own)
-allocarena = { path = "../../_support/allocarena" }
-mempolicy = { path = "../../_support/mempolicy" }
-pagegive = { path = "../../_support/pagegive" }
-pg_clock = { path = "../../port/pg_clock" }
-waiter = { path = "../../backend/storage/ipc/waiter" }
-guc_seams = { path = "../../backend/utils/misc/guc_seams" }
+allocarena = { workspace = true }
+mempolicy = { workspace = true }
+pagegive = { workspace = true }
+pg_clock = { workspace = true }
+waiter = { workspace = true }
+guc_seams = { workspace = true }
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
 lz4_flex = "0.11"
 
 [dev-dependencies]
 # the integration-test rig, compiled once (BD-12)
-gravity_driver_rig = { path = "../driver_rig" }
+gravity_driver_rig = { workspace = true }
 # a built program's descriptors edited and set back (tests/common `V4Descs::thaw`; D4533: tests and rigs only)
 gravity_program = { path = "../program", features = ["rig"] }
 

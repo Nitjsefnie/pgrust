@@ -14,12 +14,12 @@ path = "src/lib.rs"
 testgen = []
 
 [dependencies]
-adt_jsonb = { path = "../jsonb" }
-adt_numeric = { path = "../numeric" }
-adt_uuid = { path = "../uuid" }
-mcx = { path = "../../../../_support/mcx" }
-types_error = { path = "../../../../_support/types/types_error" }
+adt_jsonb = { workspace = true }
+adt_numeric = { workspace = true }
+adt_uuid = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
 
 [dev-dependencies]
-mbutils = { path = "../../mb/mbutils" }
-wchar = { path = "../../../../common/wchar" }
+mbutils = { workspace = true }
+wchar = { workspace = true }

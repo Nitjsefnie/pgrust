@@ -10,7 +10,7 @@ publish.workspace = true
 # (pgrc_write/tests/loom.rs), so the marks protocol lives where gate 2 can
 # build. Only dependency: the single lock library.
 [dependencies]
-pgsync = { path = "../../../../_support/pgsync" }
+pgsync = { workspace = true }
 
 [target.'cfg(loom)'.dev-dependencies]
 loom = "0.7"

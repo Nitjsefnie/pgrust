@@ -17,16 +17,16 @@ path = "src/lib.rs"
 # the loom build cone stays small.
 [dependencies]
 # ALLOC-LADDER (b): the pool's workers answer the ladder's collect ask (mcx::answer_collect)
-mcx = { path = "../../../_support/mcx" }
+mcx = { workspace = true }
 # D4552 (a): a resource group and its task sets free inside the account that made them (memledger::Home)
-memledger = { path = "../../../_support/memledger" }
-pagegive = { path = "../../../_support/pagegive" }
+memledger = { workspace = true }
+pagegive = { workspace = true }
 # THE single lock library (permit-s1): src/sync.rs is a facade over it.
-pgsync = { path = "../../../_support/pgsync" }
-pg_clock = { path = "../../../port/pg_clock" }
-types_error = { path = "../../../_support/types/types_error" }
-init_small = { path = "../../utils/init/init_small" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
+pgsync = { workspace = true }
+pg_clock = { workspace = true }
+types_error = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
 
 [target.'cfg(not(loom))'.dependencies]
 # The query-task binder re-export (pinned M0 interface QueryTaskGuard) and
@@ -34,18 +34,18 @@ postgres_seams = { path = "../../tcop/postgres_seams" }
 # onto lane C's primitive) are production-only: loom models drive the
 # lifecycle directly and observe completion via try_wait, and the waiter
 # crate's global slot surface is itself cfg(not(loom)).
-parallel = { path = "../../access/transam/parallel" }
+parallel = { workspace = true }
 # runtime_enabled() reads the registered `pgrust.runtime` GUC's backing cell
 # (t34-config: ONE authority for the runtime master switch; PGRUST_RUNTIME
 # seeds the cell at boot). Cell-only dep — no registry/store machinery.
-guc_tables = { path = "../../utils/misc/guc_tables" }
-waiter = { path = "../../storage/ipc/waiter" }
+guc_tables = { workspace = true }
+waiter = { workspace = true }
 # §2.9 uring duties of the worker loop (src/io.rs): ring lifecycle +
 # boundary-reap calls, and the io_permit_release/reacquire (IoGuard) seam
 # impls. Seam-only dep: aio_uring installs; absent = guarded no-ops.
-aio_seams = { path = "../../storage/aio/aio_seams" }
+aio_seams = { workspace = true }
 # An idle worker's free memory goes back to the OS (src/pool.rs park_idle).
-pagepool = { path = "../../../_support/pagepool" }
+pagepool = { workspace = true }
 
 # Loom is cfg-gated, not feature-gated, so release binaries can never link
 # it: build the models with
@@ -65,11 +65,11 @@ loom = "0.7"
 loom = "0.7"
 # permit-s4: the bitmapheap phase-mirror loom model drives the waiter Slot
 # core directly (dev-dep = codegen-inert, the loom-breadth inc-2 ruling).
-waiter = { path = "../../storage/ipc/waiter" }
+waiter = { workspace = true }
 # latch-loom: types_relscan became loom-buildable (the latch conversion), so
 # the relscan seize model now constructs the REAL BTParallelScanShared
 # (dev-dep = codegen-inert, same ruling).
-types_relscan = { path = "../../access/index/relscan" }
+types_relscan = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

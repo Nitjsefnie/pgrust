@@ -9,17 +9,17 @@ name = "pqcomm_simnet"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../../_support/types/types_error" }
-types_startup = { path = "../../../_support/types/types_startup" }
-types_storage = { path = "../../../_support/types/types_storage" }
-types_core = { path = "../../../_support/types/types_core" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-pqcomm = { path = "../pqcomm" }
-pqcomm_seams = { path = "../pqcomm_seams" }
-be_secure_seams = { path = "../be_secure_seams" }
-elog = { path = "../../utils/error/elog" }
+types_error = { workspace = true }
+types_startup = { workspace = true }
+types_storage = { workspace = true }
+types_core = { workspace = true }
+postgres_seams = { workspace = true }
+pqcomm = { workspace = true }
+pqcomm_seams = { workspace = true }
+be_secure_seams = { workspace = true }
+elog = { workspace = true }
 libc = "0.2"
-ip = { path = "../../../common/ip" }
+ip = { workspace = true }
 
 # `pgrust_sim` is the non-default cfg selecting the sim providers (contract
 # §1.2); this crate is EMPTY without it (law 0.1 — no product codegen).

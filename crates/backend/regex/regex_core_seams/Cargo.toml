@@ -9,8 +9,8 @@ name = "regex_core_seams"
 path = "src/lib.rs"
 
 [dependencies]
-seam_core = { path = "../../../_support/seam_core" }
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-regex = { path = "../../../_support/types/regex" }
+seam_core = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+regex = { workspace = true }

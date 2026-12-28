@@ -9,32 +9,32 @@ name = "walreceiverfuncs"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../../_support/pgsync" }
-adt_timestamp = { path = "../../utils/adt/adt_timestamp" }
-condition_variable = { path = "../../storage/lmgr/condition_variable" }
-latch = { path = "../../storage/ipc/latch" }
+pgsync = { workspace = true }
+adt_timestamp = { workspace = true }
+condition_variable = { workspace = true }
+latch = { workspace = true }
 libc = "0.2"
-pmsignal = { path = "../../storage/ipc/pmsignal" }
-procsignal = { path = "../../storage/ipc/procsignal" }
-shmem = { path = "../../storage/ipc/shmem" }
-timestamp_seams = { path = "../../utils/adt/timestamp_seams" }
-transam_xlog = { path = "../../access/transam/transam_xlog" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-walreceiverfuncs_seams = { path = "../walreceiverfuncs_seams" }
-xlogrecovery = { path = "../../access/transam/xlogrecovery" }
+pmsignal = { workspace = true }
+procsignal = { workspace = true }
+shmem = { workspace = true }
+timestamp_seams = { workspace = true }
+transam_xlog = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+walreceiverfuncs_seams = { workspace = true }
+xlogrecovery = { workspace = true }
 
 [dev-dependencies]
 # The ShutdownWalRcv sleep witness rides the real condition-variable/latch
 # stack (the condition_variable crate's own test recipe).
-init_small = { path = "../../utils/init/init_small" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-lmgr_proc_seams = { path = "../../storage/lmgr/lmgr_proc_seams" }
-pg_sema_seams = { path = "../../port/pg_sema_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-s_lock_seams = { path = "../../storage/lmgr/s_lock_seams" }
-shmem_seams = { path = "../../storage/ipc/shmem_seams" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
-waiteventset = { path = "../../storage/ipc/waiteventset" }
+init_small = { workspace = true }
+ipc_seams = { workspace = true }
+lmgr_proc = { workspace = true }
+lmgr_proc_seams = { workspace = true }
+pg_sema_seams = { workspace = true }
+postgres_seams = { workspace = true }
+s_lock_seams = { workspace = true }
+shmem_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+waiteventset = { workspace = true }

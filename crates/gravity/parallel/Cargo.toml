@@ -11,21 +11,21 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-pgsync = { path = "../../_support/pgsync" }
-stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
-gravity_abi = { path = "../abi" }
-gravity_program = { path = "../program" }
-gravity_driver = { path = "../driver" }
-memledger = { path = "../../_support/memledger" }
-fires = { path = "../../_support/fires" }
-cancelpoll = { path = "../../_support/cancelpoll" }
+leader_tls = { workspace = true }
+pgsync = { workspace = true }
+stack_depth_core = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_program = { workspace = true }
+gravity_driver = { workspace = true }
+memledger = { workspace = true }
+fires = { workspace = true }
+cancelpoll = { workspace = true }
 
 [dev-dependencies]
 # The crate's own tests and examples drive the fixture pool.
 gravity_parallel = { path = ".", features = ["fixture-pool"] }
 gravity_program = { path = "../program", features = ["hand"] }
-gravity_kernels = { path = "../kernels" }
+gravity_kernels = { workspace = true }
 
 [features]
 # FixturePool (src/test/fixture_pool.rs): a thread pool for crate tests and examples, never a server pool. Only

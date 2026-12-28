@@ -11,28 +11,28 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-gravity_abi = { path = "../abi" }
-gravity_program = { path = "../program" }
+leader_tls = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_program = { workspace = true }
 # D2458: shapecheck fire signal (user ruling 2026-10-02 06:10Z: a fire call at each optimization's admit point)
-fires = { path = "../../_support/fires" }
+fires = { workspace = true }
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
-mcx = { path = "../../_support/mcx" }
-order_key = { path = "../../_support/order_key" }
+mcx = { workspace = true }
+order_key = { workspace = true }
 # B2-31: normalize retype's session-zone casts, lent once by exec (the sanctioned OnceLock)
-pgsync = { path = "../../_support/pgsync" }
-datum = { path = "../../_support/types/datum" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_nodes = { path = "../../_support/types/nodes" }
-readfuncs = { path = "../../backend/nodes/readfuncs" }
-nodes_core = { path = "../../backend/nodes/nodes_core" }
-copyfuncs = { path = "../../backend/nodes/copyfuncs" }
+pgsync = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+readfuncs = { workspace = true }
+nodes_core = { workspace = true }
+copyfuncs = { workspace = true }
 # D3748: check_stack_depth at each level of decompose's own recursions (54001 as PostgreSQL's planner raises it)
-stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
+stack_depth_core = { workspace = true }
 
 [dev-dependencies]
-gravity_lint = { path = "../lint" }
+gravity_lint = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # gravity_decompose_suite (tests/gravity_decompose_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct

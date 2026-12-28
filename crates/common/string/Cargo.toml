@@ -9,4 +9,4 @@ name = "pg_string"
 path = "src/lib.rs"
 
 [dependencies]
-string_seams = { path = "../string_seams" }
+string_seams = { workspace = true }

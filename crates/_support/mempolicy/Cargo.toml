@@ -11,5 +11,5 @@ name = "mempolicy"
 path = "src/lib.rs"
 
 [dependencies]
-memledger = { path = "../memledger" }
-pgsync = { path = "../pgsync" }
+memledger = { workspace = true }
+pgsync = { workspace = true }

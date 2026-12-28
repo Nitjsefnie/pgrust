@@ -9,13 +9,13 @@ name = "sharedtuplestore"
 path = "src/lib.rs"
 
 [dependencies]
-elog = { path = "../../error/elog" }
-fd = { path = "../../../storage/file/fd" }
-init_small = { path = "../../init/init_small" }
+elog = { workspace = true }
+fd = { workspace = true }
+init_small = { workspace = true }
 libc = "0.2"
-lwlock = { path = "../../../storage/lmgr/lwlock" }
-mcx = { path = "../../../../_support/mcx" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
+lwlock = { workspace = true }
+mcx = { workspace = true }
+postgres_seams = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+types_tuple = { workspace = true }

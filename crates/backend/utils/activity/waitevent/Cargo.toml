@@ -9,23 +9,23 @@ name = "waitevent"
 path = "src/lib.rs"
 
 [dependencies]
-waitevent_seams = { path = "../waitevent_seams" }
-lwlock = { path = "../../../storage/lmgr/lwlock" }
-dynahash = { path = "../../hash/dynahash" }
-shmem = { path = "../../../storage/ipc/shmem" }
-init_small = { path = "../../init/init_small" }
-funcapi = { path = "../../fmgr/funcapi" }
-varlena = { path = "../../adt/varlena" }
-elog = { path = "../../error/elog" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_hash = { path = "../../../../_support/types/hash" }
-types_storage = { path = "../../../../_support/types/types_storage" }
+waitevent_seams = { workspace = true }
+lwlock = { workspace = true }
+dynahash = { workspace = true }
+shmem = { workspace = true }
+init_small = { workspace = true }
+funcapi = { workspace = true }
+varlena = { workspace = true }
+elog = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_hash = { workspace = true }
+types_storage = { workspace = true }
 
 [dev-dependencies]
-fd = { path = "../../../storage/file/fd" }
-shmem_seams = { path = "../../../storage/ipc/shmem_seams" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
+fd = { workspace = true }
+shmem_seams = { workspace = true }
+xact_seams = { workspace = true }

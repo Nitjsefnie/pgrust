@@ -5,10 +5,10 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-stack_depth_core = { path = "../../misc/stack_depth_core" }
-mcx = { path = "../../../../_support/mcx" }
-memledger = { path = "../../../../_support/memledger" }
-mcxt_seams = { path = "../mcxt_seams" }
-types_error = { path = "../../../../_support/types/types_error" }
-elog = { path = "../../error/elog" }
-init_small = { path = "../../init/init_small" }
+stack_depth_core = { workspace = true }
+mcx = { workspace = true }
+memledger = { workspace = true }
+mcxt_seams = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }

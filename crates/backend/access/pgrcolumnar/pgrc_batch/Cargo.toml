@@ -17,12 +17,12 @@ name = "pgrc_batch"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
+datum = { workspace = true }
 # StrView hash/order primitives (O-M4-5: the shared family, never forked).
-order_key = { path = "../../../../_support/order_key" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-pgrc_format = { path = "../pgrc_format" }
+order_key = { workspace = true }
+types_core = { workspace = true }
+types_tuple = { workspace = true }
+pgrc_format = { workspace = true }
 # pagepool P3 (PGRUST_POOL_GRAVITY=1): the claim arena's chunks from the page pool, posted as the allocator's
-pagepool = { path = "../../../../_support/pagepool" }
-memledger = { path = "../../../../_support/memledger" }
+pagepool = { workspace = true }
+memledger = { workspace = true }

@@ -9,9 +9,9 @@ name = "injection_points"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-superuser_seams = { path = "../../backend/utils/misc/superuser_seams" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
-injection_point = { path = "../../backend/utils/misc/injection_point" }
+datum = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+superuser_seams = { workspace = true }
+dfmgr = { workspace = true }
+injection_point = { workspace = true }

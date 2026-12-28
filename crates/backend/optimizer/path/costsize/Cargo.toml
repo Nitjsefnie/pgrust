@@ -8,30 +8,30 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../../../_support/pgsync" }
-mcx = { path = "../../../../_support/mcx" }
-fp_contract = { path = "../../../../_support/fp_contract" }
-order_key = { path = "../../../../_support/order_key" }
-cost_profile = { path = "../../../../_support/cost_profile" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-types_pathnodes = { path = "../../../../_support/types/pathnodes" }
-types_rel = { path = "../../../../_support/types/rel" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-planner_seams = { path = "../../plan/planner_seams" }
-allpaths = { path = "../allpaths" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-init_small = { path = "../../../utils/init/init_small" }
-lsyscache = { path = "../../../utils/cache/lsyscache" }
-pg_locale_seams = { path = "../../../utils/adt/pg_locale_seams" }
-pgrc_zonequal = { path = "../../util/pgrc_zonequal" }
-spccache = { path = "../../../utils/cache/spccache" }
-table = { path = "../../../access/table/table" }
-tablesample = { path = "../../../access/tablesample/tablesample" }
-tidbitmap = { path = "../../../nodes/tidbitmap" }
-vars = { path = "../../util/vars" }
-nodes_core = { path = "../../../nodes/nodes_core" }
+pgsync = { workspace = true }
+mcx = { workspace = true }
+fp_contract = { workspace = true }
+order_key = { workspace = true }
+cost_profile = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_pathnodes = { workspace = true }
+types_rel = { workspace = true }
+types_tuple = { workspace = true }
+planner_seams = { workspace = true }
+allpaths = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+lsyscache = { workspace = true }
+pg_locale_seams = { workspace = true }
+pgrc_zonequal = { workspace = true }
+spccache = { workspace = true }
+table = { workspace = true }
+tablesample = { workspace = true }
+tidbitmap = { workspace = true }
+vars = { workspace = true }
+nodes_core = { workspace = true }
 
 [dev-dependencies]
-datum = { path = "../../../../_support/types/datum" }
+datum = { workspace = true }

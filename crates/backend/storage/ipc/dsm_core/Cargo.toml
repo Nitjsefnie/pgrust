@@ -9,22 +9,22 @@ name = "dsm_core"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_guc = { path = "../../../../_support/types/types_guc" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-mcx = { path = "../../../../_support/mcx" }
-elog = { path = "../../../utils/error/elog" }
-fd = { path = "../../file/fd" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-guc_seams = { path = "../../../utils/misc/guc_seams" }
-init_small = { path = "../../../utils/init/init_small" }
-lwlock = { path = "../../lmgr/lwlock" }
-ipc_seams = { path = "../ipc_seams" }
-pg_prng_seams = { path = "../../../../port/pg_prng_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_guc = { workspace = true }
+types_storage = { workspace = true }
+mcx = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
+guc_tables = { workspace = true }
+guc_seams = { workspace = true }
+init_small = { workspace = true }
+lwlock = { workspace = true }
+ipc_seams = { workspace = true }
+pg_prng_seams = { workspace = true }
+waitevent_seams = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-shmem_seams = { path = "../shmem_seams" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
+shmem_seams = { workspace = true }
+xact_seams = { workspace = true }

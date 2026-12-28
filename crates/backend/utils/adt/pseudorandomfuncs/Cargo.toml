@@ -5,13 +5,13 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-fp_contract = { path = "../../../../_support/fp_contract" }
-adt_numeric = { path = "../numeric" }
-adt_timestamp = { path = "../adt_timestamp" }
-datum = { path = "../../../../_support/types/datum" }
-init_small = { path = "../../init/init_small" }
-pg_prng = { path = "../../../../common/pg_prng" }
-pg_strong_random = { path = "../../../../port/pg_strong_random" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
+fp_contract = { workspace = true }
+adt_numeric = { workspace = true }
+adt_timestamp = { workspace = true }
+datum = { workspace = true }
+init_small = { workspace = true }
+pg_prng = { workspace = true }
+pg_strong_random = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }

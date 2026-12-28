@@ -9,36 +9,36 @@ name = "lmgr_proc"
 path = "src/lib.rs"
 
 [dependencies]
-memledger = { path = "../../../../_support/memledger" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-init_small = { path = "../../../utils/init/init_small" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-lwlock = { path = "../lwlock" }
-lmgr_proc_seams = { path = "../lmgr_proc_seams" }
-lock_seams = { path = "../lock_seams" }
-deadlock_seams = { path = "../deadlock_seams" }
-condition_variable_seams = { path = "../condition_variable_seams" }
-s_lock_seams = { path = "../s_lock_seams" }
-pg_sema_seams = { path = "../../../port/pg_sema_seams" }
-pmsignal_seams = { path = "../../ipc/pmsignal_seams" }
-procarray_seams = { path = "../../ipc/procarray_seams" }
-latch_seams = { path = "../../ipc/latch_seams" }
-ipc_seams = { path = "../../ipc/ipc_seams" }
+memledger = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+init_small = { workspace = true }
+guc_tables = { workspace = true }
+lwlock = { workspace = true }
+lmgr_proc_seams = { workspace = true }
+lock_seams = { workspace = true }
+deadlock_seams = { workspace = true }
+condition_variable_seams = { workspace = true }
+s_lock_seams = { workspace = true }
+pg_sema_seams = { workspace = true }
+pmsignal_seams = { workspace = true }
+procarray_seams = { workspace = true }
+latch_seams = { workspace = true }
+ipc_seams = { workspace = true }
 # regression: exit-committed unwind payload types (ProcExitThread /
 # KilledBySignal) for the panic-robust PGPROC release in ProcKill /
 # KillRetainedProc.
-ipc = { path = "../../ipc/ipc" }
-shmem_seams = { path = "../../ipc/shmem_seams" }
-syncrep_seams = { path = "../../../replication/syncrep_seams" }
-autovacuum_seams = { path = "../../../postmaster/autovacuum_seams" }
-timeout_seams = { path = "../../../utils/misc/timeout_seams" }
-miscinit_seams = { path = "../../../utils/init/miscinit_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+ipc = { workspace = true }
+shmem_seams = { workspace = true }
+syncrep_seams = { workspace = true }
+autovacuum_seams = { workspace = true }
+timeout_seams = { workspace = true }
+miscinit_seams = { workspace = true }
+waitevent_seams = { workspace = true }
 # D6 connection admission queue (connqueue.rs): LOG lines, hangup poll,
 # shutdown-interrupt drain, silent reap.
-types_dest = { path = "../../../../_support/types/types_dest" }
-elog = { path = "../../../utils/error/elog" }
-pqcomm_seams = { path = "../../../libpq/pqcomm_seams" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
+types_dest = { workspace = true }
+elog = { workspace = true }
+pqcomm_seams = { workspace = true }
+postgres_seams = { workspace = true }

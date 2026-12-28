@@ -34,22 +34,22 @@ antithesis = ["dep:antithesis_sdk"]
 
 [dependencies]
 antithesis_sdk = { version = "0.2.9", optional = true }
-pgsync = { path = "../../_support/pgsync" }
+pgsync = { workspace = true }
 # contracts: cell_id = sha256(canonical cell.json); the workspace sha2 port
 # (zero dependencies) instead of a crates.io sha2.
-pg_sha2 = { path = "../../common/sha2" }
+pg_sha2 = { workspace = true }
 # client: md5 auth ladder rung (zero-dependency workspace port); SCRAM's
 # HMAC/PBKDF2 ride pg_sha2 directly (scram_common pulls backend seams).
-pg_md5 = { path = "../../common/md5" }
+pg_md5 = { workspace = true }
 # gramwalk: the grammar-derived generation module walks the SAME vendored
 # 18.3 bison automaton the parser runs on (gram_core::tables) and renders
 # terminals from the scanner's keyword list — no duplicated tables.
-gram_core = { path = "../../backend/parser/gram_core" }
-keywords = { path = "../../common/keywords" }
-scan_fgram = { path = "../../backend/parser/scan_fgram" }
+gram_core = { workspace = true }
+keywords = { workspace = true }
+scan_fgram = { workspace = true }
 
 [dev-dependencies]
 # gramwalk's parse-rate pin re-parses generated statements with the real
 # parser entry point.
-mcx = { path = "../../_support/mcx" }
-parser_seams = { path = "../../backend/parser/parser_seams" }
+mcx = { workspace = true }
+parser_seams = { workspace = true }

@@ -5,10 +5,10 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
-pg_sha2 = { path = "../sha2" }
-pg_hmac = { path = "../hmac" }
-pg_b64 = { path = "../base64" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-secure_zero = { path = "../../_support/secure_zero" }
+mcx = { workspace = true }
+types_error = { workspace = true }
+pg_sha2 = { workspace = true }
+pg_hmac = { workspace = true }
+pg_b64 = { workspace = true }
+postgres_seams = { workspace = true }
+secure_zero = { workspace = true }

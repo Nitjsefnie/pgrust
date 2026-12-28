@@ -5,6 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-seam_core = { path = "../../../_support/seam_core" }
-types_error = { path = "../../../_support/types/types_error" }
-plancache = { path = "../../utils/cache/plancache" }
+seam_core = { workspace = true }
+types_error = { workspace = true }
+plancache = { workspace = true }

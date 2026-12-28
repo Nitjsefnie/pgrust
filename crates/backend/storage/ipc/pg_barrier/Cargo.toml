@@ -12,14 +12,14 @@ path = "src/lib.rs"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [dependencies]
-init_small = { path = "../../../utils/init/init_small" }
+init_small = { workspace = true }
 # PERMIT-S2 absorb (compose §1.3): sync types come from pgsync, THE single
 # world-cfg point (native = std re-export; --cfg loom = loom's checked types).
-pgsync = { path = "../../../../_support/pgsync" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-types_error = { path = "../../../../_support/types/types_error" }
-waiter = { path = "../waiter" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+pgsync = { workspace = true }
+postgres_seams = { workspace = true }
+types_error = { workspace = true }
+waiter = { workspace = true }
+waitevent_seams = { workspace = true }
 
 # Model glue only: the cfg(loom) park route still uses loom::lazy_static! /
 # loom::thread_local! (per-iteration reset — no pgsync papering exists nor

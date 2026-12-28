@@ -14,5 +14,5 @@ path = "src/lib.rs"
 # so the CI cluster unit gates can exercise adversarial inputs without buffers,
 # relations, or executor wiring. Wiring (inc-2) adds the real seams.
 [dependencies]
-runtime = { path = "../../executor/runtime" }
-types_core = { path = "../../../_support/types/types_core" }
+runtime = { workspace = true }
+types_core = { workspace = true }

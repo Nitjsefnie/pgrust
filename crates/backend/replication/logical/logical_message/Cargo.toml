@@ -9,10 +9,10 @@ name = "logical_message"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-init_small = { path = "../../../utils/init/init_small" }
-xact = { path = "../../../access/transam/xact" }
-xloginsert = { path = "../../../access/transam/xloginsert" }
-transam_xlog = { path = "../../../access/transam/transam_xlog" }
-xlogreader_seams = { path = "../../../access/transam/xlogreader_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+init_small = { workspace = true }
+xact = { workspace = true }
+xloginsert = { workspace = true }
+transam_xlog = { workspace = true }
+xlogreader_seams = { workspace = true }

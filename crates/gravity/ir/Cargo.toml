@@ -13,7 +13,7 @@ path = "src/lib.rs"
 # owner named at its birth (memledger Owner).
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
 mcx = { path = "../../_support/mcx", features = ["std"] }
-memledger = { path = "../../_support/memledger" }
+memledger = { workspace = true }
 
 [features]
 # The text loader (text.rs: read_sexp, parse_program): test input only, out of the product build.

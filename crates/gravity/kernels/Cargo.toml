@@ -11,18 +11,18 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
-gravity_abi = { path = "../abi" }
-gravity_dict = { path = "../dict" }
-gravity_fn = { path = "../fn" }
+gravity_abi = { workspace = true }
+gravity_dict = { workspace = true }
+gravity_fn = { workspace = true }
 
 [dev-dependencies]
 # the integration-test rig, compiled once as a lib (BD-12): the test files say `use gravity_kernels_rig as common;`
-gravity_kernels_rig = { path = "../kernels_rig" }
+gravity_kernels_rig = { workspace = true }
 # the walks' fit test (dict/strategies/front_light.rs `fit`): the cost home's least squares
-cost_profile = { path = "../../_support/cost_profile" }
-gravity_program = { path = "../program" }
+cost_profile = { workspace = true }
+gravity_program = { workspace = true }
 # D1293: tests/d1293_compare_error.rs arms the collation compare seam to raise
-pg_locale_seams = { path = "../../backend/utils/adt/pg_locale_seams" }
+pg_locale_seams = { workspace = true }
 
 [features]
 # The hand kernel bodies (docs/gravity/kernels.md "Build"): off in the server build; the hand programs, the lab rigs and the tests that drive them turn it on.

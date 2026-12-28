@@ -11,125 +11,125 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-bufmgr_seams = { path = "../../backend/storage/buffer/bufmgr_seams" } # inputs/knobs/grant.rs D4064: the shared_buffers row reads the live pool size
-catalog_seams = { path = "../../backend/catalog/catalog_seams" } # runner/point/select.rs (pglpoint S1): a system table is declined
-fmgr_core = { path = "../../backend/utils/fmgr/fmgr_core" } # runner/point/probe.rs (pglpoint S1): the scan keys' sk_func
-lmgr_seams = { path = "../../backend/storage/lmgr/lmgr_seams" } # runner/point/select.rs (pglpoint S1): the index lock the planner took, held
-miscinit_seams = { path = "../../backend/utils/init/miscinit_seams" } # runner/point/skip.rs (pgrust.point_noplan): the role a memo slot is filed for
-gravity_deps = { path = "../deps" }
-heaptoast = { path = "../../backend/access/heap/heaptoast" }
-numutils = { path = "../../backend/utils/adt/numutils" }
-gravity_abi = { path = "../abi" }
-gravity_driver = { path = "../driver" }
-gravity_hosts = { path = "../hosts" }
-gravity_fn = { path = "../fn" }
-gravity_kernels = { path = "../kernels" }
-gravity_program = { path = "../program" }
-gravity_wire = { path = "../wire" }
-gravity_lower = { path = "../lower" }
-gravity_lowerv4 = { path = "../lowerv4" }
+leader_tls = { workspace = true }
+bufmgr_seams = { workspace = true } # inputs/knobs/grant.rs D4064: the shared_buffers row reads the live pool size
+catalog_seams = { workspace = true } # runner/point/select.rs (pglpoint S1): a system table is declined
+fmgr_core = { workspace = true } # runner/point/probe.rs (pglpoint S1): the scan keys' sk_func
+lmgr_seams = { workspace = true } # runner/point/select.rs (pglpoint S1): the index lock the planner took, held
+miscinit_seams = { workspace = true } # runner/point/skip.rs (pgrust.point_noplan): the role a memo slot is filed for
+gravity_deps = { workspace = true }
+heaptoast = { workspace = true }
+numutils = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_driver = { workspace = true }
+gravity_hosts = { workspace = true }
+gravity_fn = { workspace = true }
+gravity_kernels = { workspace = true }
+gravity_program = { workspace = true }
+gravity_wire = { workspace = true }
+gravity_lower = { workspace = true }
+gravity_lowerv4 = { workspace = true }
 # D3887: the abort poll of host loops and the poll-gap probe.
-cancelpoll = { path = "../../_support/cancelpoll" }
-fires = { path = "../../_support/fires" }
-gravity_decompose = { path = "../decompose" }
-gravity_backend = { path = "../backend" }
-gravity_expr = { path = "../expr" }
-guc_seams = { path = "../../backend/utils/misc/guc_seams" }
-combocid_seams = { path = "../../backend/utils/time/combocid_seams" }
-mcx = { path = "../../_support/mcx" }
+cancelpoll = { workspace = true }
+fires = { workspace = true }
+gravity_decompose = { workspace = true }
+gravity_backend = { workspace = true }
+gravity_expr = { workspace = true }
+guc_seams = { workspace = true }
+combocid_seams = { workspace = true }
+mcx = { workspace = true }
 # planprod P6-b: a template's lists in its root (`admit::TplVec`: allocator-api2's Vec over mcx::RootA)
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
-datum = { path = "../../_support/types/datum" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_nodes = { path = "../../_support/types/nodes" }
-types_portal = { path = "../../_support/types/portal" }
-types_rel = { path = "../../_support/types/rel" }
-types_scan = { path = "../../_support/types/types_scan" }
-types_slot = { path = "../../_support/types/types_slot" }
-types_snapshot = { path = "../../_support/types/snapshot" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-types_dest = { path = "../../_support/types/types_dest" }
-tcop_dest = { path = "../../backend/tcop/dest" }
-tuplestore = { path = "../../backend/utils/sort/tuplestore" }
-portalmem = { path = "../../backend/utils/mmgr/portalmem" }
-lsyscache = { path = "../../backend/utils/cache/lsyscache" }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_portal = { workspace = true }
+types_rel = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_snapshot = { workspace = true }
+types_tuple = { workspace = true }
+types_dest = { workspace = true }
+tcop_dest = { workspace = true }
+tuplestore = { workspace = true }
+portalmem = { workspace = true }
+lsyscache = { workspace = true }
 # GENP-1 (D3004): the one read-only planner seam, scan_restriction_rows
-planner_seams = { path = "../../backend/optimizer/plan/planner_seams" }
-exectuples = { path = "../../backend/executor/exectuples" }
-types_storage = { path = "../../_support/types/types_storage" }
-clauses = { path = "../../backend/optimizer/util/clauses" }
-execexpr = { path = "../../backend/executor/execexpr" }
-execpartition = { path = "../../backend/executor/execpartition" }
-executils = { path = "../../backend/executor/executils" }
-indexam = { path = "../../backend/access/index/indexam" }
-table = { path = "../../backend/access/table/table" }
-tableam = { path = "../../backend/access/table/tableam" } # runner/point/probe.rs (pglpoint S1): the scan's slot (table_slot_create, as ExecInitIndexScan)
-tableam_vocab = { path = "../../backend/access/table/tableam_vocab" }
-pgrc_front = { path = "../../backend/access/pgrcolumnar/pgrc_front" }
-gravity_parallel = { path = "../parallel" }
-guc_tables = { path = "../../backend/utils/misc/guc_tables" }
-guc = { path = "../../backend/utils/misc/guc" }
-tupdesc = { path = "../../backend/access/common/tupdesc" }
-plancache = { path = "../../backend/utils/cache/plancache" }
-plancache_portal_seams = { path = "../../backend/utils/cache/plancache_portal_seams" }
-gravity_entry_seams = { path = "../../backend/tcop/gravity_entry_seams" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-pqcomm_seams = { path = "../../backend/libpq/pqcomm_seams" } # inputs/knobs/grant.rs: a queued statement's look at its client
+planner_seams = { workspace = true }
+exectuples = { workspace = true }
+types_storage = { workspace = true }
+clauses = { workspace = true }
+execexpr = { workspace = true }
+execpartition = { workspace = true }
+executils = { workspace = true }
+indexam = { workspace = true }
+table = { workspace = true }
+tableam = { workspace = true } # runner/point/probe.rs (pglpoint S1): the scan's slot (table_slot_create, as ExecInitIndexScan)
+tableam_vocab = { workspace = true }
+pgrc_front = { workspace = true }
+gravity_parallel = { workspace = true }
+guc_tables = { workspace = true }
+guc = { workspace = true }
+tupdesc = { workspace = true }
+plancache = { workspace = true }
+plancache_portal_seams = { workspace = true }
+gravity_entry_seams = { workspace = true }
+postgres_seams = { workspace = true }
+pqcomm_seams = { workspace = true } # inputs/knobs/grant.rs: a queued statement's look at its client
 # C9: the cancel-at-step witness lever sends its statement's backend a SIGINT
-procsignal_seams = { path = "../../backend/storage/ipc/procsignal_seams" }
-timeout_seams = { path = "../../backend/utils/misc/timeout_seams" }
-snapmgr = { path = "../../backend/utils/time/snapmgr" }
-injection_point = { path = "../../backend/utils/misc/injection_point" }
-xact = { path = "../../backend/access/transam/xact" }
-trigger = { path = "../../backend/commands/trigger" }
-init_small = { path = "../../backend/utils/init/init_small" }
+procsignal_seams = { workspace = true }
+timeout_seams = { workspace = true }
+snapmgr = { workspace = true }
+injection_point = { workspace = true }
+xact = { workspace = true }
+trigger = { workspace = true }
+init_small = { workspace = true }
 # D4579: DROP DATABASE's forget-database hook (the program tier lets the dropped database's programs go); lib.rs C3 S4c test
-l2cache = { path = "../../backend/utils/cache/l2cache" }
-elog = { path = "../../backend/utils/error/elog" }
+l2cache = { workspace = true }
+elog = { workspace = true }
 # B2-31: the session TimeZone's identity inputs/front.rs lends normalize's timestamptz retype (an admission's zone stamp)
-pgtz = { path = "../../backend/timezone/pgtz" }
+pgtz = { workspace = true }
 # SRC-07: the session zone's offset spread around a timestamptz constant (pg_next_dst_boundary), normalize `implied`
-localtime = { path = "../../backend/timezone/localtime" }
-relcache_seams = { path = "../../backend/utils/cache/relcache_seams" }
+localtime = { workspace = true }
+relcache_seams = { workspace = true }
 # SRC-38: a heap site's key domain from pg_statistic (statement.rs stats_range)
-syscache_seams = { path = "../../backend/utils/cache/syscache_seams" }
-catcache_seams = { path = "../../backend/utils/cache/catcache_seams" }
-types_resowner = { path = "../../_support/types/types_resowner" }
-pgsync = { path = "../../_support/pgsync" }
-pg_clock = { path = "../../port/pg_clock" }
-mempolicy = { path = "../../_support/mempolicy" }
-memledger = { path = "../../_support/memledger" }
+syscache_seams = { workspace = true }
+catcache_seams = { workspace = true }
+types_resowner = { workspace = true }
+pgsync = { workspace = true }
+pg_clock = { workspace = true }
+mempolicy = { workspace = true }
+memledger = { workspace = true }
 # the entry crate folded in (v5 admit): the executor seams over the runner
-execmain_seams = { path = "../../backend/executor/execmain_seams" }
-pquery = { path = "../../backend/tcop/pquery" }
-spi = { path = "../../backend/executor/spi" }
-stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
+execmain_seams = { workspace = true }
+pquery = { workspace = true }
+spi = { workspace = true }
+stack_depth_core = { workspace = true }
 # D421 (V4R-82): the identity plan copy, the tid sidecar
-copyfuncs = { path = "../../backend/nodes/copyfuncs" }
-format_type = { path = "../../backend/utils/adt/format_type" } # admit/row_types.rs: PostgreSQL's detail of a mismatch
-nodes_core = { path = "../../backend/nodes/nodes_core" }
+copyfuncs = { workspace = true }
+format_type = { workspace = true } # admit/row_types.rs: PostgreSQL's detail of a mismatch
+nodes_core = { workspace = true }
 # M12 Row D (D1717): pgBufferUsage around a served EXPLAIN ANALYZE run
-instrument = { path = "../../backend/executor/instrument" }
+instrument = { workspace = true }
 # W1: the GravityMemory wait event around a memory wait
-waitevent = { path = "../../backend/utils/activity/waitevent" }
+waitevent = { workspace = true }
 # memory step 3b: the history file (pg_stat/pgrust_gravity_grant_feedback): its I/O, CRC-32C and the build id
-fd = { path = "../../backend/storage/file/fd" }
-crc32c = { path = "../../port/crc32c" }
+fd = { workspace = true }
+crc32c = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-pgrc_read = { path = "../../backend/access/pgrcolumnar/pgrc_read" } # m3_fetch.rs test: FetchRecipe::for_test's registry
+pgrc_read = { workspace = true } # m3_fetch.rs test: FetchRecipe::for_test's registry
 gravity_parallel = { path = "../parallel", features = ["fixture-pool"] }
 gravity_program = { path = "../program", features = ["hand", "rig"] }
-plancache_portal_seams = { path = "../../backend/utils/cache/plancache_portal_seams" }
-gravity_entry_seams = { path = "../../backend/tcop/gravity_entry_seams" }
-sql_functions_seams = { path = "../../backend/executor/sql_functions_seams" } # d1217_sqlfn_store.rs
-xact_seams = { path = "../../backend/access/transam/xact_seams" } # inputs/front.rs src07_spread: pg_tzset reads the subtransaction id
-xact_portal_seams = { path = "../../backend/access/transam/xact_portal_seams" } # portal_status.rs, with the two below
-resowner_seams = { path = "../../backend/utils/resowner/resowner_seams" }
-resowner_portal_seams = { path = "../../backend/utils/resowner/resowner_portal_seams" }
+plancache_portal_seams = { workspace = true }
+gravity_entry_seams = { workspace = true }
+sql_functions_seams = { workspace = true } # d1217_sqlfn_store.rs
+xact_seams = { workspace = true } # inputs/front.rs src07_spread: pg_tzset reads the subtransaction id
+xact_portal_seams = { workspace = true } # portal_status.rs, with the two below
+resowner_seams = { workspace = true }
+resowner_portal_seams = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # gravity_exec_suite (tests/gravity_exec_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct runs it

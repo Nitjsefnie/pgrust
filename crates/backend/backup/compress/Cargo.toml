@@ -9,14 +9,14 @@ name = "basebackup_compress"
 path = "src/lib.rs"
 
 [dependencies]
-elog = { path = "../../utils/error/elog" }
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-sink = { path = "../sink" }
-compression = { path = "../../../common/compression" }
+elog = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+sink = { workspace = true }
+compression = { workspace = true }
 # zlib CRC-32 for the gzip member trailer (RFC 1952).
-crc32c = { path = "../../../port/crc32c" }
+crc32c = { workspace = true }
 # gzip body: raw DEFLATE via miniz_oxide (pure Rust; already in-tree for pgcrypto).
 miniz_oxide = "0.8"
 # lz4: LZ4 frame format via lz4_flex (pure Rust; already in-tree for pgrcolumnar).

@@ -6,8 +6,8 @@ publish.workspace = true
 license = "Apache-2.0 WITH LLVM-exception"
 
 [dependencies]
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
+mcx = { workspace = true }
+types_error = { workspace = true }
 
 [features]
 upstream-oracle = []

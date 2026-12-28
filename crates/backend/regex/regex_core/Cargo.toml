@@ -10,25 +10,25 @@ name = "regex_core"
 path = "src/lib.rs"
 
 [dependencies]
-seam_core = { path = "../../../_support/seam_core" }
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-regex = { path = "../../../_support/types/regex" }
-locale = { path = "../../../_support/types/locale" }
-regex_core_seams = { path = "../regex_core_seams" }
-pg_locale_seams = { path = "../../utils/adt/pg_locale_seams" }
-pg_locale = { path = "../../utils/adt/pg_locale" }
-mbutils_seams = { path = "../../utils/mb/mbutils_seams" }
-stack_depth = { path = "../../utils/misc/stack_depth" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-init_small = { path = "../../utils/init/init_small" }
-unicode_category = { path = "../../../common/unicode_category" }
-unicode_case = { path = "../../../common/unicode_case" }
+seam_core = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+regex = { workspace = true }
+locale = { workspace = true }
+regex_core_seams = { workspace = true }
+pg_locale_seams = { workspace = true }
+pg_locale = { workspace = true }
+mbutils_seams = { workspace = true }
+stack_depth = { workspace = true }
+postgres_seams = { workspace = true }
+init_small = { workspace = true }
+unicode_category = { workspace = true }
+unicode_case = { workspace = true }
 
 [dev-dependencies]
-regex = { path = "../../../_support/types/regex" }
-types_core = { path = "../../../_support/types/types_core" }
+regex = { workspace = true }
+types_core = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # regex_core_suite (tests/regex_core_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct runs it once

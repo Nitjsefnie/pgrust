@@ -5,53 +5,53 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_snapshot = { path = "../../../../_support/types/snapshot" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-lwlock = { path = "../../lmgr/lwlock" }
-lmgr_proc = { path = "../../lmgr/lmgr_proc" }
-lmgr_proc_seams = { path = "../../lmgr/lmgr_proc_seams" }
-procarray_seams = { path = "../procarray_seams" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_snapshot = { workspace = true }
+types_storage = { workspace = true }
+lwlock = { workspace = true }
+lmgr_proc = { workspace = true }
+lmgr_proc_seams = { workspace = true }
+procarray_seams = { workspace = true }
+xact_seams = { workspace = true }
 # Direct dep for the per-snapshot curcid read (GetCurrentCommandId(false) is a
 # TLS mirror load; the seam fn-pointer defeated inlining on the reuse HIT).
-xact = { path = "../../../access/transam/xact" }
-transam_seams = { path = "../../../access/transam/transam_seams" }
-subtrans_seams = { path = "../../../access/transam/subtrans_seams" }
-transam_xlog_seams = { path = "../../../access/transam/transam_xlog_seams" }
-twophase_seams = { path = "../../../access/transam/twophase_seams" }
-xlogutils = { path = "../../../access/transam/xlogutils" }
-timestamp_seams = { path = "../../../utils/adt/timestamp_seams" }
-varsup = { path = "../../../access/transam/varsup" }
-types_rel = { path = "../../../../_support/types/rel" }
-catalog_seams = { path = "../../../catalog/catalog_seams" }
-init_small = { path = "../../../utils/init/init_small" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-shmem = { path = "../shmem" }
-elog = { path = "../../../utils/error/elog" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-superuser_seams = { path = "../../../utils/misc/superuser_seams" }
-acl_seams = { path = "../../../utils/adt/acl_seams" }
-dbcommands_seams = { path = "../../../commands/dbcommands_seams" }
-procsignal = { path = "../procsignal" }
+xact = { workspace = true }
+transam_seams = { workspace = true }
+subtrans_seams = { workspace = true }
+transam_xlog_seams = { workspace = true }
+twophase_seams = { workspace = true }
+xlogutils = { workspace = true }
+timestamp_seams = { workspace = true }
+varsup = { workspace = true }
+types_rel = { workspace = true }
+catalog_seams = { workspace = true }
+init_small = { workspace = true }
+guc_tables = { workspace = true }
+shmem = { workspace = true }
+elog = { workspace = true }
+postgres_seams = { workspace = true }
+superuser_seams = { workspace = true }
+acl_seams = { workspace = true }
+dbcommands_seams = { workspace = true }
+procsignal = { workspace = true }
 libc = "0.2"
 
-miscinit_seams = { path = "../../../utils/init/miscinit_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+miscinit_seams = { workspace = true }
+waitevent_seams = { workspace = true }
 
 [dev-dependencies]
-pg_sema_seams = { path = "../../../port/pg_sema_seams" }
-s_lock_seams = { path = "../../lmgr/s_lock_seams" }
-latch_seams = { path = "../latch_seams" }
-ipc_seams = { path = "../ipc_seams" }
-deadlock_seams = { path = "../../lmgr/deadlock_seams" }
-pmsignal_seams = { path = "../pmsignal_seams" }
-lock_seams = { path = "../../lmgr/lock_seams" }
-timeout_seams = { path = "../../../utils/misc/timeout_seams" }
-shmem_seams = { path = "../shmem_seams" }
-condition_variable_seams = { path = "../../lmgr/condition_variable_seams" }
-syncrep_seams = { path = "../../../replication/syncrep_seams" }
-autovacuum_seams = { path = "../../../postmaster/autovacuum_seams" }
-lock = { path = "../../lmgr/lock" }
+pg_sema_seams = { workspace = true }
+s_lock_seams = { workspace = true }
+latch_seams = { workspace = true }
+ipc_seams = { workspace = true }
+deadlock_seams = { workspace = true }
+pmsignal_seams = { workspace = true }
+lock_seams = { workspace = true }
+timeout_seams = { workspace = true }
+shmem_seams = { workspace = true }
+condition_variable_seams = { workspace = true }
+syncrep_seams = { workspace = true }
+autovacuum_seams = { workspace = true }
+lock = { workspace = true }

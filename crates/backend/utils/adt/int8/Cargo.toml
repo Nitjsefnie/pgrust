@@ -5,15 +5,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-clauses_seams = { path = "../../../optimizer/util/clauses_seams" }
-datum = { path = "../../../../_support/types/datum" }
-funcapi = { path = "../../fmgr/funcapi" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-hashfn = { path = "../../../../common/hashfn" }
-mcx = { path = "../../../../_support/mcx" }
-numutils = { path = "../numutils" }
-pqformat = { path = "../../../libpq/pqformat" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
+clauses_seams = { workspace = true }
+datum = { workspace = true }
+funcapi = { workspace = true }
+types_nodes = { workspace = true }
+hashfn = { workspace = true }
+mcx = { workspace = true }
+numutils = { workspace = true }
+pqformat = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }

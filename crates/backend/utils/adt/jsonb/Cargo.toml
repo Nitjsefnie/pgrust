@@ -9,38 +9,38 @@ name = "adt_jsonb"
 path = "src/lib.rs"
 
 [dependencies]
-adt_json = { path = "../json" }
-adt_jsonpath = { path = "../jsonpath" }
-gin_vocab = { path = "../../../access/gin/gin_vocab" }
-stack_depth = { path = "../../misc/stack_depth" }
-fmgr_seams = { path = "../../fmgr/fmgr_seams" }
-funcapi = { path = "../../fmgr/funcapi" }
-heaptuple = { path = "../../../access/common/heaptuple" }
-lsyscache = { path = "../../cache/lsyscache" }
-tupdesc = { path = "../../../access/common/tupdesc" }
-typcache_seams = { path = "../../cache/typcache_seams" }
-tuplestore = { path = "../../sort/tuplestore" }
-init_small = { path = "../../init/init_small" }
-adt_numeric = { path = "../numeric" }
-arrayfuncs = { path = "../arrayfuncs" }
-datum = { path = "../../../../_support/types/datum" }
-hashfn = { path = "../../../../common/hashfn" }
-pg_string = { path = "../../../../common/string" }
-mbutils = { path = "../../mb/mbutils" }
-mcx = { path = "../../../../_support/mcx" }
-pqformat = { path = "../../../libpq/pqformat" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-varlena = { path = "../varlena" }
+adt_json = { workspace = true }
+adt_jsonpath = { workspace = true }
+gin_vocab = { workspace = true }
+stack_depth = { workspace = true }
+fmgr_seams = { workspace = true }
+funcapi = { workspace = true }
+heaptuple = { workspace = true }
+lsyscache = { workspace = true }
+tupdesc = { workspace = true }
+typcache_seams = { workspace = true }
+tuplestore = { workspace = true }
+init_small = { workspace = true }
+adt_numeric = { workspace = true }
+arrayfuncs = { workspace = true }
+datum = { workspace = true }
+hashfn = { workspace = true }
+pg_string = { workspace = true }
+mbutils = { workspace = true }
+mcx = { workspace = true }
+pqformat = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+varlena = { workspace = true }
 
 [dependencies.detoast_seams]
 path = "../../../access/common/detoast_seams"
 
 [dev-dependencies]
-adt_int = { path = "../int" }
-pg_locale_seams = { path = "../pg_locale_seams" }
-syscache_seams = { path = "../../cache/syscache_seams" }
-wchar = { path = "../../../../common/wchar" }
+adt_int = { workspace = true }
+pg_locale_seams = { workspace = true }
+syscache_seams = { workspace = true }
+wchar = { workspace = true }

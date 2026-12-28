@@ -9,11 +9,11 @@ name = "throttle"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-sink = { path = "../sink" }
-timestamp_seams = { path = "../../utils/adt/timestamp_seams" }
-latch_seams = { path = "../../storage/ipc/latch_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+sink = { workspace = true }
+timestamp_seams = { workspace = true }
+latch_seams = { workspace = true }
+postgres_seams = { workspace = true }

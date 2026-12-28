@@ -9,11 +9,11 @@ name = "test_custom_types"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../_support/mcx" }
-datum = { path = "../../_support/types/datum" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
-adt_int = { path = "../../backend/utils/adt/int" }
-guc_tables = { path = "../../backend/utils/misc/guc_tables" }
-commands_analyze = { path = "../../backend/commands/analyze" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+dfmgr = { workspace = true }
+adt_int = { workspace = true }
+guc_tables = { workspace = true }
+commands_analyze = { workspace = true }

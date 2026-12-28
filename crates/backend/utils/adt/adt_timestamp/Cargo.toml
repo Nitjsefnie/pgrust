@@ -9,37 +9,37 @@ name = "adt_timestamp"
 path = "src/lib.rs"
 
 [dependencies]
-fp_contract = { path = "../../../../_support/fp_contract" }
-clauses_seams = { path = "../../../optimizer/util/clauses_seams" }
-pg_clock = { path = "../../../../port/pg_clock" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
+fp_contract = { workspace = true }
+clauses_seams = { workspace = true }
+pg_clock = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
 types_fmgr = { package = "types_fmgr", path = "../../../../_support/types/fmgr" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-pqformat = { path = "../../../libpq/pqformat" }
-hashfn = { path = "../../../../common/hashfn" }
+datum = { workspace = true }
+mcx = { workspace = true }
+stringinfo = { workspace = true }
+pqformat = { workspace = true }
+hashfn = { workspace = true }
 numeric = { package = "adt_numeric", path = "../numeric" }
-detoast_seams = { path = "../../../access/common/detoast_seams" }
-numutils = { path = "../numutils" }
-adt_datetime = { path = "../adt_datetime" }
+detoast_seams = { workspace = true }
+numutils = { workspace = true }
+adt_datetime = { workspace = true }
 float = { package = "adt_float", path = "../float" }
-localtime = { path = "../../../timezone/localtime" }
-pgtz = { path = "../../../timezone/pgtz" }
-strftime = { path = "../../../timezone/strftime" }
-timestamp_seams = { path = "../timestamp_seams" }
-xact = { path = "../../../access/transam/xact" }
-elog = { path = "../../error/elog" }
-funcapi = { path = "../../fmgr/funcapi" }
-heaptuple = { path = "../../../access/common/heaptuple" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-nodes_core = { path = "../../../nodes/nodes_core" }
-mbutils = { path = "../../mb/mbutils" }
+localtime = { workspace = true }
+pgtz = { workspace = true }
+strftime = { workspace = true }
+timestamp_seams = { workspace = true }
+xact = { workspace = true }
+elog = { workspace = true }
+funcapi = { workspace = true }
+heaptuple = { workspace = true }
+types_tuple = { workspace = true }
+types_nodes = { workspace = true }
+nodes_core = { workspace = true }
+mbutils = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-guc_tables = { path = "../../misc/guc_tables" }
-fd = { path = "../../../storage/file/fd" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
+guc_tables = { workspace = true }
+fd = { workspace = true }
+xact_seams = { workspace = true }

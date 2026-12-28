@@ -9,4 +9,4 @@ name = "cost_profile"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../pgsync" }
+pgsync = { workspace = true }

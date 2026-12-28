@@ -9,7 +9,7 @@ name = "be_gssapi_common"
 path = "src/lib.rs"
 
 [dependencies]
-elog = { path = "../../utils/error/elog" }
-pgsync = { path = "../../../_support/pgsync" }
-types_error = { path = "../../../_support/types/types_error" }
+elog = { workspace = true }
+pgsync = { workspace = true }
+types_error = { workspace = true }
 libc = "0.2"

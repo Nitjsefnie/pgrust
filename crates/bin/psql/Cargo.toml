@@ -10,8 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-pg_path = { path = "../../port/pg_path" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-pgclient = { path = "../../interfaces/pgclient" }
-pg_locale = { path = "../../backend/utils/adt/pg_locale" }
-wchar = { path = "../../common/wchar" }
+pg_path = { workspace = true }
+mbutils = { workspace = true }
+pgclient = { workspace = true }
+pg_locale = { workspace = true }
+wchar = { workspace = true }

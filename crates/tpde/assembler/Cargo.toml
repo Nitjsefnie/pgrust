@@ -6,10 +6,10 @@ publish.workspace = true
 license = "Apache-2.0 WITH LLVM-exception"
 
 [dependencies]
-tpde_util = { path = "../util" }
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
-tpde_string_table = { path = "../string-table" }
+tpde_util = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+tpde_string_table = { workspace = true }
 
 [features]
 upstream-oracle = []

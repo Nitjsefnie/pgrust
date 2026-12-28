@@ -5,22 +5,22 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-seam_core = { path = "../../../../_support/seam_core" }
-formatting_seams = { path = "../formatting_seams" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+seam_core = { workspace = true }
+formatting_seams = { workspace = true }
 numeric = { path = "../numeric", package = "adt_numeric" }
 cash = { path = "../cash", package = "adt_cash" }
 oracle_compat = { path = "../oracle_compat", package = "adt_oracle_compat" }
-adt_datetime = { path = "../adt_datetime" }
-adt_timestamp = { path = "../adt_timestamp" }
-adt_date = { path = "../adt_date" }
-pg_locale = { path = "../pg_locale" }
-pg_locale_seams = { path = "../pg_locale_seams" }
-timestamp_seams = { path = "../timestamp_seams" }
-mbutils = { path = "../../mb/mbutils" }
-wchar = { path = "../../../../common/wchar" }
-init_small = { path = "../../init/init_small" }
+adt_datetime = { workspace = true }
+adt_timestamp = { workspace = true }
+adt_date = { workspace = true }
+pg_locale = { workspace = true }
+pg_locale_seams = { workspace = true }
+timestamp_seams = { workspace = true }
+mbutils = { workspace = true }
+wchar = { workspace = true }
+init_small = { workspace = true }

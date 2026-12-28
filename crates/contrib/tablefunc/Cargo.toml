@@ -9,24 +9,24 @@ name = "tablefunc"
 path = "src/lib.rs"
 
 [dependencies]
-fp_contract = { path = "../../_support/fp_contract" }
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-varlena = { path = "../../backend/utils/adt/varlena" }
+fp_contract = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+varlena = { workspace = true }
 adt_quote = { package = "adt_quote", path = "../../backend/utils/adt/quote" }
-format_type = { path = "../../backend/utils/adt/format_type" }
-funcapi = { path = "../../backend/utils/fmgr/funcapi" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-tupdesc = { path = "../../backend/access/common/tupdesc" }
-heaptuple = { path = "../../backend/access/common/heaptuple" }
-stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
-spi = { path = "../../backend/executor/spi" }
-pg_prng = { path = "../../common/pg_prng" }
+format_type = { workspace = true }
+funcapi = { workspace = true }
+mbutils = { workspace = true }
+tupdesc = { workspace = true }
+heaptuple = { workspace = true }
+stack_depth_core = { workspace = true }
+spi = { workspace = true }
+pg_prng = { workspace = true }
 rustc-hash = { version = "2", default-features = false }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
+dfmgr = { workspace = true }
 
 [dev-dependencies]

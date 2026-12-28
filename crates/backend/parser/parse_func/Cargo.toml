@@ -9,30 +9,30 @@ name = "parse_func"
 path = "src/lib.rs"
 
 [dependencies]
-parse_func_seams = { path = "../parse_func_seams" }
-readfuncs = { path = "../../nodes/readfuncs" }
-catalog_namespace = { path = "../../catalog/catalog_namespace" }
-clauses_seams = { path = "../../optimizer/util/clauses_seams" }
-coerce = { path = "../coerce" }
-elog = { path = "../../utils/error/elog" }
-format_type = { path = "../../utils/adt/format_type" }
-lsyscache = { path = "../../utils/cache/lsyscache" }
-parse_utilcmd = { path = "../parse_utilcmd" }
-parse_relation = { path = "../parse_relation" }
-funcapi = { path = "../../utils/fmgr/funcapi" }
-mbutils = { path = "../../utils/mb/mbutils" }
-mcx = { path = "../../../_support/mcx" }
-nodes_core = { path = "../../nodes/nodes_core" }
-parse_agg = { path = "../parse_agg" }
-parser_small1 = { path = "../parser_small1" }
-syscache_seams = { path = "../../utils/cache/syscache_seams" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
+parse_func_seams = { workspace = true }
+readfuncs = { workspace = true }
+catalog_namespace = { workspace = true }
+clauses_seams = { workspace = true }
+coerce = { workspace = true }
+elog = { workspace = true }
+format_type = { workspace = true }
+lsyscache = { workspace = true }
+parse_utilcmd = { workspace = true }
+parse_relation = { workspace = true }
+funcapi = { workspace = true }
+mbutils = { workspace = true }
+mcx = { workspace = true }
+nodes_core = { workspace = true }
+parse_agg = { workspace = true }
+parser_small1 = { workspace = true }
+syscache_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
 
 [dev-dependencies]
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-namespace_seams = { path = "../../catalog/namespace_seams" }
-datum = { path = "../../../_support/types/datum" }
-parse_target = { path = "../parse_target" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
+miscinit_seams = { workspace = true }
+namespace_seams = { workspace = true }
+datum = { workspace = true }
+parse_target = { workspace = true }
+types_tuple = { workspace = true }

@@ -9,9 +9,9 @@ name = "s_lock"
 path = "src/lib.rs"
 
 [dependencies]
-elog_seams = { path = "../../../utils/error/elog_seams" }
-types_error = { path = "../../../../_support/types/types_error" }
-waiter = { path = "../../ipc/waiter" }
-pg_prng = { path = "../../../../common/pg_prng" }
-s_lock_seams = { path = "../s_lock_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+elog_seams = { workspace = true }
+types_error = { workspace = true }
+waiter = { workspace = true }
+pg_prng = { workspace = true }
+s_lock_seams = { workspace = true }
+waitevent_seams = { workspace = true }

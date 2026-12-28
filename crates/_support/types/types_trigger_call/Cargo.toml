@@ -8,9 +8,9 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../types_core" }
-types_error = { path = "../types_error" }
-types_fmgr = { path = "../fmgr" }
-types_rel = { path = "../rel" }
-types_trigger = { path = "../types_trigger" }
-types_tuple = { path = "../types_tuple" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_rel = { workspace = true }
+types_trigger = { workspace = true }
+types_tuple = { workspace = true }

@@ -9,32 +9,32 @@ name = "xlogprefetcher"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
 types_fmgr = { package = "types_fmgr", path = "../../../../_support/types/fmgr" }
-datum = { path = "../../../../_support/types/datum" }
-elog = { path = "../../../utils/error/elog" }
-xlogreader = { path = "../xlogreader" }
-xlogreader_seams = { path = "../xlogreader_seams" }
-xlogprefetcher_seams = { path = "../xlogprefetcher_seams" }
-transam_xlog = { path = "../transam_xlog" }
-storage_xlog = { path = "../../../catalog/storage_xlog" }
-smgr = { path = "../../../storage/smgr/smgr" }
-bufmgr = { path = "../../../storage/buffer/bufmgr" }
-fd = { path = "../../../storage/file/fd" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-guc_seams = { path = "../../../utils/misc/guc_seams" }
-miscinit = { path = "../../../utils/init/miscinit" }
-init_small = { path = "../../../utils/init/init_small" }
-adt_timestamp = { path = "../../../utils/adt/adt_timestamp" }
-funcapi = { path = "../../../utils/fmgr/funcapi" }
-fmgr_core = { path = "../../../utils/fmgr/fmgr_core" }
-shmem_seams = { path = "../../../storage/ipc/shmem_seams" }
+datum = { workspace = true }
+elog = { workspace = true }
+xlogreader = { workspace = true }
+xlogreader_seams = { workspace = true }
+xlogprefetcher_seams = { workspace = true }
+transam_xlog = { workspace = true }
+storage_xlog = { workspace = true }
+smgr = { workspace = true }
+bufmgr = { workspace = true }
+fd = { workspace = true }
+guc_tables = { workspace = true }
+guc_seams = { workspace = true }
+miscinit = { workspace = true }
+init_small = { workspace = true }
+adt_timestamp = { workspace = true }
+funcapi = { workspace = true }
+fmgr_core = { workspace = true }
+shmem_seams = { workspace = true }
 
 [dev-dependencies]
-rmgr = { path = "../rmgr" }
-crc32c = { path = "../../../../port/crc32c" }
-relpath = { path = "../../../../common/relpath" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+rmgr = { workspace = true }
+crc32c = { workspace = true }
+relpath = { workspace = true }
+waitevent_seams = { workspace = true }

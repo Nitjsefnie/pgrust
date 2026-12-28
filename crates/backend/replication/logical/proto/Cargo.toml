@@ -8,17 +8,17 @@ name = "logicalproto"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-types_rel = { path = "../../../../_support/types/rel" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-mbutils_seams = { path = "../../../utils/mb/mbutils_seams" }
-elog = { path = "../../../utils/error/elog" }
-lsyscache = { path = "../../../utils/cache/lsyscache" }
-syscache_seams = { path = "../../../utils/cache/syscache_seams" }
-fmgr_seams = { path = "../../../utils/fmgr/fmgr_seams" }
-detoast = { path = "../../../access/common/detoast" }
-relcache_seams = { path = "../../../utils/cache/relcache_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_tuple = { workspace = true }
+types_rel = { workspace = true }
+types_fmgr = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+mbutils_seams = { workspace = true }
+elog = { workspace = true }
+lsyscache = { workspace = true }
+syscache_seams = { workspace = true }
+fmgr_seams = { workspace = true }
+detoast = { workspace = true }
+relcache_seams = { workspace = true }

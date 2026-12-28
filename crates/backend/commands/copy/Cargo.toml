@@ -11,117 +11,117 @@ path = "src/lib.rs"
 [dependencies]
 # permit-s4 row 5: work/done channels on pgsync::mailbox (+ the file's
 # Mutex/OnceLock import-swapped onto pgsync, THE single lock library).
-pgsync = { path = "../../../_support/pgsync" }
-datum = { path = "../../../_support/types/datum" }
-mcx = { path = "../../../_support/mcx" }
+pgsync = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
 # D3808: a load's in-flight bytes charge the memory ledger's load account
 # (memledger::LOAD_IN_FLIGHT) and the memory policy's room bounds them; both
 # crates depend on pgsync only.
-memledger = { path = "../../../_support/memledger" }
-mempolicy = { path = "../../../_support/mempolicy" }
-stringinfo = { path = "../../../_support/types/stringinfo" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_fmgr = { path = "../../../_support/types/fmgr" }
-types_nodes = { path = "../../../_support/types/nodes" }
-types_rel = { path = "../../../_support/types/rel" }
-rel_vocab = { path = "../../../_support/types/rel_vocab" }
-types_slot = { path = "../../../_support/types/types_slot" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-types_scan = { path = "../../../_support/types/types_scan" }
-types_dest = { path = "../../../_support/types/types_dest" }
-elog = { path = "../../utils/error/elog" }
-init_small = { path = "../../utils/init/init_small" }
-pqcomm = { path = "../../libpq/pqcomm" }
-pqformat = { path = "../../libpq/pqformat" }
-exectuples = { path = "../../executor/exectuples" }
-execindexing = { path = "../../executor/execindexing" }
-nodemodifytable = { path = "../../executor/nodemodifytable" }
+memledger = { workspace = true }
+mempolicy = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_nodes = { workspace = true }
+types_rel = { workspace = true }
+rel_vocab = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+types_scan = { workspace = true }
+types_dest = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+pqcomm = { workspace = true }
+pqformat = { workspace = true }
+exectuples = { workspace = true }
+execindexing = { workspace = true }
+nodemodifytable = { workspace = true }
 # COPY into a foreign table (copyfrom.c BeginForeignInsert/ExecForeignInsert):
 # the FDW reads the row from an EState tuple table; the provider is resolved
 # through the foreigncmds seam.
-executils = { path = "../../executor/executils" }
-foreigncmds_seams = { path = "../foreigncmds_seams" }
-execexpr = { path = "../../executor/execexpr" }
-execpartition = { path = "../../executor/execpartition" }
-rewrite_handler = { path = "../../rewrite/rewrite_handler" }
-clauses = { path = "../../optimizer/util/clauses" }
-vars = { path = "../../optimizer/util/vars" }
-nodes_core = { path = "../../nodes/nodes_core" }
-fd = { path = "../../storage/file/fd" }
-fmgr_core = { path = "../../utils/fmgr/fmgr_core" }
-lsyscache = { path = "../../utils/cache/lsyscache" }
-mbutils = { path = "../../utils/mb/mbutils" }
-parser_small1 = { path = "../../parser/parser_small1" }
-parse_relation = { path = "../../parser/parse_relation" }
-parse_clause = { path = "../../parser/parse_clause" }
-parse_collate = { path = "../../parser/parse_collate" }
-planner = { path = "../../optimizer/plan/planner" }
-wchar = { path = "../../../common/wchar" }
-wait_error = { path = "../../../common/wait_error" }
-snapmgr = { path = "../../utils/time/snapmgr" }
-portalmem = { path = "../../utils/mmgr/portalmem" }
-table = { path = "../../access/table/table" }
-numutils = { path = "../../utils/adt/numutils" }
-commands_define = { path = "../commands_define" }
-tableam = { path = "../../access/table/tableam" }
-tableam_vocab = { path = "../../access/table/tableam_vocab" }
-heapam = { path = "../../access/heap/heapam" }
-xact = { path = "../../access/transam/xact" }
-acl_seams = { path = "../../utils/adt/acl_seams" }
-aclchk_seams = { path = "../../catalog/aclchk_seams" }
-rls = { path = "../../utils/misc/rls" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-namespace_seams = { path = "../../catalog/namespace_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-postgres = { path = "../../tcop/postgres" }
-tcop_dest = { path = "../../tcop/dest" }
-copy_seams = { path = "../copy_seams" }
-execmain_seams = { path = "../../executor/execmain_seams" }
-types_portal = { path = "../../../_support/types/portal" }
-backend_progress = { path = "../../utils/activity/backend_progress" }
-relcache = { path = "../../utils/cache/relcache" }
-tupdesc = { path = "../../access/common/tupdesc" }
-types_trigger = { path = "../../../_support/types/types_trigger" }
-trigger = { path = "../trigger" }
+executils = { workspace = true }
+foreigncmds_seams = { workspace = true }
+execexpr = { workspace = true }
+execpartition = { workspace = true }
+rewrite_handler = { workspace = true }
+clauses = { workspace = true }
+vars = { workspace = true }
+nodes_core = { workspace = true }
+fd = { workspace = true }
+fmgr_core = { workspace = true }
+lsyscache = { workspace = true }
+mbutils = { workspace = true }
+parser_small1 = { workspace = true }
+parse_relation = { workspace = true }
+parse_clause = { workspace = true }
+parse_collate = { workspace = true }
+planner = { workspace = true }
+wchar = { workspace = true }
+wait_error = { workspace = true }
+snapmgr = { workspace = true }
+portalmem = { workspace = true }
+table = { workspace = true }
+numutils = { workspace = true }
+commands_define = { workspace = true }
+tableam = { workspace = true }
+tableam_vocab = { workspace = true }
+heapam = { workspace = true }
+xact = { workspace = true }
+acl_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+rls = { workspace = true }
+miscinit_seams = { workspace = true }
+namespace_seams = { workspace = true }
+postgres_seams = { workspace = true }
+postgres = { workspace = true }
+tcop_dest = { workspace = true }
+copy_seams = { workspace = true }
+execmain_seams = { workspace = true }
+types_portal = { workspace = true }
+backend_progress = { workspace = true }
+relcache = { workspace = true }
+tupdesc = { workspace = true }
+types_trigger = { workspace = true }
+trigger = { workspace = true }
 libc = "0.2"
 # Morsel-parallel COPY (parallel.rs): runtime stream source + pinned RG,
 # full-identity helpers, leader-latch wakes.
-runtime = { path = "../../executor/runtime" }
+runtime = { workspace = true }
 # parquet_pgrc.rs decoded-RG handoff: leader park/worker unpark on the
 # sanctioned waiter hub (the rg.rs Completion precedent — determinism-lint
 # blocking conversion; no raw Condvar).
-waiter = { path = "../../storage/ipc/waiter" }
-parallel = { path = "../../access/transam/parallel" }
-latch = { path = "../../storage/ipc/latch" }
-types_storage = { path = "../../../_support/types/types_storage" }
+waiter = { workspace = true }
+parallel = { workspace = true }
+latch = { workspace = true }
+types_storage = { workspace = true }
 # copyfast lever 3 (analyze-during-load): the merge pump reservoir-samples
 # via commands_analyze's Vitter kernels and hands the sample to its
 # standard ANALYZE compute/write half; heaptuple/pg_prng for sample-tuple
 # forming and the leader-drawn reservoir seed.
-commands_analyze = { path = "../analyze" }
-heaptuple = { path = "../../access/common/heaptuple" }
-pg_prng = { path = "../../../common/pg_prng" }
+commands_analyze = { workspace = true }
+heaptuple = { workspace = true }
+pg_prng = { workspace = true }
 memchr = "2"
 # FORMAT 'parquet' (fromparquet.rs): the general parquet reader + text-datum
 # construction + type names for schema-mismatch errors.
-parquet_read = { path = "../../access/parquet_read" }
-arrayfuncs = { path = "../../utils/adt/arrayfuncs" }
+parquet_read = { workspace = true }
+arrayfuncs = { workspace = true }
 # M4X parquet-parallel lane: order-preserving parallel COPY FROM parquet
 # into pgrcolumnar (parquet_pgrc.rs). copy_cmd is the executor-altitude
 # driver the M3-H split-crate law names: pgrc_am (below runtime) hands out
 # the writer + providers; pgrc_ingest_par (above runtime) is the rtpool
 # binding; pgrc_write carries the capture currency (RawDatum).
-pgrc_am = { path = "../../access/pgrcolumnar/pgrc_am" }
-pgrc_front = { path = "../../access/pgrcolumnar/pgrc_front" }
-pgrc_ingest_par = { path = "../../access/pgrcolumnar/pgrc_ingest_par" }
-pgrc_write = { path = "../../access/pgrcolumnar/pgrc_write" }
-varlena = { path = "../../utils/adt/varlena" }
-format_type = { path = "../../utils/adt/format_type" }
-transam_xlog_seams = { path = "../../access/transam/transam_xlog_seams" }
+pgrc_am = { workspace = true }
+pgrc_front = { workspace = true }
+pgrc_ingest_par = { workspace = true }
+pgrc_write = { workspace = true }
+varlena = { workspace = true }
+format_type = { workspace = true }
+transam_xlog_seams = { workspace = true }
 
 [dev-dependencies]
-guc_tables = { path = "../../utils/misc/guc_tables" }
-xact_seams = { path = "../../access/transam/xact_seams" }
-aio_seams = { path = "../../storage/aio/aio_seams" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }

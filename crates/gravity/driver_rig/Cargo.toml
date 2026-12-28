@@ -13,17 +13,17 @@ test = false
 doctest = false
 
 [dependencies]
-gravity_driver = { path = "../driver" }
-gravity_abi = { path = "../abi" }
-gravity_program = { path = "../program" }
-mcx = { path = "../../_support/mcx" }
-fires = { path = "../../_support/fires" }
-pgsync = { path = "../../_support/pgsync" }
-pagegive = { path = "../../_support/pagegive" }
+gravity_driver = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_program = { workspace = true }
+mcx = { workspace = true }
+fires = { workspace = true }
+pgsync = { workspace = true }
+pagegive = { workspace = true }
 # pagepool P3: PGRUST_POOL_GRAVITY=1 arms the pool for every rig test (the forced-on arm)
-pagepool = { path = "../../_support/pagepool" }
-pg_clock = { path = "../../port/pg_clock" }
-waiter = { path = "../../backend/storage/ipc/waiter" }
-guc_seams = { path = "../../backend/utils/misc/guc_seams" }
+pagepool = { workspace = true }
+pg_clock = { workspace = true }
+waiter = { workspace = true }
+guc_seams = { workspace = true }
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
 lz4_flex = "0.11"

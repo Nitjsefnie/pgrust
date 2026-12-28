@@ -9,21 +9,21 @@ name = "spillset"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../../_support/types/types_error" }
-mcx = { path = "../../../_support/mcx" }
-fd = { path = "../../storage/file/fd" }
-runtime = { path = "../runtime" }
+types_error = { workspace = true }
+mcx = { workspace = true }
+fd = { workspace = true }
+runtime = { workspace = true }
 
 [dev-dependencies]
-elog = { path = "../../utils/error/elog" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-resowner = { path = "../../utils/resowner/resowner" }
-resowner_seams = { path = "../../utils/resowner/resowner_seams" }
-types_resowner = { path = "../../../_support/types/types_resowner" }
-xact_seams = { path = "../../access/transam/xact_seams" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-aio_seams = { path = "../../storage/aio/aio_seams" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
-pgstat_seams = { path = "../../utils/activity/pgstat_seams" }
+elog = { workspace = true }
+guc_tables = { workspace = true }
+resowner = { workspace = true }
+resowner_seams = { workspace = true }
+types_resowner = { workspace = true }
+xact_seams = { workspace = true }
+ipc_seams = { workspace = true }
+postgres_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+pgstat_seams = { workspace = true }
 libc = "0.2"

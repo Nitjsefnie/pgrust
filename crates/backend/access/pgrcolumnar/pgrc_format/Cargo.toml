@@ -10,5 +10,5 @@ path = "src/lib.rs"
 
 [dependencies]
 # Per-section CRCs (spec §5.2/§6.4) ride the C-parity crc32c port (zero-dep).
-crc32c = { path = "../../../../port/crc32c" }
-memledger = { path = "../../../../_support/memledger" }
+crc32c = { workspace = true }
+memledger = { workspace = true }

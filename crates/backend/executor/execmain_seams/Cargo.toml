@@ -8,13 +8,13 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-seam_core = { path = "../../../_support/seam_core" }
-types_core = { path = "../../../_support/types/types_core" }
-types_nodes = { path = "../../../_support/types/nodes" }
-types_error = { path = "../../../_support/types/types_error" }
-types_portal = { path = "../../../_support/types/portal" }
-types_scan = { path = "../../../_support/types/types_scan" }
-types_snapshot = { path = "../../../_support/types/snapshot" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-types_dest = { path = "../../../_support/types/types_dest" }
-tcop_dest = { path = "../../tcop/dest" }
+seam_core = { workspace = true }
+types_core = { workspace = true }
+types_nodes = { workspace = true }
+types_error = { workspace = true }
+types_portal = { workspace = true }
+types_scan = { workspace = true }
+types_snapshot = { workspace = true }
+types_tuple = { workspace = true }
+types_dest = { workspace = true }
+tcop_dest = { workspace = true }

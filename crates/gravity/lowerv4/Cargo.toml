@@ -15,46 +15,46 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-gravity_abi = { path = "../abi" }
-gravity_decompose = { path = "../decompose" }
+leader_tls = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_decompose = { workspace = true }
 # D3938 (C3): the condition cache keys by the covered quals' recorded catalog reads (pgrc verdict_cond.rs)
-gravity_deps = { path = "../deps" }
-gravity_dict = { path = "../dict" }
-gravity_driver = { path = "../driver" }
-gravity_expr = { path = "../expr" }
-gravity_fn = { path = "../fn" }
-gravity_ir = { path = "../ir" }
-gravity_kernels = { path = "../kernels" }
-gravity_lower = { path = "../lower" }
-gravity_program = { path = "../program" }
-guc_seams = { path = "../../backend/utils/misc/guc_seams" }
+gravity_deps = { workspace = true }
+gravity_dict = { workspace = true }
+gravity_driver = { workspace = true }
+gravity_expr = { workspace = true }
+gravity_fn = { workspace = true }
+gravity_ir = { workspace = true }
+gravity_kernels = { workspace = true }
+gravity_lower = { workspace = true }
+gravity_program = { workspace = true }
+guc_seams = { workspace = true }
 # planprod P4: the hosted owner's product root is owned by construction (set_owner / set_owner_tree: mcx's std API, on in
 # every server build already through init_small) and adopted by its holder (memledger owners)
 mcx = { path = "../../_support/mcx", features = ["std"] }
-memledger = { path = "../../_support/memledger" }
-pgsync = { path = "../../_support/pgsync" }
-fmgr_core = { path = "../../backend/utils/fmgr/fmgr_core" }
+memledger = { workspace = true }
+pgsync = { workspace = true }
+fmgr_core = { workspace = true }
 # D3832: check_stack_depth at each level of the lowerer's recursions (54001, never the thread's stack end)
-stack_depth_core = { path = "../../backend/utils/misc/stack_depth_core" }
-cancelpoll = { path = "../../_support/cancelpoll" }
+stack_depth_core = { workspace = true }
+cancelpoll = { workspace = true }
 # D2457: shapecheck fire signal (user ruling 2026-10-02 06:10Z: a fire call at each optimization's admit point)
-fires = { path = "../../_support/fires" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-elog = { path = "../../backend/utils/error/elog" }
-types_nodes = { path = "../../_support/types/nodes" }
-types_portal = { path = "../../_support/types/portal" }
+fires = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+types_nodes = { workspace = true }
+types_portal = { workspace = true }
 
 [dev-dependencies]
 # only what src/ unit tests use; the integration tests' dependencies are gravity_lowerv4_it's
-gravity_interp = { path = "../backend/interp" }
-init_small = { path = "../../backend/utils/init/init_small" }
-pgtz = { path = "../../backend/timezone/pgtz" }
-xact_seams = { path = "../../backend/access/transam/xact_seams" }
-mbutils_seams = { path = "../../backend/utils/mb/mbutils_seams" }
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-datum = { path = "../../_support/types/datum" }
-syscache_seams = { path = "../../backend/utils/cache/syscache_seams" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-adt_numeric = { path = "../../backend/utils/adt/numeric" }
+gravity_interp = { workspace = true }
+init_small = { workspace = true }
+pgtz = { workspace = true }
+xact_seams = { workspace = true }
+mbutils_seams = { workspace = true }
+postgres_seams = { workspace = true }
+datum = { workspace = true }
+syscache_seams = { workspace = true }
+types_tuple = { workspace = true }
+adt_numeric = { workspace = true }

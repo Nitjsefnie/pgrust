@@ -8,28 +8,28 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-resowner = { path = "../../resowner/resowner" }
-types_resowner = { path = "../../../../_support/types/types_resowner" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_portal = { path = "../../../../_support/types/portal" }
-types_slot = { path = "../../../../_support/types/types_slot" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-heaptuple = { path = "../../../access/common/heaptuple" }
-fd = { path = "../../../storage/file/fd" }
-exectuples = { path = "../../../executor/exectuples" }
-init_small = { path = "../../init/init_small" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-tuplestore_hold_seams = { path = "../tuplestore_hold_seams" }
-elog = { path = "../../error/elog" }
+resowner = { workspace = true }
+types_resowner = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_portal = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+heaptuple = { workspace = true }
+fd = { workspace = true }
+exectuples = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
+tuplestore_hold_seams = { workspace = true }
+elog = { workspace = true }
 
 [dev-dependencies]
-guc_tables = { path = "../../misc/guc_tables" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-aio_seams = { path = "../../../storage/aio/aio_seams" }
-waitevent_seams = { path = "../../activity/waitevent_seams" }
-pgstat_seams = { path = "../../activity/pgstat_seams" }
-ipc_seams = { path = "../../../storage/ipc/ipc_seams" }
-resowner_seams = { path = "../../resowner/resowner_seams" }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+ipc_seams = { workspace = true }
+resowner_seams = { workspace = true }

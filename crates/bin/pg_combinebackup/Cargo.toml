@@ -10,13 +10,13 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-controldata_utils = { path = "../../common/controldata_utils" }
-manifest = { path = "../../backend/backup/manifest" }
-mcx = { path = "../../_support/mcx" }
-parse_manifest = { path = "../../common/parse_manifest" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
+controldata_utils = { workspace = true }
+manifest = { workspace = true }
+mcx = { workspace = true }
+parse_manifest = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
 
 [dev-dependencies]
-pg_sha2 = { path = "../../common/sha2" }
-pgtz_seams = { path = "../../backend/timezone/pgtz_seams" }
+pg_sha2 = { workspace = true }
+pgtz_seams = { workspace = true }

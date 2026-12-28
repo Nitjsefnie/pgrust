@@ -7,27 +7,27 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../../_support/pgsync" }
-datum = { path = "../../../_support/types/datum" }
-execexpr = { path = "../execexpr" }
-exectuples = { path = "../exectuples" }
-executils = { path = "../executils" }
-fmgr_core = { path = "../../utils/fmgr/fmgr_core" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-heaptuple = { path = "../../access/common/heaptuple" }
+pgsync = { workspace = true }
+datum = { workspace = true }
+execexpr = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+fmgr_core = { workspace = true }
+guc_tables = { workspace = true }
+heaptuple = { workspace = true }
 hashbrown = { version = "0.14", default-features = false, features = ["allocator-api2", "ahash", "inline-more"] }
-hashfn = { path = "../../../common/hashfn" }
-lsyscache = { path = "../../utils/cache/lsyscache" }
-mcx = { path = "../../../_support/mcx" }
-parallel_seams = { path = "../../access/transam/parallel_seams" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_fmgr = { path = "../../../_support/types/fmgr" }
-types_slot = { path = "../../../_support/types/types_slot" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-varlena = { path = "../../utils/adt/varlena" }
+hashfn = { workspace = true }
+lsyscache = { workspace = true }
+mcx = { workspace = true }
+parallel_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+varlena = { workspace = true }
 
 [dev-dependencies]
-aclchk_seams = { path = "../../catalog/aclchk_seams" }
-init_small = { path = "../../utils/init/init_small" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
+aclchk_seams = { workspace = true }
+init_small = { workspace = true }
+miscinit_seams = { workspace = true }

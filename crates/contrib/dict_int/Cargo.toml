@@ -9,11 +9,11 @@ name = "dict_int"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
-ts_locale = { path = "../../backend/tsearch/ts_locale" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+dfmgr = { workspace = true }
+ts_locale = { workspace = true }
 
 [dev-dependencies]

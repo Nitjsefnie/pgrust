@@ -5,30 +5,30 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-objectaccess = { path = "../../../catalog/objectaccess" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_rel = { path = "../../../../_support/types/rel" }
-rel_vocab = { path = "../../../../_support/types/rel_vocab" }
-namespace_seams = { path = "../../../catalog/namespace_seams" }
-regproc_seams = { path = "../regproc_seams" }
-aclchk_seams = { path = "../../../catalog/aclchk_seams" }
-parse_utilcmd_seams = { path = "../../../parser/parse_utilcmd_seams" }
-miscinit_seams = { path = "../../init/miscinit_seams" }
-dbcommands_seams = { path = "../../../commands/dbcommands_seams" }
-init_small = { path = "../../init/init_small" }
-lsyscache = { path = "../../cache/lsyscache" }
-syscache_seams = { path = "../../cache/syscache_seams" }
-format_type = { path = "../format_type" }
-varlena = { path = "../varlena" }
-mbutils = { path = "../../mb/mbutils" }
-pqformat = { path = "../../../libpq/pqformat" }
-numutils = { path = "../numutils" }
+datum = { workspace = true }
+mcx = { workspace = true }
+objectaccess = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_rel = { workspace = true }
+rel_vocab = { workspace = true }
+namespace_seams = { workspace = true }
+regproc_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+parse_utilcmd_seams = { workspace = true }
+miscinit_seams = { workspace = true }
+dbcommands_seams = { workspace = true }
+init_small = { workspace = true }
+lsyscache = { workspace = true }
+syscache_seams = { workspace = true }
+format_type = { workspace = true }
+varlena = { workspace = true }
+mbutils = { workspace = true }
+pqformat = { workspace = true }
+numutils = { workspace = true }
 
 [dev-dependencies]
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-inval_seams = { path = "../../cache/inval_seams" }
-lmgr_seams = { path = "../../../storage/lmgr/lmgr_seams" }
+types_tuple = { workspace = true }
+inval_seams = { workspace = true }
+lmgr_seams = { workspace = true }

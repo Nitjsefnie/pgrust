@@ -9,26 +9,26 @@ name = "adt_jsonpath"
 path = "src/lib.rs"
 
 [dependencies]
-adt_formatting = { path = "../formatting" }
-adt_json = { path = "../json" }
-adt_numeric = { path = "../numeric" }
-datum = { path = "../../../../_support/types/datum" }
-init_small = { path = "../../init/init_small" }
-mbutils = { path = "../../mb/mbutils" }
-mcx = { path = "../../../../_support/mcx" }
-numutils = { path = "../numutils" }
-pgstrcasecmp = { path = "../../../../port/pgstrcasecmp" }
-pqformat = { path = "../../../libpq/pqformat" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-regex_core = { path = "../../../regex/regex_core" }
-stack_depth = { path = "../../misc/stack_depth" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-varlena = { path = "../varlena" }
+adt_formatting = { workspace = true }
+adt_json = { workspace = true }
+adt_numeric = { workspace = true }
+datum = { workspace = true }
+init_small = { workspace = true }
+mbutils = { workspace = true }
+mcx = { workspace = true }
+numutils = { workspace = true }
+pgstrcasecmp = { workspace = true }
+pqformat = { workspace = true }
+postgres_seams = { workspace = true }
+regex_core = { workspace = true }
+stack_depth = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+varlena = { workspace = true }
 
 [dev-dependencies]
-pg_locale = { path = "../pg_locale" }
-wchar = { path = "../../../../common/wchar" }
+pg_locale = { workspace = true }
+wchar = { workspace = true }

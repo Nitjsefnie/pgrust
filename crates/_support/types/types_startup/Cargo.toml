@@ -9,5 +9,5 @@ name = "types_startup"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../types_core" }
-ip = { path = "../../../common/ip" }
+types_core = { workspace = true }
+ip = { workspace = true }

@@ -9,6 +9,6 @@ name = "walsender_seams"
 path = "src/lib.rs"
 
 [dependencies]
-seam_core = { path = "../../../_support/seam_core" }
-types_error = { path = "../../../_support/types/types_error" }
-repl_gram = { path = "../repl_gram" }
+seam_core = { workspace = true }
+types_error = { workspace = true }
+repl_gram = { workspace = true }

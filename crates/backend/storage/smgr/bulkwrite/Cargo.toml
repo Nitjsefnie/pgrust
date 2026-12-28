@@ -5,15 +5,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-bufmgr = { path = "../../buffer/bufmgr" }
-elog = { path = "../../../utils/error/elog" }
-fd = { path = "../../file/fd" }
-lmgr_proc = { path = "../../lmgr/lmgr_proc" }
-smgr = { path = "../smgr" }
-transam_xlog = { path = "../../../access/transam/transam_xlog" }
-transam_xlog_seams = { path = "../../../access/transam/transam_xlog_seams" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_rel = { path = "../../../../_support/types/rel" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-xloginsert = { path = "../../../access/transam/xloginsert" }
+bufmgr = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
+lmgr_proc = { workspace = true }
+smgr = { workspace = true }
+transam_xlog = { workspace = true }
+transam_xlog_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+types_storage = { workspace = true }
+xloginsert = { workspace = true }

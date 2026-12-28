@@ -9,29 +9,29 @@ name = "auxjob"
 path = "src/lib.rs"
 
 [dependencies]
-auxprocess = { path = "../auxprocess" }
-backend_status = { path = "../../utils/activity/backend_status" }
-bgjobs = { path = "../bgjobs" }
-elog = { path = "../../utils/error/elog" }
-guc_file_seams = { path = "../../utils/misc/guc_file_seams" }
-init_small = { path = "../../utils/init/init_small" }
-interrupt = { path = "../interrupt" }
-ipc = { path = "../../storage/ipc/ipc" }
-lmgr_proc = { path = "../../storage/lmgr/lmgr_proc" }
-miscinit = { path = "../../utils/init/miscinit" }
-postinit = { path = "../../utils/init/postinit" }
-postmaster_seams = { path = "../postmaster_seams" }
-procsignal = { path = "../../storage/ipc/procsignal" }
-procsignal_seams = { path = "../../storage/ipc/procsignal_seams" }
-resowner = { path = "../../utils/resowner/resowner" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_guc = { path = "../../../_support/types/types_guc" }
-types_resowner = { path = "../../../_support/types/types_resowner" }
-types_storage = { path = "../../../_support/types/types_storage" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
+auxprocess = { workspace = true }
+backend_status = { workspace = true }
+bgjobs = { workspace = true }
+elog = { workspace = true }
+guc_file_seams = { workspace = true }
+init_small = { workspace = true }
+interrupt = { workspace = true }
+ipc = { workspace = true }
+lmgr_proc = { workspace = true }
+miscinit = { workspace = true }
+postinit = { workspace = true }
+postmaster_seams = { workspace = true }
+procsignal = { workspace = true }
+procsignal_seams = { workspace = true }
+resowner = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_guc = { workspace = true }
+types_resowner = { workspace = true }
+types_storage = { workspace = true }
+waitevent_seams = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-pg_sema_seams = { path = "../../port/pg_sema_seams" }
-waitevent = { path = "../../utils/activity/waitevent" }
+pg_sema_seams = { workspace = true }
+waitevent = { workspace = true }

@@ -9,4 +9,4 @@ name = "pg_ffi_fgram"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../types/types_core" }
+types_core = { workspace = true }

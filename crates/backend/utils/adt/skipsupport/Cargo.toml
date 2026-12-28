@@ -5,12 +5,12 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-adt_date = { path = "../adt_date" }
-datum = { path = "../../../../_support/types/datum" }
-lsyscache = { path = "../../cache/lsyscache" }
-mcx = { path = "../../../../_support/mcx" }
-nbt_compare = { path = "../../../access/nbtree/compare" }
-syscache_seams = { path = "../../cache/syscache_seams" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_nbtree = { path = "../../../../_support/types/types_nbtree" }
+adt_date = { workspace = true }
+datum = { workspace = true }
+lsyscache = { workspace = true }
+mcx = { workspace = true }
+nbt_compare = { workspace = true }
+syscache_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nbtree = { workspace = true }

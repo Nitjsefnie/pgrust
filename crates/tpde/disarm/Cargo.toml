@@ -11,7 +11,7 @@ upstream-oracle = []
 really-all = []
 
 [build-dependencies]
-tpde_disarm_gen = { path = "../disarm-gen" }
+tpde_disarm_gen = { workspace = true }
 
 [[test]]
 name = "upstream"

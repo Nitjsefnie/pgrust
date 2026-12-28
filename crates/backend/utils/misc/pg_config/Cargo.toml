@@ -9,13 +9,13 @@ name = "pg_config"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-types_error = { path = "../../../../_support/types/types_error" }
+datum = { workspace = true }
+types_error = { workspace = true }
 types_fmgr = { package = "types_fmgr", path = "../../../../_support/types/fmgr" }
-funcapi = { path = "../../fmgr/funcapi" }
-varlena = { path = "../../adt/varlena" }
-init_small = { path = "../../init/init_small" }
-pg_path = { path = "../../../../port/pg_path" }
+funcapi = { workspace = true }
+varlena = { workspace = true }
+init_small = { workspace = true }
+pg_path = { workspace = true }
 
 [dev-dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
+types_core = { workspace = true }

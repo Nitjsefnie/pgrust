@@ -9,30 +9,30 @@ name = "smgr"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_rel = { path = "../../../../_support/types/rel" }
-mcx = { path = "../../../../_support/mcx" }
-elog = { path = "../../../utils/error/elog" }
-md = { path = "../md" }
-pgstat = { path = "../../../utils/activity/pgstat" }
-fd = { path = "../../file/fd" }
-inval = { path = "../../../utils/cache/inval" }
-xlogutils = { path = "../../../access/transam/xlogutils" }
-smgr_seams = { path = "../smgr_seams" }
-bufmgr_seams = { path = "../../buffer/bufmgr_seams" }
-relmapper_seams = { path = "../../../utils/cache/relmapper_seams" }
-init_small = { path = "../../../utils/init/init_small" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+types_rel = { workspace = true }
+mcx = { workspace = true }
+elog = { workspace = true }
+md = { workspace = true }
+pgstat = { workspace = true }
+fd = { workspace = true }
+inval = { workspace = true }
+xlogutils = { workspace = true }
+smgr_seams = { workspace = true }
+bufmgr_seams = { workspace = true }
+relmapper_seams = { workspace = true }
+init_small = { workspace = true }
 
 [dev-dependencies]
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-aio_seams = { path = "../../aio/aio_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-pgstat_seams = { path = "../../../utils/activity/pgstat_seams" }
-relpath_seams = { path = "../../../../common/relpath_seams" }
-sync_seams = { path = "../../sync/sync_seams" }
-tablespace_seams = { path = "../../../commands/tablespace_seams" }
+types_tuple = { workspace = true }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+relpath_seams = { workspace = true }
+sync_seams = { workspace = true }
+tablespace_seams = { workspace = true }
 libc = "0.2"

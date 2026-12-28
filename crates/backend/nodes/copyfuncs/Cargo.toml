@@ -8,11 +8,11 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-stack_depth_core = { path = "../../utils/misc/stack_depth_core" }
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
-outfuncs = { path = "../outfuncs" }
-readfuncs = { path = "../readfuncs" }
-datum = { path = "../../../_support/types/datum" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
+stack_depth_core = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+outfuncs = { workspace = true }
+readfuncs = { workspace = true }
+datum = { workspace = true }
+types_tuple = { workspace = true }

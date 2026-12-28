@@ -9,11 +9,11 @@ name = "pgrc_codec"
 path = "src/lib.rs"
 
 [dependencies]
-pgrc_format = { path = "../pgrc_format" }
-alp = { path = "../../../../_support/alp" }
-adt_numeric = { path = "../../../utils/adt/numeric" }
-adt_jsonb_shred = { path = "../../../utils/adt/jsonb_shred" }
-pgsync = { path = "../../../../_support/pgsync" }
+pgrc_format = { workspace = true }
+alp = { workspace = true }
+adt_numeric = { workspace = true }
+adt_jsonb_shred = { workspace = true }
+pgsync = { workspace = true }
 
 # zstd links C (zstd-sys); no wasm32 build — the exact declaration the v1
 # pgrcolumnar crate carries. Taken per O-CMP-2(a) (ruled 2026-08-10): the
@@ -25,10 +25,10 @@ zstd = { version = "0.13", default-features = false }  # D4503: default features
 
 [dev-dependencies]
 adt_jsonb_shred = { path = "../../../utils/adt/jsonb_shred", features = ["testgen"] }
-adt_jsonb = { path = "../../../utils/adt/jsonb" }
-mcx = { path = "../../../../_support/mcx" }
-mbutils = { path = "../../../utils/mb/mbutils" }
-wchar = { path = "../../../../common/wchar" }
+adt_jsonb = { workspace = true }
+mcx = { workspace = true }
+mbutils = { workspace = true }
+wchar = { workspace = true }
 
 # pgsync::process_global! (ZSTD_IDLE) expands a cfg(loom) arm in this crate.
 [lints.rust]

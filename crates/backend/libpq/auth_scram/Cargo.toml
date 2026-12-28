@@ -5,23 +5,23 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-elog = { path = "../../utils/error/elog" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-pg_b64 = { path = "../../../common/base64" }
-pg_sha2 = { path = "../../../common/sha2" }
-scram_common = { path = "../../../common/scram_common" }
-saslprep = { path = "../../../common/saslprep" }
-pg_strong_random = { path = "../../../port/pg_strong_random" }
-timingsafe_bcmp = { path = "../../../port/timingsafe_bcmp" }
-transam_xlog = { path = "../../access/transam/transam_xlog" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-auth_sasl = { path = "../auth_sasl" }
-be_secure_seams = { path = "../be_secure_seams" }
-pg_hmac = { path = "../../../common/hmac" }
-stringinfo = { path = "../../../_support/types/stringinfo" }
-types_startup = { path = "../../../_support/types/types_startup" }
+mcx = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+guc_tables = { workspace = true }
+pg_b64 = { workspace = true }
+pg_sha2 = { workspace = true }
+scram_common = { workspace = true }
+saslprep = { workspace = true }
+pg_strong_random = { workspace = true }
+timingsafe_bcmp = { workspace = true }
+transam_xlog = { workspace = true }
+postgres_seams = { workspace = true }
+auth_sasl = { workspace = true }
+be_secure_seams = { workspace = true }
+pg_hmac = { workspace = true }
+stringinfo = { workspace = true }
+types_startup = { workspace = true }
 
 [dev-dependencies]
-ip = { path = "../../../common/ip" }
+ip = { workspace = true }

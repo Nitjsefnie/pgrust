@@ -18,23 +18,23 @@ path = "src/lib.rs"
 
 [dependencies]
 # D3887: the abort poll of the long loops (a dictionary region's build, the part cache's trim).
-cancelpoll = { path = "../../../../_support/cancelpoll" }
+cancelpoll = { workspace = true }
 # G1-A: the part cache's census moves bytes to its memory ledger account.
-memledger = { path = "../../../../_support/memledger" }
+memledger = { workspace = true }
 # The part cache's trim target is the memory policy's (mempolicy::cache).
-mempolicy = { path = "../../../../_support/mempolicy" }
+mempolicy = { workspace = true }
 # D4135: a lazily faulted dictionary reservation gives its whole pages back before any fault writes them.
-pagegive = { path = "../../../../_support/pagegive" }
+pagegive = { workspace = true }
 # C.23: under PoolAlloc a dictionary reservation of a superpage and up is the pool's never-touched base pages.
-pagepool = { path = "../../../../_support/pagepool" }
-cost_profile = { path = "../../../../_support/cost_profile" }
+pagepool = { workspace = true }
+cost_profile = { workspace = true }
 # dicthandle.rs: the shapecheck fire record (dict.stream_rest).
-fires = { path = "../../../../_support/fires" }
+fires = { workspace = true }
 libc = "0.2"
-pgrc_batch = { path = "../pgrc_batch" }
-pgrc_format = { path = "../pgrc_format" }
-pgsync = { path = "../../../../_support/pgsync" }
-vfs = { path = "../../../storage/file/vfs" }
+pgrc_batch = { workspace = true }
+pgrc_format = { workspace = true }
+pgsync = { workspace = true }
+vfs = { workspace = true }
 
 # D4487: an open part keeps its fault log (`OpenPart::faults`, the tests' witness of what it read) only under this
 # feature (the dependent crates' tests turn it on as a dev-dependency), cfg(test) and loom; production keeps none.

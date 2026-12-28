@@ -9,20 +9,20 @@ name = "relfilenumbermap"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_scan = { path = "../../../../_support/types/types_scan" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-genam = { path = "../../../access/index/genam" }
-table = { path = "../../../access/table/table" }
-inval = { path = "../inval" }
-relmapper = { path = "../relmapper" }
-init_small = { path = "../../init/init_small" }
-fmgr_seams = { path = "../../fmgr/fmgr_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_scan = { workspace = true }
+types_tuple = { workspace = true }
+types_storage = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+genam = { workspace = true }
+table = { workspace = true }
+inval = { workspace = true }
+relmapper = { workspace = true }
+init_small = { workspace = true }
+fmgr_seams = { workspace = true }
 relfilenumbermap_seams = { path = "../relfilenumbermap_seams" }
 
 [dev-dependencies]
-types_fmgr = { path = "../../../../_support/types/fmgr" }
+types_fmgr = { workspace = true }

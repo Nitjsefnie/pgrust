@@ -11,38 +11,38 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-pagegive = { path = "../../_support/pagegive" }
+leader_tls = { workspace = true }
+pagegive = { workspace = true }
 # C6 (d): a stopped compile's interrupt is taken through the interrupt facade (cache.rs take_interrupt)
-cancelpoll = { path = "../../_support/cancelpoll" }
-gravity_abi = { path = "../abi" }
-gravity_deps = { path = "../deps" }
-gravity_program = { path = "../program" }
-gravity_ir = { path = "../ir" }
-gravity_driver = { path = "../driver" }
-gravity_interp = { path = "interp" }
-gravity_tpde = { path = "tpde" }
-fires = { path = "../../_support/fires" }
+cancelpoll = { workspace = true }
+gravity_abi = { workspace = true }
+gravity_deps = { workspace = true }
+gravity_program = { workspace = true }
+gravity_ir = { workspace = true }
+gravity_driver = { workspace = true }
+gravity_interp = { workspace = true }
+gravity_tpde = { workspace = true }
+fires = { workspace = true }
 # planprod P2: an entry's root context is owned by construction (SendRoot::new_owned, set_owner), mcx's std API (on in
 # every server build already, through init_small)
 mcx = { path = "../../_support/mcx", features = ["std"] }
 # C2: the code cache's filed modules on the program caches' memory account
-memledger = { path = "../../_support/memledger" }
-pgsync = { path = "../../_support/pgsync" }
-types_error = { path = "../../_support/types/types_error" }
-elog = { path = "../../backend/utils/error/elog" }
+memledger = { workspace = true }
+pgsync = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gravity_wasm = { path = "wasm" }
+gravity_wasm = { workspace = true }
 
 [dev-dependencies]
 gravity_ir = { path = "../ir", features = ["text-loader"] }
 gravity_program = { path = "../program", features = ["hand"] }
 # C6 (d): the interrupt tests install PostgreSQL's interrupt seams, which the facade reads
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-gravity_driver = { path = "../driver" }
+postgres_seams = { workspace = true }
+gravity_driver = { workspace = true }
 gravity_parallel = { path = "../parallel", features = ["fixture-pool"] }
-gravity_kernels = { path = "../kernels" }
+gravity_kernels = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # gravity_backend_suite (tests/gravity_backend_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct runs

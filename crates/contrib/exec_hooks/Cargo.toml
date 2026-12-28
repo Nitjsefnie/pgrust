@@ -9,11 +9,11 @@ name = "exec_hooks"
 path = "src/lib.rs"
 
 [dependencies]
-pgsync = { path = "../../_support/pgsync" }
-seam_core = { path = "../../_support/seam_core" }
-execmain = { path = "../../backend/executor/execmain" }
-types_error = { path = "../../_support/types/types_error" }
-types_portal = { path = "../../_support/types/portal" }
+pgsync = { workspace = true }
+seam_core = { workspace = true }
+execmain = { workspace = true }
+types_error = { workspace = true }
+types_portal = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

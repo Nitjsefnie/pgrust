@@ -6,9 +6,9 @@ publish.workspace = true
 
 [dependencies]
 rustc-hash = { version = "2", default-features = false }
-mcx = { path = "../../mcx" }
-datum = { path = "../datum" }
-types_core = { path = "../types_core" }
-types_error = { path = "../types_error" }
-types_fmgr = { path = "../fmgr" }
-types_tuple = { path = "../types_tuple" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }

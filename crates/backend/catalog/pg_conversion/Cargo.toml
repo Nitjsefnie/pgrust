@@ -4,18 +4,18 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-datum = { path = "../../../_support/types/datum" }
-objectaccess = { path = "../objectaccess" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-cache_syscache = { path = "../../utils/cache/cache_syscache" }
-catcache = { path = "../../utils/cache/catcache" }
-types_tuple = { path = "../../../_support/types/types_tuple" }
-types_rel = { path = "../../../_support/types/rel" }
-mcx = { path = "../../../_support/mcx" }
-heaptuple = { path = "../../access/common/heaptuple" }
-table = { path = "../../access/table/table" }
-catalog = { path = "../catalog" }
-catalog_indexing = { path = "../catalog_indexing" }
-pg_depend = { path = "../pg_depend" }
-mbutils = { path = "../../utils/mb/mbutils" }
+datum = { workspace = true }
+objectaccess = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+cache_syscache = { workspace = true }
+catcache = { workspace = true }
+types_tuple = { workspace = true }
+types_rel = { workspace = true }
+mcx = { workspace = true }
+heaptuple = { workspace = true }
+table = { workspace = true }
+catalog = { workspace = true }
+catalog_indexing = { workspace = true }
+pg_depend = { workspace = true }
+mbutils = { workspace = true }

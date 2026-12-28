@@ -9,34 +9,34 @@ name = "pgcrypto"
 path = "src/lib.rs"
 
 [dependencies]
-guc_tables = { path = "../../backend/utils/misc/guc_tables" }
-types_guc = { path = "../../_support/types/types_guc" }
-pg_string = { path = "../../common/string" }
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-varlena = { path = "../../backend/utils/adt/varlena" }
-adt_uuid = { path = "../../backend/utils/adt/uuid" }
-pg_md5 = { path = "../../common/md5" }
-pg_sha2 = { path = "../../common/sha2" }
-pg_strong_random = { path = "../../port/pg_strong_random" }
-elog = { path = "../../backend/utils/error/elog" }
-guc = { path = "../../backend/utils/misc/guc" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-wchar = { path = "../../common/wchar" }
-arrayfuncs = { path = "../../backend/utils/adt/arrayfuncs" }
-stringinfo = { path = "../../_support/types/stringinfo" }
-pg_clock = { path = "../../port/pg_clock" }
+guc_tables = { workspace = true }
+types_guc = { workspace = true }
+pg_string = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+varlena = { workspace = true }
+adt_uuid = { workspace = true }
+pg_md5 = { workspace = true }
+pg_sha2 = { workspace = true }
+pg_strong_random = { workspace = true }
+elog = { workspace = true }
+guc = { workspace = true }
+dfmgr = { workspace = true }
+mbutils = { workspace = true }
+wchar = { workspace = true }
+arrayfuncs = { workspace = true }
+stringinfo = { workspace = true }
+pg_clock = { workspace = true }
 # CHECK_FOR_INTERRUPTS in the bcrypt/sha-crypt cost loops (C parity).
-postgres_seams = { path = "../../backend/tcop/postgres_seams" }
-funcapi = { path = "../../backend/utils/fmgr/funcapi" }
-types_tuple = { path = "../../_support/types/types_tuple" }
+postgres_seams = { workspace = true }
+funcapi = { workspace = true }
+types_tuple = { workspace = true }
 # find_provider (pgcrypto.c:504) runs downcase_truncate_identifier on the
 # algorithm name before lookup and before the "Cannot use" message.
-parser_small1 = { path = "../../backend/parser/parser_small1" }
+parser_small1 = { workspace = true }
 
 # RustCrypto symmetric ciphers for encrypt()/decrypt() — byte-identical to
 # pgcrypto's OpenSSL px_combo_* (see cipher.rs). Third-party crates are policy-

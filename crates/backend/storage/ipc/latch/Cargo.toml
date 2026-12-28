@@ -14,22 +14,22 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(pgrust_sim)"]
 [dependencies]
 # THE single lock library (permit-s1): statics ride pgsync::process_global!,
 # atomics/Mutex are pgsync types — the ONLY cfg site for world selection.
-pgsync = { path = "../../../../_support/pgsync" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-init_small = { path = "../../../utils/init/init_small" }
-timeout_seams = { path = "../../../utils/misc/timeout_seams" }
-latch_seams = { path = "../latch_seams" }
-procsignal_seams = { path = "../procsignal_seams" }
-waiteventset_seams = { path = "../waiteventset_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-waiter = { path = "../waiter" }
+pgsync = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+init_small = { workspace = true }
+timeout_seams = { workspace = true }
+latch_seams = { workspace = true }
+procsignal_seams = { workspace = true }
+waiteventset_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+waiter = { workspace = true }
 # D3962: a latch wait is polled time for Gravity's poll-gap probe
-cancelpoll = { path = "../../../../_support/cancelpoll" }
+cancelpoll = { workspace = true }
 # D4781: a thread folds its ledger counts before it parks (`fold_on_park`)
-memledger = { path = "../../../../_support/memledger" }
-lmgr_proc_seams = { path = "../../lmgr/lmgr_proc_seams" }
+memledger = { workspace = true }
+lmgr_proc_seams = { workspace = true }
 
 # Solely for tests/loom.rs (the direct WaitLatch/SetLatch models — loom::model
 # + loom thread/atomic types in the test driver; src/ reaches loom only

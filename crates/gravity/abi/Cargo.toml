@@ -11,9 +11,9 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
-cost_profile = { path = "../../_support/cost_profile" }
+cost_profile = { workspace = true }
 # limits::exceeded raises PostgreSQL's 54000 as a PgError payload (C6 (e))
-types_error = { path = "../../_support/types/types_error" }
+types_error = { workspace = true }
 
 [[bench]]
 name = "hostcall"

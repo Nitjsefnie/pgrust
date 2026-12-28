@@ -9,7 +9,7 @@ name = "compression"
 path = "src/lib.rs"
 
 [dependencies]
-pgstrcasecmp = { path = "../../port/pgstrcasecmp" }
+pgstrcasecmp = { workspace = true }
 
 # zstd links C (zstd-sys); no wasm32 build. On wasm the zstd algorithm is
 # reported as "this build does not support compression with ZSTD", which is

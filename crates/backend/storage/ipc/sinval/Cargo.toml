@@ -9,25 +9,25 @@ name = "sinval"
 path = "src/lib.rs"
 
 [dependencies]
-catcache_seams = { path = "../../../utils/cache/catcache_seams" }
-l2cache = { path = "../../../utils/cache/l2cache" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-elog = { path = "../../../utils/error/elog" }
-init_small = { path = "../../../utils/init/init_small" }
-latch = { path = "../latch" }
-lwlock = { path = "../../lmgr/lwlock" }
-procsignal = { path = "../procsignal" }
-s_lock_seams = { path = "../../lmgr/s_lock_seams" }
-shmem_seams = { path = "../shmem_seams" }
-ipc_seams = { path = "../ipc_seams" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-inval_seams = { path = "../../../utils/cache/inval_seams" }
-sinval_seams = { path = "../sinval_seams" }
+catcache_seams = { workspace = true }
+l2cache = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+latch = { workspace = true }
+lwlock = { workspace = true }
+procsignal = { workspace = true }
+s_lock_seams = { workspace = true }
+shmem_seams = { workspace = true }
+ipc_seams = { workspace = true }
+xact_seams = { workspace = true }
+inval_seams = { workspace = true }
+sinval_seams = { workspace = true }
 
 [dev-dependencies]
-shmem = { path = "../shmem" }
-lmgr_proc = { path = "../../lmgr/lmgr_proc" }
-pg_sema_seams = { path = "../../../port/pg_sema_seams" }
-condition_variable_seams = { path = "../../lmgr/condition_variable_seams" }
+shmem = { workspace = true }
+lmgr_proc = { workspace = true }
+pg_sema_seams = { workspace = true }
+condition_variable_seams = { workspace = true }

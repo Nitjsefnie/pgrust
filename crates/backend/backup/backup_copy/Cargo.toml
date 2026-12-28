@@ -9,15 +9,15 @@ name = "backup_copy"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-sink = { path = "../sink" }
-backup_copy_seams = { path = "../backup_copy_seams" }
-pqformat = { path = "../../libpq/pqformat" }
-pqcomm_seams = { path = "../../libpq/pqcomm_seams" }
-timestamp_seams = { path = "../../utils/adt/timestamp_seams" }
-adt_timestamp = { path = "../../utils/adt/adt_timestamp" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+sink = { workspace = true }
+backup_copy_seams = { workspace = true }
+pqformat = { workspace = true }
+pqcomm_seams = { workspace = true }
+timestamp_seams = { workspace = true }
+adt_timestamp = { workspace = true }
 
 [dev-dependencies]
-mbutils_seams = { path = "../../utils/mb/mbutils_seams" }
+mbutils_seams = { workspace = true }

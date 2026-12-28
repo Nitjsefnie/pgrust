@@ -8,20 +8,20 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_rel = { path = "../../../../_support/types/rel" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-detoast_seams = { path = "../../../access/common/detoast_seams" }
-cache_syscache = { path = "../cache_syscache" }
-lsyscache = { path = "../lsyscache" }
-fmgr_seams = { path = "../../fmgr/fmgr_seams" }
-format_type = { path = "../../adt/format_type" }
-inval = { path = "../inval" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-nodes_core = { path = "../../../nodes/nodes_core" }
-readfuncs = { path = "../../../nodes/readfuncs" }
-clauses = { path = "../../../optimizer/util/clauses" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_rel = { workspace = true }
+types_tuple = { workspace = true }
+detoast_seams = { workspace = true }
+cache_syscache = { workspace = true }
+lsyscache = { workspace = true }
+fmgr_seams = { workspace = true }
+format_type = { workspace = true }
+inval = { workspace = true }
+types_nodes = { workspace = true }
+nodes_core = { workspace = true }
+readfuncs = { workspace = true }
+clauses = { workspace = true }

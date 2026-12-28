@@ -9,17 +9,17 @@ name = "hbafuncs"
 path = "src/lib.rs"
 
 [dependencies]
-arrayfuncs = { path = "../arrayfuncs" }
-datum = { path = "../../../../_support/types/datum" }
-funcapi = { path = "../../fmgr/funcapi" }
-hba = { path = "../../../libpq/hba" }
-ip = { path = "../../../../common/ip" }
+arrayfuncs = { workspace = true }
+datum = { workspace = true }
+funcapi = { workspace = true }
+hba = { workspace = true }
+ip = { workspace = true }
 libc = "0.2"
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_startup = { path = "../../../../_support/types/types_startup" }
-varlena = { path = "../varlena" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_startup = { workspace = true }
+varlena = { workspace = true }
 
 [dev-dependencies]

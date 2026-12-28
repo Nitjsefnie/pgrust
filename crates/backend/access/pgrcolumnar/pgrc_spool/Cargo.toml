@@ -14,9 +14,9 @@ name = "pgrc_spool"
 path = "src/lib.rs"
 
 [dependencies]
-pgrc_format = { path = "../pgrc_format" }
-pgsync = { path = "../../../../_support/pgsync" }
-vfs = { path = "../../../storage/file/vfs" }
+pgrc_format = { workspace = true }
+pgsync = { workspace = true }
+vfs = { workspace = true }
 libc = "0.2"
 
 [lints.rust]

@@ -9,18 +9,18 @@ name = "insert_username"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-types_trigger = { path = "../../_support/types/types_trigger" }
-types_trigger_call = { path = "../../_support/types/types_trigger_call" }
-spi = { path = "../../backend/executor/spi" }
-heaptuple = { path = "../../backend/access/common/heaptuple" }
-miscinit = { path = "../../backend/utils/init/miscinit" }
-varlena = { path = "../../backend/utils/adt/varlena" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+types_trigger = { workspace = true }
+types_trigger_call = { workspace = true }
+spi = { workspace = true }
+heaptuple = { workspace = true }
+miscinit = { workspace = true }
+varlena = { workspace = true }
+dfmgr = { workspace = true }
 
 [dev-dependencies]

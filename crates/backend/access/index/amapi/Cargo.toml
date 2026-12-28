@@ -5,29 +5,29 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-bloom = { path = "../../../../contrib/bloom" }
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_scan = { path = "../../../../_support/types/types_scan" }
-types_pathnodes = { path = "../../../../_support/types/pathnodes" }
-types_relscan = { path = "../relscan" }
-types_gist = { path = "../../../../_support/types/gist" }
-gin_vocab = { path = "../../gin/gin_vocab" }
-syscache_seams = { path = "../../../utils/cache/syscache_seams" }
-pgvector_hnsw = { path = "../../../../contrib/pgvector_hnsw" }
-nbt_validate = { path = "../../nbtree/nbt_validate" }
-hash_validate = { path = "../../hash/hash_validate" }
-spgist_validate = { path = "../../spgist/spgist_validate" }
-brin_validate = { path = "../../brin/brin_validate" }
-gist_validate = { path = "../../gist/gist_validate" }
-gin_validate = { path = "../../gin/gin_validate" }
-cache_syscache = { path = "../../../utils/cache/cache_syscache" }
-catcache = { path = "../../../utils/cache/catcache" }
-fmgr_core = { path = "../../../utils/fmgr/fmgr_core" }
-mcx = { path = "../../../../_support/mcx" }
-guc_seams = { path = "../../../utils/misc/guc_seams" }
+bloom = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_scan = { workspace = true }
+types_pathnodes = { workspace = true }
+types_relscan = { workspace = true }
+types_gist = { workspace = true }
+gin_vocab = { workspace = true }
+syscache_seams = { workspace = true }
+pgvector_hnsw = { workspace = true }
+nbt_validate = { workspace = true }
+hash_validate = { workspace = true }
+spgist_validate = { workspace = true }
+brin_validate = { workspace = true }
+gist_validate = { workspace = true }
+gin_validate = { workspace = true }
+cache_syscache = { workspace = true }
+catcache = { workspace = true }
+fmgr_core = { workspace = true }
+mcx = { workspace = true }
+guc_seams = { workspace = true }
 
 [dev-dependencies]
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-heaptuple = { path = "../../common/heaptuple" }
+types_tuple = { workspace = true }
+heaptuple = { workspace = true }

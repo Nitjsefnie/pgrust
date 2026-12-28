@@ -9,17 +9,17 @@ name = "bgjobs"
 path = "src/lib.rs"
 
 [dependencies]
-pagegive = { path = "../../../_support/pagegive" }
-pg_clock = { path = "../../../port/pg_clock" }
-pgsync = { path = "../../../_support/pgsync" }
-elog = { path = "../../utils/error/elog" }
-runtime = { path = "../../executor/runtime" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-waiter = { path = "../../storage/ipc/waiter" }
+pagegive = { workspace = true }
+pg_clock = { workspace = true }
+pgsync = { workspace = true }
+elog = { workspace = true }
+runtime = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+waiter = { workspace = true }
 
 [dev-dependencies]
-latch = { path = "../../storage/ipc/latch" }
+latch = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

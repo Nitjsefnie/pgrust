@@ -5,22 +5,22 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-elog = { path = "../../error/elog" }
-guc_tables = { path = "../../misc/guc_tables" }
-datum = { path = "../../../../_support/types/datum" }
-hashfn = { path = "../../../../common/hashfn" }
-hyperloglog = { path = "../../../lib/hyperloglog" }
-mcx = { path = "../../../../_support/mcx" }
-pqformat = { path = "../../../libpq/pqformat" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-ip = { path = "../../../../common/ip" }
-init_small = { path = "../../init/init_small" }
+elog = { workspace = true }
+guc_tables = { workspace = true }
+datum = { workspace = true }
+hashfn = { workspace = true }
+hyperloglog = { workspace = true }
+mcx = { workspace = true }
+pqformat = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+types_nodes = { workspace = true }
+ip = { workspace = true }
+init_small = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-types_startup = { path = "../../../../_support/types/types_startup" }
+types_startup = { workspace = true }

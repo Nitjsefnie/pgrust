@@ -9,29 +9,29 @@ name = "adt_date"
 path = "src/lib.rs"
 
 [dependencies]
-adt_datetime = { path = "../adt_datetime" }
-format_type = { path = "../format_type" }
-catcache_seams = { path = "../../cache/catcache_seams" }
-adt_timestamp = { path = "../adt_timestamp" }
+adt_datetime = { workspace = true }
+format_type = { workspace = true }
+catcache_seams = { workspace = true }
+adt_timestamp = { workspace = true }
 numeric = { package = "adt_numeric", path = "../numeric" }
-xact = { path = "../../../access/transam/xact" }
-datum = { path = "../../../../_support/types/datum" }
-hashfn = { path = "../../../../common/hashfn" }
-mcx = { path = "../../../../_support/mcx" }
-pqformat = { path = "../../../libpq/pqformat" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
+xact = { workspace = true }
+datum = { workspace = true }
+hashfn = { workspace = true }
+mcx = { workspace = true }
+pqformat = { workspace = true }
+stringinfo = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
 types_fmgr = { package = "types_fmgr", path = "../../../../_support/types/fmgr" }
-elog = { path = "../../error/elog" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-nodes_core = { path = "../../../nodes/nodes_core" }
+elog = { workspace = true }
+types_nodes = { workspace = true }
+nodes_core = { workspace = true }
 
 [dev-dependencies]
-pgtz = { path = "../../../timezone/pgtz" }
-guc_tables = { path = "../../misc/guc_tables" }
-fd = { path = "../../../storage/file/fd" }
-xact_seams = { path = "../../../access/transam/xact_seams" }
-syscache_seams = { path = "../../cache/syscache_seams" }
-namespace_seams = { path = "../../../catalog/namespace_seams" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
+pgtz = { workspace = true }
+guc_tables = { workspace = true }
+fd = { workspace = true }
+xact_seams = { workspace = true }
+syscache_seams = { workspace = true }
+namespace_seams = { workspace = true }
+types_tuple = { workspace = true }

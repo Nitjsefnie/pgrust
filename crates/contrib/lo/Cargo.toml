@@ -9,14 +9,14 @@ name = "contrib_lo"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-types_tuple = { path = "../../_support/types/types_tuple" }
-types_trigger = { path = "../../_support/types/types_trigger" }
-types_trigger_call = { path = "../../_support/types/types_trigger_call" }
-types_nodes = { path = "../../_support/types/nodes" }
-spi = { path = "../../backend/executor/spi" }
-be_fsstubs = { path = "../../backend/libpq/be_fsstubs" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+types_trigger = { workspace = true }
+types_trigger_call = { workspace = true }
+types_nodes = { workspace = true }
+spi = { workspace = true }
+be_fsstubs = { workspace = true }
+dfmgr = { workspace = true }

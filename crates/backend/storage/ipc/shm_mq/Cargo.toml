@@ -9,26 +9,26 @@ name = "shm_mq"
 path = "src/lib.rs"
 
 [dependencies]
-pg_clock = { path = "../../../../port/pg_clock" }
-bgworker_seams = { path = "../../../postmaster/bgworker_seams" }
-elog = { path = "../../../utils/error/elog" }
-init_small = { path = "../../../utils/init/init_small" }
-latch = { path = "../latch" }
+pg_clock = { workspace = true }
+bgworker_seams = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+latch = { workspace = true }
 libc = "0.2"
-mcx = { path = "../../../../_support/mcx" }
-waiter = { path = "../waiter" }
-lmgr_proc_seams = { path = "../../lmgr/lmgr_proc_seams" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
-s_lock_seams = { path = "../../lmgr/s_lock_seams" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-waiteventset_seams = { path = "../waiteventset_seams" }
+mcx = { workspace = true }
+waiter = { workspace = true }
+lmgr_proc_seams = { workspace = true }
+postgres_seams = { workspace = true }
+s_lock_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+waiteventset_seams = { workspace = true }
 
 [dev-dependencies]
-ipc_seams = { path = "../ipc_seams" }
-lmgr_proc = { path = "../../lmgr/lmgr_proc" }
-pg_sema_seams = { path = "../../../port/pg_sema_seams" }
-shmem_seams = { path = "../shmem_seams" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-waiteventset = { path = "../waiteventset" }
+ipc_seams = { workspace = true }
+lmgr_proc = { workspace = true }
+pg_sema_seams = { workspace = true }
+shmem_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+waiteventset = { workspace = true }

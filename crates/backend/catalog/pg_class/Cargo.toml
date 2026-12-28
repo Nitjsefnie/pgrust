@@ -9,5 +9,5 @@ name = "pg_class"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../../_support/types/types_error" }
-pg_class_seams = { path = "../pg_class_seams" }
+types_error = { workspace = true }
+pg_class_seams = { workspace = true }

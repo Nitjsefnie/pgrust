@@ -13,33 +13,33 @@ name = "pgrc_wal"
 path = "src/lib.rs"
 
 [dependencies]
-pgrc_format = { path = "../pgrc_format" }
-pgrc_write = { path = "../pgrc_write" }
-pgrc_am = { path = "../pgrc_am" }
-pgrc_wal_seams = { path = "../pgrc_wal_seams" }
-pgsync = { path = "../../../../_support/pgsync" }
-memledger = { path = "../../../../_support/memledger" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_rel = { path = "../../../../_support/types/rel" }
-standby = { path = "../../../storage/ipc/standby" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-elog = { path = "../../../utils/error/elog" }
-init_small = { path = "../../../utils/init/init_small" }
-lmgr_proc = { path = "../../../storage/lmgr/lmgr_proc" }
-transam_xlog = { path = "../../transam/transam_xlog" }
-xact = { path = "../../transam/xact" }
-xloginsert = { path = "../../transam/xloginsert" }
-xlogreader_seams = { path = "../../transam/xlogreader_seams" }
-sync_seams = { path = "../../../storage/sync/sync_seams" }
-twophase_seams = { path = "../../transam/twophase_seams" }
-pgrc_spool = { path = "../pgrc_spool" }
-injection_point = { path = "../../../utils/misc/injection_point" }
-guc_seams = { path = "../../../utils/misc/guc_seams" }
-xlogrecovery_seams = { path = "../../transam/xlogrecovery_seams" }
-xlogarchive_seams = { path = "../../transam/xlogarchive_seams" }
-timeline_seams = { path = "../../transam/timeline_seams" }
-mcx = { path = "../../../../_support/mcx" }
+pgrc_format = { workspace = true }
+pgrc_write = { workspace = true }
+pgrc_am = { workspace = true }
+pgrc_wal_seams = { workspace = true }
+pgsync = { workspace = true }
+memledger = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+standby = { workspace = true }
+types_storage = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+lmgr_proc = { workspace = true }
+transam_xlog = { workspace = true }
+xact = { workspace = true }
+xloginsert = { workspace = true }
+xlogreader_seams = { workspace = true }
+sync_seams = { workspace = true }
+twophase_seams = { workspace = true }
+pgrc_spool = { workspace = true }
+injection_point = { workspace = true }
+guc_seams = { workspace = true }
+xlogrecovery_seams = { workspace = true }
+xlogarchive_seams = { workspace = true }
+timeline_seams = { workspace = true }
+mcx = { workspace = true }
 libc = "0.2"
 
 [lints.rust]

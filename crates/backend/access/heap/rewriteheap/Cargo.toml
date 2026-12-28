@@ -5,30 +5,30 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-bufmgr = { path = "../../../storage/buffer/bufmgr" }
-bulkwrite = { path = "../../../storage/smgr/bulkwrite" }
-catalog = { path = "../../../catalog/catalog" }
-elog = { path = "../../../utils/error/elog" }
-fd = { path = "../../../storage/file/fd" }
-init_small = { path = "../../../utils/init/init_small" }
+bufmgr = { workspace = true }
+bulkwrite = { workspace = true }
+catalog = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
+init_small = { workspace = true }
 libc = "0.2"
-procarray = { path = "../../../storage/ipc/procarray" }
-rewriteheap_seams = { path = "../rewriteheap_seams" }
-slot_seams = { path = "../../../replication/slot_seams" }
-xact_seams = { path = "../../transam/xact_seams" }
-xloginsert_seams = { path = "../../transam/xloginsert_seams" }
-heapam = { path = "../heapam" }
-heapam_visibility = { path = "../heapam_visibility" }
-heaptoast = { path = "../heaptoast" }
-heaptuple = { path = "../../common/heaptuple" }
-mcx = { path = "../../../../_support/mcx" }
-transam_xlog = { path = "../../../access/transam/transam_xlog" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_rel = { path = "../../../../_support/types/rel" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
+procarray = { workspace = true }
+rewriteheap_seams = { workspace = true }
+slot_seams = { workspace = true }
+xact_seams = { workspace = true }
+xloginsert_seams = { workspace = true }
+heapam = { workspace = true }
+heapam_visibility = { workspace = true }
+heaptoast = { workspace = true }
+heaptuple = { workspace = true }
+mcx = { workspace = true }
+transam_xlog = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+types_storage = { workspace = true }
+types_tuple = { workspace = true }
+waitevent_seams = { workspace = true }
 
 [dev-dependencies]
-guc_tables = { path = "../../../utils/misc/guc_tables" }
+guc_tables = { workspace = true }

@@ -5,17 +5,17 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-fmgr_core = { path = "../../../utils/fmgr/fmgr_core" }
-mcx = { path = "../../../../_support/mcx" }
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-hashfn = { path = "../../../../common/hashfn" }
-clauses = { path = "../../../optimizer/util/clauses" }
-tableam_vocab = { path = "../../table/tableam_vocab" }
-syscache_seams = { path = "../../../utils/cache/syscache_seams" }
-tsm_system_rows = { path = "../../../../contrib/tsm_system_rows" }
-tsm_system_time = { path = "../../../../contrib/tsm_system_time" }
+types_fmgr = { workspace = true }
+fmgr_core = { workspace = true }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_tuple = { workspace = true }
+hashfn = { workspace = true }
+clauses = { workspace = true }
+tableam_vocab = { workspace = true }
+syscache_seams = { workspace = true }
+tsm_system_rows = { workspace = true }
+tsm_system_time = { workspace = true }

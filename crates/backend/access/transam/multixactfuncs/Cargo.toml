@@ -9,16 +9,16 @@ name = "multixactfuncs"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-datum = { path = "../../../../_support/types/datum" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-fmgr_core = { path = "../../../utils/fmgr/fmgr_core" }
-funcapi = { path = "../../../utils/fmgr/funcapi" }
-heaptuple = { path = "../../common/heaptuple" }
-varlena = { path = "../../../utils/adt/varlena" }
-typcache_seams = { path = "../../../utils/cache/typcache_seams" }
-multixact = { path = "../multixact" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+types_tuple = { workspace = true }
+datum = { workspace = true }
+types_fmgr = { workspace = true }
+fmgr_core = { workspace = true }
+funcapi = { workspace = true }
+heaptuple = { workspace = true }
+varlena = { workspace = true }
+typcache_seams = { workspace = true }
+multixact = { workspace = true }

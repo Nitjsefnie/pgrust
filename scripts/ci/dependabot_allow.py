@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Holds the `allow` list of .github/dependabot.yml to the packages the manifests take from a registry.
 
-Dependabot looks at every dependency its list allows, about a minute each here, and without a list that is each of the
-workspace's own crates too. A registry package left out of the list would never be updated.
+Dependabot reads every manifest again for each dependency its list allows, and without a list that is each of the workspace's
+own crates too. A registry package left out of the list would never be updated.
 """
 import re
 import subprocess
@@ -22,6 +22,7 @@ def registry_packages(manifest):
     ... [dependencies]
     ... libc = "0.2"
     ... mcx = { path = "../mcx" }
+    ... elog = { workspace = true }
     ... [target."cfg(unix)".dev-dependencies]
     ... renamed = { package = "loom", version = "0.7" }
     ... ''')))
@@ -32,7 +33,7 @@ def registry_packages(manifest):
         for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
             for name, how in table.get(kind, {}).items():
                 how = {} if isinstance(how, str) else how
-                if "path" not in how:
+                if not how.keys() & {"path", "workspace"}:
                     names.add(how.get("package", name))
     return names
 

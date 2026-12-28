@@ -9,5 +9,5 @@ name = "archive"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../_support/types/types_error" }
-percentrepl = { path = "../percentrepl" }
+types_error = { workspace = true }
+percentrepl = { workspace = true }

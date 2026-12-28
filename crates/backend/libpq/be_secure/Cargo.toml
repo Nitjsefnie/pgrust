@@ -16,21 +16,21 @@ default = ["ssl"]
 ssl = ["dep:be_secure_openssl"]
 
 [dependencies]
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-init_small = { path = "../../utils/init/init_small" }
-latch_seams = { path = "../../storage/ipc/latch_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-pqcomm = { path = "../pqcomm" }
-be_secure_seams = { path = "../be_secure_seams" }
-elog = { path = "../../utils/error/elog" }
-injection_point = { path = "../../utils/misc/injection_point" }
-types_core = { path = "../../../_support/types/types_core" }
-mcx = { path = "../../../_support/mcx" }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+init_small = { workspace = true }
+latch_seams = { workspace = true }
+postgres_seams = { workspace = true }
+pqcomm = { workspace = true }
+be_secure_seams = { workspace = true }
+elog = { workspace = true }
+injection_point = { workspace = true }
+types_core = { workspace = true }
+mcx = { workspace = true }
 libc = "0.2"
-be_gssapi_common = { path = "../be_gssapi_common" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
+be_gssapi_common = { workspace = true }
+guc_tables = { workspace = true }
+ipc_seams = { workspace = true }
 
 # openssl-src (vendored C) does not compile for wasm32; on wasm the ssl
 # feature has no dep to activate and the stub arm takes over.
@@ -38,14 +38,14 @@ ipc_seams = { path = "../../storage/ipc/ipc_seams" }
 be_secure_openssl = { path = "../be_secure_openssl", optional = true }
 
 [dev-dependencies]
-fd = { path = "../../storage/file/fd" }
-ip = { path = "../../../common/ip" }
-latch = { path = "../../storage/ipc/latch" }
-mcx = { path = "../../../_support/mcx" }
-miscinit_seams = { path = "../../utils/init/miscinit_seams" }
-pgstat_seams = { path = "../../utils/activity/pgstat_seams" }
-pqcomm_seams = { path = "../pqcomm_seams" }
-stringinfo = { path = "../../../_support/types/stringinfo" }
-types_startup = { path = "../../../_support/types/types_startup" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
-waiteventset = { path = "../../storage/ipc/waiteventset" }
+fd = { workspace = true }
+ip = { workspace = true }
+latch = { workspace = true }
+mcx = { workspace = true }
+miscinit_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+pqcomm_seams = { workspace = true }
+stringinfo = { workspace = true }
+types_startup = { workspace = true }
+waitevent_seams = { workspace = true }
+waiteventset = { workspace = true }

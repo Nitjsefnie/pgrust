@@ -5,19 +5,19 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-stringinfo = { path = "../../../../_support/types/stringinfo" }
-mbutils = { path = "../../mb/mbutils" }
-pqformat = { path = "../../../libpq/pqformat" }
-varlena = { path = "../varlena" }
-adt_tsvector_core = { path = "../tsvector_core" }
-crc32c = { path = "../../../../port/crc32c" }
-elog = { path = "../../../utils/error/elog" }
-ts_locale = { path = "../../../tsearch/ts_locale" }
-stack_depth = { path = "../../misc/stack_depth" }
-pg_qsort = { path = "../../../../_support/pg_qsort" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
+types_fmgr = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+datum = { workspace = true }
+mcx = { workspace = true }
+stringinfo = { workspace = true }
+mbutils = { workspace = true }
+pqformat = { workspace = true }
+varlena = { workspace = true }
+adt_tsvector_core = { workspace = true }
+crc32c = { workspace = true }
+elog = { workspace = true }
+ts_locale = { workspace = true }
+stack_depth = { workspace = true }
+pg_qsort = { workspace = true }
+postgres_seams = { workspace = true }

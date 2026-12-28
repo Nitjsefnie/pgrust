@@ -9,67 +9,67 @@ name = "basebackup"
 path = "src/lib.rs"
 
 [dependencies]
-pg_clock = { path = "../../../port/pg_clock" }
+pg_clock = { workspace = true }
 libc = "0.2"
-elog = { path = "../../utils/error/elog" }
-mcx = { path = "../../../_support/mcx" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_storage = { path = "../../../_support/types/types_storage" }
-pgstrcasecmp = { path = "../../../port/pgstrcasecmp" }
-adt_bool = { path = "../../utils/adt/bool" }
-repl_gram = { path = "../../replication/repl_gram" }
-walsender = { path = "../../replication/walsender" }
-walsender_seams = { path = "../../replication/walsender_seams" }
-basebackup_incremental = { path = "../basebackup_incremental" }
-blkreftable = { path = "../../../common/blkreftable" }
-ps_status_seams = { path = "../../utils/misc/ps_status_seams" }
-ps_status = { path = "../../utils/misc/ps_status" }
-fd = { path = "../../storage/file/fd" }
-pgrc_format = { path = "../../access/pgrcolumnar/pgrc_format" }
-pgrc_spool = { path = "../../access/pgrcolumnar/pgrc_spool" }
-resowner = { path = "../../utils/resowner/resowner" }
-init_small = { path = "../../utils/init/init_small" }
-transam_xlog = { path = "../../access/transam/transam_xlog" }
-xlogbackup = { path = "../../access/transam/xlogbackup" }
-controldata_utils = { path = "../../../common/controldata_utils" }
-lwlock = { path = "../../storage/lmgr/lwlock" }
+elog = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+pgstrcasecmp = { workspace = true }
+adt_bool = { workspace = true }
+repl_gram = { workspace = true }
+walsender = { workspace = true }
+walsender_seams = { workspace = true }
+basebackup_incremental = { workspace = true }
+blkreftable = { workspace = true }
+ps_status_seams = { workspace = true }
+ps_status = { workspace = true }
+fd = { workspace = true }
+pgrc_format = { workspace = true }
+pgrc_spool = { workspace = true }
+resowner = { workspace = true }
+init_small = { workspace = true }
+transam_xlog = { workspace = true }
+xlogbackup = { workspace = true }
+controldata_utils = { workspace = true }
+lwlock = { workspace = true }
 
 # Sibling inc-5 leaf crates (delivered in parallel; converge at reference's
 # interfaces). The root workspace wiring + these paths are reconciled at
 # integration time.
-sink = { path = "../sink" }
-basebackup_compress = { path = "../compress" }
-compression = { path = "../../../common/compression" }
-backup_copy = { path = "../backup_copy" }
-backup_copy_seams = { path = "../backup_copy_seams" }
-throttle = { path = "../throttle" }
-sink_support = { path = "../sink_support" }
-manifest = { path = "../manifest" }
+sink = { workspace = true }
+basebackup_compress = { workspace = true }
+compression = { workspace = true }
+backup_copy = { workspace = true }
+backup_copy_seams = { workspace = true }
+throttle = { workspace = true }
+sink_support = { workspace = true }
+manifest = { workspace = true }
 
 # DestRemoteSimple result-set bridge (SendXlogRecPtrResult / SendTablespaceList).
-datum = { path = "../../../_support/types/datum" }
+datum = { workspace = true }
 fmgr = { package = "types_fmgr", path = "../../../_support/types/fmgr" }
-types_dest = { path = "../../../_support/types/types_dest" }
-tcop_dest = { path = "../../tcop/dest" }
-tupdesc = { path = "../../access/common/tupdesc" }
-exectuples_output = { path = "../../executor/exectuples_output" }
-varlena = { path = "../../utils/adt/varlena" }
-pqcomm_seams = { path = "../../libpq/pqcomm_seams" }
-basebackup_target = { path = "../basebackup_target" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
+types_dest = { workspace = true }
+tcop_dest = { workspace = true }
+tupdesc = { workspace = true }
+exectuples_output = { workspace = true }
+varlena = { workspace = true }
+pqcomm_seams = { workspace = true }
+basebackup_target = { workspace = true }
+guc_tables = { workspace = true }
 
 # audit-18.6 b086: basebackup_read_file wait event, sendDir CHECK_FOR_INTERRUPTS,
 # sendFile checksum-failure stats (basebackup.c:1818/1277/2119).
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
-postgres_seams = { path = "../../tcop/postgres_seams" }
-pgstat = { path = "../../utils/activity/pgstat" }
+waitevent_seams = { workspace = true }
+postgres_seams = { workspace = true }
+pgstat = { workspace = true }
 
 [dev-dependencies]
 # upstream e7564ee8cdcb (18.6): progress-sink cleanup witness binds a real
 # PgBackendStatus (lmgr's progress_beentry recipe) to read st_progress_command.
-backend_status = { path = "../../utils/activity/backend_status" }
-backend_progress = { path = "../../utils/activity/backend_progress" }
-ipc_seams = { path = "../../storage/ipc/ipc_seams" }
+backend_status = { workspace = true }
+backend_progress = { workspace = true }
+ipc_seams = { workspace = true }
 # audit-18.6 b086 witnesses: fd.c AllocateDesc consults GetCurrentSubTransactionId.
-xact_seams = { path = "../../access/transam/xact_seams" }
+xact_seams = { workspace = true }

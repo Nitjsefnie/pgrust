@@ -9,26 +9,26 @@ name = "init_small"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
+types_core = { workspace = true }
 types_error = { path = "../../../../_support/types/types_error", features = ["std"] }
 # std: per-thread context pools for the whole server graph (init_small is the
 # bottom of the backend dep graph — every backend build inherits the feature).
 mcx = { path = "../../../../_support/mcx", features = ["std"] }
-guc_tables = { path = "../../misc/guc_tables" }
-init_small_seams = { path = "../init_small_seams" }
-miscinit_seams = { path = "../miscinit_seams" }
-acl_seams = { path = "../../adt/acl_seams" }
-guc_seams = { path = "../../misc/guc_seams" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_startup = { path = "../../../../_support/types/types_startup" }
-pgsync = { path = "../../../../_support/pgsync" }
+guc_tables = { workspace = true }
+init_small_seams = { workspace = true }
+miscinit_seams = { workspace = true }
+acl_seams = { workspace = true }
+guc_seams = { workspace = true }
+types_storage = { workspace = true }
+types_startup = { workspace = true }
+pgsync = { workspace = true }
 # G1-A: the allocator wrapper is door 1 of the memory ledger (oom.rs Rescue).
-memledger = { path = "../../../../_support/memledger" }
+memledger = { workspace = true }
 # pphatch (`pool-global`): Rescue frees and resizes a page-pool block without the pool's allocator test (`oom::dealloc_served`).
 pagepool = { path = "../../../../_support/pagepool", features = ["global"], optional = true }
 
 [dev-dependencies]
-ip = { path = "../../../../common/ip" }
+ip = { workspace = true }
 # P6: tests/pool_cache_charge.rs and tests/pool_cap_charge.rs (feature pool-global) run under Rescue<pagepool::PoolAlloc>
 pagepool = { path = "../../../../_support/pagepool", features = ["global"] }
 

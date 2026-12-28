@@ -13,8 +13,8 @@ name = "memledger"
 path = "src/lib.rs"
 
 [dependencies]
-pg_clock = { path = "../../port/pg_clock" }
-pgsync = { path = "../pgsync" }
+pg_clock = { workspace = true }
+pgsync = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

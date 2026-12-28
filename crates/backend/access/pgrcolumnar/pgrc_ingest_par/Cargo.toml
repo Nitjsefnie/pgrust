@@ -16,11 +16,11 @@ path = "src/lib.rs"
 # COPY surface reaches this crate from above (executor altitude), never from
 # pgrc_am directly.
 [dependencies]
-pgrc_write = { path = "../pgrc_write" }
+pgrc_write = { workspace = true }
 # D3922: the pool workers run the leader's chunks on its memory account.
-memledger = { path = "../../../../_support/memledger" }
-pgrc_format = { path = "../pgrc_format" }
-runtime = { path = "../../../executor/runtime" }
+memledger = { workspace = true }
+pgrc_format = { workspace = true }
+runtime = { workspace = true }
 
 [dev-dependencies]
 libc = "0.2"

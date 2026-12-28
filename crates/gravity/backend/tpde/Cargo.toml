@@ -11,30 +11,30 @@ path = "src/lib.rs"
 
 [dependencies]
 # C6 (d): the stop points and the compile wait read the interrupt facade (cancelpoll::interrupts::pending) directly
-cancelpoll = { path = "../../../_support/cancelpoll" }
-gravity_ir = { path = "../../ir" }
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-tpde_base = { path = "../../../tpde/base" }
-tpde_core = { path = "../../../tpde/core" }
-tpde_compiler = { path = "../../../tpde/compiler" }
-tpde_assembler = { path = "../../../tpde/assembler" }
-tpde_elf_mapper = { path = "../../../tpde/elf-mapper" }
-tpde_util = { path = "../../../tpde/util" }
+cancelpoll = { workspace = true }
+gravity_ir = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+tpde_base = { workspace = true }
+tpde_core = { workspace = true }
+tpde_compiler = { workspace = true }
+tpde_assembler = { workspace = true }
+tpde_elf_mapper = { workspace = true }
+tpde_util = { workspace = true }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
-tpde_compiler_a64 = { path = "../../../tpde/compiler-a64" }
-tpde_function_writer_a64 = { path = "../../../tpde/function-writer-a64" }
-tpde_disarm = { path = "../../../tpde/disarm" }
+tpde_compiler_a64 = { workspace = true }
+tpde_function_writer_a64 = { workspace = true }
+tpde_disarm = { workspace = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-tpde_compiler_x64 = { path = "../../../tpde/compiler-x64" }
-tpde_function_writer_x64 = { path = "../../../tpde/function-writer-x64" }
-tpde_fadec = { path = "../../../tpde/fadec" }
+tpde_compiler_x64 = { workspace = true }
+tpde_function_writer_x64 = { workspace = true }
+tpde_fadec = { workspace = true }
 
 [dev-dependencies]
 gravity_ir = { path = "../../ir", features = ["text-loader"] }
-gravity_interp = { path = "../interp" }
+gravity_interp = { workspace = true }
 
 # The integration tests (tests/*.rs). The files that can share one process are modules of ONE test binary,
 # gravity_tpde_suite (tests/gravity_tpde_suite.rs: `#[path = "<stem>.rs"]` and `mod t_<stem>;` per file); ct runs it

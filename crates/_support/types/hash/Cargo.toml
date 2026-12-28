@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../mcx" }
-types_core = { path = "../types_core" }
-types_tuple = { path = "../types_tuple" }
-types_error = { path = "../types_error" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_tuple = { workspace = true }
+types_error = { workspace = true }

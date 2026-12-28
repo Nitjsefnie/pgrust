@@ -8,18 +8,18 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-datum = { path = "../../../_support/types/datum" }
-types_core = { path = "../../../_support/types/types_core" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
-types_rel = { path = "../../../_support/types/rel" }
-nodes_core = { path = "../../nodes/nodes_core" }
-readfuncs = { path = "../../nodes/readfuncs" }
-relcache = { path = "../../utils/cache/relcache" }
-parse_relation = { path = "../../parser/parse_relation" }
-adt_acl = { path = "../../utils/adt/acl" }
-miscinit = { path = "../../utils/init/miscinit" }
-rls_seams = { path = "../../utils/misc/rls_seams" }
-rewrite_manip = { path = "../rewrite_manip" }
-table = { path = "../../access/table/table" }
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_rel = { workspace = true }
+nodes_core = { workspace = true }
+readfuncs = { workspace = true }
+relcache = { workspace = true }
+parse_relation = { workspace = true }
+adt_acl = { workspace = true }
+miscinit = { workspace = true }
+rls_seams = { workspace = true }
+rewrite_manip = { workspace = true }
+table = { workspace = true }

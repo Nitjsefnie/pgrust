@@ -5,14 +5,14 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-bufmask = { path = "../../common/bufmask" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-types_hash = { path = "../../../../_support/types/hash" }
-xlogutils = { path = "../../transam/xlogutils" }
-xlogreader_seams = { path = "../../transam/xlogreader_seams" }
-xlogrecovery_seams = { path = "../../transam/xlogrecovery_seams" }
-bufmgr_seams = { path = "../../../storage/buffer/bufmgr_seams" }
-standby = { path = "../../../storage/ipc/standby" }
+mcx = { workspace = true }
+bufmask = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_storage = { workspace = true }
+types_hash = { workspace = true }
+xlogutils = { workspace = true }
+xlogreader_seams = { workspace = true }
+xlogrecovery_seams = { workspace = true }
+bufmgr_seams = { workspace = true }
+standby = { workspace = true }

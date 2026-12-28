@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../_support/mcx" }
-types_error = { path = "../../../_support/types/types_error" }
-types_nodes = { path = "../../../_support/types/nodes" }
-elog = { path = "../../utils/error/elog" }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+elog = { workspace = true }

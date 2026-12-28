@@ -5,25 +5,25 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
+mcx = { workspace = true }
 libc = "0.2"
-datum = { path = "../../../../_support/types/datum" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-funcapi = { path = "../../fmgr/funcapi" }
-heaptuple = { path = "../../../access/common/heaptuple" }
-tupdesc = { path = "../../../access/common/tupdesc" }
-typcache_seams = { path = "../../cache/typcache_seams" }
-varlena = { path = "../varlena" }
-mbutils = { path = "../../mb/mbutils" }
-acl_seams = { path = "../acl_seams" }
-adt_datetime = { path = "../adt_datetime" }
-miscinit = { path = "../../init/miscinit" }
-init_small = { path = "../../init/init_small" }
-elog = { path = "../../error/elog" }
-guc_tables = { path = "../../misc/guc_tables" }
-pg_path = { path = "../../../../port/pg_path" }
-cache_syscache = { path = "../../cache/cache_syscache" }
-fd = { path = "../../../storage/file/fd" }
-slot = { path = "../../../replication/slot" }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+funcapi = { workspace = true }
+heaptuple = { workspace = true }
+tupdesc = { workspace = true }
+typcache_seams = { workspace = true }
+varlena = { workspace = true }
+mbutils = { workspace = true }
+acl_seams = { workspace = true }
+adt_datetime = { workspace = true }
+miscinit = { workspace = true }
+init_small = { workspace = true }
+elog = { workspace = true }
+guc_tables = { workspace = true }
+pg_path = { workspace = true }
+cache_syscache = { workspace = true }
+fd = { workspace = true }
+slot = { workspace = true }

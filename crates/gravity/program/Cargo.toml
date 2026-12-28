@@ -11,16 +11,16 @@ path = "src/lib.rs"
 
 [dependencies]
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
-leader_tls = { path = "../../_support/leader_tls" }
-pgsync = { path = "../../_support/pgsync" }
-memledger = { path = "../../_support/memledger" }
-mempolicy = { path = "../../_support/mempolicy" }
-pagegive = { path = "../../_support/pagegive" }
+leader_tls = { workspace = true }
+pgsync = { workspace = true }
+memledger = { workspace = true }
+mempolicy = { workspace = true }
+pagegive = { workspace = true }
 # pagepool P3 (PGRUST_POOL_GRAVITY=1): an arena's block from the page pool
-pagepool = { path = "../../_support/pagepool" }
-types_error = { path = "../../_support/types/types_error" }
-gravity_abi = { path = "../abi" }
-cost_profile = { path = "../../_support/cost_profile" }
+pagepool = { workspace = true }
+types_error = { workspace = true }
+gravity_abi = { workspace = true }
+cost_profile = { workspace = true }
 gravity_kernels = { path = "../kernels", optional = true }
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
 libc = "0.2"

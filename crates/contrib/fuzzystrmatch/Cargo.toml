@@ -9,14 +9,14 @@ name = "fuzzystrmatch"
 path = "src/lib.rs"
 
 [dependencies]
-datum = { path = "../../_support/types/datum" }
-mcx = { path = "../../_support/mcx" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-types_fmgr = { path = "../../_support/types/fmgr" }
-varlena = { path = "../../backend/utils/adt/varlena" }
-arrayfuncs = { path = "../../backend/utils/adt/arrayfuncs" }
-mbutils = { path = "../../backend/utils/mb/mbutils" }
-wchar = { path = "../../common/wchar" }
-dfmgr = { path = "../../backend/utils/fmgr/dfmgr" }
-pg_locale = { path = "../../backend/utils/adt/pg_locale" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+varlena = { workspace = true }
+arrayfuncs = { workspace = true }
+mbutils = { workspace = true }
+wchar = { workspace = true }
+dfmgr = { workspace = true }
+pg_locale = { workspace = true }

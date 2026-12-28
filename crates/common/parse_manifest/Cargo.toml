@@ -9,25 +9,25 @@ name = "parse_manifest"
 path = "src/lib.rs"
 
 [dependencies]
-adt_json = { path = "../../backend/utils/adt/json" }
-manifest = { path = "../../backend/backup/manifest" }
-mcx = { path = "../../_support/mcx" }
-pg_sha2 = { path = "../sha2" }
-pg_string = { path = "../string" }
-types_core = { path = "../../_support/types/types_core" }
-types_error = { path = "../../_support/types/types_error" }
-wchar = { path = "../wchar" }
+adt_json = { workspace = true }
+manifest = { workspace = true }
+mcx = { workspace = true }
+pg_sha2 = { workspace = true }
+pg_string = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+wchar = { workspace = true }
 
 [dev-dependencies]
-pgtz_seams = { path = "../../backend/timezone/pgtz_seams" }
-elog = { path = "../../backend/utils/error/elog" }
-fd = { path = "../../backend/storage/file/fd" }
-guc_tables = { path = "../../backend/utils/misc/guc_tables" }
-xact_seams = { path = "../../backend/access/transam/xact_seams" }
-aio_seams = { path = "../../backend/storage/aio/aio_seams" }
-waitevent_seams = { path = "../../backend/utils/activity/waitevent_seams" }
-pgstat_seams = { path = "../../backend/utils/activity/pgstat_seams" }
-ipc_seams = { path = "../../backend/storage/ipc/ipc_seams" }
-resowner = { path = "../../backend/utils/resowner/resowner" }
-resowner_seams = { path = "../../backend/utils/resowner/resowner_seams" }
-types_resowner = { path = "../../_support/types/types_resowner" }
+pgtz_seams = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
+guc_tables = { workspace = true }
+xact_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+ipc_seams = { workspace = true }
+resowner = { workspace = true }
+resowner_seams = { workspace = true }
+types_resowner = { workspace = true }

@@ -5,15 +5,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-datum = { path = "../../../../_support/types/datum" }
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_fmgr = { path = "../../../../_support/types/fmgr" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-adt_tsvector_core = { path = "../tsvector_core" }
-gin_vocab = { path = "../../../access/gin/gin_vocab" }
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+adt_tsvector_core = { workspace = true }
+gin_vocab = { workspace = true }
 
 [dev-dependencies]
-adt_tsquery_core = { path = "../tsquery_core" }
-postgres_seams = { path = "../../../tcop/postgres_seams" }
+adt_tsquery_core = { workspace = true }
+postgres_seams = { workspace = true }

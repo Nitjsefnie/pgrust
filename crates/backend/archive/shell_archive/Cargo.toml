@@ -9,13 +9,13 @@ name = "shell_archive"
 path = "src/lib.rs"
 
 [dependencies]
-types_error = { path = "../../../_support/types/types_error" }
-elog = { path = "../../utils/error/elog" }
-init_small = { path = "../../utils/init/init_small" }
-guc_tables = { path = "../../utils/misc/guc_tables" }
-waitevent_seams = { path = "../../utils/activity/waitevent_seams" }
-percentrepl = { path = "../../../common/percentrepl" }
-wait_error = { path = "../../../common/wait_error" }
+types_error = { workspace = true }
+elog = { workspace = true }
+init_small = { workspace = true }
+guc_tables = { workspace = true }
+waitevent_seams = { workspace = true }
+percentrepl = { workspace = true }
+wait_error = { workspace = true }
 
 [dev-dependencies]
 libc = "0.2"

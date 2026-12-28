@@ -8,15 +8,15 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../../../_support/mcx" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-types_nodes = { path = "../../../../_support/types/nodes" }
-types_tuple = { path = "../../../../_support/types/types_tuple" }
-nodes_core = { path = "../../../nodes/nodes_core" }
-copyfuncs = { path = "../../../nodes/copyfuncs" }
-var_seams = { path = "../var_seams" }
-rewrite_manip = { path = "../../../rewrite/rewrite_manip" }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_tuple = { workspace = true }
+nodes_core = { workspace = true }
+copyfuncs = { workspace = true }
+var_seams = { workspace = true }
+rewrite_manip = { workspace = true }
 
 [dev-dependencies]
-stack_depth_core = { path = "../../../utils/misc/stack_depth_core" }
+stack_depth_core = { workspace = true }

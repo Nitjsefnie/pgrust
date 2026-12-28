@@ -13,16 +13,16 @@ name = "pagepool"
 path = "src/lib.rs"
 
 [dependencies]
-pg_clock = { path = "../../port/pg_clock" }
+pg_clock = { workspace = true }
 
 # Out of the loom build (their pgsync statics are not const under loom); the loom test models the central stack only.
 [target.'cfg(not(loom))'.dependencies]
-memledger = { path = "../memledger" }
-mempolicy = { path = "../mempolicy" }
+memledger = { workspace = true }
+mempolicy = { workspace = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = "0.2"
-pagegive = { path = "../pagegive" }
+pagegive = { workspace = true }
 
 # pphatch (`global`): PGRUST_ALLOCATOR=mimalloc forwards every PoolAlloc call to mimalloc, the server's other allocator
 # (and so does the server's default off Linux, by_arch_default!, the user 2026-10-18; PGRUST_ALLOCATOR=hearth keeps

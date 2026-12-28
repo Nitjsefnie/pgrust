@@ -7,8 +7,8 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
-types_pathnodes = { path = "../../../../_support/types/pathnodes" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
+types_pathnodes = { workspace = true }
+guc_tables = { workspace = true }
 
 [dev-dependencies]
-mcx = { path = "../../../../_support/mcx" }
+mcx = { workspace = true }

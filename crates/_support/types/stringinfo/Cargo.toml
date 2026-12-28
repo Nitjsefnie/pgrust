@@ -9,5 +9,5 @@ name = "stringinfo"
 path = "src/lib.rs"
 
 [dependencies]
-mcx = { path = "../../mcx" }
-types_error = { path = "../types_error" }
+mcx = { workspace = true }
+types_error = { workspace = true }

@@ -9,26 +9,26 @@ name = "xlogarchive"
 path = "src/lib.rs"
 
 [dependencies]
-walsender_seams = { path = "../../../replication/walsender_seams" }
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-elog = { path = "../../../utils/error/elog" }
-fd = { path = "../../../storage/file/fd" }
-guc_tables = { path = "../../../utils/misc/guc_tables" }
-init_small = { path = "../../../utils/init/init_small" }
-ipc = { path = "../../../storage/ipc/ipc" }
-pgarch = { path = "../../../postmaster/pgarch" }
-postmaster_startup = { path = "../../../postmaster/startup" }
-archive = { path = "../../../../common/archive" }
-percentrepl = { path = "../../../../common/percentrepl" }
-wait_error = { path = "../../../../common/wait_error" }
-latch = { path = "../../../storage/ipc/latch" }
-types_storage = { path = "../../../../_support/types/types_storage" }
-transam_xlog = { path = "../transam_xlog" }
-waitevent_seams = { path = "../../../utils/activity/waitevent_seams" }
-xlogarchive_seams = { path = "../xlogarchive_seams" }
-xlogrecovery_seams = { path = "../xlogrecovery_seams" }
+walsender_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+elog = { workspace = true }
+fd = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+ipc = { workspace = true }
+pgarch = { workspace = true }
+postmaster_startup = { workspace = true }
+archive = { workspace = true }
+percentrepl = { workspace = true }
+wait_error = { workspace = true }
+latch = { workspace = true }
+types_storage = { workspace = true }
+transam_xlog = { workspace = true }
+waitevent_seams = { workspace = true }
+xlogarchive_seams = { workspace = true }
+xlogrecovery_seams = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-xact_seams = { path = "../xact_seams" }
+xact_seams = { workspace = true }

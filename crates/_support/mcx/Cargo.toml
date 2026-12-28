@@ -28,8 +28,8 @@ refuse-nth = ["std"]
 # G1-A: mapped blocks (heap.rs) are door 2 of the memory ledger (std builds: the server).
 memledger = { path = "../memledger", optional = true }
 # The governor's refusals (fits_raw, the block-grain check) are the memory policy's (mempolicy::admit), in every build.
-mempolicy = { path = "../mempolicy" }
-types_error = { path = "../types/types_error" }
+mempolicy = { workspace = true }
+types_error = { workspace = true }
 libc = "0.2"
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
 hashbrown = { version = "0.14", default-features = false, features = ["allocator-api2", "ahash", "inline-more"] }

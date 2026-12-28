@@ -9,11 +9,11 @@ name = "pmsignal"
 path = "src/lib.rs"
 
 [dependencies]
-types_core = { path = "../../../../_support/types/types_core" }
-types_error = { path = "../../../../_support/types/types_error" }
-init_small = { path = "../../../utils/init/init_small" }
-pmsignal_seams = { path = "../pmsignal_seams" }
-ipc_seams = { path = "../ipc_seams" }
-shmem_seams = { path = "../shmem_seams" }
-postmaster_seams = { path = "../../../postmaster/postmaster_seams" }
-waiteventset_seams = { path = "../waiteventset_seams" }
+types_core = { workspace = true }
+types_error = { workspace = true }
+init_small = { workspace = true }
+pmsignal_seams = { workspace = true }
+ipc_seams = { workspace = true }
+shmem_seams = { workspace = true }
+postmaster_seams = { workspace = true }
+waiteventset_seams = { workspace = true }
