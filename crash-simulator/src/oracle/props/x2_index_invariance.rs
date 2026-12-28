@@ -1,7 +1,7 @@
 //! X2 IndexInvariance: adding an index never changes READ results
 //! (multiset-equal before/after CREATE INDEX).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -12,15 +12,15 @@ use crate::oracle::pstep::{
 };
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "x2");
-    let n = rng.gen_range(3..=8);
+    let n = rng.random_range(3..=8);
     let rows = h::gen_rows(rng, n);
-    let m = rng.gen_range(2i64..5);
-    let r = rng.gen_range(0..m);
+    let m = rng.random_range(2i64..5);
+    let r = rng.random_range(0..m);
     let pred = PredSpec::ColModEq { col: 1, m, r };
 
     let create_index = SqlStep {

@@ -205,7 +205,7 @@ pub fn digest_rows(ncols: u32, rows: &[Vec<Option<String>>], capped: bool) -> Di
         }
         raw_hasher.update([1u8]);
     }
-    let raw = format!("{:x}", raw_hasher.finalize());
+    let raw = crate::runner::profile::hex(&raw_hasher.finalize());
     norm.sort();
     let mut hasher = Sha256::new();
     for r in &norm {
@@ -218,7 +218,7 @@ pub fn digest_rows(ncols: u32, rows: &[Vec<Option<String>>], capped: bool) -> Di
     Digest {
         ncols,
         nrows: rows.len() as i64,
-        norm_hash: format!("{:x}", hasher.finalize()),
+        norm_hash: crate::runner::profile::hex(&hasher.finalize()),
         capped: false,
         raw_hash: Some(raw),
     }

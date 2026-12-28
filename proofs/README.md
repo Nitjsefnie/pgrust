@@ -165,6 +165,14 @@ cd proofs
 ./run-suite.sh measure        # opt-in dark-harness sweep (see below)
 ```
 
+Each family has a `Cargo.lock` of its own. After a change of a dependency in the workspace's manifests (a Dependabot pull
+request, for one) the audit asks for locks in step with them:
+
+```sh
+git ls-files 'proofs/**/Cargo.lock' | xargs -n1 dirname |
+  xargs -P4 -I{} cargo update --workspace --manifest-path {}/Cargo.toml
+```
+
 Two `expected` values get special, non-gating handling:
 
 - `expected=missing` (adjudicated-absent harnesses, owned by

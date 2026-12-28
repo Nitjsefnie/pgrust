@@ -2,7 +2,7 @@
 //! SQLSTATE class (23xxx), checked in both directions — the ledger predicts
 //! the error, the engine must produce it (and vice versa on the clean leg).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Row, Value};
@@ -11,16 +11,16 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{Mark, PropertyInstance, PStep, SqlMeta, SqlStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "f4");
-    let k = Value::Int(rng.gen_range(0i64..1_000_000));
+    let k = Value::Int(rng.random_range(0i64..1_000_000));
     let first = Row(vec![k.clone(), Value::Int(1)]);
 
     // Variant: duplicate unique key (23505) or NOT NULL violation (23502).
-    let dup_variant = rng.gen_bool(0.5);
+    let dup_variant = rng.random_bool(0.5);
     let bad_row = if dup_variant {
         Row(vec![k.clone(), Value::Int(2)])
     } else {

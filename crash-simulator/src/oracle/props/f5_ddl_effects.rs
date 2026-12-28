@@ -1,7 +1,7 @@
 //! F5 DdlEffects: DDL takes effect and mis-DDL fails with the right
 //! SQLSTATE — double CREATE => 42P07, post-DROP probe => 42P01.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Value};
@@ -9,7 +9,7 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{Mark, ProbeSpec, PropertyInstance, PStep, SqlMeta, SqlStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {

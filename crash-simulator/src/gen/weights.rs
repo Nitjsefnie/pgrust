@@ -2,15 +2,15 @@
 //! float accumulation in choice arithmetic).
 
 use rand::Rng;
-use rand::RngCore;
+use rand::RngExt;
 
 /// Pick an index with probability weight[i]/sum. `None` if all weights are 0.
-pub fn weighted_index(rng: &mut dyn RngCore, weights: &[u64]) -> Option<usize> {
+pub fn weighted_index(rng: &mut dyn Rng, weights: &[u64]) -> Option<usize> {
     let total: u64 = weights.iter().sum();
     if total == 0 {
         return None;
     }
-    let mut pick = rng.gen_range(0..total);
+    let mut pick = rng.random_range(0..total);
     for (i, &w) in weights.iter().enumerate() {
         if pick < w {
             return Some(i);
@@ -21,7 +21,7 @@ pub fn weighted_index(rng: &mut dyn RngCore, weights: &[u64]) -> Option<usize> {
 }
 
 /// Uniform draw in [lo, hi] inclusive.
-pub fn range_incl(rng: &mut dyn RngCore, lo: u64, hi: u64) -> u64 {
+pub fn range_incl(rng: &mut dyn Rng, lo: u64, hi: u64) -> u64 {
     debug_assert!(lo <= hi);
-    rng.gen_range(lo..=hi)
+    rng.random_range(lo..=hi)
 }

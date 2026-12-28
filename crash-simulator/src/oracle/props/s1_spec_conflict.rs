@@ -20,7 +20,7 @@
 //! a debug DUT => ConnectionLost => rust-crash P1 (+ the dut-log scrape's
 //! panic line). On clean engines the property PASSes byte-identically to C.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Row, Value};
@@ -80,7 +80,7 @@ fn wait_waiter(classid: u32, objid: u32) -> PStep {
 const BLURT_FN: &str = "CREATE OR REPLACE FUNCTION shp_blurt_lock(text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN IF pg_try_advisory_xact_lock(current_setting('spec.session')::int, 1) THEN PERFORM pg_advisory_xact_lock(current_setting('spec.session')::int, 2); ELSE PERFORM pg_advisory_xact_lock(current_setting('spec.session')::int, 3); END IF; RETURN $1; END; $$";
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {

@@ -11,7 +11,7 @@
 //! session driver and run on harness/h1-integration (worklog hand-back
 //! ledger tracks them as open).
 
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
 use simharness::oracle::check::NoHooks;
@@ -31,11 +31,11 @@ fn run_batch(n_seeds: u64) -> (String, OutcomeCounts) {
     for seed in 0..n_seeds {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         // 3-8 property instances per plan, weighted-uniform over the v1 set.
-        let n_props = rng.gen_range(3..=8);
+        let n_props = rng.random_range(3..=8);
         let mut exec = LedgerSimExecutor::new();
         let mut ledger = Ledger::new();
         for _ in 0..n_props {
-            let id = all[rng.gen_range(0..all.len())];
+            let id = all[rng.random_range(0..all.len())];
             let inst = props::generate(id, &mut rng, &schema, &profile);
             let report = evaluate_instance(&inst, &mut exec, &mut ledger, &NoHooks);
             counts.record(&report);
@@ -119,11 +119,11 @@ fn planted_bug_is_found_by_seed_sweep() {
     let mut found = None;
     'seeds: for seed in 0..200u64 {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let n_props = rng.gen_range(3..=8);
+        let n_props = rng.random_range(3..=8);
         let mut exec = NoDeleteEngine(LedgerSimExecutor::new());
         let mut ledger = Ledger::new();
         for _ in 0..n_props {
-            let id = all[rng.gen_range(0..all.len())];
+            let id = all[rng.random_range(0..all.len())];
             let inst = props::generate(id, &mut rng, &schema, &profile);
             let report = evaluate_instance(&inst, &mut exec, &mut ledger, &NoHooks);
             if report.outcome == PropertyOutcome::Violation {

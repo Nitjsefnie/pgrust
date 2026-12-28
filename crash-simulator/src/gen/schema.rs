@@ -6,7 +6,7 @@
 //! (plan property blocks, shrinker dependency API) are recorded in birth-id
 //! space, which makes rename-chasing automatic.
 
-use rand::RngCore;
+use rand::Rng;
 
 use crate::gen::profile::TableShape;
 use crate::gen::weights::{range_incl, weighted_index};
@@ -163,7 +163,7 @@ impl SchemaState {
         c
     }
 
-    pub fn pick_table(&self, rng: &mut dyn RngCore) -> Option<&Table> {
+    pub fn pick_table(&self, rng: &mut dyn Rng) -> Option<&Table> {
         if self.tables.is_empty() {
             return None;
         }
@@ -171,7 +171,7 @@ impl SchemaState {
         Some(&self.tables[i])
     }
 
-    pub fn pick_table_idx(&self, rng: &mut dyn RngCore) -> Option<usize> {
+    pub fn pick_table_idx(&self, rng: &mut dyn Rng) -> Option<usize> {
         if self.tables.is_empty() {
             return None;
         }
@@ -183,7 +183,7 @@ impl SchemaState {
     }
 
     /// Create a new table shape from the profile distribution; returns its index.
-    pub fn create_table(&mut self, rng: &mut dyn RngCore, shape: &TableShape) -> usize {
+    pub fn create_table(&mut self, rng: &mut dyn Rng, shape: &TableShape) -> usize {
         self.next_table += 1;
         let birth = format!("t{}", self.next_table);
         let ncols = range_incl(rng, shape.min_cols as u64, shape.max_cols as u64) as usize;
@@ -307,7 +307,7 @@ impl SchemaState {
         self.foreign.last().expect("just pushed")
     }
 
-    pub fn pick_foreign(&self, rng: &mut dyn RngCore) -> Option<&ForeignTable> {
+    pub fn pick_foreign(&self, rng: &mut dyn Rng) -> Option<&ForeignTable> {
         if self.foreign.is_empty() {
             return None;
         }

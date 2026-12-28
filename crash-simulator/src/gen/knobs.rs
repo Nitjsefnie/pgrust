@@ -34,7 +34,7 @@
 //! rejects names outside that checked list so a typo cannot silently
 //! sample a no-op configuration.
 
-use rand::RngCore;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::gen::weights::range_incl;
@@ -107,7 +107,7 @@ pub const PARALLEL_FORCE_SET: [(&str, &str); 4] = [
 
 /// Percent draw: true with probability `percent`/100. Integer arithmetic
 /// only (determinism law A3).
-fn pct(rng: &mut dyn RngCore, percent: u32) -> bool {
+fn pct(rng: &mut dyn Rng, percent: u32) -> bool {
     range_incl(rng, 0, 99) < percent as u64
 }
 
@@ -125,7 +125,7 @@ fn pct(rng: &mut dyn RngCore, percent: u32) -> bool {
 /// Step 2 runs before step 3 and adds at most one knob, so it can never
 /// re-create a whole-family-off set; step 3 removes at most one member per
 /// family, so the set can never become empty again.
-pub fn sample_knob_sets(rng: &mut dyn RngCore, cfg: &PlannerKnobs) -> Vec<Vec<(String, String)>> {
+pub fn sample_knob_sets(rng: &mut dyn Rng, cfg: &PlannerKnobs) -> Vec<Vec<(String, String)>> {
     let mut sets = Vec::with_capacity(cfg.sets_per_seed as usize);
     for _ in 0..cfg.sets_per_seed {
         let mut offs: Vec<String> = Vec::new();

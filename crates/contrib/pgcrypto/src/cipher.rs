@@ -6,8 +6,7 @@ use ::blowfish::Blowfish;
 use ::cast5::Cast5;
 use ::cipher::{
     block_padding::{NoPadding, Pkcs7},
-    generic_array::GenericArray,
-    AsyncStreamCipher, BlockDecryptMut, BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit,
+    BlockCipherEncrypt, BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit,
 };
 use ::des::{Des, TdesEde3};
 
@@ -48,14 +47,18 @@ impl BlockEncryptor {
 
     pub fn encrypt_block(&self, block: &mut [u8]) {
         match self {
-            BlockEncryptor::Bf(c) => c.encrypt_block(GenericArray::from_mut_slice(block)),
-            BlockEncryptor::Des3(c) => c.encrypt_block(GenericArray::from_mut_slice(block)),
-            BlockEncryptor::Cast5(c) => c.encrypt_block(GenericArray::from_mut_slice(block)),
-            BlockEncryptor::Aes128(c) => c.encrypt_block(GenericArray::from_mut_slice(block)),
-            BlockEncryptor::Aes192(c) => c.encrypt_block(GenericArray::from_mut_slice(block)),
-            BlockEncryptor::Aes256(c) => c.encrypt_block(GenericArray::from_mut_slice(block)),
+            BlockEncryptor::Bf(c) => c.encrypt_block(whole(block)),
+            BlockEncryptor::Des3(c) => c.encrypt_block(whole(block)),
+            BlockEncryptor::Cast5(c) => c.encrypt_block(whole(block)),
+            BlockEncryptor::Aes128(c) => c.encrypt_block(whole(block)),
+            BlockEncryptor::Aes192(c) => c.encrypt_block(whole(block)),
+            BlockEncryptor::Aes256(c) => c.encrypt_block(whole(block)),
         }
     }
+}
+
+fn whole<N: ::cipher::array::ArraySize>(block: &mut [u8]) -> &mut ::cipher::array::Array<u8, N> {
+    block.try_into().expect("a slice of the cipher's block size")
 }
 
 pub enum CipherError {
@@ -265,7 +268,7 @@ macro_rules! do_encrypt {
             (Mode::Ecb, true) => {
                 let enc = ::ecb::Encryptor::<$C>::new_from_slice($key)
                     .map_err(|_| CipherError::EncryptFailed)?;
-                Ok(enc.encrypt_padded_vec_mut::<Pkcs7>($data))
+                Ok(enc.encrypt_padded_vec::<Pkcs7>($data))
             }
             (Mode::Ecb, false) => {
                 if $data.len() % block_size($spec.kind) != 0 {
@@ -273,12 +276,12 @@ macro_rules! do_encrypt {
                 }
                 let enc = ::ecb::Encryptor::<$C>::new_from_slice($key)
                     .map_err(|_| CipherError::EncryptFailed)?;
-                Ok(enc.encrypt_padded_vec_mut::<NoPadding>($data))
+                Ok(enc.encrypt_padded_vec::<NoPadding>($data))
             }
             (Mode::Cbc, true) => {
                 let enc = ::cbc::Encryptor::<$C>::new_from_slices($key, $iv)
                     .map_err(|_| CipherError::EncryptFailed)?;
-                Ok(enc.encrypt_padded_vec_mut::<Pkcs7>($data))
+                Ok(enc.encrypt_padded_vec::<Pkcs7>($data))
             }
             (Mode::Cbc, false) => {
                 if $data.len() % block_size($spec.kind) != 0 {
@@ -286,7 +289,7 @@ macro_rules! do_encrypt {
                 }
                 let enc = ::cbc::Encryptor::<$C>::new_from_slices($key, $iv)
                     .map_err(|_| CipherError::EncryptFailed)?;
-                Ok(enc.encrypt_padded_vec_mut::<NoPadding>($data))
+                Ok(enc.encrypt_padded_vec::<NoPadding>($data))
             }
             (Mode::Cfb, _) => {
                 let enc = ::cfb_mode::Encryptor::<$C>::new_from_slices($key, $iv)
@@ -305,7 +308,7 @@ macro_rules! do_decrypt {
             (Mode::Ecb, true) => {
                 let dec = ::ecb::Decryptor::<$C>::new_from_slice($key)
                     .map_err(|_| CipherError::DecryptFailed)?;
-                dec.decrypt_padded_vec_mut::<Pkcs7>($data)
+                dec.decrypt_padded_vec::<Pkcs7>($data)
                     .map_err(|_| CipherError::DecryptFailed)
             }
             (Mode::Ecb, false) => {
@@ -314,13 +317,13 @@ macro_rules! do_decrypt {
                 }
                 let dec = ::ecb::Decryptor::<$C>::new_from_slice($key)
                     .map_err(|_| CipherError::DecryptFailed)?;
-                dec.decrypt_padded_vec_mut::<NoPadding>($data)
+                dec.decrypt_padded_vec::<NoPadding>($data)
                     .map_err(|_| CipherError::DecryptFailed)
             }
             (Mode::Cbc, true) => {
                 let dec = ::cbc::Decryptor::<$C>::new_from_slices($key, $iv)
                     .map_err(|_| CipherError::DecryptFailed)?;
-                dec.decrypt_padded_vec_mut::<Pkcs7>($data)
+                dec.decrypt_padded_vec::<Pkcs7>($data)
                     .map_err(|_| CipherError::DecryptFailed)
             }
             (Mode::Cbc, false) => {
@@ -329,7 +332,7 @@ macro_rules! do_decrypt {
                 }
                 let dec = ::cbc::Decryptor::<$C>::new_from_slices($key, $iv)
                     .map_err(|_| CipherError::DecryptFailed)?;
-                dec.decrypt_padded_vec_mut::<NoPadding>($data)
+                dec.decrypt_padded_vec::<NoPadding>($data)
                     .map_err(|_| CipherError::DecryptFailed)
             }
             (Mode::Cfb, _) => {

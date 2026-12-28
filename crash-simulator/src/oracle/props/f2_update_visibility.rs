@@ -1,7 +1,7 @@
 //! F2 UpdateVisibility: before/after probes bracket a key-addressed UPDATE;
 //! the after-probe sees the new value and the table matches the ledger.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Value};
@@ -10,14 +10,14 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{Mark, ProbeSpec, PropertyInstance, PStep, SqlMeta, SqlStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "f2");
-    let k = Value::Int(rng.gen_range(0i64..1_000_000));
-    let v1 = Value::Int(rng.gen_range(0i64..100));
-    let v2 = Value::Int(rng.gen_range(100i64..200)); // disjoint from v1's range
+    let k = Value::Int(rng.random_range(0i64..1_000_000));
+    let v1 = Value::Int(rng.random_range(0i64..100));
+    let v2 = Value::Int(rng.random_range(100i64..200)); // disjoint from v1's range
     let row = crate::oracle::check::Row(vec![k.clone(), v1.clone()]);
 
     let probe = |slot: u32, table: &str, k: &Value| SqlStep {

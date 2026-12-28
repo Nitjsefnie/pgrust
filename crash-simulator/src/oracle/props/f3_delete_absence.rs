@@ -1,7 +1,7 @@
 //! F3 DeleteAbsence: a key-addressed DELETE removes exactly that row; the
 //! deleted key probes absent and total cardinality matches the ledger.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Value};
@@ -10,14 +10,14 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{Mark, NoiseConstraint, PropertyInstance, PStep, SqlMeta, SqlStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "f3");
-    let n = rng.gen_range(2..=4);
+    let n = rng.random_range(2..=4);
     let rows = h::gen_rows(rng, n);
-    let victim = rows[rng.gen_range(0..rows.len())].0[0].clone();
+    let victim = rows[rng.random_range(0..rows.len())].0[0].clone();
 
     let delete = SqlStep {
         sql: format!("DELETE FROM {table} WHERE k = {}", victim.sql()),

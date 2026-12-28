@@ -10,7 +10,7 @@
 use crate::cfg::{Cfg, CfgError};
 use crate::{frame_layout, host_sig, irreduce, val_type, Helper, Refusal, Types};
 use gravity_ir::*;
-use wasm_encoder::{BlockType, Function as WasmFunction, Ieee32, Ieee64, Instruction as I, MemArg, ValType};
+use wasm_encoder::{BlockType, Function as WasmFunction, Ieee32, Ieee64, Instruction as I, MemArg, MemArgTarget, ValType};
 
 enum Label {
     Block(Block),
@@ -294,7 +294,7 @@ impl<'a> Fx<'a> {
         } else {
             offset as u64
         };
-        MemArg { offset: off, align: if unaligned { 0 } else { bytes.trailing_zeros() }, memory_index: 0 }
+        MemArg { offset: off, align: if unaligned { 0 } else { bytes.trailing_zeros() }, target: MemArgTarget::Memory(0), ordering: None }
     }
 
     fn helper_index(&mut self, h: Helper) -> u32 {

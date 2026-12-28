@@ -3,7 +3,7 @@
 //! a keyed SELECT still finds the fresh row and the full table matches the
 //! ledger multiset. Oracle: ledger row-multiset, fresh-row pivot.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -11,14 +11,14 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{NoiseConstraint, PropertyInstance, PStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "f1");
-    let n = rng.gen_range(1..=3);
+    let n = rng.random_range(1..=3);
     let rows = h::gen_rows(rng, n);
-    let pivot = rows[rng.gen_range(0..rows.len())].0[0].clone();
+    let pivot = rows[rng.random_range(0..rows.len())].0[0].clone();
 
     let mut steps = vec![
         h::sql(h::create_kv(&table)),

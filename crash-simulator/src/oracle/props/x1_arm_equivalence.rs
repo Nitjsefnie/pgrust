@@ -3,7 +3,7 @@
 //! (R7 — the byref-merge catch row, contract §3.3; must not be weakened).
 //! RESET ALL between arms (1session GUC-leak law).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -11,12 +11,12 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{ArmCtl, PropertyInstance, PStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "x1");
-    let n = rng.gen_range(3..=8);
+    let n = rng.random_range(3..=8);
     let rows = h::gen_rows(rng, n);
 
     let mut steps = vec![
