@@ -119,7 +119,8 @@ fn front_bearing_relid_as<'mcx>(mcx: Mcx<'mcx>, relid: Oid, served: bool) -> PgR
     let pgrc = is_pgrc_table(&rel);
     let out = match pgrc {
         true if served && rel.rd_islocaltemp => Ok(true),
-        true => front_bearing_as(mcx, &rel, served).and_then(|b| if b || !served { Ok(b) } else { predicate_lock_served(&rel).map(|()| false) }),
+        true if served => served_bears(mcx, &rel),
+        true => front_bearing_as(mcx, &rel, false),
         false => Ok(false),
     };
     rel.close(NoLock)?;
@@ -127,6 +128,16 @@ fn front_bearing_relid_as<'mcx>(mcx: Mcx<'mcx>, relid: Oid, served: bool) -> PgR
         injection_point::injection_point("pgrc-front-served-clear")?;
     }
     out
+}
+
+/// A serializable reader looks twice: a row written after the first look and before the lock found no reader, so the
+/// second look has to find the row. (A lock before the first look would cover the table where an index scan follows.)
+fn served_bears<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>) -> PgResult<bool> {
+    if front_bearing_as(mcx, rel, true)? {
+        return Ok(true);
+    }
+    predicate_lock_served(rel)?;
+    Ok(::xact::IsolationIsSerializable() && front_bearing_as(mcx, rel, true)?)
 }
 
 /// For a served read of `rel`'s parts: [`filter::predicate_lock`] under the transaction snapshot (a serializable

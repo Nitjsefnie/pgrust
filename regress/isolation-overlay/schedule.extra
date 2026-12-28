@@ -549,6 +549,7 @@ test: cte-write-merge-append
 test: pgrc-ssi-write-first
 test: cte-raising-build
 test: pgrc-ssi-mid-write
+test: pgrc-ssi-late-front
 test: right-semi-nest-inner
 test: gate-later-cte
 test: cte-write-grouped-input
