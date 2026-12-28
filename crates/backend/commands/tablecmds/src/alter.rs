@@ -2206,8 +2206,11 @@ fn pgrc_alter_fast<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, old_desc: &TupleD
 /// already is left alone.
 fn add_companion_column<'mcx>(mcx: Mcx<'mcx>, seg: Oid, parent: &Relation<'mcx>, attnum: AttrNumber) -> PgResult<()> {
     const INT4OID: Oid = 23;
+    let att = *parent.rd_att.attr(attnum as usize - 1);
     let segrel = table::table_open(mcx, seg, AccessExclusiveLock)?;
     let natts = segrel.rd_att.natts;
+    // a RENAME COLUMN of the parent leaves the companion's column its old name
+    let taken = segrel.rd_att.attrs.iter().any(|a| !a.attisdropped && a.attname.name_str() == att.attname.name_str());
     segrel.close(NoLock)?;
     if natts >= attnum as i32 {
         return Ok(());
@@ -2216,11 +2219,11 @@ fn add_companion_column<'mcx>(mcx: Mcx<'mcx>, seg: Oid, parent: &Relation<'mcx>,
         return Err(Box::new(PgError::error(format!("pgrcolumnar: segment {seg} has {natts} columns, not {}", attnum - 1))));
     }
     let i = attnum as usize - 1;
-    let att = *parent.rd_att.attr(i);
     let dropped = att.attisdropped;
-    let name = match dropped {
-        true => format!("pgrc_dropped_{attnum}"),
-        false => String::from_utf8_lossy(att.attname.name_str()).into_owned(),
+    let name = match (dropped, taken) {
+        (true, _) => format!("pgrc_dropped_{attnum}"),
+        (false, true) => format!("pgrc_added_{attnum}"),
+        (false, false) => String::from_utf8_lossy(att.attname.name_str()).into_owned(),
     };
     let mut desc = tupdesc::CreateTemplateTupleDesc(mcx, 1)?;
     match dropped {
@@ -5335,22 +5338,16 @@ fn str_in_mcx<'mcx>(mcx: Mcx<'mcx>, s: &str) -> PgResult<&'mcx str> {
     Ok(unsafe { core::str::from_utf8_unchecked(v.into_bytes().leak()) })
 }
 
-fn ATExecAddIndex<'mcx>(
-    mcx: Mcx<'mcx>,
-    tab: &mut AlteredTableInfo<'mcx>,
-    rel: &Relation<'mcx>,
-    cmd: &AlterTableCmd<'mcx>,
-    is_rebuild: bool,
-) -> PgResult<()> {
+fn ATExecAddIndex<'mcx>(mcx: Mcx<'mcx>, tab: &mut AlteredTableInfo<'mcx>, rel: &Relation<'mcx>, cmd: &AlterTableCmd<'mcx>, is_rebuild: bool) -> PgResult<()> {
     let stmt_node = cmd.def.expect("AT_AddIndex IndexStmt");
-    let old_number = stmt_node
-        .as_variant::<types_nodes::rawnodes::IndexStmt>()
-        .expect("IndexStmt")
-        .oldNumber;
+    let old_number = stmt_node.as_variant::<types_nodes::rawnodes::IndexStmt>().expect("IndexStmt").oldNumber;
+    // a column table whose parts phase 3 will write anew for a change heap needs no rewrite for (a collation): its parts
+    // cannot be read under the new columns, and the rewrite builds every index
+    if tab.rewrite == 0 && matches!(tableam::pgrc_columns_verdict(rel, &tab.old_desc)?, tableam::PgrcColumnsVerdict::Rewrite) {
+        tab.rewrite |= AT_REWRITE_COLUMN_REWRITE;
+    }
     let skip_build = tab.rewrite > 0 || old_number != 0;
-    indexcmds_seams::define_index_for_alter::call(
-        mcx, rel.rd_id, stmt_node, is_rebuild, skip_build,
-    )?;
+    indexcmds_seams::define_index_for_alter::call(mcx, rel.rd_id, stmt_node, is_rebuild, skip_build)?;
     Ok(())
 }
 

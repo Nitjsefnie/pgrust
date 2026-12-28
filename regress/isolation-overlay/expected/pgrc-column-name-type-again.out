@@ -1,0 +1,47 @@
+Parsed test spec with 1 sessions
+
+starting permutation: ren add ins sel ren2 sel2
+step ren: ALTER TABLE pgrc_na RENAME a TO b;
+step add: ALTER TABLE pgrc_na ADD COLUMN a text DEFAULT 'd';
+step ins: INSERT INTO pgrc_na (id, b, a) VALUES (700, 9, 'new');
+step sel: SELECT count(*), sum(b), min(a::text), max(a::text) FROM pgrc_na;
+count| sum|min|max
+-----+----+---+---
+  641|1926|d  |new
+(1 row)
+
+step ren2: ALTER TABLE pgrc_na RENAME a TO c; ALTER TABLE pgrc_na ADD COLUMN a int; UPDATE pgrc_na SET a = b WHERE id > 630;
+step sel2: SELECT count(*), sum(b), sum(a), min(c), max(c) FROM pgrc_na;
+count| sum|sum|min|max
+-----+----+---+---+---
+  641|1926| 36|d  |new
+(1 row)
+
+
+starting permutation: begin load back load2 end ty
+step begin: BEGIN; SAVEPOINT a; ALTER TABLE pgrc_ty ADD COLUMN c numeric;
+step load: INSERT INTO pgrc_ty SELECT g, 'k', 1.5 FROM generate_series(1, 2000) g;
+step back: ROLLBACK TO a; ALTER TABLE pgrc_ty ADD COLUMN c text;
+step load2: INSERT INTO pgrc_ty SELECT g, 'k', 'abcd' FROM generate_series(1, 2000) g;
+step end: COMMIT;
+step ty: SELECT c, count(*) FROM pgrc_ty GROUP BY c ORDER BY c;
+c   |count
+----+-----
+abcd| 2000
+    |  300
+(2 rows)
+
+
+starting permutation: coll colr
+step coll: INSERT INTO pgrc_co VALUES (301, 'd'); ALTER TABLE pgrc_co ALTER c TYPE text;
+step colr: SET enable_seqscan = off; SELECT count(*), max(c) FROM pgrc_co WHERE c > 'c29'; SELECT indisvalid, pg_relation_size(indexrelid) > 8192 AS filled FROM pg_index WHERE indrelid = 'pgrc_co'::regclass;
+count|max
+-----+---
+   89|d  
+(1 row)
+
+indisvalid|filled
+----------+------
+t         |t     
+(1 row)
+
