@@ -174,7 +174,7 @@
     "crates/backend/access/parquet_read/src/tests.rs": 585,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/analyze.rs": 588,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/catalog.rs": 4350,
-    "crates/backend/access/pgrcolumnar/pgrc_am/src/fastadd.rs": 764,
+    "crates/backend/access/pgrcolumnar/pgrc_am/src/fastadd.rs": 729,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/footer.rs": 738,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/ingest.rs": 2316,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/mapcache.rs": 549,
