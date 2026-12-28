@@ -1735,11 +1735,7 @@ pub fn pg_get_statisticsobj_worker(
         if colno > 0 {
             buf.push_str(", ");
         }
-        if query::looks_like_function(expr) {
-            buf.push_str(&s);
-        } else {
-            buf.push_str(&format!("({s})"));
-        }
+        buf.push_str(&if query::looks_like_function(expr) { s } else { format!("({s})") });
         colno += 1;
     }
 
