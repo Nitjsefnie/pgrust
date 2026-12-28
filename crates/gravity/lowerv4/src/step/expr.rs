@@ -235,7 +235,7 @@ fn compile_in_at<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, outer: Outer<'_, '
     // the node is: its claim's emit asks (effects/visible/expr.rs `volatile`, `volatile_sub`) and holds no node
     let volatile = root.is_some() && crate::effects::visible::expr::operand(px.gx, at.0, node);
     let root = root.unwrap_or(node);
-    let (mut c, mut places, mut needs, mut ext, hoisted, held) = compile_parts(px, node, root, outer, id, (at, rw), &mut cl);
+    let (mut c, mut places, mut needs, mut ext, hoisted, (held, held_len)) = compile_parts(px, node, root, outer, id, (at, rw), &mut cl);
     if ext.is_none() && !crate::ops::shared::dummy::dummy(px.gx, at.0, at.1) {
         ext = attach(px, &mut c, ExId(px.nexs() as u32), &mut cl);
         if ext.as_deref().is_some_and(|x| x.is::<ExtPlan>()) {
@@ -249,7 +249,7 @@ fn compile_in_at<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, outer: Outer<'_, '
         crate::ops::scan::pgrc::strategies::jsonb_nums::check(px, rw, &c, id); // P1b: a late guarded column's reads
         crate::ops::scan::pgrc::strategies::jsonb_fwd::check(px, rw, &c, id); // P1c: a late forwarded column's reads
     }
-    let ex = px.add_placed(Ex { c, places, needs, ext, held, volatile, late: None });
+    let ex = px.add_placed(Ex { c, places, needs, ext, held, held_len, volatile, late: None });
     crate::step::expr_ext::compile_subs(px, ex, cl.subs, outer, id, root, rw);
     ex
 }
@@ -257,7 +257,7 @@ fn compile_in_at<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, outer: Outer<'_, '
 /// A whole-row `Var` or a non-constant `= ANY` array is an extension's to claim before `emit_check`; a volatile call
 /// takes `expr.volatile`'s held words.
 #[allow(clippy::type_complexity)]
-fn compile_parts<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, root: Node<'p>, outer: Outer<'_, 'p>, id: i32, (at, rw): ((usize, usize), (usize, usize)), cl: &mut Claims<'_, 'p>) -> (Compiled<'p>, Vec<Place>, Vec<ParamNeed>, Option<Rc<dyn Any>>, PgVec<'g, usize>, Vec<i32>) {
+fn compile_parts<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, root: Node<'p>, outer: Outer<'_, 'p>, id: i32, (at, rw): ((usize, usize), (usize, usize)), cl: &mut Claims<'_, 'p>) -> (Compiled<'p>, Vec<Place>, Vec<ParamNeed>, Option<Rc<dyn Any>>, PgVec<'g, usize>, (Vec<i32>, i16)) {
     let gx = px.gx;
     let tableoid = gx.graph.scan_lanes.iter().find(|l| l.node_id == id && l.names().any(|n| n == "tableoid")).map(|l| (l.scanrelid as i32, l.relid));
     // D774: a RETURNING projection's tableoid is its target's (write.returning `RetTableoid`), a plan-time constant
@@ -321,7 +321,7 @@ fn compile_parts<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, root: Node<'p>, ou
     if let Err(e) = c.emit_check() {
         shape(id, emit_what(e));
     }
-    let mut held = Vec::new(); // alloc: Program
+    let mut held = (Vec::new(), 0); // alloc: Program
     if c.host_calls() > 0 {
         if let Some((what, _)) = hir::refused(&c) {
             shape(id, what);
@@ -330,7 +330,8 @@ fn compile_parts<'g, 'p>(px: &mut Px<'g, 'p>, node: Node<'p>, root: Node<'p>, ou
             shape(id, why);
         }
         if crate::effects::visible::expr::acts(px.gx.facts, &c) {
-            held = crate::step::expr_ext::held(px, at, &c, ex, id);
+            let tf = tf_of(gx, result_type(gx, node, id));
+            held = crate::step::expr_ext::held(px, at, &c, ex, id, if tf.byval { 0 } else { tf.typlen });
         }
         // D2044: a hosted call to user code runs on no row past a pull's count (D439's Volatile protocol): its raise ahead
         // of a FETCH, for a row the cursor may never take, would leave state the statement cannot hold (PL/pgSQL returns its
@@ -569,9 +570,9 @@ fn with_refs<T>(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &Row
 /// its value, NULL and error are PG's. An error word that is a constant without the bit has no cold path and no join.
 fn emit3(b: &mut FunctionBuilder<'_>, env: &mut Env, node: i32, row: &RowVals, id: ExId, f: Emit3) -> [Value; 3] {
     crate::admit::refusal::check_interrupts(node); // D231, D2909: each expression's emission is a cancel point
-    let held = &env.placed(id).held;
-    if held.len() >= 2 {
-        let v = crate::frame::stop::held(b, env, &held[..2], None, &mut |b, env| mcx::to_vec_in(&emit_row(b, env, node, row, id, f)[..], env.mcx));
+    let e = env.placed(id);
+    if e.held.len() >= 2 {
+        let v = crate::frame::stop::held(b, env, &e.held[..2], e.held_ref(), None, &mut |b, env| mcx::to_vec_in(&emit_row(b, env, node, row, id, f)[..], env.mcx));
         return [v[0], v[1], v[2]];
     }
     emit_row(b, env, node, row, id, f)

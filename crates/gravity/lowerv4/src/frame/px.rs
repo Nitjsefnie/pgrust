@@ -764,7 +764,7 @@ impl<'g, 'p> Px<'g, 'p> {
     }
 
     pub fn add_ex(&mut self, c: Compiled<'p>) -> ExId {
-        self.add_placed(Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), volatile: false, late: None }) // alloc: Program
+        self.add_placed(Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), held_len: 0, volatile: false, late: None }) // alloc: Program
     }
 
     /// Places `e`, its `volatile` read here, where the catalog is (effects/visible/expr.rs `volatile_site`), joined to

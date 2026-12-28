@@ -470,7 +470,7 @@ impl<'g> StepMech for PSet<'g> {
 
     fn lower<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, next: Next<'_, 'e>) -> Carry<'e> {
         let saved = env.memo.set_aside();
-        let held = stop::held(b, env, &self.held[..], Some(self.offset), &mut |b, env| self.first_call(b, env, row));
+        let held = stop::held(b, env, &self.held[..], None, Some(self.offset), &mut |b, env| self.first_call(b, env, row));
         env.memo.restore(saved);
         let opened: PgVec<'_, Option<Opened>> = self.members.iter().map(|m| match &m.how {
             How::Iter { it, at } => Some(it.from_words(&held[*at..*at + it.nwords()])),

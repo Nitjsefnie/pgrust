@@ -1699,7 +1699,7 @@ mod tests {
 
     impl StepMech for Twice {
         fn lower<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, next: Next<'_, 'e>) -> Carry<'e> {
-            let v = crate::frame::stop::held(b, env, &[8], Some(0), &mut |b, env| {
+            let v = crate::frame::stop::held(b, env, &[8], None, Some(0), &mut |b, env| {
                 tally(b, env, 1);
                 let ten = b.iconst(I64, 10);
                 mcx::pg_vec![in env.mcx; b.int_bin(IntBinOp::Mul, row.at, ten)]

@@ -159,8 +159,8 @@ pub(crate) fn key_cells<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, 
                 (crate::ops::hashjoin::keys_byref::expr_cell(&tf), v, Some(b.int_bin(IntBinOp::Xor, valid, t)), tf)
             }
             KeySrc::Held(id, tf, _, own) => {
-                let at = &env.placed(id).held[..];
-                let h = crate::frame::stop::held(b, env, &at[..2], Some(own), &mut |b, env| {
+                let e = env.placed(id);
+                let h = crate::frame::stop::held(b, env, &e.held[..2], e.held_ref(), Some(own), &mut |b, env| {
                     let (v, valid) = crate::step::expr::emit(b, env, node, row, id);
                     mcx::pg_vec![in env.mcx; v, valid]
                 });

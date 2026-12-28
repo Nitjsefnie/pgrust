@@ -121,13 +121,15 @@ pub(crate) fn pre_claim<'p>(px: &mut Px<'_, 'p>, at: (usize, usize), node: Node<
     attach(px, at, node, c, ex, cl, std::iter::once(crate::frame::iface::ext_impl(&id, k).0).chain(roads))
 }
 
-/// A volatile call's held words (`Ex::held`): `NotBuilt(expr.volatile)` until its mechanism is registered.
-pub(crate) fn held(px: &mut Px<'_, '_>, at: (usize, usize), c: &Compiled<'_>, ex: ExId, id: i32) -> Vec<i32> {
+/// A volatile call's held words (`Ex::held`) and `len`, its result's type length (`Ex::held_len`: 0 by value):
+/// `NotBuilt(expr.volatile)` until its mechanism is registered.
+pub(crate) fn held(px: &mut Px<'_, '_>, at: (usize, usize), c: &Compiled<'_>, ex: ExId, id: i32, len: i16) -> (Vec<i32>, i16) {
     let h = crate::frame::iface::volatile_impl(&id).0.plan(px, at, c, ex);
     if h.words == 0 {
-        return Vec::new(); // alloc: Program
+        return (Vec::new(), 0); // alloc: Program
     }
-    crate::frame::stop::held_words(px, ex, h.words.max(2))
+    let own = h.words.max(2);
+    (crate::frame::stop::held_words(px, ex, if len == 0 { own } else { own + 2 }), len)
 }
 
 /// The claimed operands, compiled after their expression `ex` over the same row, into its `ExtPlan::subs`; a literal keeps

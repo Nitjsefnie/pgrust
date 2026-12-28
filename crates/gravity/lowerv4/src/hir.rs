@@ -32,6 +32,9 @@ pub struct Ex<'p> {
     pub ext: Option<std::rc::Rc<dyn core::any::Any>>,
     /// The frame words holding its result on a row a stopped call re-enters (kind expr.volatile, face/step.rs `Held`).
     pub held: Vec<i32>,
+    /// The type length of a held result of a by-reference type (0: by value): two more held words keep its bytes
+    /// (frame/stop.rs `held`).
+    pub held_len: i16,
     /// It holds a hosted call read as VOLATILE, fail closed (effects/visible/expr.rs `volatile_site`), decided where it is
     /// placed (frame/px.rs `add_placed`), since its readers at emit hold no catalog; a claim operand's also by its plan
     /// node's shared reading (effects/visible/expr.rs `operand`).
@@ -40,6 +43,14 @@ pub struct Ex<'p> {
     /// placed): computed once at its hoist scope, not per row, under the held-error licence (construct C2: a raise is
     /// held until a row reaches the operand).
     pub late: Option<(gravity_decompose::effects::Licence, Vec<gravity_expr::NodeId>)>,
+}
+
+impl Ex<'_> {
+    /// Where the bytes of a held by-reference result are kept (`stop::held`): the last two held words.
+    pub fn held_ref(&self) -> Option<crate::frame::stop::HeldRef> {
+        let [.., buf, owner] = self.held[..] else { return None };
+        (self.held_len != 0).then_some(crate::frame::stop::HeldRef { len: self.held_len, buf, owner })
+    }
 }
 
 const BASE_BYTES: usize = 64 << 10; // D848: a lane's result region's base, uninitialized (was 8 MiB zeroed); spills from 16 x
@@ -917,6 +928,11 @@ impl Ir {
         b.switch_to(l_on);
     }
 
+    /// The function's region slot (`gravity_fn::Region`); `None` without host sites.
+    pub fn region(&self) -> Option<Value> {
+        self.slot
+    }
+
     /// Whether the program has host sites (an entered function emits the cadence hooks).
     pub fn hosted(&self) -> bool {
         self.enter_h.is_some()
@@ -1538,7 +1554,7 @@ mod tests {
                 mcx::GrowIn::resize_in(&mut prog.oids, 600, 7);
                 mcx::GrowIn::push_in(&mut prog.owned, vec![7u8; 64].into());
                 let c = gravity_expr::Compiled { prog, state: gravity_expr::State::empty(), root: gravity_expr::NodeId(0), params: types_portal::params::ParamBind::NONE, callback_arg: core::ptr::null_mut(), result_type: 0 };
-                let ex = super::Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), volatile: false, late: None };
+                let ex = super::Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), held_len: 0, volatile: false, late: None };
                 let hosted = Hosted { any: true, base: true, ..Hosted::new(&mut [], cx.mcx()) };
                 let keep = Box::new(Kept(stmt, seen.clone())) as Box<dyn core::any::Any>;
                 mcx::governor::statement_start(limit << 10, false);

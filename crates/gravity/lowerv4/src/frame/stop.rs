@@ -7,13 +7,15 @@ use gravity_abi::site::site;
 use gravity_abi::status;
 use gravity_expr::emit::raise_status;
 use gravity_ir::builder::FunctionBuilder;
-use gravity_ir::{Block, ConvOp, IntBinOp, IntCond, Type, Value};
+use gravity_ir::{Block, ConvOp, HostFlags, IntBinOp, IntCond, Type, Value};
 use gravity_kernels::util::RESUME_OPEN;
 use mcx::{CollectIn, PgVec};
 
 use crate::frame::env::Env;
 use crate::frame::instr;
 use crate::frame::px::{ExId, Px, WordKey};
+
+mod raw;
 
 /// `l_finish(out, end)`, `l_stop_in(out, cursor, status)`, `l_full(out, cursor)`, `l_status(status)`, `l_done`,
 /// `l_raise(err)`, `l_cancel`, `l_exit(status)`.
@@ -54,11 +56,56 @@ pub fn held_words(px: &mut Px<'_, '_>, ex: ExId, n: u8) -> Vec<i32> {
     (0..n).map(|i| resume_word(px, ResumeWord::Held { ex: ex.0, i })).collect() // alloc: Program
 }
 
+/// A held value of a by-reference type (`len` its type length): the frame words of the buffer its bytes are kept in and of
+/// the ctx that owns it.
+#[derive(Clone, Copy, Debug)]
+pub struct HeldRef {
+    pub len: i16,
+    pub buf: i32,
+    pub owner: i32,
+}
+
+impl HeldRef {
+    /// `v` (non-NULL where `ok`), a value of the region, copied to memory the next call finds: the copy's word.
+    fn keep(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, words: Value, v: Value, ok: Value) -> Value {
+        let (buf, owner) = (b.ptr_add(words, env.zero, 1, self.buf), b.ptr_add(words, env.zero, 1, self.owner));
+        self.copied(b, env, v, ok, "held_keep", raw::held_keep as *const () as usize, &[env.ctx, buf, owner])
+    }
+
+    /// The kept value `v` (non-NULL where `ok`) laid in the region again, where the first evaluation put it: the rows read
+    /// from it reach as far, and the next row's `keep` moves nothing they point into.
+    fn back(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, region: Value, v: Value, ok: Value) -> Value {
+        self.copied(b, env, v, ok, "held_back", raw::held_back as *const () as usize, &[region])
+    }
+
+    fn copied(self, b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, v: Value, ok: Value, name: &'static str, host: usize, to: &[Value]) -> Value {
+        let (l_copy, l_on) = (b.create_block(&[]), b.create_block(&[Type::I64]));
+        b.cond_br(ok, (l_copy, &[]), (l_on, &[env.zero]));
+        b.switch_to(l_copy);
+        let word = if b.value_type(v) == Type::Ptr { b.conv(ConvOp::PtrToInt, Type::I64, v) } else { v };
+        let len = b.iconst(Type::I64, self.len as i64);
+        let args: PgVec<'_, Value> = to.iter().copied().chain([word, len]).collect_in(env.mcx);
+        let types: PgVec<'_, Type> = args.iter().map(|&a| b.value_type(a)).collect_in(env.mcx);
+        let f = b.declare_host_once(name, &types[..], Some(Type::I64), host, HostFlags { may_error: true, touches_memory: true, ..HostFlags::default() });
+        let at = b.call_host(f, &args[..], Some(Type::I64)).expect("a held value's host returns its place");
+        let failed = b.icmp(IntCond::Slt, at, env.zero);
+        let l_failed = b.create_block(&[]);
+        b.mark_cold(l_failed);
+        b.cond_br(failed, (l_failed, &[]), (l_on, &[at]));
+        b.switch_to(l_failed);
+        let e = b.iconst(Type::I64, status::raise::bit(status::raise::HOST) as i64);
+        b.br(env.l_raise, &[e]);
+        b.switch_to(l_on);
+        b.block_params(l_on)[0]
+    }
+}
+
 /// A row's held values (v1's `resumed_row`): on a fresh row `eval`'s, the first `at.len()` stored in the held words `at`;
 /// on the row a stopped call re-enters the words' values (the rest 0: I64 only), so a volatile call runs once per row, as
-/// PG's. Re-entered: an expanding step after the lowering one has its offset set (`Env::expands`), or `own` (an expanding
+/// PG's. `byref`: the first is of a by-reference type, whose bytes lie in the region the next call's entry rewinds: they
+/// are kept apart (`HeldRef`), read by its validity (the second) and raise word (the third). Re-entered: an expanding step after the lowering one has its offset set (`Env::expands`), or `own` (an expanding
 /// step's offset, for its own per-row values). Where neither can be set, `eval` alone.
-pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], own: Option<i32>, eval: &mut dyn FnMut(&mut FunctionBuilder<'_>, &mut Env<'e, '_>) -> PgVec<'e, Value>) -> PgVec<'e, Value> {
+pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], byref: Option<HeldRef>, own: Option<i32>, eval: &mut dyn FnMut(&mut FunctionBuilder<'_>, &mut Env<'e, '_>) -> PgVec<'e, Value>) -> PgVec<'e, Value> {
     let offs: PgVec<'_, i32> = env.expands.iter().filter(|e| env.step.is_some_and(|j| e.0 > j)).map(|e| e.1).chain(own).collect_in(env.mcx);
     let Some(words) = env.words.filter(|_| !offs.is_empty()) else { return eval(b, env) };
     let set = offs.iter().fold(env.zero, |a, &o| {
@@ -70,12 +117,28 @@ pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], 
     b.cond_br(again, (l_old, &[]), (l_new, &[]));
     b.switch_to(l_new);
     let new = eval(b, env);
-    at.iter().zip(new.iter()).for_each(|(&o, &v)| b.store(words, o, v));
+    // without a region (no host site) nothing rewinds
+    let byref = byref.zip(env.hir.region());
+    let kept = byref.map(|(r, _)| {
+        let mut ok = new[1];
+        if let Some(&e) = new.get(2) {
+            let quiet = b.icmp(IntCond::Eq, e, env.zero);
+            ok = b.int_bin(IntBinOp::And, ok, quiet);
+        }
+        r.keep(b, env, words, new[0], ok)
+    });
+    for (i, (&o, &v)) in at.iter().zip(new.iter()).enumerate() {
+        b.store(words, o, kept.filter(|_| i == 0).unwrap_or(v));
+    }
     let types: PgVec<'_, Type> = new.iter().map(|&v| b.value_type(v)).collect_in(env.mcx);
     let l_join = b.create_block(&types[..]);
     b.br(l_join, &new[..]);
     b.switch_to(l_old);
-    let old: PgVec<'_, Value> = types.iter().enumerate().map(|(i, &t)| match at.get(i) { Some(&o) => b.load(t, words, o), None => b.iconst(t, 0) }).collect_in(env.mcx);
+    let mut old: PgVec<'_, Value> = types.iter().enumerate().map(|(i, &t)| match at.get(i) { Some(&o) => b.load(t, words, o), None => b.iconst(t, 0) }).collect_in(env.mcx);
+    if let Some((r, region)) = byref {
+        let v = r.back(b, env, region, old[0], old[1]);
+        old[0] = if types[0] == Type::Ptr { b.conv(ConvOp::IntToPtr, Type::Ptr, v) } else { v };
+    }
     b.br(l_join, &old[..]);
     b.switch_to(l_join);
     mcx::to_vec_in(&b.block_params(l_join)[..], env.mcx)
