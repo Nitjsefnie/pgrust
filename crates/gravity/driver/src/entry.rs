@@ -1628,21 +1628,15 @@ impl Entry {
         merge.defers() && exec.node.is_pending(slot)
     }
 
-    /// Op 14: `e` (and the host's stashed error behind it) held for the consumer's raise, pipeline `p`'s driving site
+    /// Op 14: `e` (and the host's stashed error behind it) held for the consumer's raise, the sites `p`'s run left open
     /// closed, and pipelines `p..=b` passed as done (`free_after` from `freed` on: the caller ran it for those before).
     fn hold_and_pass(exec: &mut Exec, p: usize, b: usize, freed: usize, e: Error) {
         exec.node.spill.hold_for(crate::mem::spill::HeldError::take(e), b);
-        // the failed run's driving site left open mid-claim closes (a later pipeline's open finds it clean: L8). D1018
-        // (hashjoin, regress join#346 / #347): never a site a held call keeps (`Node::kept_site`, as an open's sweep skips
-        // it): a member with no driving site (a Result's build) failing inside a nested rerun call closed the owner's,
+        // the sites the failed run left open mid-claim close, those of a set it pulled among them (a later pipeline's open
+        // finds them clean: L8). D1018 (hashjoin, regress join#346 / #347): never a site a held call keeps, as an open's sweep
+        // skips it: a member with no driving site (a Result's build) failing inside a nested rerun call closed the owner's,
         // open mid-claim, and the owner's scan started over at every call (an endless statement)
-        let (nsites, d) = (exec.node.program().sites.len(), exec.node.program().pipelines[p].driving_site);
-        let ctx = exec.node.ctx();
-        for i in (if d >= 0 { d as usize..(d as usize + 1).min(nsites) } else { 0..nsites }).filter(|&i| !exec.node.kept_site(i)) {
-            // `i` is one of the program's sites, laid out in the Node's ctx; the leader thread, between pipelines
-            let s = raw::site_mut(ctx, i);
-            (s.state, s.cont) = (gravity_abi::site::site::STATE_CLOSED, 0);
-        }
+        exec.node.ended_site_words(p);
         let last = b + 1 >= exec.node.program().pipelines.len();
         for y in p..=b {
             if y >= freed {

@@ -1434,7 +1434,7 @@ impl Node {
         // D3586: an end's sweep that leaves no live site behind (none kept by a hold or a parked pull)
         let mut kept = false;
         for i in sites.filter(|&i| {
-            let keep = self.held_sites.iter().any(|&h| h as isize == i as isize) || self.parked_site(i);
+            let keep = self.kept_site(i);
             kept |= keep;
             !keep
         }) {
