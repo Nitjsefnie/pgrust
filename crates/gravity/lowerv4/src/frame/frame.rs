@@ -348,7 +348,11 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
     } else {
         cancel::header(&mut b, env.ctx, x.l_cancel, &[], env.mcx)
     };
-    stop::dispatch(&mut b, &env, l_open, l_loop);
+    let copy = m.source.copy_entry().map(|_| (b.create_block(&[]), b.create_block(&[])));
+    stop::dispatch(&mut b, &env, l_open, copy.map_or(l_loop, |c| c.1));
+    if let Some(c) = copy {
+        copy_again(&mut b, &env, m, c, l_loop);
+    }
     b.switch_to(l_open);
     super::jit::tag(&mut b, "fn", format_args!("open"), "");
     stop::mark_open(&mut b, &env);
@@ -365,7 +369,9 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
     super::jit::tag(&mut b, "fn", format_args!("end.open"), env.jit_end);
     m.end.open(&mut b, &mut env);
     super::jit::tag(&mut b, "fn", format_args!("open"), "");
-    copy_entry(&mut b, &mut env, m, &x);
+    if let Some((l_copy, _)) = copy {
+        copy_entry(&mut b, &mut env, m, &x, l_copy);
+    }
     if let Some(c) = closed {
         let l_src = b.create_block(&[]);
         b.cond_br(c, (x.l_done, &[]), (l_src, &[]));
@@ -668,10 +674,27 @@ fn flushed_rows(b: &mut FunctionBuilder<'_>, env: &Env, m: &Mechs<'_>, out: Valu
     }
 }
 
+/// A resumed call of a pipeline with a copy entry (`l_again`): a stop inside the stored COPY row (a lazy build's wait, an
+/// expanding step's stop: its offset word is set) goes on in that row (`l_copy`), whose source never opened and has no
+/// window to find it in; any other resume goes to the window loop.
+fn copy_again(b: &mut FunctionBuilder<'_>, env: &Env, m: &Mechs<'_>, (l_copy, l_again): (Block, Block), l_loop: Block) {
+    let Some(e) = m.source.copy_entry() else { return };
+    b.switch_to(l_again);
+    let mut set = env.zero;
+    for &(_, o) in env.expands.iter().chain(env.waits.iter()) {
+        let w = env.load_word(b, o);
+        set = b.int_bin(IntBinOp::Or, set, w);
+    }
+    let inside = b.icmp(IntCond::Ne, set, env.zero);
+    let on = crate::rerun::epq::copy_row::copying(b, env, e.site.get());
+    let on = b.int_bin(IntBinOp::And, on, inside);
+    b.cond_br(on, (l_copy, &[]), (l_loop, &[]));
+}
+
 /// `copy_entry_in` under the JIT map's body `copy` (frame/jit.rs).
-fn copy_entry(b: &mut FunctionBuilder<'_>, env: &mut Env, m: &Mechs<'_>, x: &Exits) {
+fn copy_entry(b: &mut FunctionBuilder<'_>, env: &mut Env, m: &Mechs<'_>, x: &Exits, l_copy: Block) {
     let (body, t) = (core::mem::replace(&mut env.jit_body, "copy"), super::jit::tag(b, "copy", format_args!("loop"), ""));
-    copy_entry_in(b, env, m, x);
+    copy_entry_in(b, env, m, x, l_copy);
     env.jit_body = body;
     b.restore_tag(t);
 }
@@ -680,9 +703,9 @@ fn copy_entry(b: &mut FunctionBuilder<'_>, env: &mut Env, m: &Mechs<'_>, x: &Exi
 /// the SubqueryScan's first op (its quals and projection run again, as ExecScan's EvalPlanQual path runs them); the source
 /// and the ops before it never run. Then the call is done. D1685: the empty copy (a null-extended row's) is a window of
 /// no row.
-fn copy_entry_in(b: &mut FunctionBuilder<'_>, env: &mut Env, m: &Mechs<'_>, x: &Exits) {
+fn copy_entry_in(b: &mut FunctionBuilder<'_>, env: &mut Env, m: &Mechs<'_>, x: &Exits, l_copy: Block) {
     let Some(e) = m.source.copy_entry() else { return };
-    let (l_copy, l_src) = (b.create_block(&[]), b.create_block(&[]));
+    let l_src = b.create_block(&[]);
     let on = crate::rerun::epq::copy_row::copying(b, env, e.site.get());
     b.cond_br(on, (l_copy, &[]), (l_src, &[]));
     b.switch_to(l_copy);
