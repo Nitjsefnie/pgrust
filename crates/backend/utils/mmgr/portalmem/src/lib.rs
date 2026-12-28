@@ -705,14 +705,8 @@ fn end_served(portal: &Portal<'static>) {
     if gravity == 0 || !plancache_portal_seams::engine_portal_dropped::is_installed() {
         return;
     }
-    struct Restore(ResourceOwner);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            resowner_seams::set_current_resource_owner::call(self.0);
-        }
-    }
     {
-        let _restore = Restore(resowner_seams::current_resource_owner::call());
+        let _restore = resowner_seams::keep_owner();
         if !owner.is_null() {
             resowner_seams::set_current_resource_owner::call(owner);
         }
@@ -988,13 +982,9 @@ fn try_park(portal: &Portal<'static>, isTopCommit: bool) -> PgResult<bool> {
 
     let query_desc = portal.borrow().queryDesc;
     // PortalCleanup's resowner discipline around the executor shutdown.
-    let save_owner = resowner_seams::current_resource_owner::call();
     let portal_owner = portal.borrow().resowner;
-    if !portal_owner.is_null() {
-        resowner_seams::set_current_resource_owner::call(portal_owner);
-    }
-    let parked = execmain_seams::executor_finish_and_park::call(query_desc);
-    resowner_seams::set_current_resource_owner::call(save_owner);
+    let owner = if portal_owner.is_null() { resowner_seams::current_resource_owner::call() } else { portal_owner };
+    let parked = resowner_seams::under_owner(owner, || execmain_seams::executor_finish_and_park::call(query_desc));
     // Success or not, the executor shutdown ran: the cleanup hook is consumed.
     portal.borrow_mut().cleanup = PortalCleanupHook::None;
     let parked = match parked {

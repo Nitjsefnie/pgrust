@@ -262,13 +262,9 @@ fn sequence_open<'mcx>(mcx: Mcx<'mcx>, relid: Oid, lockmode: i32) -> PgResult<Re
 fn lock_and_open_sequence<'mcx>(mcx: Mcx<'mcx>, relid: Oid) -> PgResult<Relation<'mcx>> {
     let thislxid = my_lxid();
     if with_elm(relid, |e| e.lxid) != thislxid {
-        let save_owner = resowner_seams::current_resource_owner::call();
-        resowner_seams::set_current_resource_owner::call(
-            resowner_seams::top_transaction_resource_owner::call(),
-        );
-        let res = lmgr::LockRelationOid(relid, RowExclusiveLock);
-        resowner_seams::set_current_resource_owner::call(save_owner);
-        res?;
+        resowner_seams::under_owner(resowner_seams::top_transaction_resource_owner::call(), || {
+            lmgr::LockRelationOid(relid, RowExclusiveLock)
+        })?;
         // Flag that we have a lock in the current xact
         with_elm(relid, |e| e.lxid = thislxid);
     }

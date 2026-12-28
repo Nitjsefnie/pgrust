@@ -149,19 +149,11 @@ fn enter_memory_owner(portal: &Portal<'static>) -> Option<memledger::charge::Por
 }
 
 pub fn with_portal_owner<R>(portal: &Portal<'static>, body: impl FnOnce() -> R) -> R {
-    struct Restore(types_resowner::ResourceOwner);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            resowner_seams::set_current_resource_owner::call(self.0);
-        }
-    }
     let owner = portal.borrow().resowner;
     if owner.is_null() {
         return body();
     }
-    let _restore = Restore(resowner_seams::current_resource_owner::call());
-    resowner_seams::set_current_resource_owner::call(owner);
-    body()
+    resowner_seams::under_owner(owner, body)
 }
 
 // The registry entry is owning; both Err returns and loud panics between create

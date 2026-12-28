@@ -455,17 +455,13 @@ impl<'mcx> BufFile<'mcx> {
 
     fn extend(&mut self) -> PgResult<()> {
         // buffile.c:162: the new segment belongs to the BufFile's owner.
-        let old_owner = resowner_seams::current_resource_owner::call();
-        resowner_seams::set_current_resource_owner::call(self.resowner);
-        let pfile = match &self.fileset {
+        let pfile = resowner_seams::under_owner(self.resowner, || match &self.fileset {
             None => OpenTemporaryFile(self.is_inter_xact),
             Some(fileset) => {
                 let name = self.name.as_ref().expect("fileset BufFile has a name");
                 make_new_fileset_segment(fileset, name, self.files.len())
             }
-        };
-        resowner_seams::set_current_resource_owner::call(old_owner);
-        let pfile = pfile?;
+        })?;
         debug_assert!(pfile.0 >= 0);
         self.files.push(pfile);
         self.gens.push(FileGeneration(pfile));

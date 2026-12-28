@@ -719,11 +719,9 @@ impl<'m> TuplestoreData<'m> {
                 }
 
                 // The store can outlive the subtransaction that triggers its spill.
-                let old_owner = resowner::CurrentResourceOwner();
-                resowner::SetCurrentResourceOwner(self.resowner);
-                let myfile = fd::BufFileCreateTemp(self.mcx, self.inter_xact);
-                resowner::SetCurrentResourceOwner(old_owner);
-                let myfile = myfile?;
+                let myfile = resowner::under_owner(self.resowner, || {
+                    fd::BufFileCreateTemp(self.mcx, self.inter_xact)
+                })?;
                 self.myfile = Some(myfile);
                 self.backward = (self.eflags & EXEC_FLAG_BACKWARD) != 0;
                 self.updatemax();

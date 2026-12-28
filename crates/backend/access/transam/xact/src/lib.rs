@@ -372,13 +372,9 @@ fn assign_one_transaction_id(idx: usize, owner: Option<ResourceOwner>) -> PgResu
         predicate_seams::register_predicate_locking_xid::call(full.xid())?;
     }
 
-    let prev_owner = resowner::CurrentResourceOwner();
-    if let Some(owner) = owner {
-        resowner::SetCurrentResourceOwner(owner);
-    }
-    let insert_result = lmgr::XactLockTableInsert(full.xid());
-    resowner::SetCurrentResourceOwner(prev_owner);
-    insert_result?;
+    resowner::under_owner(owner.unwrap_or_else(resowner::CurrentResourceOwner), || {
+        lmgr::XactLockTableInsert(full.xid())
+    })?;
 
     if is_subxact && xlog_seams::xlog_standby_info_active::call() {
         xs(|s| {

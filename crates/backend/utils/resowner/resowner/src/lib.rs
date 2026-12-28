@@ -1138,6 +1138,18 @@ pub fn SetCurrentResourceOwner(owner: ResourceOwner) {
     CURRENT_OWNER.with(|c| c.set(owner));
 }
 
+/// `resowner_seams::keep_owner` without the seams.
+pub fn keep_owner() -> resowner_seams::OwnerGuard {
+    resowner_seams::OwnerGuard::new(CurrentResourceOwner(), SetCurrentResourceOwner)
+}
+
+/// `body` with `owner` as CurrentResourceOwner; the one before is put back on every way out.
+pub fn under_owner<R>(owner: ResourceOwner, body: impl FnOnce() -> R) -> R {
+    let _back = keep_owner();
+    SetCurrentResourceOwner(owner);
+    body()
+}
+
 pub fn CurTransactionResourceOwner() -> ResourceOwner {
     CUR_TRANSACTION_OWNER.with(|c| c.get())
 }

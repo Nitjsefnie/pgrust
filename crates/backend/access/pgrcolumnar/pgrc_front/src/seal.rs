@@ -301,6 +301,7 @@ fn drain_waiting(mcx: Mcx<'_>, relid: Oid) -> PgResult<bool> {
 
 fn queued_attempt(relid: Oid, ms: i32) -> PgResult<bool> {
     let owner = resowner::CurrentResourceOwner();
+    let _back = resowner::keep_owner();
     let held = (init_small::globals::InterruptHoldoffCount(), init_small::globals::QueryCancelHoldoffCount(), init_small::globals::CritSectionCount());
     xact::BeginInternalSubTransaction(Some("pgrc drain"))?;
     let got = elog::catch_raised(|| with_lock_timeout(ms, &mut || lmgr::LockRelationOid(relid, ShareLock)));

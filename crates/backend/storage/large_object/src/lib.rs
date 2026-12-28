@@ -100,17 +100,13 @@ fn open_lo_relation<'mcx>(mcx: Mcx<'mcx>) -> PgResult<(Relation<'mcx>, Relation<
             // (inv_api.c:82-88): a subtransaction abort keeps them, and the
             // relcache refcount they hold makes CheckTableNotInUse refuse a
             // REINDEX of pg_largeobject until close_lo_relation.
-            let current_owner = resowner::CurrentResourceOwner();
-            resowner::SetCurrentResourceOwner(resowner::TopTransactionResourceOwner());
-            let opened = table::table_open(mcx, LargeObjectRelationId, RowExclusiveLock).and_then(
-                |lo_heap_r| {
+            let (lo_heap_r, lo_index_r) =
+                resowner::under_owner(resowner::TopTransactionResourceOwner(), || {
+                    let lo_heap_r = table::table_open(mcx, LargeObjectRelationId, RowExclusiveLock)?;
                     let lo_index_r =
                         indexam::index_open(mcx, LargeObjectLOidPNIndexId, RowExclusiveLock)?;
-                    Ok((lo_heap_r, lo_index_r))
-                },
-            );
-            resowner::SetCurrentResourceOwner(current_owner);
-            let (lo_heap_r, lo_index_r) = opened?;
+                    Ok::<_, Box<types_error::PgError>>((lo_heap_r, lo_index_r))
+                })?;
             // SAFETY: relation_open ignores its context; the handle wraps the
             // relcache entry's Rc<RelationData<'static>>, so the 'mcx it was
             // opened under is a phantom and the cache holds it to xact end.
@@ -131,11 +127,9 @@ pub fn close_lo_relation(isCommit: bool) -> PgResult<()> {
         return Ok(());
     };
     if isCommit {
-        let current_owner = resowner::CurrentResourceOwner();
-        resowner::SetCurrentResourceOwner(resowner::TopTransactionResourceOwner());
-        let closed = indexam::index_close(lo_index_r, NoLock).and_then(|()| lo_heap_r.close(NoLock));
-        resowner::SetCurrentResourceOwner(current_owner);
-        closed?;
+        resowner::under_owner(resowner::TopTransactionResourceOwner(), || {
+            indexam::index_close(lo_index_r, NoLock).and_then(|()| lo_heap_r.close(NoLock))
+        })?;
     }
     Ok(())
 }

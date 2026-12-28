@@ -4402,6 +4402,8 @@ impl<'a> Estate<'a> {
         exc: &'a ExceptionBlock,
     ) -> PgResult<i32> {
         let save_owner = resowner::CurrentResourceOwner();
+        // the subtransaction's own begin, release and rollback can fail or unwind half way
+        let _back = resowner::keep_owner();
         self.frame.text.set(Some("during statement block entry"));
         xact::BeginInternalSubTransaction(None)?;
         self.frame.text.set(None);

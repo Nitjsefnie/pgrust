@@ -141,8 +141,10 @@ fn pg_logical_slot_get_changes_guts(
     // runs us under a portal-owned resowner (CTAS, INSERT ... SELECT) then
     // unregisters its executor snapshot against the wrong owner at
     // ExecutorEnd ("snapshot reference ... is not owned by resource owner
-    // TopTransaction"). decode_loop restores this value after the loop.
+    // TopTransaction"). decode_loop restores this value after the loop, the
+    // guard on an error's way out.
     let old_resowner = resowner_seams::current_resource_owner::call();
+    let _back = resowner_seams::keep_owner();
 
     CheckSlotPermissions()?;
     CheckLogicalDecodingRequirements()?;

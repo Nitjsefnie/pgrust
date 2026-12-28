@@ -208,6 +208,8 @@ pub(crate) fn LogicalSlotAdvanceAndCheckSnapState(
     }
 
     let old_resowner = resowner::CurrentResourceOwner();
+    // decoding ends in a transaction of its own; an error leaves with the caller's owner too
+    let _back = resowner::keep_owner();
 
     let attempt: PgResult<Box<logical::LogicalDecodingContext>> = elog::catch_raised(|| {
         let mut ctx = logical::CreateDecodingContext(0, Vec::new(), true, None, None, None)?;

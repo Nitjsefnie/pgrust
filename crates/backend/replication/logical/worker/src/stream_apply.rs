@@ -736,16 +736,13 @@ pub(crate) fn apply_spooled_messages(
     // serialization while the worker was in a subxact, and the spooled STREAM
     // ABORT of that subxact must not take the file with it. Rig-verified
     // (scripts/logical-applyparallelworker-e2e.sh).
-    let prev_owner = resowner::CurrentResourceOwner();
     let top_owner = resowner::TopTransactionResourceOwner();
-    if !top_owner.is_null() {
-        resowner::SetCurrentResourceOwner(top_owner);
-    }
-    let opened = StreamFd::open("LogicalStreamingContext", |fmcx| {
-        BufFileOpenFileSet(fmcx, fileset, &name, true)
-    });
-    resowner::SetCurrentResourceOwner(prev_owner);
-    let file = opened?;
+    let owner = if top_owner.is_null() { resowner::CurrentResourceOwner() } else { top_owner };
+    let file = resowner::under_owner(owner, || {
+        StreamFd::open("LogicalStreamingContext", |fmcx| {
+            BufFileOpenFileSet(fmcx, fileset, &name, true)
+        })
+    })?;
     debug_assert!(STREAM_FD.with(|f| f.borrow().is_none()));
     STREAM_FD.with(|f| *f.borrow_mut() = Some(file));
 
