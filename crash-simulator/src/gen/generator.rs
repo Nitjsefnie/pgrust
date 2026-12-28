@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use rand::RngCore;
+use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
@@ -54,7 +54,7 @@ struct NoiseCtx<'a> {
 impl NoiseSource for NoiseCtx<'_> {
     fn noise_query(
         &mut self,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn Rng,
         constraint: &dyn Fn(&Sql) -> bool,
     ) -> Option<Sql> {
         for _ in 0..NOISE_RETRY_BUDGET {

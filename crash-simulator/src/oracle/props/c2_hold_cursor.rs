@@ -16,7 +16,7 @@
 //!     skip-to-EOF loop arm);
 //!   * partial: anywhere in between.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -52,13 +52,13 @@ fn fetch_step(cur: &str, op: CursorOp, expected: &[crate::oracle::check::Row], s
 }
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let t = h::fresh_table(rng, "c2t");
-    let cur = format!("shc_hold_{:05}", rng.gen_range(0u32..100_000));
-    let n = rng.gen_range(4usize..=9);
+    let cur = format!("shc_hold_{:05}", rng.random_range(0u32..100_000));
+    let n = rng.random_range(4usize..=9);
     let rows = h::gen_rows(rng, n);
     let mut model = CursorModel::new(rows.clone());
 
@@ -73,11 +73,11 @@ pub fn generate(
 
     let mut slot = 0u32;
     // Pre-commit position arm (the PersistHoldablePortal boundary lever).
-    let pre = match rng.gen_range(0u32..5) {
+    let pre = match rng.random_range(0u32..5) {
         0 | 1 => Some(CursorOp::Forward(n as u32)), // exact-all boundary (weight 2)
         2 => None,                                  // at-start (rescan path)
         3 => Some(CursorOp::Forward(n as u32 + 2)), // overshoot (atEnd observed)
-        _ => Some(CursorOp::Forward(rng.gen_range(1..n.max(2)) as u32)), // partial
+        _ => Some(CursorOp::Forward(rng.random_range(1..n.max(2)) as u32)), // partial
     };
     if let Some(op) = pre {
         let expected = model.apply(op);
@@ -105,7 +105,7 @@ pub fn generate(
         slot += 1;
         // MOVE BACKWARD from EOF: exercises skiptuples(backward) from
         // eof_reached over the holdStore tuplestore.
-        let mv = CursorOp::Backward(rng.gen_range(1..=(n as u32)));
+        let mv = CursorOp::Backward(rng.random_range(1..=(n as u32)));
         let moved = model.apply(mv);
         steps.push(PStep::Sql(SqlStep {
             sql: format!("MOVE {} IN {cur}", mv.sql()),
@@ -119,20 +119,20 @@ pub fn generate(
         slot += 1;
     }
 
-    let n_ops = rng.gen_range(3usize..=5);
+    let n_ops = rng.random_range(3usize..=5);
     for _ in 0..n_ops {
-        let op = match rng.gen_range(0u32..6) {
-            0 => CursorOp::Backward(rng.gen_range(1..=(n as u32 + 2))),
+        let op = match rng.random_range(0u32..6) {
+            0 => CursorOp::Backward(rng.random_range(1..=(n as u32 + 2))),
             1 => CursorOp::BackwardAll,
-            2 => CursorOp::Absolute(rng.gen_range(-(n_i + 1)..=n_i + 1)),
-            3 => CursorOp::Forward(rng.gen_range(1..=(n as u32 + 2))),
+            2 => CursorOp::Absolute(rng.random_range(-(n_i + 1)..=n_i + 1)),
+            3 => CursorOp::Forward(rng.random_range(1..=(n as u32 + 2))),
             4 => CursorOp::Last,
             _ => CursorOp::All,
         };
         let expected = model.apply(op);
         // Half the arms as MOVE (skiptuples reposition), half FETCH
         // (gettuple) — both compared vs C and model-asserted.
-        if rng.gen_range(0u32..2) == 0 {
+        if rng.random_range(0u32..2) == 0 {
             steps.push(PStep::Sql(SqlStep {
                 sql: format!("MOVE {} IN {cur}", op.sql()),
                 mark: Mark::Read,

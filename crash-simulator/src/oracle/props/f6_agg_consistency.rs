@@ -3,7 +3,7 @@
 //! doubles the multiset. No ledger-side aggregate evaluation: these are
 //! identities, not expression modeling (the punt fence holds).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -13,15 +13,15 @@ use crate::oracle::pstep::{
 };
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "f6");
-    let n = rng.gen_range(3..=8);
+    let n = rng.random_range(3..=8);
     let rows = h::gen_rows(rng, n);
-    let m = rng.gen_range(2i64..5);
-    let r = rng.gen_range(0..m);
+    let m = rng.random_range(2i64..5);
+    let r = rng.random_range(0..m);
     // Partition on k (NOT NULL): the IS NULL partition is provably empty,
     // exercising the NULL-sum-is-zero identity leg.
     let pred = PredSpec::ColModEq { col: 0, m, r };

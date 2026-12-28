@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use rand::RngExt;
 use rand::Rng;
-use rand::RngCore;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
@@ -15,7 +15,7 @@ use simharness::plan::{
 };
 
 fn rand_mark(rng: &mut ChaCha8Rng) -> Mark {
-    match rng.gen_range(0..3) {
+    match rng.random_range(0..3) {
         0 => Mark::Read,
         1 => Mark::Mutation,
         _ => Mark::Passthrough,
@@ -24,50 +24,50 @@ fn rand_mark(rng: &mut ChaCha8Rng) -> Mark {
 
 fn rand_sql(rng: &mut ChaCha8Rng) -> Sql {
     let flags = SqlFlags {
-        order_underdetermined: rng.gen_bool(0.3),
-        float_lenient: rng.gen_bool(0.3),
+        order_underdetermined: rng.random_bool(0.3),
+        float_lenient: rng.random_bool(0.3),
     };
     let text = format!(
         "SELECT c{} FROM t{} WHERE c{} = {};",
-        rng.gen_range(1..9),
-        rng.gen_range(1..9),
-        rng.gen_range(1..9),
-        rng.gen_range(0..100)
+        rng.random_range(1..9),
+        rng.random_range(1..9),
+        rng.random_range(1..9),
+        rng.random_range(0..100)
     );
     Sql::new(text, rand_mark(rng), flags).unwrap()
 }
 
 fn rand_step(rng: &mut ChaCha8Rng) -> Step {
-    match rng.gen_range(0..12) {
+    match rng.random_range(0..12) {
         0 => Step::Ddl(rand_sql(rng)),
         1 => Step::Dml(rand_sql(rng)),
         2 => Step::Query(rand_sql(rng)),
-        3 => Step::Tx(match rng.gen_range(0..5) {
-            0 => TxCtl::Begin(match rng.gen_range(0..3) {
+        3 => Step::Tx(match rng.random_range(0..5) {
+            0 => TxCtl::Begin(match rng.random_range(0..3) {
                 0 => IsoLevel::ReadCommitted,
                 1 => IsoLevel::RepeatableRead,
                 _ => IsoLevel::Serializable,
             }),
             1 => TxCtl::Commit,
             2 => TxCtl::Rollback,
-            3 => TxCtl::Savepoint(format!("sp{}", rng.gen_range(1..99))),
-            _ => TxCtl::RollbackTo(format!("sp{}", rng.gen_range(1..99))),
+            3 => TxCtl::Savepoint(format!("sp{}", rng.random_range(1..99))),
+            _ => TxCtl::RollbackTo(format!("sp{}", rng.random_range(1..99))),
         }),
         4 => Step::Arm(ArmCtl::SetGuc("work_mem".into(), "64kB".into())),
         5 => Step::Arm(ArmCtl::ResetAll),
         6 => Step::Assumption(
-            Check::new(format!("{{\"kind\":\"rows-at-least\",\"n\":{}}}", rng.gen_range(0..9)))
+            Check::new(format!("{{\"kind\":\"rows-at-least\",\"n\":{}}}", rng.random_range(0..9)))
                 .unwrap(),
         ),
         7 => Step::Assertion(
-            Check::new(format!("{{\"kind\":\"multiset-equal\",\"top\":{}}}", rng.gen_range(1..4)))
+            Check::new(format!("{{\"kind\":\"multiset-equal\",\"top\":{}}}", rng.random_range(1..4)))
                 .unwrap(),
         ),
         8 => Step::Fault(FaultPoint::Disconnect),
         9 => Step::Fault(FaultPoint::ReconnectServer),
         // Reserved tags must render+parse (execution refusal is the runner's).
-        10 => Step::Fault(match rng.gen_range(0..3) {
-            0 => FaultPoint::Crash(format!("walwrite-{}", rng.gen_range(0..9))),
+        10 => Step::Fault(match rng.random_range(0..3) {
+            0 => FaultPoint::Crash(format!("walwrite-{}", rng.random_range(0..9))),
             1 => FaultPoint::TornWrite,
             _ => FaultPoint::Env("enospc".into()),
         }),
@@ -83,18 +83,18 @@ fn rand_plan(seed: u64) -> Plan {
         profile_sha256: "ab12cd34ef56".into(),
         generator: "deadbeef0123".into(),
     };
-    let n = rng.gen_range(0..40);
+    let n = rng.random_range(0..40);
     let mut items = Vec::new();
     let mut seq = 1u32;
     for _ in 0..n {
-        if rng.gen_bool(0.25) {
+        if rng.random_bool(0.25) {
             let mut tables = BTreeSet::new();
-            for _ in 0..rng.gen_range(0..4) {
-                tables.insert(format!("t{}", rng.gen_range(1..9)));
+            for _ in 0..rng.random_range(0..4) {
+                tables.insert(format!("t{}", rng.random_range(1..9)));
             }
-            let steps = (0..rng.gen_range(1..6)).map(|_| rand_step(&mut rng)).collect();
+            let steps = (0..rng.random_range(1..6)).map(|_| rand_step(&mut rng)).collect();
             items.push(PlanItem::Property {
-                name: ["InsertSelect", "Tlp", "ArmEquivalence"][rng.gen_range(0..3)].to_string(),
+                name: ["InsertSelect", "Tlp", "ArmEquivalence"][rng.random_range(0..3)].to_string(),
                 seq,
                 tables,
                 steps,

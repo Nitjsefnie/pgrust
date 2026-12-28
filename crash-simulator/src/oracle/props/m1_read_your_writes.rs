@@ -4,7 +4,7 @@
 //! ops; commit makes them durable. This property end-to-end exercises the
 //! ledger's snapshot + op-log + savepoint-mark machinery.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Value};
@@ -13,15 +13,15 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{Mark, PropertyInstance, PStep, SqlMeta, SqlStep, TxCtl};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "m1");
-    let n = rng.gen_range(1..=3);
+    let n = rng.random_range(1..=3);
     let rows = h::gen_rows(rng, n);
-    let pivot = rows[rng.gen_range(0..rows.len())].0[0].clone();
-    let iso = profile.iso_mix[rng.gen_range(0..profile.iso_mix.len())];
+    let pivot = rows[rng.random_range(0..rows.len())].0[0].clone();
+    let iso = profile.iso_mix[rng.random_range(0..profile.iso_mix.len())];
     let sp = format!("{table}_sp");
 
     let delete = SqlStep {

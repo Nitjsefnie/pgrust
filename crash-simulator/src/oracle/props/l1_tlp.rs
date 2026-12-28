@@ -29,7 +29,7 @@
 //! The predicate grammar (PredSpec) is 3VL end-to-end: comparisons and `%`
 //! over int/text columns, IS NULL, and Kleene AND/OR/NOT composition.
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Value};
@@ -47,29 +47,29 @@ use crate::oracle::pstep::{
 
 /// One comparison/IS NULL/`%` leaf over the predicate surface
 /// (col index, kind). Every leaf is deterministic and non-volatile.
-fn base_pred(rng: &mut impl Rng, surface: &[(usize, PredColKind)]) -> PredSpec {
-    let (col, kind) = surface[rng.gen_range(0..surface.len())];
+fn base_pred(rng: &mut impl RngExt, surface: &[(usize, PredColKind)]) -> PredSpec {
+    let (col, kind) = surface[rng.random_range(0..surface.len())];
     match kind {
-        PredColKind::Text => match rng.gen_range(0u32..4) {
+        PredColKind::Text => match rng.random_range(0u32..4) {
             0 => PredSpec::ColIsNull { col },
             _ => {
-                let op = [CmpOp::Lt, CmpOp::Eq, CmpOp::Gt, CmpOp::Ne][rng.gen_range(0usize..4)];
-                let lit = Value::Text(format!("s{:02}", rng.gen_range(0u32..50)));
+                let op = [CmpOp::Lt, CmpOp::Eq, CmpOp::Gt, CmpOp::Ne][rng.random_range(0usize..4)];
+                let lit = Value::Text(format!("s{:02}", rng.random_range(0u32..50)));
                 PredSpec::ColCmp { col, op, lit }
             }
         },
         // Int surface (Other never enters a surface).
-        _ => match rng.gen_range(0u32..5) {
+        _ => match rng.random_range(0u32..5) {
             0 => {
-                let m = rng.gen_range(2i64..6);
-                let r = rng.gen_range(0..m);
+                let m = rng.random_range(2i64..6);
+                let r = rng.random_range(0..m);
                 PredSpec::ColModEq { col, m, r }
             }
             1 => PredSpec::ColIsNull { col },
             _ => {
                 let op = [CmpOp::Lt, CmpOp::Le, CmpOp::Eq, CmpOp::Ge, CmpOp::Gt, CmpOp::Ne]
-                    [rng.gen_range(0usize..6)];
-                let lit = Value::Int(rng.gen_range(0i64..100));
+                    [rng.random_range(0usize..6)];
+                let lit = Value::Int(rng.random_range(0i64..100));
                 PredSpec::ColCmp { col, op, lit }
             }
         },
@@ -78,8 +78,8 @@ fn base_pred(rng: &mut impl Rng, surface: &[(usize, PredColKind)]) -> PredSpec {
 
 /// Depth-bounded random predicate: a leaf, NOT leaf, or an AND/OR of two
 /// leaves — the SQLancer-style composed-predicate surface.
-pub(crate) fn gen_pred(rng: &mut impl Rng, surface: &[(usize, PredColKind)]) -> PredSpec {
-    match rng.gen_range(0u32..8) {
+pub(crate) fn gen_pred(rng: &mut impl RngExt, surface: &[(usize, PredColKind)]) -> PredSpec {
+    match rng.random_range(0u32..8) {
         0 | 1 => PredSpec::And(
             Box::new(base_pred(rng, surface)),
             Box::new(base_pred(rng, surface)),
@@ -153,9 +153,9 @@ enum Variant {
     Distinct,
 }
 
-fn draw_variant(rng: &mut impl Rng) -> Variant {
+fn draw_variant(rng: &mut impl RngExt) -> Variant {
     [Variant::Rows, Variant::Count, Variant::Sum, Variant::Min, Variant::Max, Variant::Distinct]
-        [rng.gen_range(0usize..6)]
+        [rng.random_range(0usize..6)]
 }
 
 fn tlp_assert(variant: Variant, max: bool) -> Check {
@@ -174,9 +174,9 @@ fn tlp_assert(variant: Variant, max: bool) -> Check {
 // ---------------------------------------------------------------------------
 
 /// Property-local target: kvs table, ledger-modeled, sim-answerable.
-fn generate_local(rng: &mut impl Rng) -> PropertyInstance {
+fn generate_local(rng: &mut impl RngExt) -> PropertyInstance {
     let table = h::fresh_table(rng, "l1");
-    let n = rng.gen_range(5..=12);
+    let n = rng.random_range(5..=12);
     let rows = h::gen_rows_kvs(rng, n);
     // Surface: v (int, nullable) and s (text, nullable).
     let surface = [(1usize, PredColKind::Int), (2usize, PredColKind::Text)];
@@ -266,7 +266,7 @@ fn generate_local(rng: &mut impl Rng) -> PropertyInstance {
 /// Live single-table target: the typed generator's schema, campaign-mutated
 /// data. Reference-free — the four reads run against ONE engine and only
 /// their mutual consistency is asserted.
-fn generate_live(rng: &mut impl Rng, t: &SchemaTable) -> Option<PropertyInstance> {
+fn generate_live(rng: &mut impl RngExt, t: &SchemaTable) -> Option<PropertyInstance> {
     let (surface, names) = live_surface(t);
     if surface.is_empty() {
         return None;
@@ -290,8 +290,8 @@ fn generate_live(rng: &mut impl Rng, t: &SchemaTable) -> Option<PropertyInstance
     };
     let tname = &t.name;
     let projection = name_refs.join(", ");
-    let agg_col = if int_cols.is_empty() { "id" } else { int_cols[rng.gen_range(0..int_cols.len())] };
-    let distinct_col = name_refs[surface[rng.gen_range(0..surface.len())].0];
+    let agg_col = if int_cols.is_empty() { "id" } else { int_cols[rng.random_range(0..int_cols.len())] };
+    let distinct_col = name_refs[surface[rng.random_range(0..surface.len())].0];
 
     let mut steps = vec![PStep::NoiseSlot(NoiseConstraint::MustNotTouch(
         [tname.clone()].into_iter().collect(),
@@ -331,7 +331,7 @@ fn generate_live(rng: &mut impl Rng, t: &SchemaTable) -> Option<PropertyInstance
 /// ON-miss rows make the predicate genuinely UNKNOWN even where base data has
 /// no NULLs (the outer-join nullingrels bug family's surface).
 fn generate_live_join(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     t1: &SchemaTable,
     t2: &SchemaTable,
 ) -> PropertyInstance {
@@ -341,7 +341,7 @@ fn generate_live_join(
     let names: Vec<String> = b_names.iter().map(|n| format!("b.{n}")).collect();
     let name_refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
     let pred = gen_pred(rng, &b_surface);
-    let count_variant = rng.gen_range(0u32..2) == 0;
+    let count_variant = rng.random_range(0u32..2) == 0;
     let (t1n, t2n) = (&t1.name, &t2.name);
 
     let arm_sql = |sel: Option<TriSel>| -> String {
@@ -380,24 +380,24 @@ fn generate_live_join(
 }
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     // Target mix when live tables exist: local 2 / live-single 3 / live-join 3.
     // Empty schema (unit/sim tests, plan head) => always local.
     if !schema.tables.is_empty() {
-        match rng.gen_range(0u32..8) {
+        match rng.random_range(0u32..8) {
             0 | 1 => {}
             2..=4 => {
-                let t = &schema.tables[rng.gen_range(0..schema.tables.len())];
+                let t = &schema.tables[rng.random_range(0..schema.tables.len())];
                 if let Some(inst) = generate_live(rng, t) {
                     return inst;
                 }
             }
             _ => {
-                let t1 = &schema.tables[rng.gen_range(0..schema.tables.len())];
-                let t2 = &schema.tables[rng.gen_range(0..schema.tables.len())];
+                let t1 = &schema.tables[rng.random_range(0..schema.tables.len())];
+                let t2 = &schema.tables[rng.random_range(0..schema.tables.len())];
                 return generate_live_join(rng, t1, t2);
             }
         }

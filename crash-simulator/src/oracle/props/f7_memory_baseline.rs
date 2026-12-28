@@ -19,7 +19,7 @@
 //! The workload includes the SRF/FunctionScan step the hook observes
 //! (H4 charter: F7 hook + SRF workload — the p2 catch needs both halves).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, HookKind};
@@ -48,10 +48,10 @@ fn watermark_probe(slot: u32) -> SqlStep {
 /// FunctionScan SRF step (the p2 argcontext-leak site). Deterministic int
 /// unnest; compared (Read) under diff-c — sort-normalized, so array order is
 /// never a finding.
-fn srf_step(rng: &mut impl Rng) -> SqlStep {
-    let a = rng.gen_range(0i64..100);
-    let b = rng.gen_range(0i64..100);
-    let c = rng.gen_range(0i64..100);
+fn srf_step(rng: &mut impl RngExt) -> SqlStep {
+    let a = rng.random_range(0i64..100);
+    let b = rng.random_range(0i64..100);
+    let c = rng.random_range(0i64..100);
     SqlStep {
         sql: format!("SELECT x FROM unnest(ARRAY[{a}, {b}, {c}]) AS u(x)"),
         mark: Mark::Read,
@@ -62,7 +62,7 @@ fn srf_step(rng: &mut impl Rng) -> SqlStep {
     }
 }
 
-fn workload(rng: &mut impl Rng, table: &str) -> Vec<PStep> {
+fn workload(rng: &mut impl RngExt, table: &str) -> Vec<PStep> {
     let rows = h::gen_rows(rng, 2);
     vec![
         h::sql(h::create_kv(table)),
@@ -75,7 +75,7 @@ fn workload(rng: &mut impl Rng, table: &str) -> Vec<PStep> {
 }
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {

@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use rand::RngCore;
+use rand::Rng;
 
 use crate::gen::profile::{
     ColTypeWeights, GenProfile, IsoMix, PlanLen, StatementWeights, TableShape,
@@ -327,7 +327,7 @@ impl PropertyGen for OraclePropGen {
 
     fn generate(
         &self,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn Rng,
         schema: &SchemaState,
         noise: &mut dyn NoiseSource,
         profile: &GenProfile,

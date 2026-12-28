@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use rand::RngCore;
+use rand::Rng;
 
 use simharness::gen::generate_plan;
 use simharness::gen::profile::{
@@ -125,7 +125,7 @@ impl PropertyGen for StubProp {
 
     fn generate(
         &self,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn Rng,
         schema: &SchemaState,
         noise: &mut dyn NoiseSource,
         _profile: &GenProfile,

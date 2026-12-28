@@ -15,7 +15,7 @@
 //! Targets: property-local kvs table (sim-answerable; parity/teeth tests) or
 //! a live typed-generator table (campaign-mutated data; probes None).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -40,7 +40,7 @@ fn read_step(sql: String, probe: Option<ProbeSpec>, slot: u32) -> PStep {
 /// Push the optimized leg (slot 0) under a random profile arm set, RESET
 /// after, then the non-optimizable rewrite (slot 1) and the NoREC assert.
 fn norec_tail(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     profile: &ProfileView,
     steps: &mut Vec<PStep>,
     optimized: PStep,
@@ -48,7 +48,7 @@ fn norec_tail(
 ) {
     let armed = !profile.arm_sets.is_empty();
     if armed {
-        let arm = &profile.arm_sets[rng.gen_range(0..profile.arm_sets.len())];
+        let arm = &profile.arm_sets[rng.random_range(0..profile.arm_sets.len())];
         for (k, v) in arm {
             steps.push(PStep::Arm(ArmCtl::SetGuc(k.clone(), v.clone())));
         }
@@ -61,9 +61,9 @@ fn norec_tail(
     steps.push(PStep::Assert(Check::NorecRowCountEq { optimized: 0, unoptimized: 1 }));
 }
 
-fn generate_local(rng: &mut impl Rng, profile: &ProfileView) -> PropertyInstance {
+fn generate_local(rng: &mut impl RngExt, profile: &ProfileView) -> PropertyInstance {
     let table = h::fresh_table(rng, "l2");
-    let n = rng.gen_range(5..=12);
+    let n = rng.random_range(5..=12);
     let rows = h::gen_rows_kvs(rng, n);
     let surface = [(1usize, PredColKind::Int), (2usize, PredColKind::Text)];
     let pred = gen_pred(rng, &surface);
@@ -104,14 +104,14 @@ fn generate_local(rng: &mut impl Rng, profile: &ProfileView) -> PropertyInstance
 }
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     schema: &SchemaView,
     profile: &ProfileView,
 ) -> PropertyInstance {
     // Live typed-generator target 1/2 of the time when tables exist (empty
     // schema — unit/sim tests — always local).
-    if !schema.tables.is_empty() && rng.gen_range(0u32..2) == 0 {
-        let t = &schema.tables[rng.gen_range(0..schema.tables.len())];
+    if !schema.tables.is_empty() && rng.random_range(0u32..2) == 0 {
+        let t = &schema.tables[rng.random_range(0..schema.tables.len())];
         let (surface, names) = live_surface(t);
         if !surface.is_empty() {
             let pred = gen_pred(rng, &surface);

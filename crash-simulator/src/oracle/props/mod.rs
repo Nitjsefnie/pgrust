@@ -7,7 +7,7 @@
 //! checker (as embedded ASSUME/ASSERT checks) end-to-end; WS-GEN calls
 //! through `generate()` below.
 
-use rand::Rng;
+use rand::RngExt;
 
 use crate::oracle::pstep::{IsoLevel, PropertyInstance};
 
@@ -195,7 +195,7 @@ impl Default for ProfileView {
 /// point, threading the one ChaCha8 stream (seed/RNG law §1.2).
 pub fn generate(
     id: PropertyId,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     schema: &SchemaView,
     profile: &ProfileView,
 ) -> PropertyInstance {
@@ -224,7 +224,7 @@ pub fn generate(
 // ---- shared generation helpers (property-local tables) ----
 
 pub(crate) mod helpers {
-    use rand::Rng;
+    use rand::RngExt;
     use std::collections::BTreeSet;
 
     use crate::oracle::check::{Row, Value};
@@ -233,8 +233,8 @@ pub(crate) mod helpers {
 
     /// Fresh property-local table name (rng-derived; properties drop their
     /// table at the end, so serial reuse is safe even on collision).
-    pub fn fresh_table(rng: &mut impl Rng, tag: &str) -> String {
-        format!("shp_{tag}_{:05}", rng.gen_range(0u32..100_000))
+    pub fn fresh_table(rng: &mut impl RngExt, tag: &str) -> String {
+        format!("shp_{tag}_{:05}", rng.random_range(0u32..100_000))
     }
 
     /// Standard property-local shape: k bigint PRIMARY KEY, v bigint (nullable).
@@ -273,17 +273,17 @@ pub(crate) mod helpers {
 
     /// Deterministic k/v rows: keys are distinct, non-negative; v draws in
     /// 0..100 with ~1/4 NULLs (3VL fodder for L1/F6).
-    pub fn gen_rows(rng: &mut impl Rng, n: usize) -> Vec<Row> {
+    pub fn gen_rows(rng: &mut impl RngExt, n: usize) -> Vec<Row> {
         let mut keys = BTreeSet::new();
         while keys.len() < n {
-            keys.insert(rng.gen_range(0i64..1_000_000));
+            keys.insert(rng.random_range(0i64..1_000_000));
         }
         keys.into_iter()
             .map(|k| {
-                let v = if rng.gen_range(0u32..4) == 0 {
+                let v = if rng.random_range(0u32..4) == 0 {
                     Value::Null
                 } else {
-                    Value::Int(rng.gen_range(0i64..100))
+                    Value::Int(rng.random_range(0i64..100))
                 };
                 Row(vec![Value::Int(k), v])
             })
@@ -341,22 +341,22 @@ pub(crate) mod helpers {
     /// Deterministic kvs rows: distinct non-negative keys; v in 0..100 with
     /// ~1/4 NULLs; s in 's00'..'s49' with ~1/4 NULLs (3VL fodder — the
     /// IS NULL partition must be genuinely populated, not decoration).
-    pub fn gen_rows_kvs(rng: &mut impl Rng, n: usize) -> Vec<Row> {
+    pub fn gen_rows_kvs(rng: &mut impl RngExt, n: usize) -> Vec<Row> {
         let mut keys = BTreeSet::new();
         while keys.len() < n {
-            keys.insert(rng.gen_range(0i64..1_000_000));
+            keys.insert(rng.random_range(0i64..1_000_000));
         }
         keys.into_iter()
             .map(|k| {
-                let v = if rng.gen_range(0u32..4) == 0 {
+                let v = if rng.random_range(0u32..4) == 0 {
                     Value::Null
                 } else {
-                    Value::Int(rng.gen_range(0i64..100))
+                    Value::Int(rng.random_range(0i64..100))
                 };
-                let s = if rng.gen_range(0u32..4) == 0 {
+                let s = if rng.random_range(0u32..4) == 0 {
                     Value::Null
                 } else {
-                    Value::Text(format!("s{:02}", rng.gen_range(0u32..50)))
+                    Value::Text(format!("s{:02}", rng.random_range(0u32..50)))
                 };
                 Row(vec![Value::Int(k), v, s])
             })

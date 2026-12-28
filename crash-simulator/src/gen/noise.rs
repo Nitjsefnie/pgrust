@@ -14,7 +14,7 @@
 //! Marks: queries = READ; DML/DDL = MUTATION (nothing ambiguous is generated;
 //! anything ambiguous would be MUTATION per the dualexec fail-safe law).
 
-use rand::RngCore;
+use rand::Rng;
 
 use crate::gen::prodreg as pr;
 use crate::gen::profile::GenProfile;
@@ -32,7 +32,7 @@ fn sql(text: String, mark: Mark, flags: SqlFlags) -> Sql {
     Sql::new(text, mark, flags).expect("generated SQL is single-line and ';'-terminated")
 }
 
-fn literal(rng: &mut dyn RngCore, ty: ColType) -> String {
+fn literal(rng: &mut dyn Rng, ty: ColType) -> String {
     match ty {
         ColType::Int | ColType::Bigint => format!("{}", range_incl(rng, 0, 99)),
         ColType::Numeric => format!("{}.{:02}", range_incl(rng, 0, 99), range_incl(rng, 0, 99)),
@@ -45,7 +45,7 @@ fn literal(rng: &mut dyn RngCore, ty: ColType) -> String {
 /// domains the bulk loader writes (`g % m`, m in 5..=30; text `'s0' || g%10`).
 /// Equality predicates drawn from here actually SELECT rows, which is what
 /// makes the planner's index/bitmap choices meaningful after ANALYZE.
-fn small_literal(rng: &mut dyn RngCore, ty: ColType) -> String {
+fn small_literal(rng: &mut dyn Rng, ty: ColType) -> String {
     match ty {
         ColType::Int | ColType::Bigint | ColType::Numeric => {
             format!("{}", range_incl(rng, 0, 9))
@@ -87,7 +87,7 @@ pub type DdlEmit = (ProdTrace, Sql);
 /// the forced first plan item, outside `gen_ddl`'s variant draw.)
 pub fn gen_create_table(
     schema: &mut SchemaState,
-    rng: &mut dyn RngCore,
+    rng: &mut dyn Rng,
     profile: &GenProfile,
 ) -> Sql {
     let idx = schema.create_table(rng, &profile.table_shape);
@@ -104,7 +104,7 @@ pub fn gen_create_table(
 }
 
 /// Column list for an index: prefer payload columns, fall back to `id`.
-fn pick_index_col(t: &Table, rng: &mut dyn RngCore) -> String {
+fn pick_index_col(t: &Table, rng: &mut dyn Rng) -> String {
     if t.cols.is_empty() {
         "id".to_string()
     } else {
@@ -120,7 +120,7 @@ fn pick_index_col(t: &Table, rng: &mut dyn RngCore) -> String {
 /// same deterministic bytes, so reads agree) -> `CREATE FOREIGN TABLE`.
 /// IF NOT EXISTS keeps extension/server idempotent across seeds (they are
 /// database-global and survive the per-seed schema reset).
-fn gen_fdw_chain(schema: &mut SchemaState, rng: &mut dyn RngCore) -> Vec<DdlEmit> {
+fn gen_fdw_chain(schema: &mut SchemaState, rng: &mut dyn Rng) -> Vec<DdlEmit> {
     let mut out: Vec<DdlEmit> = Vec::new();
     if !schema.fdw_extension_created() {
         schema.mark_fdw_extension();
@@ -183,7 +183,7 @@ const MAX_FOREIGN_TABLES: usize = 2;
 /// multi-statement arm), each with its own production sub-path.
 pub fn gen_ddl(
     schema: &mut SchemaState,
-    rng: &mut dyn RngCore,
+    rng: &mut dyn Rng,
     profile: &GenProfile,
 ) -> Vec<DdlEmit> {
     let can_drop = schema.tables().len() > 1;
@@ -426,7 +426,7 @@ const DML_VARIANTS: [&str; 6] = [
 /// on this planner, BitmapAnd needs roughly >= 5000 rows with ~4%-selective
 /// equality columns, so scale-oriented profiles set rows_max accordingly.
 /// Every draw is capped by `rows_max`.
-fn bulk_rows(rng: &mut dyn RngCore, rows_max: u32) -> u64 {
+fn bulk_rows(rng: &mut dyn Rng, rows_max: u32) -> u64 {
     let tier = weighted_index(rng, &[4u64, 3, 1]).expect("static weights");
     let cap = rows_max.max(1) as u64;
     let n = match tier {
@@ -445,7 +445,7 @@ fn bulk_rows(rng: &mut dyn RngCore, rows_max: u32) -> u64 {
 /// Moduli in 5..=30 give each column a modest number of distinct values, so
 /// equality predicates over the small-literal domain select real row groups
 /// (~3-10% selectivity at the top — the BitmapAnd zone).
-fn bulk_expr(rng: &mut dyn RngCore, ty: ColType) -> String {
+fn bulk_expr(rng: &mut dyn Rng, ty: ColType) -> String {
     let m = range_incl(rng, 5, 30);
     match ty {
         ColType::Int | ColType::Bigint | ColType::Numeric => format!("(g % {m})"),
@@ -461,7 +461,7 @@ fn bulk_expr(rng: &mut dyn RngCore, ty: ColType) -> String {
 /// bulk-insert 2 (a plain INSERT ... SELECT — the H6 cardinality lever).
 pub fn gen_dml(
     schema: &mut SchemaState,
-    rng: &mut dyn RngCore,
+    rng: &mut dyn Rng,
     profile: &GenProfile,
     trace: &mut ProdTrace,
 ) -> Option<Sql> {
@@ -560,7 +560,7 @@ pub fn gen_dml(
 // Queries (compared positions — every screen applies here)
 // ---------------------------------------------------------------------------
 
-fn pick_payload_col<'t>(t: &'t Table, rng: &mut dyn RngCore) -> Option<&'t Col> {
+fn pick_payload_col<'t>(t: &'t Table, rng: &mut dyn Rng) -> Option<&'t Col> {
     if t.cols.is_empty() {
         return None;
     }
@@ -575,7 +575,7 @@ fn pick_payload_col<'t>(t: &'t Table, rng: &mut dyn RngCore) -> Option<&'t Col> 
 fn matching_payload_pair<'a>(
     t: &'a Table,
     t2: &'a Table,
-    rng: &mut dyn RngCore,
+    rng: &mut dyn Rng,
 ) -> Option<(&'a str, &'a str)> {
     let mut pairs: Vec<(&str, &str)> = Vec::new();
     for ca in &t.cols {
@@ -595,7 +595,7 @@ fn matching_payload_pair<'a>(
 /// Typed scalar-call expression over an exact-typed column (function-call
 /// grammar class, H4: the surface the p9/p5 bug family lives on). Returns
 /// (select-expr) for `SELECT id, <expr> FROM ...`.
-fn scalar_call(rng: &mut dyn RngCore, t: &Table, trace: &mut ProdTrace) -> String {
+fn scalar_call(rng: &mut dyn Rng, t: &Table, trace: &mut ProdTrace) -> String {
     let mut hit = |node: &str, expr: String| {
         trace.push(node.to_string());
         expr
@@ -635,7 +635,7 @@ fn scalar_call(rng: &mut dyn RngCore, t: &Table, trace: &mut ProdTrace) -> Strin
 /// clean deterministic ERROR on C and on the fixed engine), then random
 /// compositions of (range_mask << 16) | precision: invalid range masks (the
 /// error/panic path) and valid masks (the formatting path — parity coverage).
-fn boundary_typmod(rng: &mut dyn RngCore) -> i64 {
+fn boundary_typmod(rng: &mut dyn Rng) -> i64 {
     match range_incl(rng, 0, 7) {
         0 => 0x50002,     // H3 witness (notes/h3-planted-bugs.md p9)
         1 => 0x50003,     // H3 witness
@@ -733,7 +733,7 @@ pub fn teeth_knob_honored(name: &str) -> bool {
 pub fn gen_query(
     schema: &SchemaState,
     profile: &GenProfile,
-    rng: &mut dyn RngCore,
+    rng: &mut dyn Rng,
     trace: &mut ProdTrace,
 ) -> Option<Sql> {
     let t = schema.pick_table(rng)?;

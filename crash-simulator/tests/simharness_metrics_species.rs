@@ -3,7 +3,7 @@
 //! Good-Turing f1/n arithmetic against closed-form expectations on synthetic
 //! known distributions (uniform, zipf).
 
-use rand::RngCore;
+use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 

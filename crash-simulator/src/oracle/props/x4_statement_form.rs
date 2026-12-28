@@ -3,7 +3,7 @@
 //! PREPARE/EXECUTE (cursor-fetch-all and COPY TO forms need runner-side
 //! support and land as follow-on forms).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::Check;
@@ -11,13 +11,13 @@ use crate::oracle::props::{helpers as h, ProfileView, PropertyId, SchemaView};
 use crate::oracle::pstep::{Mark, ProbeSpec, PropertyInstance, PStep, SqlMeta, SqlStep};
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let table = h::fresh_table(rng, "x4");
     let stmt_name = format!("{table}_ps");
-    let n = rng.gen_range(2..=6);
+    let n = rng.random_range(2..=6);
     let rows = h::gen_rows(rng, n);
 
     let prepare = SqlStep {

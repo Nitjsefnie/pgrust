@@ -17,7 +17,7 @@
 //! everywhere, ledger_op None — the bridge keeps worker-session txs out of
 //! the ledger too).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, Value};
@@ -53,21 +53,21 @@ fn assert_count(slot: u32, want: i64) -> PStep {
 }
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
     let t = h::fresh_table(rng, "m2t");
-    let n = rng.gen_range(3usize..=8);
+    let n = rng.random_range(3usize..=8);
     let rows = h::gen_rows(rng, n);
     // A key guaranteed distinct from the generated ones (gen_rows draws in
     // 0..1_000_000).
-    let knew = 1_000_000 + rng.gen_range(0i64..1000);
+    let knew = 1_000_000 + rng.random_range(0i64..1000);
     let n_i = n as i64;
 
     let mut steps = vec![h::sql(h::create_kv(&t)), h::sql(h::insert_rows(&t, &rows))];
 
-    let rr_arm = rng.gen_range(0u32..2) == 0;
+    let rr_arm = rng.random_range(0u32..2) == 0;
     if rr_arm {
         // RR arm: reader snapshot FIRST, then a committed write, then
         // in-snapshot re-reads.
@@ -101,7 +101,7 @@ pub fn generate(
         ]);
     } else {
         // RC arm: uncommitted-invisibility, then commit-or-rollback.
-        let commit = rng.gen_range(0u32..2) == 0;
+        let commit = rng.random_range(0u32..2) == 0;
         steps.extend([
             PStep::Tx(TxCtl::Begin(IsoLevel::ReadCommitted)),
             PStep::Sql(mutation(format!(

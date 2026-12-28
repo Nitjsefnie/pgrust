@@ -33,7 +33,7 @@
 //! asserted probes, which must then be equal (allocated descs back to 0,
 //! caps and max_safe_fds stable).
 
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeSet;
 
 use crate::oracle::check::{Check, HookKind};
@@ -96,7 +96,7 @@ fn pressure_step(ft: &str, slot: u32) -> SqlStep {
 }
 
 pub fn generate(
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
     _schema: &SchemaView,
     _profile: &ProfileView,
 ) -> PropertyInstance {
@@ -105,7 +105,7 @@ pub fn generate(
     // both legs write with IDENTICAL deterministic bytes (legs execute
     // sequentially, so the double write is a byte-identical overwrite).
     let csv = format!("/tmp/simharness_{ft}.csv");
-    let rows = rng.gen_range(5i64..=30);
+    let rows = rng.random_range(5i64..=30);
 
     let steps = vec![
         PStep::Assume(Check::HookPresent { hook: HookKind::Resource }),

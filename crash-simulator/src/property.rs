@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use rand::RngCore;
+use rand::Rng;
 
 use crate::gen::profile::GenProfile;
 use crate::gen::schema::SchemaState;
@@ -69,7 +69,7 @@ pub trait NoiseSource {
     /// within the retry budget.
     fn noise_query(
         &mut self,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn Rng,
         constraint: &dyn Fn(&Sql) -> bool,
     ) -> Option<Sql>;
 }
@@ -97,7 +97,7 @@ pub trait PropertyGen {
     /// right now (not an error; the generator falls through to noise).
     fn generate(
         &self,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn Rng,
         schema: &SchemaState,
         noise: &mut dyn NoiseSource,
         profile: &GenProfile,
