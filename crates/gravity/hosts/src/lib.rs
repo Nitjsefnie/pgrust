@@ -71,6 +71,11 @@ pub fn is_interrupt(e: &PgError) -> bool {
     types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_OPERATOR_INTERVENTION || e.level() >= types_error::FATAL
 }
 
+/// `e` is raised once and by no second try: an interrupt, a lock not granted, a deadlock's victim, memory refused.
+pub fn comes_once(e: &PgError) -> bool {
+    is_interrupt(e) || matches!(e.sqlstate(), types_error::ERRCODE_LOCK_NOT_AVAILABLE | types_error::ERRCODE_T_R_DEADLOCK_DETECTED | types_error::ERRCODE_OUT_OF_MEMORY)
+}
+
 pub fn stash(e: Box<PgError>) -> Error {
     // D3887: a host loop of the running kernel call stopped for the statement's abort bit (`cancelpoll::canceled`): the
     // error its stop raised on the way out is the cancel's, which the statement's owner raises (never this one)
@@ -78,8 +83,7 @@ pub fn stash(e: Box<PgError>) -> Error {
         // the stop's own error, raised by the CHECK_FOR_INTERRUPTS that took it: nothing is pending for the owner any more
         // (without it the client read an internal error, which WHEN OTHERS catches as no cancel)
         // (55P03 and 53200 too: a lock_timeout's cancel and the memory watchdog's, which that check raises as well)
-        let own = is_interrupt(&e) || matches!(e.sqlstate(), types_error::ERRCODE_LOCK_NOT_AVAILABLE | types_error::ERRCODE_OUT_OF_MEMORY);
-        match own {
+        match comes_once(&e) {
             true => PENDING.with(|p| p.set(Some(e))),
             false => note_dropped(&e),
         }

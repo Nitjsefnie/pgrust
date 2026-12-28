@@ -230,7 +230,7 @@ pub fn admit_unkeyed(b: &mut Backend, pstmt: &'static PlannedStmt<'static>, para
 /// Re-plan and retry (planner replan.rs): whether the decomposition or the lowering refuses `pstmt`, asked at the end of
 /// its planning as an EXPLAIN asks (nothing runs; the lowered program stays in the cache for the execution). A refusal of
 /// any later stage is this execution's (its parameters, its protocol), no other plan's to cure, and an error is left to
-/// the execution, a cancel's excepted.
+/// the execution, but for one that would not come again there.
 pub fn plan_refused(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<bool> {
     struct Restore(bool);
     impl Drop for Restore {
@@ -245,7 +245,7 @@ pub fn plan_refused(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResul
     let _mark = Restore(admit::explain_only(true));
     match crate::with_backend(|b| admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true)).map(|a| a.is_some())) {
         Some(Ok(false)) => Ok(REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s)))),
-        Some(Err(e)) if e.sqlstate() == types_error::ERRCODE_QUERY_CANCELED => Err(e),
+        Some(Err(e)) if gravity_hosts::comes_once(&e) => Err(e),
         _ => Ok(false),
     }
 }
