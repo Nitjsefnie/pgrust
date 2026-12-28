@@ -168,9 +168,14 @@ pub fn seal_front<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, kept: bool) -> PgR
     seal::seal_all(mcx, rel).map(|_| ())
 }
 
-/// The rows of `new` are `old`'s, moved (`pgrc_am::session::rows_moved`).
-pub fn rows_moved(old: &Relation<'_>, new: &Relation<'_>) {
-    pgrc_am::session::rows_moved(ring::rel_slot(old), ring::rel_slot(new));
+/// The rows of `new` are `old`'s, moved (`pgrc_am::session::rows_moved`). A segment `seal_front` could not lock still holds
+/// its rows: with one of this transaction's among them, those of `new` stay this transaction's.
+pub fn rows_moved<'mcx>(mcx: Mcx<'mcx>, old: &Relation<'mcx>, new: &Relation<'mcx>) -> PgResult<()> {
+    pgrc_am::catalog::note_moved(ring::rel_slot(new), ::xact::GetCurrentFullTransactionId()?.value);
+    if !seal::front_holds_own(mcx, old)? {
+        pgrc_am::session::rows_moved(ring::rel_slot(old), ring::rel_slot(new));
+    }
+    Ok(())
 }
 
 pub fn segments(parent: Oid) -> PgResult<Vec<Oid>> {

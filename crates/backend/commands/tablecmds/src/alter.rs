@@ -2728,7 +2728,7 @@ fn ATRewriteTable<'mcx>(
         if let Some(nr) = &newrel {
             tableam::table_finish_bulk_insert(nr, ti_options)?;
             if moves {
-                pgrc_front::rows_moved(&oldrel, nr);
+                pgrc_front::rows_moved(mcx, &oldrel, nr)?;
             }
         }
     }

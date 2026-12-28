@@ -343,30 +343,45 @@ pub(crate) fn front_unchanged<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>) -> PgR
     if !xact::IsolationUsesXactSnapshot() || !snapmgr::FirstSnapshotSet() {
         return Ok(());
     }
-    let Some(g) = ring::newest(rel)? else { return Ok(()) };
     let own = snapmgr::RegisterSnapshot(Some(&snapmgr::GetTransactionSnapshot()?))?.expect("registered a snapshot");
+    let changed = front_any(mcx, rel, &mut |xmin| Ok(!xact_seams::transaction_id_is_current_transaction_id::call(xmin) && snapmgr::XidInMVCCSnapshot(xmin, &own)?))?;
+    snapmgr::UnregisterSnapshot(Some(&own));
+    if changed {
+        return Err(changed_since());
+    }
+    Ok(())
+}
+
+/// Whether a segment not yet sealed holds a live row this transaction wrote.
+pub(crate) fn front_holds_own<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>) -> PgResult<bool> {
+    front_any(mcx, rel, &mut |xmin| Ok(xact_seams::transaction_id_is_current_transaction_id::call(xmin)))
+}
+
+/// Whether the writer of one of the live rows in `rel`'s segments not yet sealed is what `f` asks for.
+fn front_any<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, f: &mut dyn FnMut(types_core::TransactionId) -> PgResult<bool>) -> PgResult<bool> {
+    let Some(g) = ring::newest(rel)? else { return Ok(false) };
     let now = snapmgr::RegisterSnapshot(Some(&snapmgr::GetLatestSnapshot()?))?.expect("registered a snapshot");
+    let mut found = false;
     for rec in ring::records(&g).iter().filter(|r| r.state != SegState::Sealed) {
         let seg = table::table_open(mcx, rec.relid, types_rel::AccessShareLock)?;
         let mut scan = heapam::heap_beginscan(mcx, &seg, Some(now.clone()), 0, PgVec::new_in(mcx), None, SO_TYPE_SEQSCAN | SO_ALLOW_PAGEMODE)?;
         while let Some(tup) = heapam::heap_getnext(&mut scan, ScanDirection::ForwardScanDirection)? {
-            let xmin = tup.t_data().xmin();
-            if !xact_seams::transaction_id_is_current_transaction_id::call(xmin) && snapmgr::XidInMVCCSnapshot(xmin, &own)? {
-                return Err(changed_since());
+            if f(tup.t_data().xmin())? {
+                found = true;
+                break;
             }
         }
         heapam::heap_endscan(scan)?;
         seg.close(NoLock)?;
+        if found {
+            break;
+        }
     }
     snapmgr::UnregisterSnapshot(Some(&now));
-    snapmgr::UnregisterSnapshot(Some(&own));
-    Ok(())
+    Ok(found)
 }
 
-/// A table another transaction changed after this one's snapshot cannot be moved or sealed under it.
-pub fn changed_since() -> Box<PgError> {
-    Box::new(PgError::error("could not serialize access due to concurrent update").with_sqlstate(types_error::ERRCODE_T_R_SERIALIZATION_FAILURE))
-}
+pub use pgrc_am::catalog::changed_since;
 
 #[derive(Default)]
 struct LocalRuns {

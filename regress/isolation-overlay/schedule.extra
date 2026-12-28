@@ -538,3 +538,4 @@ test: pgrc-alter-old-snapshot
 test: gate-member-fills
 test: cte-write-parts
 test: right-join-empty-build
+test: pgrc-moved-by-others
