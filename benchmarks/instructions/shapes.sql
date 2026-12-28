@@ -133,7 +133,7 @@ vacuum analyze docs;
 -- fields of a document
 select doc ->> 'status' s, doc #>> '{clerk,priority}' p, count(*), sum((doc ->> 'total')::numeric) from docs group by 1, 2;
 -- containment by an index
-select count(*), min(id), max(id) from docs where doc @> '{"clerk": {"name": "Clerk#000000007"}}' or doc @> '{"words": ["pinto", "beans"], "status": "P"}';
+select count(*), sum(n), sum(first) from generate_series(1, 60) k cross join lateral (select count(*) n, min(id) first from docs where doc @> jsonb_build_object('clerk', jsonb_build_object('name', 'Clerk#' || lpad(k::text, 9, '0'))) or doc @> jsonb_build_object('customer', k * 7, 'status', 'P')) x;
 -- documents built and gathered
 select count(*), sum(length(j::text)) from (select jsonb_agg(jsonb_build_object('k', o_orderkey, 'p', o_totalprice, 'd', o_orderdate) order by o_orderkey) j from orders where o_orderkey <= 1200000 group by o_custkey) x;
 -- elements taken apart
@@ -154,7 +154,7 @@ select w, count(*) from orders cross join lateral string_to_table(o_comment, ' '
 -- functions of a string
 select count(*), sum(length(replace(upper(o_comment), 'E', ''))), max(reverse(left(o_comment, 12))), count(*) filter (where strpos(o_comment, 'ironic') > 0), min(md5(o_comment)) from orders;
 -- full-text search
-select id, ts_rank(words, q)::numeric(10, 6) r from notes, to_tsquery('english', 'express & (packages | deposits) & !regular') q where words @@ q order by r desc, id limit 20;
+select w, x.* from unnest(array['express', 'ironic', 'final', 'bold', 'silent']) w cross join lateral (select id, ts_rank(words, q)::numeric(10, 6) r from notes, to_tsquery('english', w || ' & (packages | deposits) & !regular') q where words @@ q order by r desc, id limit 20) x;
 -- a pattern by trigrams
 select count(*), min(id) from notes where body ilike '%unusual pinto%' or body ~ 'quick(ly)? final theod';
 
@@ -218,18 +218,18 @@ select count(*), max(l_suppkey) from shipped where l_quantity between 3 and 6;
 -- many single rows
 select count(*), sum(o_totalprice) from generate_series(1, 6000000, 60) k join orders on o_orderkey = k;
 -- two bitmaps
-select count(*), sum(l_linenumber) from shipped where l_suppkey in (7, 77, 777, 7777) or (l_quantity = 1 and l_suppkey < 300);
+select count(*), sum(n), sum(s) from generate_series(1, 20) k cross join lateral (select count(*) n, sum(l_linenumber) s from shipped where l_suppkey in (k, k * 7, k * 77, k * 477) or (l_quantity = k and l_suppkey < 300)) x;
 -- BRIN
-select count(*), sum(l_quantity) from shipped where l_shipdate between date '1994-05-01' and date '1994-05-31';
+select m, x.* from generate_series(1, 12) m cross join lateral (select count(*) n, sum(l_quantity) q from shipped where l_shipdate between make_date(1994, m, 1) and make_date(1994, m, 28)) x;
 -- GiST, in a box and nearest
-select (select count(*) from spots where p <@ box '((100,100),(250,250))'), sum(d) from (select round((p <-> point '(500.3,500.4)')::numeric, 6) d from spots order by p <-> point '(500.3,500.4)' limit 2000) x;
+select k, (select count(*) from spots where p <@ box(point(k * 40, k * 30), point(k * 40 + 150, k * 30 + 150))) inside, (select sum(d) from (select round((p <-> point(k * 40 + 0.3, 500.4))::numeric, 6) d from spots order by p <-> point(k * 40 + 0.3, 500.4) limit 2000) x) near from generate_series(1, 20) k;
 
 --- Writing
 -- INSERT .. SELECT with two indexes
 -- before
 drop table if exists w1; create table w1 (like orders); alter table w1 add primary key (o_orderkey); create index on w1 (o_custkey);
 -- run
-insert into w1 select * from orders where o_orderkey <= 1200000;
+insert into w1 select * from orders where o_orderkey between 1 and 1200000;
 -- UPDATE from a join
 -- before
 drop table if exists w2; create table w2 as select * from orders where o_orderkey <= 1200000; vacuum analyze w2;

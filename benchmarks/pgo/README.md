@@ -54,6 +54,7 @@ on is readable in the public tree at the source sha the binary was built from.
 | `denylist/analytics-skeletons.sql` | the published single-table analytical measurement vector, stored as its column-blind skeletons (no statement text) — **denied** |
 | `denylist/tpch-official.sql` | the published TPC-H vector (22 templates), stored as column-blind skeletons plus the sha256 of each statement's canonical form (no statement text) — **denied**, exact and column-blind |
 | `denylist/tpcds-official.sql` | the published TPC-DS vector (99 templates), stored as for TPC-H — **denied**, exact and column-blind |
+| `denylist/shapes.sql` | the other queries of the published instruction counts (`../instructions/shapes.sql`), stored as for TPC-H — **denied**, exact and column-blind |
 | `denylist/oltp-official.sql` | statement templates of the published transactional rigs — **denied**, exact form |
 | `denylist/EXEMPTIONS.txt` | statements permitted despite a match, each with a reason (currently empty) |
 | `lint-training-overlap.sh` / `.awk` | the proof: training ∩ denied = ∅, under both rules |
@@ -152,7 +153,7 @@ Results, from this tree:
 ```text
 $ pgo/lint-training-overlap.sh                                     # the corpus of record
 pgo-lint: PROOF disjoint - 148 training statements (146 distinct canonical forms) over 4 file(s);
-          0 of 148 denied canonical forms present; 0 of 156 denied column-blind skeletons present
+          0 of 258 denied canonical forms present; 0 of 264 denied column-blind skeletons present
           (117 statements checked column-blind); 3 transactional statement(s) in 2 skeleton(s)
           noted, not enforced                                                           exit 0
 $ pgo/lint-training-overlap.sh --self-test                         # seeded copies must fail

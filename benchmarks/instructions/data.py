@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data.py DIR [SCALE]: the data and the 22 queries of the benchmark, by DuckDB's TPC-H generator (pip install duckdb)."""
+"""data.py DIR [SCALE]: the data of the benchmark and the 22 queries of TPC-H, by DuckDB's generator (pip install duckdb)."""
 import os
 import sys
 
