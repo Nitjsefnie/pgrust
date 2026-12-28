@@ -1,8 +1,8 @@
 name: tests
 
 # The workspace's tests, by Nitjsefnie-Actions/test-ratchet: `plan` spreads the packages over the shards by their recorded times,
-# `report` comments on the pull request and keeps the times on main. Rust's line coverage is not measured: with its counters
-# the heaviest package alone takes half an hour.
+# `report` comments on the pull request and keeps the times on main. No line coverage: its counters make the heaviest package
+# take half an hour.
 
 on:
   workflow_call:
@@ -14,6 +14,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # checkout tries a stalled fetch again
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
 
 concurrency:
   # On main one at a time and the newest commit next, for it takes ten runners; a pull request's older run is cancelled by its caller.
