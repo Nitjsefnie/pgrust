@@ -413,7 +413,7 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
     let probe = ip.ops.iter().any(|op| matches!(op, Op::Join(JoinDesc::Probe { .. })));
     // A `nest_joins` inner (one heap scan under filters and projections) running a COPY-marked subquery
     // row's SubqueryScan takes the row's copy entry: a recheck's re-open is that one row (`copy_walk`); so does a
-    // `nest_copy_scan` inner of a write ops/modifytable/nest_ref.rs `chain` admits (a Function Scan's or CTE Scan's COPY row)
+    // `nest_copy_scan` inner of a write ops/modifytable/nest_ref.rs `chain` admits, its rerun set's too
     let o = &gx.pipelines()[k].ops[j];
     // D3705: or an UPDATE / DELETE whose target's scan is a later nest's inner (ops/modifytable/nest_write.rs `dml_form`)
     let write = || gx.pipelines()[k].ops.iter().any(|x| matches!(x, Op::Write(w) if crate::ops::modifytable::nest_ref::chain(gx, k, w) || crate::ops::modifytable::nest_write::dml_form(gx, k, w).is_some()));
@@ -423,7 +423,7 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
     // lock's runner recheck re-opens over the stored row (rerun/epq/marks.rs `producer_copy`), its rerun set's too
     // (`open`: the set never runs under the stored row)
     let sub = || k < gx.pipelines().len() && gx.graph.record_rows.iter().any(|r| crate::rerun::epq::marks::copied(gx, r.scanrelid) && crate::rerun::epq::ref_copy::inner_of(gx, k, j, r.scanrelid).is_some_and(|(x, _, _)| x == ik));
-    let plain = (crate::rerun::epq::marks::nest_joins(o) && site.is_some() || scan) && rerun.is_none() || sub();
+    let plain = crate::rerun::epq::marks::nest_joins(o) && site.is_some() || scan || sub();
     let copy = if plain { crate::rerun::epq::copy_row::entry(px, ik) } else { None }.map(|e| {
         let s0 = at.iter().position(|&i| i >= e.boundary).unwrap_or(at.len());
         (e, s0)

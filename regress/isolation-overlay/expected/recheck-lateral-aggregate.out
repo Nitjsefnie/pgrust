@@ -1,0 +1,80 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b1 count c1 rows
+step b1: begin; update t set g = 0 where id < 4;
+step count: update t set x = 'u' where g < any (select count(*) from m where m.id = t.id); <waiting ...>
+step c1: commit;
+step count: <... completed>
+step rows: select * from t order by id;
+id|g|x
+--+-+-
+ 1|0|u
+ 2|0|u
+ 3|0|u
+ 4|1|u
+ 5|2|u
+ 6|0|u
+ 7|1|u
+ 8|2|u
+(8 rows)
+
+
+starting permutation: b1 delete c1 rows
+step b1: begin; update t set g = 0 where id < 4;
+step delete: delete from t where g < any (select sum(g) from m where m.id = t.id); <waiting ...>
+step c1: commit;
+step delete: <... completed>
+step rows: select * from t order by id;
+id|g|x
+--+-+-
+(0 rows)
+
+
+starting permutation: b1 having c1 rows
+step b1: begin; update t set g = 0 where id < 4;
+step having: delete from t where g < any (select max(g) from m where m.id = t.id having count(*) > 1); <waiting ...>
+step c1: commit;
+step having: <... completed>
+step rows: select * from t order by id;
+id|g|x
+--+-+-
+(0 rows)
+
+
+starting permutation: b1 fewer c1 rows
+step b1: begin; update t set g = 0 where id < 4;
+step fewer: update t set x = 'v' where g > any (select count(*) - 10 from m where m.id = t.id); <waiting ...>
+step c1: commit;
+step fewer: <... completed>
+step rows: select * from t order by id;
+id|g|x 
+--+-+--
+ 1|0|x1
+ 2|0|x2
+ 3|0|x3
+ 4|1|v 
+ 5|2|v 
+ 6|0|x6
+ 7|1|v 
+ 8|2|v 
+(8 rows)
+
+
+starting permutation: b1 distinct c1 rows
+step b1: begin; update t set g = 0 where id < 4;
+step distinct: update t set x = 'w' where g <= any (select count(*) from (select distinct g from m where m.id = t.id) d); <waiting ...>
+step c1: commit;
+step distinct: <... completed>
+step rows: select * from t order by id;
+id|g|x
+--+-+-
+ 1|0|w
+ 2|0|w
+ 3|0|w
+ 4|1|w
+ 5|2|w
+ 6|0|w
+ 7|1|w
+ 8|2|w
+(8 rows)
+

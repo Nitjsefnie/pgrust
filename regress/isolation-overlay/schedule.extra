@@ -569,3 +569,4 @@ test: srf-filter-subplan
 test: replan-two-refusals
 test: merge-arm-same-index
 test: scans-of-one-table
+test: recheck-lateral-aggregate
