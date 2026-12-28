@@ -131,3 +131,18 @@ count|sum
    30|465
 (1 row)
 
+
+starting permutation: join none
+step join: WITH w AS MATERIALIZED (SELECT DISTINCT id % 3 g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id) ORDER BY 1;
+g
+-
+0
+1
+2
+(3 rows)
+
+step none: WITH w AS MATERIALIZED (SELECT DISTINCT id % 3 g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id + 100) ORDER BY 1;
+g
+-
+(0 rows)
+

@@ -1,4 +1,5 @@
-# A condition on the whole statement that asks a WITH query written after another one, whose rows it stands above.
+# A condition on the whole statement that asks a WITH query written after another one, whose rows it stands above, or a
+# join whose inner side is read again for each outer row.
 
 setup
 {
@@ -7,9 +8,14 @@ setup
  CREATE TABLE glc_c (n int, k int);
  INSERT INTO glc_c SELECT i, i + 4 FROM generate_series(1, 5) i;
  CREATE TABLE glc_l (id int);
- ANALYZE glc_t, glc_c;
+ CREATE TABLE glc_p (id int) PARTITION BY RANGE (id);
+ CREATE TABLE glc_p1 PARTITION OF glc_p FOR VALUES FROM (0) TO (20);
+ CREATE TABLE glc_p2 PARTITION OF glc_p FOR VALUES FROM (20) TO (99);
+ INSERT INTO glc_p SELECT id FROM glc_t;
+ CREATE INDEX ON glc_p (id);
+ ANALYZE glc_t, glc_c, glc_p;
 }
-teardown	{ DROP TABLE glc_t, glc_c, glc_l; }
+teardown	{ DROP TABLE glc_t, glc_c, glc_l, glc_p; }
 
 session s1
 step yes	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w z ON z.id = o.id WHERE (SELECT k FROM c) = 5; }
@@ -34,5 +40,8 @@ step vals	{ WITH w(id) AS MATERIALIZED (VALUES (1), (2), (40)), v AS MATERIALIZE
 step sample	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t TABLESAMPLE bernoulli (100)), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 1; }
 step winraises	{ WITH w AS MATERIALIZED (SELECT id, sum(10 / (id - 7)) OVER (ORDER BY id) y FROM glc_t), v AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT o.id FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM v) = 2; }
 step log	{ SELECT count(*), sum(id) FROM glc_l; }
+step join	{ WITH w AS MATERIALIZED (SELECT DISTINCT id % 3 g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id) ORDER BY 1; }
+step none	{ WITH w AS MATERIALIZED (SELECT DISTINCT id % 3 g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id + 100) ORDER BY 1; }
 
 permutation yes no through each group avg sorted raises volatile first any on func win sum inter srf vals sample winraises ins log
+permutation join none
