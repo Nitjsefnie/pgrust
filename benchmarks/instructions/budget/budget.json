@@ -1,0 +1,11 @@
+{
+  "tolerance": 0.02,
+  "workloads": {
+    "aggregate": 402711642,
+    "columns": 137986700,
+    "join": 256199607,
+    "load": 759345633,
+    "start": 42121444,
+    "transactions": 474540154
+  }
+}
