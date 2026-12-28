@@ -1922,6 +1922,7 @@ fn CommitSubTransaction() -> PgResult<()> {
         xs(|s| s.current_mut().parallel_mode_level = 0);
     }
 
+    let _whole = mcx::governor::unrefused(); // as CommitTransaction's
     xs(|s| s.current_mut().state = TRANS_COMMIT);
 
     CommandCounterIncrement()?;
