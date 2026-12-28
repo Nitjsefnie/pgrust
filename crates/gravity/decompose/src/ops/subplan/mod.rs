@@ -73,7 +73,7 @@ pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> R
                 let open = crate::ops::shared::union::settle(&mut b.graph, open);
                 let f = crate::rerun::of_subplan(b.stmt, b.facts, b.arena, s);
                 let shows = !f.raise_free || f.volatility == crate::effects::Volatility::Volatile;
-                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) || read_by_arm(b, s.plan_id) || shows && read_never(b, s.plan_id) {
+                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) || read_by_arm(b, s.plan_id) || shows && (read_never(b, s.plan_id) || gated(b, s.plan_id)) {
                     true => crate::ops::shared::breaker::close(b, open, BreakerKind::Materialize, ROW_LAYOUT, Budget::Share, Spill::Runs, Kind::CteScan, id)?,
                     false => crate::ops::shared::breaker::spool(b, open, Kind::CteScan, id)?,
                 };
@@ -284,6 +284,19 @@ fn read_never(b: &Builder<'_, '_>, plan_id: i32) -> bool {
         }));
     });
     hit
+}
+
+/// Whether the statement has a one-time filter and a WITH query written after CTE `plan_id`, which the filter may ask. A CTE
+/// without a store of its own runs before that one is filled, so its error or VOLATILE call would show where the filter
+/// lets no row through.
+fn gated(b: &Builder<'_, '_>, plan_id: i32) -> bool {
+    let (mut filter, mut later) = (false, false);
+    crate::rerun::each_plan_node(b.stmt, &mut |n| {
+        filter |= n.as_result().is_some_and(|r| r.resconstantqual.is_some());
+        let inits = n.as_plan().into_iter().flat_map(|p| p.initPlan.iter()).filter_map(|i| i.as_sub_plan());
+        later |= inits.into_iter().any(|s| s.plan_id > plan_id && matches!(link_of(s.subLinkType), SubLink::Cte));
+    });
+    filter && later
 }
 
 /// Whether an arm of a union that may be read again (below a nest loop's inner side, or in a subplan) scans CTE `plan_id`:

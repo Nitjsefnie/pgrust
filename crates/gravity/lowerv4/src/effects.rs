@@ -1789,12 +1789,14 @@ pub(crate) fn pipeline_effects(gx: &Gx<'_, '_>, arena: gravity_program::ArenaRef
 pub(crate) fn pipeline_acts<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRef, k: usize) -> bool {
     use gravity_decompose::effects::{of_list, of_source, Cx, PLAIN};
     use gravity_decompose::join::JoinDesc;
+    use gravity_decompose::ops::shared::append::AppendDesc;
     use gravity_decompose::Source;
     let cx = Cx::without_stmt(gx.facts, arena);
     let p = &gx.pipelines()[k];
     let op = |o: &Op<'p>| match o {
         Op::Join(JoinDesc::Build { keys, .. }) => of_list(&cx, keys, &PLAIN).acts,
         Op::Join(JoinDesc::Probe { clauses, keys, qual, .. }) => [clauses, keys, qual].iter().any(|l| of_list(&cx, l, &PLAIN).acts),
+        Op::Append(AppendDesc::Feed { .. } | AppendDesc::Arm { .. } | AppendDesc::Union { .. }) => false,
         o => op_effects(gx, &cx, o).acts,
     };
     matches!(gx.end_kind(k), crate::graph::EndKind::RowOp(_))
