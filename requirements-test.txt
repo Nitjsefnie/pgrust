@@ -1,0 +1,2 @@
+# type-ratchet (types.yml) installs this file for the packages the checked scripts import: none so far, but for duckdb, which only
+# benchmarks/instructions/data.py needs and pyright-baseline.json counts.
