@@ -134,7 +134,12 @@ pub fn heap_drop_with_catalog<'mcx>(mcx: Mcx<'mcx>, relid: Oid) -> PgResult<()> 
 
     CheckTableNotInUse(&rel, "DROP TABLE")?;
 
-    predicate_seams::check_table_for_serializable_conflict_in::call(&rel)?;
+    // Not a column table's companion: its readers lock the parent too, which is checked itself where it is dropped or
+    // emptied; a copy or rewrite of the parent drops the old companions and changes no row.
+    let companion = rel.rd_rel.relkind == types_rel::RELKIND_RELATION && catalog::IsToastNamespace(rel.rd_rel.relnamespace);
+    if !companion {
+        predicate_seams::check_table_for_serializable_conflict_in::call(&rel)?;
+    }
 
     match rel.rd_rel.relkind {
         types_rel::RELKIND_RELATION

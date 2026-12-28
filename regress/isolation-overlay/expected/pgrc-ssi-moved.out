@@ -1,0 +1,103 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b1 read move c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM sm_d;
+a
+-
+1
+(1 row)
+
+step read: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM sm_c; INSERT INTO sm_d VALUES (2); COMMIT;
+count
+-----
+    2
+(1 row)
+
+step move: ALTER TABLE sm_c SET TABLESPACE regress_sm_space;
+step c1: COMMIT;
+
+starting permutation: b1 read anew c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM sm_d;
+a
+-
+1
+(1 row)
+
+step read: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM sm_c; INSERT INTO sm_d VALUES (2); COMMIT;
+count
+-----
+    2
+(1 row)
+
+step anew: ALTER TABLE sm_c ALTER x TYPE bigint;
+step c1: COMMIT;
+
+starting permutation: b1 read move write c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM sm_d;
+a
+-
+1
+(1 row)
+
+step read: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM sm_c; INSERT INTO sm_d VALUES (2); COMMIT;
+count
+-----
+    2
+(1 row)
+
+step move: ALTER TABLE sm_c SET TABLESPACE regress_sm_space;
+step write: DELETE FROM sm_c WHERE id = 1;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 read anew write c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM sm_d;
+a
+-
+1
+(1 row)
+
+step read: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM sm_c; INSERT INTO sm_d VALUES (2); COMMIT;
+count
+-----
+    2
+(1 row)
+
+step anew: ALTER TABLE sm_c ALTER x TYPE bigint;
+step write: DELETE FROM sm_c WHERE id = 1;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 read drop c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM sm_d;
+a
+-
+1
+(1 row)
+
+step read: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM sm_c; INSERT INTO sm_d VALUES (2); COMMIT;
+count
+-----
+    2
+(1 row)
+
+step drop: DROP TABLE sm_c;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;
+
+starting permutation: b1 read empty c1
+step b1: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT * FROM sm_d;
+a
+-
+1
+(1 row)
+
+step read: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM sm_c; INSERT INTO sm_d VALUES (2); COMMIT;
+count
+-----
+    2
+(1 row)
+
+step empty: TRUNCATE sm_c;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+step c1: COMMIT;

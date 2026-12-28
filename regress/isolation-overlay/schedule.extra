@@ -542,3 +542,4 @@ test: pgrc-moved-by-others
 test: cte-sorted-union-arm
 test: cte-left-joined-twice
 test: pgrc-ssi-index
+test: pgrc-ssi-moved
