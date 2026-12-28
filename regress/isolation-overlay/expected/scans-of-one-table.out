@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: tid sample subquery rows policy delete top topnone toptwo
+starting permutation: tid sample subquery rows policy delete top topnone toptwo bitmap bitmapsub bitmaptop
 step tid: select count(*), sum(id) from ((select a.g, b.id from (select max(g) g from few) a join many b on b.id between a.g and a.g + 1) union all (select id, count(*)::int from many where ctid = '(0,5)' group by id)) x;
 count|sum
 -----+---
@@ -61,4 +61,23 @@ a60000
 b245b245b245b245b245b245b245b245                
 c22321c22321c22321c22321c22321c22321c22321c22321
 (3 rows)
+
+step bitmap: select count(*), sum(id) from (select b.id from (select max(g) g from few) a join wide b on b.g between a.g and a.g + 9 union all select max(id) from wide where s is not null) x;
+count|   sum
+-----+------
+   11|356295
+(1 row)
+
+step bitmapsub: select count(*), sum(n) from (select (select count(*) from wide b where b.g between a.g and a.g + 9) n from (select max(g) g from few) a union all select max(id) from wide where s > 100) x;
+count|  sum
+-----+-----
+    2|60010
+(1 row)
+
+step bitmaptop: select * from ((select a from wide order by g limit 1) union all (select a from wide where s > 100 order by g limit 1)) x order by a;
+a     
+------
+a60000
+a60000
+(2 rows)
 

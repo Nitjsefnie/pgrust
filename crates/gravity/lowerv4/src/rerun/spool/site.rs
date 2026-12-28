@@ -267,16 +267,21 @@ fn pin_set<'g>(px: &Px<'g, '_>, w: &[Entry], k: Key, kf: usize) -> Option<PgVec<
 
 /// Site `site` pinned to pipeline `q`'s source where another source reads the same relation by the same index: the walk order
 /// may cross two sites that drive no pipeline. Plain heap ranges alone pair in any order: a rows-road one takes its node's quals.
+/// A bitmap's morsel form counts under the relation alone too: exec admit gives it to a range site (`site_fits`).
 pub(crate) fn pin_shared(px: &mut Px<'_, '_>, site: usize, q: usize) {
     let ps = px.gx.pipelines();
+    let ranged = |s: &Source<'_>| matches!(s, Source::Bitmap { morsel: true, .. }).then(|| s.relation().map(|r| (r.1, r.2.index))).flatten();
     let Some(k) = key(&ps[q].source) else { return };
     if px.shared_scans.is_none() {
         let own = |e: &Entry| !matches!(ps.get(e.0).map(|p| &p.source), Some(Source::Range { am: Am::Heap, site, .. }) if !site.rows_via_am);
-        let mut keys: Vec<(Key, bool)> = crate::rerun::inner_arms_index::entries(px.gx).iter().filter_map(|e| Some((e.1?, own(e)))).collect(); // alloc: Program
+        let w = crate::rerun::inner_arms_index::entries(px.gx);
+        let mut keys: Vec<(Key, bool)> = w.iter().filter_map(|e| Some((e.1?, own(e)))).collect(); // alloc: Program
+        keys.extend(w.iter().filter_map(|e| Some((ranged(&ps.get(e.0)?.source).filter(|&r| Some(r) != e.1)?, true)))); // alloc: Program
         keys.sort_unstable();
         px.shared_scans = Some(keys.chunk_by(|a, b| a.0 == b.0).filter(|c| c.len() > 1 && c.iter().any(|e| e.1)).map(|c| c[0].0).collect()); // alloc: Program
     }
-    if px.shared_scans.as_ref().is_some_and(|s| s.binary_search(&k).is_ok()) && !px.site_pins.iter().any(|p| p.0 == site) {
+    let shared = |k: Key| px.shared_scans.as_ref().is_some_and(|s| s.binary_search(&k).is_ok());
+    if (shared(k) || ranged(&ps[q].source).is_some_and(shared)) && !px.site_pins.iter().any(|p| p.0 == site) {
         px.site_pins.push((site, q)); // alloc: Program
     }
 }
