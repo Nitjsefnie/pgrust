@@ -45,7 +45,9 @@ step none	{ WITH w AS MATERIALIZED (SELECT DISTINCT id % 3 g FROM glc_t) SELECT 
 step union	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t WHERE id < 4 UNION SELECT id FROM glc_t WHERE id > 28) SELECT id FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id) ORDER BY 1; }
 step noraise	{ WITH w AS MATERIALIZED (SELECT DISTINCT 1 / (id - id) g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id + 100); }
 step mayraise	{ WITH w AS MATERIALIZED (SELECT DISTINCT 1 / (id - id) g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id); }
+step armstops	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t WHERE 1 / (id - id) = 1 UNION SELECT n FROM glc_c) SELECT id FROM w WHERE (SELECT count(*) FROM (SELECT DISTINCT k FROM glc_c WHERE n = 1000) y) > 0; }
+step armraises	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t WHERE 1 / (id - id) = 1 UNION SELECT n FROM glc_c) SELECT id FROM w WHERE (SELECT count(*) FROM (SELECT DISTINCT k FROM glc_c WHERE n = 1) y) > 0; }
 step top	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t ORDER BY id LIMIT 7) SELECT b.id FROM glc_t b WHERE b.id IN (SELECT id FROM w) AND (SELECT max(b.id) FROM glc_t a JOIN glc_t b ON b.id = a.id % 5) > 5; }
 
 permutation yes no through each group avg sorted raises volatile first any on func win sum inter srf vals sample winraises ins log
-permutation join none union noraise mayraise top
+permutation join none union noraise mayraise armstops armraises top

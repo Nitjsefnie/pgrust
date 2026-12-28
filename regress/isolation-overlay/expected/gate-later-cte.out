@@ -132,7 +132,7 @@ count|sum
 (1 row)
 
 
-starting permutation: join none union noraise mayraise top
+starting permutation: join none union noraise mayraise armstops armraises top
 step join: WITH w AS MATERIALIZED (SELECT DISTINCT id % 3 g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id) ORDER BY 1;
 g
 -
@@ -162,6 +162,13 @@ g
 (0 rows)
 
 step mayraise: WITH w AS MATERIALIZED (SELECT DISTINCT 1 / (id - id) g FROM glc_t) SELECT g FROM w WHERE EXISTS (SELECT FROM glc_p p JOIN glc_t c ON c.id % 5 = p.id);
+ERROR:  division by zero
+step armstops: WITH w AS MATERIALIZED (SELECT id FROM glc_t WHERE 1 / (id - id) = 1 UNION SELECT n FROM glc_c) SELECT id FROM w WHERE (SELECT count(*) FROM (SELECT DISTINCT k FROM glc_c WHERE n = 1000) y) > 0;
+id
+--
+(0 rows)
+
+step armraises: WITH w AS MATERIALIZED (SELECT id FROM glc_t WHERE 1 / (id - id) = 1 UNION SELECT n FROM glc_c) SELECT id FROM w WHERE (SELECT count(*) FROM (SELECT DISTINCT k FROM glc_c WHERE n = 1) y) > 0;
 ERROR:  division by zero
 step top: WITH w AS MATERIALIZED (SELECT id FROM glc_t ORDER BY id LIMIT 7) SELECT b.id FROM glc_t b WHERE b.id IN (SELECT id FROM w) AND (SELECT max(b.id) FROM glc_t a JOIN glc_t b ON b.id = a.id % 5) > 5;
 id

@@ -479,7 +479,9 @@ fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> b
         });
         hit || !known
     };
-    let mut asked: PgVec<'_, usize> = (0..inits.len()).filter(|&i| n.as_list().map_or_else(|| names(&inits[i], n), |l| l.iter().any(|c| names(&inits[i], c)))).collect_in(gx.mcx);
+    // a WITH query is read through its store (`feeds`), never by a parameter: an op the walks do not know reads none
+    let cte = |i: usize| matches!(inits[i].link, SubLink::Cte);
+    let mut asked: PgVec<'_, usize> = (0..inits.len()).filter(|&i| !cte(i) && n.as_list().map_or_else(|| names(&inits[i], n), |l| l.iter().any(|c| names(&inits[i], c)))).collect_in(gx.mcx);
     let mut at = 0;
     while let Some(&i) = asked.get(at).filter(|_| later) {
         at += 1;
@@ -488,7 +490,7 @@ fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> b
                 return true;
             }
             for o in 0..inits.len() {
-                if !asked.contains(&o) && crate::rerun::spool::form::reads_param_in(&ps[f], None, &|x| names(&inits[o], x)) {
+                if !asked.contains(&o) && !cte(o) && crate::rerun::spool::form::reads_param_in(&ps[f], None, &|x| names(&inits[o], x)) {
                     asked.push_in(o);
                 }
             }
