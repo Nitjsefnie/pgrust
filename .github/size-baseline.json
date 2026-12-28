@@ -183,7 +183,7 @@
     "crates/backend/access/pgrcolumnar/pgrc_am/src/rowcache.rs": 651,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/rowid_alloc.rs": 1457,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/runmerge.rs": 874,
-    "crates/backend/access/pgrcolumnar/pgrc_am/src/scan.rs": 3923,
+    "crates/backend/access/pgrcolumnar/pgrc_am/src/scan.rs": 3922,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/scanstats.rs": 925,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/schema.rs": 1102,
     "crates/backend/access/pgrcolumnar/pgrc_am/src/session.rs": 522,
