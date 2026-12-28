@@ -365,6 +365,11 @@ mod tests {
         prepared_tree(mcx, TsQueryRef { payload: &img[4..] }).unwrap()
     }
 
+    fn interrupts() {
+        static SET: std::sync::Once = std::sync::Once::new();
+        SET.call_once(|| ::postgres_seams::check_for_interrupts::set(|| Ok(())));
+    }
+
     fn printed(mcx: ::mcx::Mcx<'_>, t: Option<QtNode<'_>>) -> String {
         let img = match t {
             Some(mut t) => {
@@ -380,7 +385,7 @@ mod tests {
     // C edits the child array in place; no per-rule rebuild of the tree.
     #[test]
     fn findsubquery_edits_children_in_place() {
-        ::postgres_seams::check_for_interrupts::set(|| Ok(()));
+        interrupts();
         let ctx = ::mcx::MemoryContext::new("tsquery_rewrite test");
         let mcx = ctx.mcx();
         let q = tree(mcx, "a | b | c | d | e | f | g | h");
@@ -394,6 +399,20 @@ mod tests {
         assert_eq!(printed(mcx, Some(q)), "'a' | 'y' | 'g' | 'b' | 'f' | 'h' | 'c' & 'x'");
         let q = findsubquery(mcx, tree(mcx, "a | b"), &tree(mcx, "a"), None).unwrap();
         assert_eq!(printed(mcx, q), "'b'");
+    }
+
+    // PostgreSQL 434c97a79623: 'b & c' matches the 'c & b' that the rule before it made of 'a & b'.
+    #[test]
+    fn a_later_rule_matches_what_an_earlier_one_made() {
+        interrupts();
+        let ctx = ::mcx::MemoryContext::new("tsquery_rewrite test");
+        let mcx = ctx.mcx();
+        let mut q = findsubquery(mcx, tree(mcx, "a & b"), &tree(mcx, "a"), Some(&tree(mcx, "c"))).unwrap().unwrap();
+        qtn_clear_flags(&mut q, QTN_NOCHANGE).unwrap();
+        qtn_ternary(&mut q).unwrap();
+        qtn_sort(&mut q).unwrap();
+        let q = findsubquery(mcx, q, &tree(mcx, "b & c"), Some(&tree(mcx, "replaced"))).unwrap();
+        assert_eq!(printed(mcx, q), "'replaced'");
     }
 
     // tsquery_rewrite.c:344-370: a plain 4-byte-header rule datum is used in

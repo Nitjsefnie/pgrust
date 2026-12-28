@@ -249,13 +249,18 @@ pub fn qtn_copy<'mcx>(mcx: Mcx<'mcx>, n: &QtNode<'_>) -> PgResult<QtNode<'mcx>> 
     Ok(QtNode { item: n.item, word, sign: n.sign, flags: n.flags, children })
 }
 
-// QTNClearFlags.
+// QTNClearFlags. Recomputes the operator nodes' signs too: after a substitution an upper node has to match the new subtree (qtn_eq).
 pub fn qtn_clear_flags(n: &mut QtNode<'_>, flags: u32) -> PgResult<()> {
     // C tsquery_util.c QTNClearFlags(): check_stack_depth() (one frame per tree level).
     ::stack_depth::check_stack_depth()?;
     n.flags &= !flags;
-    for c in n.children.iter_mut() {
-        qtn_clear_flags(c, flags)?;
+    if !n.children.is_empty() {
+        let mut sign = 0;
+        for c in n.children.iter_mut() {
+            qtn_clear_flags(c, flags)?;
+            sign |= c.sign;
+        }
+        n.sign = sign;
     }
     Ok(())
 }
