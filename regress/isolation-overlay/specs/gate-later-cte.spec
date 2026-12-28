@@ -22,6 +22,9 @@ step avg	{ WITH w AS MATERIALIZED (SELECT id % 3 g, avg(id) av FROM glc_t GROUP 
 step sorted	{ WITH w AS MATERIALIZED (SELECT id, 6 / id av FROM glc_t ORDER BY id), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT k FROM c) = 5; }
 step raises	{ WITH w AS MATERIALIZED (SELECT id % 3 g, sum(10 / (id - 7)) y FROM glc_t GROUP BY 1 ORDER BY 1), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT o.id FROM glc_t o JOIN w ON w.g = o.id WHERE (SELECT k FROM c) = 6; }
 step volatile	{ WITH w AS MATERIALIZED (SELECT id, random() r FROM glc_t), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT k FROM c) = 5; }
+step first	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t ORDER BY id LIMIT 2), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT w.id FROM w WHERE (SELECT n FROM c) = 1 ORDER BY 1; }
+step any	{ WITH w AS MATERIALIZED (SELECT id FROM glc_t LIMIT 40), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT count(*) FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM c) = 1; }
+step on		{ WITH w AS MATERIALIZED (SELECT DISTINCT ON (id % 3) id % 3 g, id FROM glc_t ORDER BY id % 3, id), c AS MATERIALIZED (SELECT n, k FROM glc_c WHERE n = 1) SELECT o.id FROM glc_t o JOIN w ON w.id = o.id WHERE (SELECT n FROM c) = 1 ORDER BY 1; }
 step log	{ SELECT count(*), sum(id) FROM glc_l; }
 
-permutation yes no through each group avg sorted raises volatile ins log
+permutation yes no through each group avg sorted raises volatile first any on ins log

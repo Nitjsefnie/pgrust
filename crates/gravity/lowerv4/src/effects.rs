@@ -1787,13 +1787,19 @@ pub(crate) fn pipeline_effects(gx: &Gx<'_, '_>, arena: gravity_program::ArenaRef
 /// of it calls code that acts (`Effects::acts`). A group's, a window fill's or a hash build's end shows nothing by itself; an
 /// op with no reading here counts as acting.
 pub(crate) fn pipeline_acts<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRef, k: usize) -> bool {
-    use gravity_decompose::effects::{of_list, of_source, Cx, PLAIN};
+    use gravity_decompose::effects::{of_expr, of_list, of_source, Cx, PLAIN};
     use gravity_decompose::join::JoinDesc;
     use gravity_decompose::ops::shared::append::AppendDesc;
     use gravity_decompose::Source;
     let cx = Cx::without_stmt(gx.facts, arena);
     let p = &gx.pipelines()[k];
+    let bound = |b: &gravity_decompose::graph::Bound<'p>| matches!(b, gravity_decompose::graph::Bound::Expr(e) if of_expr(&cx, *e, &PLAIN).acts);
+    let same = |t: &gravity_decompose::ops::TieDesc| t.keys.iter().all(|key| eq_raise_free(gx, key.opno));
     let op = |o: &Op<'p>| match o {
+        Op::Limit { count, offset, ties } => bound(count) || bound(offset) || !ties.as_ref().is_none_or(same),
+        Op::FirstOfRun(t) => !same(t),
+        Op::Sort(s) => sort_compare(gx, s).acts || s.tlist.iter().any(|n| n.as_target_entry().is_none_or(|t| of_expr(&cx, t.expr, &PLAIN).acts)),
+        Op::SubPlan(d) => d.volatility == gravity_decompose::effects::Volatility::Volatile,
         Op::Join(JoinDesc::Build { keys, .. }) => of_list(&cx, keys, &PLAIN).acts,
         Op::Join(JoinDesc::Probe { clauses, keys, qual, .. }) => [clauses, keys, qual].iter().any(|l| of_list(&cx, l, &PLAIN).acts),
         Op::Append(AppendDesc::Feed { .. } | AppendDesc::Arm { .. } | AppendDesc::Union { .. }) => false,
