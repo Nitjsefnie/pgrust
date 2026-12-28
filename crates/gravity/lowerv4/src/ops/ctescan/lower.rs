@@ -376,7 +376,7 @@ fn fills_alone(px: &Px<'_, '_>, k: usize) -> bool {
 fn shared_with_a_set(gx: &Gx<'_, '_>, k: usize) -> bool {
     let readers = readers_of(gx, k);
     (0..gx.pipelines().len()).filter(|&kb| crate::ops::subplan::hashed::on_demand(gx, kb)).any(|kb| {
-        let set = fed(gx, kb);
+        let set = gx.with_producers([kb]); // `fed` knows a union by its last arm alone
         readers.iter().any(|p| set.contains(p)) && !readers.iter().all(|p| set.contains(p))
     })
 }
