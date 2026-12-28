@@ -80,8 +80,8 @@ pub struct MarkPos {
     /// D776: the relation is the rechecking pipeline's own scan, `site` its marked-row site (`SiteKind::RowOf`: the scan
     /// site's `pos` is the window's base, its resume point).
     pub own: bool,
-    /// V4R-495, D2048: a REFERENCE mark (its row may be null-extended by an outer join in any pipeline; D1933B: an ANTI
-    /// probe's inner, whose ctid is always NULL): `store`.
+    /// V4R-495, D2048: a REFERENCE mark (its row may be null-extended by an outer join in any pipeline, its own scan's too;
+    /// D1933B: an ANTI probe's inner, whose ctid is always NULL): `store`.
     pub null_empty: bool,
     /// The scan site `site` (a RowOf site) is of, a producer's or a nest inner's; a lock's stop names it (its newest version).
     pub of: Option<usize>,
@@ -939,7 +939,7 @@ fn own_pos(px: &mut Px<'_, '_>, k: usize, node: i32, m: &RowMark) -> MarkPos {
     d.index = k as u32;
     px.ext_mut::<CopySites>(Face::End).1.push_in((k, node));
     let site = px.add_late_site(d);
-    MarkPos { site, relid: m.relid, col: m.ctid_col, copy: None, own: true, null_empty: false, of: None }
+    MarkPos { site, relid: m.relid, col: m.ctid_col, copy: None, own: true, null_empty: true, of: None }
 }
 
 /// lockrows NEST (module doc): the embedded inner (its `Pipes` index) whose source is mark `m`'s relation's heap scan, when

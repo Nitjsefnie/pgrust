@@ -574,3 +574,4 @@ test: pgrc-moved-while-waiting
 test: row-value-held
 test: materialize-half-read-lock
 test: statistics-definition-parens
+test: merge-full-own-row

@@ -1,0 +1,74 @@
+Parsed test spec with 2 sessions
+
+starting permutation: touch delete commit show
+step touch: UPDATE mfo_t SET h = 3 WHERE id = 7;
+step delete: MERGE INTO mfo_t USING mfo_s ON j = k
+                WHEN NOT MATCHED BY SOURCE THEN DELETE
+                WHEN NOT MATCHED AND k > 1998::money THEN INSERT VALUES (v + 200, k, 7); <waiting ...>
+step commit: COMMIT;
+step delete: <... completed>
+step show: SELECT * FROM mfo_t ORDER BY id, h;
+  id|j        |h
+----+---------+-
+   1|$1.00    |0
+   2|$2.00    |0
+   3|$3.00    |0
+   4|$4.00    |0
+2199|$1,999.00|7
+2200|$2,000.00|7
+(6 rows)
+
+
+starting permutation: touch update commit show
+step touch: UPDATE mfo_t SET h = 3 WHERE id = 7;
+step update: MERGE INTO mfo_t USING mfo_s ON j = k
+                WHEN NOT MATCHED BY SOURCE THEN UPDATE SET h = -1
+                WHEN NOT MATCHED AND k > 1999::money THEN INSERT VALUES (v + 200, k, 7)
+                WHEN MATCHED THEN UPDATE SET h = v + 10; <waiting ...>
+step commit: COMMIT;
+step update: <... completed>
+step show: SELECT * FROM mfo_t ORDER BY id, h;
+  id|j        | h
+----+---------+--
+   1|$1.00    |11
+   2|$2.00    |12
+   3|$3.00    |13
+   4|$4.00    |14
+   5|$5,005.00|-1
+   6|$5,006.00|-1
+   7|$5,007.00|-1
+   8|$5,008.00|-1
+   9|$5,009.00|-1
+  10|$5,010.00|-1
+  11|$5,011.00|-1
+  12|$5,012.00|-1
+2200|$2,000.00| 7
+(13 rows)
+
+
+starting permutation: rekey update commit show
+step rekey: UPDATE mfo_t SET j = 2000 WHERE id = 12;
+step update: MERGE INTO mfo_t USING mfo_s ON j = k
+                WHEN NOT MATCHED BY SOURCE THEN UPDATE SET h = -1
+                WHEN NOT MATCHED AND k > 1999::money THEN INSERT VALUES (v + 200, k, 7)
+                WHEN MATCHED THEN UPDATE SET h = v + 10; <waiting ...>
+step commit: COMMIT;
+step update: <... completed>
+step show: SELECT * FROM mfo_t ORDER BY id, h;
+  id|j        | h
+----+---------+--
+   1|$1.00    |11
+   2|$2.00    |12
+   3|$3.00    |13
+   4|$4.00    |14
+   5|$5,005.00|-1
+   6|$5,006.00|-1
+   7|$5,007.00|-1
+   8|$5,008.00|-1
+   9|$5,009.00|-1
+  10|$5,010.00|-1
+  11|$5,011.00|-1
+  12|$2,000.00|-1
+2200|$2,000.00| 7
+(13 rows)
+
