@@ -9,7 +9,8 @@
 //!   whose prune logged its horizon); horizon `HeapTupleHeaderAdvanceConflictHorizon`'s;
 //! - (iv) no home, in no unlisted segment's extents and in no bulk reservation in flight (`rowid_alloc::in_flight`):
 //!   an aborted or burned bulk range, an aborted segment insert a seal left behind, or a row compaction dropped
-//!   (DV-marked before); horizon `H_fold`.
+//!   (DV-marked before); horizon `H_fold`. A home in an unfinished publisher's generation keeps the entry: the table of
+//!   reservations in flight does not outlive a restart, a prepared transaction does.
 //!
 //! `H_fold` is the newest generation's retired tombstone heap's `folded` when set: every earlier fold's reset logged
 //! its own conflict record at its fold's xid before the switch past it, so a DV bit or a dropped row of an earlier fold
@@ -82,7 +83,8 @@ pub(crate) struct Check<'mcx> {
     ext: Arc<Extents>,
     pub(crate) h_fold: u64,
     segs: Vec<(Oid, Option<Relation<'mcx>>)>,
-    pending: Option<Vec<u32>>,
+    /// The newest generation whose publisher has not aborted, once read.
+    pending: Option<Option<Arc<Generation>>>,
     tombs: Option<Option<Vec<crate::tombs::Opened<'mcx>>>>,
     ahead: Vec<u64>,
     read: Vec<(u64, Option<TombHit>)>,
@@ -152,15 +154,9 @@ impl<'mcx> Check<'mcx> {
                 if self.in_flight(id) {
                     return Ok(None);
                 }
-                let gen = self.gen.as_deref();
-                if gen.is_some_and(|g| g.home(id).is_some()) {
-                    return Ok(Some(Why::Fold));
-                }
-                let Some((p, _)) = self.ext.seg_of(id) else { return Ok(Some(Why::Fold)) };
-                if gen.is_some_and(|g| g.segments.iter().any(|r| r.part_no == p)) {
-                    return Ok(Some(Why::Fold));
-                }
-                Ok((!self.pending()?.contains(&p)).then_some(Why::Fold))
+                let seg = self.ext.seg_of(id).map(|(p, _)| p);
+                let kept = !self.gen.as_deref().is_some_and(|g| holds(g, id, seg)) && self.pending()?.is_some_and(|g| holds(g, id, seg));
+                Ok((!kept).then_some(Why::Fold))
             }
             Home::Part { dv: true } => Ok(Some(Why::Fold)),
             Home::Part { dv: false } => if tombs { self.deleted(id) } else { Ok(None) },
@@ -175,17 +171,16 @@ impl<'mcx> Check<'mcx> {
         }
     }
 
-    fn pending(&mut self) -> PgResult<&[u32]> {
+    fn pending(&mut self) -> PgResult<Option<&Generation>> {
         if self.pending.is_none() {
             let l = self.rel.rd_locator.get();
             let check = pgrc_am::probe::UnabortedCheck::new();
-            let segs = match pgrc_am::catalog::visible((l.spcOid, l.dbOid, l.relNumber as u64), &check)? {
-                pgrc_am::catalog::Lookup::Gen(g) => g.segments.iter().map(|r| r.part_no).collect(),
-                pgrc_am::catalog::Lookup::Empty | pgrc_am::catalog::Lookup::Unknown => Vec::new(),
-            };
-            self.pending = Some(segs);
+            self.pending = Some(match pgrc_am::catalog::visible((l.spcOid, l.dbOid, l.relNumber as u64), &check)? {
+                pgrc_am::catalog::Lookup::Gen(g) => Some(g),
+                pgrc_am::catalog::Lookup::Empty | pgrc_am::catalog::Lookup::Unknown => None,
+            });
         }
-        Ok(self.pending.as_deref().expect("just read"))
+        Ok(self.pending.as_ref().and_then(|g| g.as_deref()))
     }
 
     fn segment(&mut self, relid: Oid) -> PgResult<Option<&Relation<'mcx>>> {
@@ -557,9 +552,25 @@ fn bottomup_order(chk: &Check<'_>, delstate: &mut TM_IndexDeleteOp<'_>, n: usize
     Ok(cheap)
 }
 
+/// Whether generation `g` homes row `id` in a part or lists its segment `seg`.
+fn holds(g: &Generation, id: u64, seg: Option<u32>) -> bool {
+    g.home(id).is_some() || seg.is_some_and(|p| g.segments.iter().any(|r| r.part_no == p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_generation_holds_the_rows_of_its_parts() {
+        use pgrc_format::manifest::{with_next_row_id, with_ranges, Manifest, ManifestHeader, PartRecord};
+        let part = PartRecord { rows: 3, file_len: 64, footer_off: 0, dv_gen: 0, dv_len: 0, part_no: 2, flags: 0, granule_count: 1, band_count: 1, dv_crc: 0, granule_rows: 0 };
+        let header = ManifestHeader { gen: 4, prev_gen: 0, publisher_fxid: 1, relfilenumber: 9, schema_fingerprint: 1, magic: 0, format_version: 0, spc: 1663, db: 5, part_count: 1, next_part_no: 20, flags: 0, reserved: 0 };
+        let ext = with_next_row_id(&with_ranges(&[], &[(2, vec![(2910, 3201)])]).unwrap(), 5820).unwrap();
+        let g = Generation::detached(Manifest::new(header, vec![part]).with_ext(ext)).unwrap();
+        assert_eq!([2909, 2910, 3200, 3201].map(|id| holds(&g, id, None)), [false, true, true, false]);
+        assert!(!holds(&g, 2909, Some(7)), "a segment it does not list");
+    }
 
     #[test]
     fn the_later_horizon_wins_and_an_invalid_one_is_none() {
