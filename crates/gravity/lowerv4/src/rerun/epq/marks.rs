@@ -34,6 +34,11 @@
 //! product of any other kind (an InitPlan, a SubPlan, a relation the marks do not name: D652's rest), a marked relation
 //! scanned by neither a producer of its own nor the rechecking pipeline (nor, with `inners`, such a nest inner: another
 //! nest keeps the refusal it had).
+mod copy_inner;
+pub use copy_inner::{nest_copy, nest_copy_scan, nest_values};
+pub(crate) use copy_inner::{enters_copy, lock_values_nest, lock_values_spool};
+use copy_inner::{lock_copy, lock_values, producer_copy};
+
 use gravity_abi::ctx::{site_off, POS_ROW, POS_VALID};
 use gravity_abi::site::site;
 use gravity_decompose::ops::window::running::RunningDesc;
@@ -134,7 +139,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
     // writesubplan A2: or a write's COPY row entering in such a nest's inner (`nest_copy`: a view's OFFSET 0 subquery a
     // rule's OLD reads), handed to the inner's copy entry (`copy_pos`)
     // D3287 (b): or a row lock's COPY row held by such a nest's VALUES inner (`lock_values`)
-    let nested = inners && others.iter().any(|m| if m.mark == RowMarkType::ROW_MARK_COPY { write && nest_copy(gx, k, m).is_some() || lock_values(gx, k, m).is_some() } else { nest_scan(gx, k, m).is_some() });
+    let nested = inners && others.iter().any(|m| if m.mark == RowMarkType::ROW_MARK_COPY { write && nest_copy(gx, k, m).is_some() || lock_values(gx, k, m).or_else(|| lock_copy(gx, k, m)).is_some() } else { nest_scan(gx, k, m).is_some() });
     // D1933B: or an UPDATE / DELETE nest_write.rs `dml` admits over a nested loop (the same one-row recheck): its outer's
     // own COPY row, or its own scan of a REFERENCE-marked relation (D1933 (a): `own_pos` below)
     let nest = gx.pipelines()[k].ops.iter().any(|o| matches!(o, Op::Write(w) if crate::ops::modifytable::nest_write::dml_form(gx, k, w).is_some()));
@@ -838,7 +843,7 @@ fn copy_pos<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, m: &RowMark, write: bo
     let mine = own_values(gx, k, m.rti);
     // D3592 (Odoo 18's claim, the runner's recheck): or a lock's COPY row whose Subquery Scan a producer's nest inner
     // runs
-    let nested = || if inners && write { nest_copy(gx, k, m) } else if inners { lock_values(gx, k, m).or_else(|| producer_copy(gx, k, m)) } else { None };
+    let nested = || if inners && write { nest_copy(gx, k, m) } else if inners { lock_values(gx, k, m).or_else(|| lock_copy(gx, k, m)).or_else(|| producer_copy(gx, k, m)) } else { None };
     let Some(q) = (0..gx.pipelines().len()).find(values).or_else(|| (0..gx.pipelines().len()).find(subquery)).or_else(nested).or(mine.then_some(k)) else { copy_kind(gx, node, m.rti) };
     let at = rec.filter(|_| !values(&q)).and_then(|r| crate::rerun::epq::copy_row::boundary(gx, q, r)).unwrap_or(0);
     let up = crate::rerun::epq::copy_row::upstream(gx, q, at);
@@ -999,87 +1004,6 @@ pub fn nest_scan(gx: &Gx<'_, '_>, k: usize, m: &RowMark) -> Option<usize> {
     ok.then_some(ps.len() + i)
 }
 
-/// writesubplan A2: the embedded inner (its `Pipes` index) running COPY mark `m`'s SubqueryScan, when its nest is a
-/// `nest_joins` nest of pipeline `k` itself and every op before the nest hands on at most one row per substituted row
-/// (`one_row`). PostgreSQL's EvalPlanQual hands that SubqueryScan the stored row (EvalPlanQualFetchRowMark's copy leg),
-/// its quals rechecked over it, the subquery below never run again.
-/// mergecmd VALUES-INNER (updatable_views#822 / #826): or the inner whose source is the mark's VALUES scan (`nest_values`):
-/// the recheck's re-open of it yields the stored row alone (values/lower.rs under `POS_COPY`), as PostgreSQL's
-/// EvalPlanQual hands the Values Scan (under the Materialize decompose drops) its stored row. Or a `nest_copy_scan` inner
-/// over the mark's Function Scan or CTE Scan (its copy entry: rerun/inner.rs `copy_walk`).
-pub fn nest_copy(gx: &Gx<'_, '_>, k: usize, m: &RowMark) -> Option<usize> {
-    let ps = gx.pipelines();
-    // a function row's record row names no plan node (its FROM step places it): only a `nest_copy_scan` inner takes it
-    let r = gx.graph.record_rows.iter().find(|r| r.scanrelid == m.rti);
-    let inners = ps.inners();
-    let values = |i: usize| matches!(inners[i].1.source, Source::Values { scanrelid, .. } if u32::from(scanrelid) == m.rti);
-    let i = (0..inners.len()).find(|&i| r.is_some_and(|r| crate::rerun::epq::copy_row::boundary(gx, ps.len() + i, r).is_some()) || values(i))?;
-    let (q, j) = inners[i].0;
-    let planned = r.is_some_and(|r| r.node_id >= 0);
-    let nest = if values(i) { nest_values(&ps[q].ops[j]) } else { planned && nest_joins(&ps[q].ops[j]) || nest_copy_scan(&ps[q].ops[j]) };
-    // D3705: or, for an UPDATE / DELETE, the ops below the pipeline's own COPY row entry (merge/admit.rs `own_entry`), which
-    // the recheck enters past
-    let entry = ps[k].ops.iter().find_map(|o| match o { Op::Write(w) if matches!(w.cmd, gravity_program::Cmd::Update | gravity_program::Cmd::Delete) => Some(crate::ops::modifytable::merge::admit::own_entry(gx, k, w)), _ => None }).filter(|&e| e <= j).unwrap_or(0);
-    let ok = m.mark == RowMarkType::ROW_MARK_COPY && q == k && nest && ps[q].ops[..j].iter().enumerate().all(|(i, o)| one_row(o) || i < entry && crate::ops::modifytable::merge::admit::subquery_own(o));
-    ok.then_some(ps.len() + i)
-}
-
-/// D3592 (Odoo 18's cron claim: `WITH last_cron_progress AS (.. LIMIT 1) SELECT * FROM ir_cron LEFT JOIN
-/// last_cron_progress lcp ON .. WHERE .. AND (nextcall <= .. OR EXISTS (SELECT .. FROM ir_cron_trigger ..)) AND id = %s
-/// ORDER BY priority FOR NO KEY UPDATE OF ir_cron SKIP LOCKED`, its filter's hashed SubPlan keeping the IR's REFCOPY
-/// off, ops/lockrows/lower.rs `ref_copy`): the embedded inner (its `Pipes` index) running row lock `k`'s COPY mark
-/// `m`'s Subquery Scan, when its nest is a producer's that the recheck reruns (one before `k` making a product, writing
-/// and locking nothing), INNER or LEFT with no parameters, entering the stored row as rerun/epq/ref_copy.rs `inner`
-/// takes it, past ops that hand on at most one row per substituted row (`one_row`). The rerun nest re-opens the inner
-/// over the stored row (rerun/inner.rs `copy_walk`; none for a null-extended row's, D1685), as PostgreSQL's
-/// EvalPlanQual hands the Subquery Scan the row's stored record.
-fn producer_copy(gx: &Gx<'_, '_>, k: usize, m: &RowMark) -> Option<usize> {
-    let ps = gx.pipelines();
-    let inners = ps.inners();
-    (0..inners.len()).find_map(|i| {
-        let (q, j) = inners[i].0;
-        let quiet = q < k && ps[q].desc.produces().is_some() && ps[q].ops[..j].iter().all(one_row) && !ps[q].ops.iter().any(|o| matches!(o, Op::Write(_) | Op::Lock(_)));
-        let at = crate::ops::lockrows::plan::Census(gx).inner_index(i);
-        (quiet && crate::rerun::epq::ref_copy::inner(gx, q, j, m).is_some_and(|(x, _, _)| x == at)).then_some(at)
-    })
-}
-
-/// D3287 (b): `nest_copy`'s VALUES inner under a row lock (ops/lockrows/lower.rs `admit`'s `join`: FOR UPDATE OF one
-/// relation joined to a VALUES list, an INNER nest whose inner is the COPY mark's Values Scan): the runner's recheck
-/// re-opens that inner over the stored row alone (values/lower.rs under `POS_COPY`), as PostgreSQL's EvalPlanQual hands the
-/// Values Scan its test tuple (EvalPlanQualFetchRowMark's copy leg). A subquery's copy entry under a lock keeps its refusal.
-fn lock_values(gx: &Gx<'_, '_>, k: usize, m: &RowMark) -> Option<usize> {
-    let ps = gx.pipelines();
-    if !ps[k].ops.iter().any(|o| matches!(o, Op::Lock(_))) {
-        return None;
-    }
-    let i = nest_copy(gx, k, m)?;
-    let inners = ps.inners();
-    matches!(inners.get(i - ps.len()).map(|x| &x.1.source), Some(Source::Values { scanrelid, .. }) if u32::from(*scanrelid) == m.rti).then_some(i)
-}
-
-/// D3287 (b): whether op `o` of pipeline `k` is a `nest_values` nest whose VALUES scan's COPY mark (of `marks`, a row
-/// lock's) `lock_values` positions at that inner: ops/lockrows/lower.rs `admit` takes only such a nest, so a VALUES inner the recheck would
-/// re-open whole (no stored row) keeps its refusal (NOT_OWN).
-pub(crate) fn lock_values_nest(gx: &Gx<'_, '_>, k: usize, o: &Op<'_>, marks: &[RowMark]) -> bool {
-    let Op::Join(JoinDesc::Nest { inner, .. }) = o else { return false };
-    let Source::Values { scanrelid, .. } = inner.source else { return false };
-    nest_values(o) && marks.iter().any(|m| m.rti == u32::from(scanrelid) && m.mark == RowMarkType::ROW_MARK_COPY && lock_values(gx, k, m).is_some())
-}
-
-/// D3656: op `o` of pipeline `k` is an INNER nest without parameters whose inner reads, under filters and projections, the
-/// spool of nest.spool's quiet child (effects/visible/material.rs `quiet`) over the VALUES scan of a COPY mark of `marks`.
-/// The runner's recheck reruns that fill first (ops/lockrows/rerun.rs RERUN_FIRST's `quiet_fill`), its Values Scan emitting
-/// the mark's stored row (`admit_lazy`'s copied entry), and the nest reads the refilled spool, as EvalPlanQual's fresh
-/// Material over the Values Scan hands back that row alone.
-pub(crate) fn lock_values_spool(gx: &Gx<'_, '_>, k: usize, o: &Op<'_>, marks: &[RowMark]) -> bool {
-    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, inner, params, .. }) = o else { return false };
-    let Source::Breaker { slot } = inner.source else { return false };
-    let Some(fill) = gx.life_of(k, slot).map(|l| l.0 as usize) else { return false };
-    let copy = matches!(gx.pipelines()[fill].source, Source::Values { scanrelid, .. } if marks.iter().any(|m| m.mark == RowMarkType::ROW_MARK_COPY && m.rti == u32::from(scanrelid)));
-    params.is_nil() && inner.ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_))) && copy && crate::effects::visible::material::quiet(gx, fill)
-}
-
 /// D3287 (b): an INNER nested loop whose inner is a constant Result (no scan, no mark: PostgreSQL drops an RTE_RESULT's row
 /// mark, remove_useless_result_rtes) under filters, gates and projections: eval-plan-qual selectresultforupdate's pulled-up
 /// `(select 1 as x) ss1 join (select 7 as y) ss2 on true` beside the locked relation's scan. It hands on at most its one
@@ -1087,27 +1011,6 @@ pub(crate) fn lock_values_spool(gx: &Gx<'_, '_>, k: usize, o: &Op<'_>, marks: &[
 /// Result (ops/lockrows/lower.rs `admit`'s `join`; `nest_scan`'s ops before a marked nest).
 pub fn nest_const(o: &Op<'_>) -> bool {
     matches!(o, Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, inner, .. }) if matches!(inner.source, Source::Const) && inner.ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_))))
-}
-
-/// mergecmd VALUES-INNER: an INNER nested loop whose inner is a VALUES scan under filters and projections (PostgreSQL's
-/// Materialize over the Values Scan, which decompose drops), its row a COPY mark's (`nest_copy`).
-pub fn nest_values(o: &Op<'_>) -> bool {
-    matches!(o, Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, inner, .. }) if matches!(inner.source, Source::Values { .. }) && inner.ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_))))
-}
-
-/// An INNER nested loop whose inner is a Function Scan (its FROM step over the constant source) or a CTE Scan (a breaker's
-/// emit) under filters and projections: PostgreSQL 18.6 plans `UPDATE t .. FROM generate_series(..) g` / `.. FROM cte`
-/// with the target's scan the outer and no Materialize. A `nest_copy` inner when its row is a write's COPY mark: the
-/// recheck's re-open yields the stored row alone (rerun/inner.rs `copy_walk`), its quals checked again over it, as
-/// EvalPlanQual hands the scan its test tuple (EvalPlanQualFetchRowMark's copy leg) and never runs the function or the CTE.
-pub fn nest_copy_scan(o: &Op<'_>) -> bool {
-    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, inner, .. }) = o else { return false };
-    let simple = |ops: &[Op<'_>]| ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_)));
-    match (&inner.source, inner.ops.split_first()) {
-        (Source::Const, Some((Op::Srf(d), rest))) => matches!(d.place, SrfPlace::From { .. }) && simple(rest),
-        (Source::Breaker { .. }, _) => simple(&inner.ops),
-        _ => false,
-    }
 }
 
 /// COPY-SCAN (`copy_pos`): whether the products in `set` that `copy_row::read_elsewhere` finds read past nest inner

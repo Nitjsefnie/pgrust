@@ -1,0 +1,120 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b1 upd left c1
+step b1: BEGIN;
+step upd: UPDATE ls_t SET g = 77 WHERE id > 1;
+step left: SELECT t.*, q.x FROM ls_t t LEFT JOIN (SELECT lo, hi, x FROM ls_b OFFSET 0) q ON t.id BETWEEN q.lo AND q.hi FOR UPDATE OF t; <waiting ...>
+step c1: COMMIT;
+step left: <... completed>
+id| g|x 
+--+--+--
+ 1| 1|  
+ 2|77|  
+ 3|77|b1
+ 4|77|b1
+ 5|77|  
+ 6|77|b2
+ 7|77|b2
+ 8|77|  
+ 9|77|b3
+(9 rows)
+
+
+starting permutation: b1 key left c1
+step b1: BEGIN;
+step key: UPDATE ls_t SET g = g + 100 WHERE id IN (3, 4);
+step left: SELECT t.*, q.x FROM ls_t t LEFT JOIN (SELECT lo, hi, x FROM ls_b OFFSET 0) q ON t.id BETWEEN q.lo AND q.hi FOR UPDATE OF t; <waiting ...>
+step c1: COMMIT;
+step left: <... completed>
+id|  g|x 
+--+---+--
+ 1|  1|  
+ 2|  2|  
+ 3|103|b1
+ 4|100|b1
+ 5|  1|  
+ 6|  2|b2
+ 7|  3|b2
+ 8|  0|  
+ 9|  1|b3
+(9 rows)
+
+
+starting permutation: b1 upd view c1
+step b1: BEGIN;
+step upd: UPDATE ls_t SET g = 77 WHERE id > 1;
+step view: SELECT t.*, q.x FROM ls_t t LEFT JOIN ls_v q ON t.id BETWEEN q.lo AND q.hi AND q.x <> 'b2' FOR NO KEY UPDATE OF t; <waiting ...>
+step c1: COMMIT;
+step view: <... completed>
+id| g|x 
+--+--+--
+ 1| 1|  
+ 2|77|  
+ 3|77|b1
+ 4|77|b1
+ 5|77|  
+ 6|77|  
+ 7|77|  
+ 8|77|  
+ 9|77|b3
+(9 rows)
+
+
+starting permutation: b1 upd lat c1
+step b1: BEGIN;
+step upd: UPDATE ls_t SET g = 77 WHERE id > 1;
+step lat: SELECT t.*, q.x FROM ls_t t JOIN LATERAL (SELECT x FROM ls_b WHERE t.id BETWEEN lo - 1 AND hi OFFSET 0) q ON true FOR UPDATE OF t; <waiting ...>
+step c1: COMMIT;
+step lat: <... completed>
+id| g|x 
+--+--+--
+ 2|77|b1
+ 3|77|b1
+ 4|77|b1
+ 5|77|b2
+ 6|77|b2
+ 7|77|b2
+ 8|77|b3
+ 9|77|b3
+(8 rows)
+
+
+starting permutation: b1 upd latleft c1
+step b1: BEGIN;
+step upd: UPDATE ls_t SET g = 77 WHERE id > 1;
+step latleft: SELECT t.*, q.x FROM ls_t t LEFT JOIN LATERAL (SELECT x, lo + t.g y FROM ls_b WHERE t.id BETWEEN lo AND hi OFFSET 0) q ON q.y < 50 FOR UPDATE OF t; <waiting ...>
+step c1: COMMIT;
+step latleft: <... completed>
+id| g|x 
+--+--+--
+ 1| 1|  
+ 2|77|  
+ 3|77|b1
+ 4|77|b1
+ 5|77|  
+ 6|77|b2
+ 7|77|b2
+ 8|77|  
+ 9|77|b3
+(9 rows)
+
+
+starting permutation: b1 upd two c1
+step b1: BEGIN;
+step upd: UPDATE ls_t SET g = 77 WHERE id > 1;
+step two: SELECT t.*, q.x, r.x FROM ls_t t LEFT JOIN (SELECT lo, hi, x FROM ls_b OFFSET 0) q ON t.id BETWEEN q.lo AND q.hi LEFT JOIN (SELECT lo, x FROM ls_b OFFSET 0) r ON r.lo = t.id FOR UPDATE OF t; <waiting ...>
+step c1: COMMIT;
+step two: <... completed>
+id| g|x |x 
+--+--+--+--
+ 1| 1|  |  
+ 2|77|  |  
+ 3|77|b1|b1
+ 4|77|b1|  
+ 5|77|  |  
+ 6|77|b2|b2
+ 7|77|b2|  
+ 8|77|  |  
+ 9|77|b3|b3
+(9 rows)
+

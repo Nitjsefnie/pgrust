@@ -17,6 +17,9 @@
 //! G2(e), S1u: a child that is a settled union the eager form refuses is pulled arm after arm (`union_reader`).
 //! D3498: a Result's one row the eager form refuses (rerun/spool/form.rs `result_child`) is pulled with no site, its
 //! position a word of the reader's own.
+mod pulled;
+use pulled::union_reader;
+
 use gravity_decompose::join::JoinDesc;
 use gravity_decompose::ops::shared::append::AppendDesc;
 use gravity_decompose::graph::Bound;
@@ -168,14 +171,14 @@ pub(crate) fn fill_fresh<'g>(mcx: Mcx<'g>, rec: Rec<'g>, w: i32) -> PgBox<'g, dy
 /// S2a: the eager reader of a settled union's record, emit pipeline `k`'s source (its position a per-open frame word).
 pub(crate) fn eager<'g>(px: &mut Px<'g, '_>, k: usize, rec: Rec<'g>, node: i32) -> PgBox<'g, dyn SourceMech + 'g> {
     let w_j = px.frame_word(WordKey::Open { face: Face::Nest, k, j: u64::MAX, i: 2 }) as i32 * 8;
-    mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: None, rec, st: 0, w_j, node, held: None, fresh: None, cap: None } => dyn SourceMech + 'g)
+    mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: None, rec, st: 0, w_j, node, held: None, fresh: None, cap: None, copy: None } => dyn SourceMech + 'g)
 }
 
 /// D3614: `eager` over a held union's record whose feeds empty it by frame word `w` (`fill_fresh`): its open empties the
 /// record when no feed opened in this run (every arm pruned) and clears `w` for the next run's first feed.
 pub(crate) fn eager_fresh<'g>(px: &mut Px<'g, '_>, k: usize, rec: Rec<'g>, node: i32, w: i32) -> PgBox<'g, dyn SourceMech + 'g> {
     let w_j = px.frame_word(WordKey::Open { face: Face::Nest, k, j: u64::MAX, i: 2 }) as i32 * 8;
-    mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: None, rec, st: 0, w_j, node, held: None, fresh: Some(w), cap: None } => dyn SourceMech + 'g)
+    mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: None, rec, st: 0, w_j, node, held: None, fresh: Some(w), cap: None, copy: None } => dyn SourceMech + 'g)
 }
 
 /// D3614: `rec` emptied unless frame word `w` is set (`set`: then set to 1, a feed's open; else cleared, the emit's).
@@ -316,6 +319,9 @@ struct Reader<'g> {
     fresh: Option<i32>,
     /// D4204: a pulled LOCK-FILL child's LIMIT count (`PulledLimit`): met, the child ends before it reads again
     cap: Option<i64>,
+    /// The child runs the Subquery Scan of a COPY mark: its copy entry and the first step at or past it. Under a recheck's
+    /// stored row (`POS_COPY`) the child is that one row, none for the empty copy, and its scan never opens.
+    copy: Option<(crate::rerun::epq::copy_row::CopyEntry<'g>, usize)>,
 }
 
 /// The Material's inner reader `ik` over `slot`: the fill pipeline found by the slot's life; in the pull form its child
@@ -350,7 +356,7 @@ fn make_reader<'g, 'p>(px: &mut Px<'g, 'p>, ik: usize, slot: u8) -> PgBox<'g, dy
                 None => crate::refuse!(node, Reason::Bug { payload: "a held Material read by a nest whose pipeline does not consume its slot" }),
             }
         });
-        return mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: None, rec, st: 0, w_j, node, held, fresh: None, cap: None } => dyn SourceMech + 'g);
+        return mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: None, rec, st: 0, w_j, node, held, fresh: None, cap: None, copy: None } => dyn SourceMech + 'g);
     }
     let kind = crate::graph::source_kind_of(&fp.source, fp.node_id);
     let ident = px.ident(ik);
@@ -403,6 +409,10 @@ fn make_reader<'g, 'p>(px: &mut Px<'g, 'p>, ik: usize, slot: u8) -> PgBox<'g, dy
     if words.words.iter().any(|w| w.base == Base::State) {
         shape(node, LOUD_CHILD);
     }
+    let copy = if one || locked { None } else { crate::rerun::epq::copy_row::entry(px, kf) }.map(|e| {
+        let first = e.boundary.min(steps.len());
+        (e, first)
+    });
     let (rec, st) = Rec::declare(px, ik, kf, node, cols, if locked { 4 } else { 2 });
     let rec = rec.never(gx.never_null(kf, cols));
     st_at.set(st);
@@ -415,7 +425,7 @@ fn make_reader<'g, 'p>(px: &mut Px<'g, 'p>, ik: usize, slot: u8) -> PgBox<'g, dy
     if rest {
         fires::fire("spool.pull.reads_on"); // shapecheck fire signal (D2780): a calm pulled Material child read a window at a time
     }
-    mcx::pg_box_dyn!(px.mcx(), Reader { child: Some(Child { src, steps, gates, at, words, rest }), arms: None, rec, st, w_j, node, held: None, fresh: None, cap } => dyn SourceMech + 'g)
+    mcx::pg_box_dyn!(px.mcx(), Reader { child: Some(Child { src, steps, gates, at, words, rest }), arms: None, rec, st, w_j, node, held: None, fresh: None, cap, copy } => dyn SourceMech + 'g)
 }
 
 /// The steps of the Material's fill pipeline `kf`'s first `n` ops (its child's, or a pulled union's `Union`, filters and
@@ -487,32 +497,6 @@ struct Pulled<'g> {
     pos: i32,
 }
 
-/// The reader `ik` of the Material fill `kf` over a settled union, pulled arm after arm as PostgreSQL's Material pulls its
-/// Append: each child PostgreSQL pruned at its executor start keeps its skip bit (append/prune.rs, declared here in arm
-/// order) and is never opened; a row is made when a reader first reaches it, appended to the record, and read back at
-/// every re-open (S1's window rule).
-fn union_reader<'g>(px: &mut Px<'g, '_>, (ik, kf): (usize, usize), cols: &NodeList<'_>, w_j: i32, node: i32) -> PgBox<'g, dyn SourceMech + 'g> {
-    let gx = px.gx;
-    let feeds = crate::rerun::spool::form::union_pull(gx, kf).unwrap_or_else(|why| shape(node, why));
-    let fp = &gx.pipelines()[kf];
-    let skips = crate::rerun::union_arms::pull_skips(px, kf, &feeds, node);
-    // D3612: a run-time pruning over InitPlans that may raise or act, decided at the first pull
-    let late = match fp.ops.first() { Some(Op::Append(AppendDesc::Union { prune: Some(d), .. })) if crate::rerun::spool::form::pull_late(gx, kf) => Some(d), _ => None };
-    let src = crate::rerun::inner_arms::pulled(px, ik, &feeds, skips, late, node);
-    let body = &fp.ops[..fp.ops.len() - 1];
-    let ident = px.ident(ik);
-    let steps = px.making(kf, ident, |px| child_steps(px, kf, body.len(), None));
-    let mut words = OpenWords::new_in(px.mcx());
-    src.open_words(&mut words);
-    steps.iter().for_each(|s| s.open_words(&mut words));
-    if words.words.iter().any(|w| w.base == Base::State) || steps.iter().any(|s| s.expand().is_some()) {
-        shape(node, LOUD_CHILD);
-    }
-    let pos = px.frame_word(WordKey::Open { face: Face::Nest, k: ik, j: u64::MAX, i: 3 }) as i32 * 8;
-    let (rec, st) = Rec::declare(px, ik, kf, node, cols, 2);
-    mcx::pg_box_dyn!(px.mcx(), Reader { child: None, arms: Some(Pulled { src, steps, words, pos }), rec, st, w_j, node, held: None, fresh: None, cap: None } => dyn SourceMech + 'g)
-}
-
 impl Reader<'_> {
     fn word(&self, b: &mut FunctionBuilder<'_>, env: &Env, i: u16) -> Value {
         b.load(Type::I64, env.params, (self.st + i) as i32 * 8)
@@ -580,6 +564,7 @@ impl SourceMech for Reader<'_> {
         let done = b.icmp(IntCond::Ne, ended, env.zero);
         b.cond_br(done, (l_eof, &[env.zero]), (l_fill, &[]));
         b.switch_to(l_fill);
+        self.stored_row(b, env, c, (l_eof, l_ready));
         // D4204: a LOCK-FILL child's LIMIT met: ExecLimit returns at its window's end without pulling the LockRows again
         if let Some(n) = self.cap {
             let (em, l_go) = (self.word(b, env, 2), b.create_block(&[]));

@@ -577,3 +577,4 @@ test: statistics-definition-parens
 test: merge-full-own-row
 test: pgrc-matview-refreshed
 test: spi-error-per-row
+test: lock-subquery-inner
