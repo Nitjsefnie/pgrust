@@ -46,7 +46,7 @@ walsender_seams = { path = "../../replication/walsender_seams" }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 openssl = { version = "0.10", features = ["vendored"] }
 openssl-sys = "0.9"
-foreign-types = "0.3"
+foreign-types = "0.5"
 
 [dev-dependencies]
 acl_seams = { path = "../../utils/adt/acl_seams" }

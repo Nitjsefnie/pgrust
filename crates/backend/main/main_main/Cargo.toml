@@ -64,7 +64,7 @@ guc_tables = { path = "../../utils/misc/guc_tables" }
 conv = { path = "../../utils/mb/conv", default-features = false }
 # Antithesis SDK (assertions/lifecycle); portable, but only compiled under
 # the `antithesis` feature.
-antithesis_sdk = { version = "0.2.9", optional = true }
+antithesis_sdk = { version = "0.4.0", optional = true }
 # Antithesis-only install rows (see the `antithesis` feature): probe
 # registration target + feature carriers for the SUT steering assertions.
 pgsync = { path = "../../../_support/pgsync", optional = true }

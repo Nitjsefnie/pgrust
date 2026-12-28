@@ -25,7 +25,7 @@ wchar = { path = "../../../common/wchar" }
 libc = "0.2"
 openssl = { version = "0.10", features = ["vendored"] }
 openssl-sys = "0.9"
-foreign-types = "0.3"
+foreign-types = "0.5"
 
 [build-dependencies]
 # D4503: openssl-src's `no-dso` (no dynamic engine / module loading; engines are trimmed anyway). Feature

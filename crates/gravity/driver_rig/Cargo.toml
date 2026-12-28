@@ -26,4 +26,4 @@ pg_clock = { path = "../../port/pg_clock" }
 waiter = { path = "../../backend/storage/ipc/waiter" }
 guc_seams = { path = "../../backend/utils/misc/guc_seams" }
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
-lz4_flex = "0.11"
+lz4_flex = "0.14"
