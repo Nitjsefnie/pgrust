@@ -1467,6 +1467,10 @@ fn grow_state_in_at(s: &mut State<'_>, bytes: usize, exact: bool) -> Result<bool
     let Some(h) = s.home else { return Err(Error::host("gravity: State::grow_in on a fixed view (no leader slot behind it)")) };
     // SAFETY: as `grow_state`: the slot and the reservation belong to the Node this State borrows, on the leader's thread.
     let (len, stmt) = unsafe { ((*h.region).bytes as u64, h.stmt.as_ref()) };
+    // SAFETY: as above
+    if unsafe { (*h.region).ptr.is_null() } {
+        return Err(Error::host("gravity: State::grow_in on a leader slot that is not open"));
+    }
     if bytes as u64 <= len {
         return Ok(true);
     }

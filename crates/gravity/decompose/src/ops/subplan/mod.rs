@@ -228,8 +228,8 @@ fn sorted_run(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
 /// `sorted`: `spool` would hand the readers a sort's run (`sorted_run`). A run that spilled has room for one reader's merge
 /// (kernels ops/sort `begin_in`), so a second CteScan that reads beside the first needs the store, whose readers have a
 /// cursor each, as PostgreSQL's tuplestore gives them.
-/// No CteScan at all (its one reader is a CTE nothing reads, which PostgreSQL does not plan): over the shortcut its sorts and
-/// aggregates would run, and raise, though PostgreSQL never starts them.
+/// No CteScan at all (its one reader is a CTE nothing reads, which PostgreSQL does not plan), or none in a plan that runs
+/// (`started`): over the shortcut its sorts and aggregates would run, and raise, though PostgreSQL never starts them.
 fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
     let stmt = b.stmt;
     let scan = |x: Node<'_>| usize::from(x.node_tag() == NodeTag::T_CteScan && x.as_cte_scan().is_some_and(|c| c.ctePlanId == plan_id));
@@ -263,7 +263,43 @@ fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
             each_sub(e, &mut hashed);
         }
     });
-    all == 0 || (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
+    all == 0 || !started(b, plan_id) || (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
+}
+
+/// Whether some plan that PostgreSQL may start asks subplan `plan_id`: the statement's tree, a WITH query that writes, and what
+/// those ask in turn. The planner leaves the plan of a subquery in the list when the scan that called it is pruned away.
+/// A call `own_lists` does not list is taken as none, which only gives the CTE a store of its own.
+fn started(b: &Builder<'_, '_>, plan_id: i32) -> bool {
+    let subplans = &b.stmt.subplans;
+    let writes = |n: Node<'_>| n.node_tag() == NodeTag::T_ModifyTable;
+    // per subplan: not asked, asked, its own calls marked too
+    let mut state: ArenaVec<u8> = ArenaVec::new_in(b.arena); // alloc: Cold
+    state.extend(subplans.iter().map(|r| u8::from(r.is_some_and(writes))));
+    let mark = |root: Node<'_>, state: &mut [u8]| {
+        crate::rerun::each_node(root, &mut |n| {
+            let mut ask = |id: i32| {
+                if let Some(s) = usize::try_from(id - 1).ok().and_then(|i| state.get_mut(i)) {
+                    *s = (*s).max(1);
+                }
+            };
+            if let Some(c) = n.as_cte_scan() {
+                ask(c.ctePlanId);
+            }
+            let inits = n.as_plan().into_iter().flat_map(|p| p.initPlan.iter()).filter_map(|s| s.as_sub_plan());
+            inits.filter(|s| link_of(s.subLinkType) != SubLink::Cte).for_each(|s| ask(s.plan_id));
+            own_lists(n, &mut |e| each_sub(e, &mut |s| ask(s.plan_id)));
+        })
+    };
+    if let Some(root) = b.stmt.planTree {
+        mark(root, &mut state);
+    }
+    while let Some(i) = state.iter().position(|&s| s == 1) {
+        state[i] = 2;
+        if let Some(root) = crate::rerun::subplan_root(b.stmt, i as i32 + 1) {
+            mark(root, &mut state);
+        }
+    }
+    usize::try_from(plan_id - 1).ok().and_then(|i| state.get(i)).is_some_and(|&s| s > 0)
 }
 
 /// Whether CTE `plan_id` is scanned where no row may ever come to ask it: in a SubPlan called per row, or below a nest
