@@ -17,7 +17,7 @@ THEMES = {
     "light": {"surface": "#ffffff", "ink": "#191919", "soft": "#666666", "grid": "#e3e3e3", "series": ["#00b894", "#f47230", "#257de0"]},
     "dark": {"surface": "#0d1117", "ink": "#efefef", "soft": "#9c9c9c", "grid": "#30363d", "series": ["#00a888", "#e76624", "#338ced"]},
 }
-W, LEFT, RIGHT, ROW = 900, 370, 70, 22
+W, LEFT, RIGHT, ROW = 900, 390, 70, 22
 
 
 def label(key):
@@ -127,7 +127,7 @@ for theme in THEMES:
         theme, "How many times fewer instructions than PostgreSQL 18.7", "Right of the dashed line the server does the work in fewer instructions than PostgreSQL, left of it in more. Logarithmic scale.",
         list(fewer), fewer.get, span, steps, True, lambda r: times(fewer[r][-1][1], 1) + "\u00d7"))
     (RESULT.parent / f"memory-{theme}.svg").write_text(chart(
-        theme, "Peak memory of the server, MiB", "Anonymous and shared memory of all its processes, without the page cache. Further left is less.",
+        theme, "Peak memory of the server, MiB", "Anonymous and shared memory of all its processes, without the page cache; of a kind of SQL, its highest query. Further left is less.",
         list(peak), peak.get, lambda v: v / most, mem, False, lambda r: f"{peak[r][-1][1]:,}"))
 
 print("| | " + " | ".join(f"{n}, 10⁹ instructions" for n in NAMES) + " | " + " | ".join(f"{n}, peak MiB" for n in NAMES) + " |")

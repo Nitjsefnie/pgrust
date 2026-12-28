@@ -16,7 +16,7 @@ one budget rules all memory.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/summary-dark.svg">
-  <img alt="The 22 queries together: 258 billion instructions on PostgreSQL 18.7, 101 on upstream's v0.4-beta, 66 here" src="benchmarks/instructions/summary-light.svg" width="100%">
+  <img alt="125 queries of every kind: for a query PostgreSQL 18.7 takes 100% of the instructions, upstream's v0.4-beta 55%, this repository 39%, by the geometric mean" src="benchmarks/instructions/summary-light.svg" width="100%">
 </picture>
 
 ## Switch, and switch back
@@ -68,17 +68,19 @@ with every row right. Replication, promotion and incremental backup run against 
 ## The numbers
 
 Work is counted in **instructions**, not in time: a count hardly changes with the load or the model of the machine, so a
-small difference shows. The work is general: 22 analytical queries over 6 million order lines, bulk loading and changing of
-rows, and short transactions, all on ordinary row tables.
+small difference shows. The work is general: 125 queries over 6 million order lines, five for each of 25 kinds of SQL, from
+joins and window functions to JSON, triggers and columnar tables, then bulk loading and changing of rows, and short
+transactions. A kind of SQL is one row of the charts, and every query that takes more instructions here than on PostgreSQL has
+a row of its own.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/instructions-dark.svg">
-  <img alt="How many times fewer instructions than PostgreSQL 18.7 each item takes; every figure is in the table below" src="benchmarks/instructions/instructions-light.svg" width="100%">
+  <img alt="How many times fewer instructions than PostgreSQL 18.7 each kind of SQL takes; every figure is in the table below" src="benchmarks/instructions/instructions-light.svg" width="100%">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/instructions/memory-dark.svg">
-  <img alt="Peak memory of each server for each item in MiB; every figure is in the table below" src="benchmarks/instructions/memory-light.svg" width="100%">
+  <img alt="Peak memory of each server for each kind of SQL in MiB; every figure is in the table below" src="benchmarks/instructions/memory-light.svg" width="100%">
 </picture>
 
 > [!IMPORTANT]
@@ -92,39 +94,142 @@ rows, and short transactions, all on ordinary row tables.
 
 | | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.47 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.47 (this repository), peak MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| Idle, freshly started |  |  |  | 22 | 110 | 26 |
-| COPY lineitem | 131.88 | 121.16 | 123.43 | 113 | 208 | 130 |
-| build 6 indexes | 70.66 | 63.77 | 59.25 | 210 | 327 | 212 |
-| VACUUM ANALYZE | 24.14 | 26.07 | 11.79 | 138 | 263 | 175 |
-| all 22 queries together | 258.97 | 104.72 | 69.28 | 573 | 591 | 293 |
-| Query 1 | 47.57 | 7.65 | 5.39 | 163 | 263 | 178 |
-| Query 2 | 1.54 | 1.33 | 1.22 | 185 | 309 | 198 |
-| Query 3 | 6.36 | 3.07 | 1.69 | 194 | 316 | 187 |
-| Query 4 | 3.37 | 2.49 | 1.68 | 155 | 285 | 173 |
-| Query 5 | 6.18 | 6.60 | 4.76 | 156 | 284 | 172 |
-| Query 6 | 6.26 | 2.57 | 1.50 | 177 | 277 | 170 |
-| Query 7 | 7.68 | 7.77 | 5.25 | 155 | 288 | 172 |
-| Query 8 | 2.62 | 2.26 | 1.82 | 155 | 285 | 173 |
-| Query 9 | 22.69 | 23.72 | 15.46 | 187 | 596 | 189 |
-| Query 10 | 9.29 | 4.27 | 2.32 | 251 | 572 | 268 |
-| Query 11 | 0.39 | 0.35 | 0.41 | 160 | 354 | 178 |
-| Query 12 | 10.89 | 8.31 | 6.22 | 184 | 545 | 173 |
-| Query 13 | 5.90 | 3.54 | 3.09 | 169 | 360 | 220 |
-| Query 14 | 6.17 | 2.41 | 1.38 | 200 | 359 | 199 |
-| Query 15 | 6.35 | 2.45 | 1.41 | 193 | 361 | 183 |
-| Query 16 | 5.38 | 5.58 | 0.94 | 168 | 449 | 216 |
-| Query 17 | 6.30 | 3.17 | 1.64 | 178 | 431 | 174 |
-| Query 18 | 89.00 | 4.33 | 3.29 | 573 | 440 | 309 |
-| Query 19 | 0.49 | 0.34 | 0.28 | 154 | 315 | 175 |
-| Query 20 | 1.50 | 1.46 | 0.81 | 151 | 312 | 176 |
-| Query 21 | 10.33 | 6.46 | 4.96 | 181 | 309 | 179 |
-| Query 22 | 1.25 | 0.49 | 0.46 | 155 | 297 | 175 |
-| INSERT .. SELECT all orders | 35.89 | 31.73 | 14.27 | 151 | 296 | 187 |
-| UPDATE all orders | 99.36 | 80.90 | 74.02 | 150 | 289 | 179 |
-| DELETE half the orders | 5.68 | 5.17 | 4.32 | 150 | 289 | 174 |
-| point reads | 2.75 | 1.93 | 1.76 | 151 | 301 | 180 |
-| read-write | 4.53 | 4.50 | 4.27 | 151 | 298 | 184 |
-| point reads, 50 connections | 8.26 | 4.75 | 4.69 | 222 | 426 | 232 |
+| Idle, freshly started |  |  |  | 20 | 113 | 26 |
+| COPY lineitem | 131.97 | 121.30 | 125.69 | 113 | 212 | 127 |
+| build 6 indexes | 71.45 | 64.13 | 61.81 | 208 | 309 | 207 |
+| VACUUM ANALYZE | 24.66 | 26.31 | 12.53 | 138 | 281 | 157 |
+| every query | 2,112.76 | 1,533.87 | 953.98 | 706 | 1,606 | 852 |
+| Reports over joins: query 1 | 47.63 | 7.65 | 5.43 | 163 | 261 | 152 |
+| Reports over joins: query 9 | 22.83 | 23.94 | 14.58 | 187 | 552 | 181 |
+| Reports over joins: query 10 | 9.32 | 4.32 | 2.30 | 250 | 509 | 263 |
+| Reports over joins: query 12 | 10.90 | 8.36 | 6.20 | 184 | 517 | 171 |
+| Reports over joins: query 13 | 5.93 | 3.55 | 3.11 | 167 | 356 | 215 |
+| Reports against a total: query 2 | 1.55 | 1.24 | 1.08 | 185 | 351 | 194 |
+| Reports against a total: query 11 | 0.40 | 0.38 | 0.37 | 161 | 336 | 181 |
+| Reports against a total: query 15 | 6.37 | 2.46 | 1.41 | 192 | 320 | 182 |
+| Reports against a total: query 17 | 6.33 | 3.20 | 1.65 | 177 | 320 | 172 |
+| Reports against a total: query 18 | 89.83 | 4.60 | 3.28 | 571 | 510 | 348 |
+| Reports with conditions: query 16 | 5.40 | 5.71 | 0.95 | 168 | 419 | 215 |
+| Reports with conditions: query 19 | 0.50 | 0.38 | 0.27 | 154 | 416 | 173 |
+| Reports with conditions: query 20 | 1.51 | 1.48 | 0.82 | 150 | 408 | 173 |
+| Reports with conditions: query 21 | 10.32 | 6.54 | 4.78 | 181 | 397 | 177 |
+| Reports with conditions: query 22 | 1.25 | 0.50 | 0.45 | 155 | 368 | 173 |
+| Scans: a range and a list | 10.41 | 6.19 | 4.34 | 178 | 275 | 172 |
+| Scans: a pattern in the middle | 3.08 | 2.56 | 2.23 | 153 | 274 | 172 |
+| Scans: many alternatives | 11.61 | 9.94 | 7.35 | 178 | 275 | 172 |
+| Scans: arithmetic on every row | 39.65 | 43.03 | 26.81 | 178 | 274 | 174 |
+| Scans: whole rows of a slice | 1.24 | 0.42 | 0.24 | 154 | 273 | 173 |
+| Grouping: few groups, many aggregates | 20.21 | 7.13 | 5.10 | 180 | 274 | 173 |
+| Grouping: a group for every order | 30.48 | 5.37 | 4.11 | 282 | 503 | 354 |
+| Grouping: text keys | 4.45 | 2.26 | 1.89 | 156 | 646 | 293 |
+| Grouping: distinct values in each group | 41.83 | 21.82 | 12.95 | 241 | 1,136 | 766 |
+| Grouping: a pivot with FILTER | 4.23 | 1.38 | 0.93 | 155 | 743 | 173 |
+| Joins: a large table with a large one | 15.03 | 4.08 | 2.84 | 286 | 559 | 344 |
+| Joins: LEFT JOIN, unmatched rows kept | 2.60 | 0.96 | 0.64 | 167 | 504 | 189 |
+| Joins: FULL JOIN | 3.31 | 1.05 | 0.64 | 166 | 429 | 189 |
+| Joins: what exists, less what does not | 2.67 | 1.80 | 1.17 | 157 | 399 | 192 |
+| Joins: a range as the condition | 124.19 | 109.11 | 85.22 | 175 | 381 | 176 |
+| Sorting: the top of two keys | 2.69 | 0.34 | 0.23 | 154 | 388 | 175 |
+| Sorting: every row by a number | 36.37 | 26.15 | 12.99 | 241 | 832 | 678 |
+| Sorting: every row by a text | 79.86 | 77.86 | 18.54 | 229 | 825 | 598 |
+| Sorting: DISTINCT ON | 17.15 | 17.85 | 9.76 | 159 | 486 | 242 |
+| Sorting: three keys in mixed directions | 4.62 | 1.53 | 1.28 | 209 | 708 | 474 |
+| Window functions: a rank in each partition | 17.88 | 18.62 | 10.86 | 159 | 556 | 344 |
+| Window functions: a running sum | 62.21 | 73.16 | 24.34 | 223 | 811 | 787 |
+| Window functions: the row before and after | 21.06 | 18.03 | 10.82 | 159 | 537 | 301 |
+| Window functions: a moving average | 23.68 | 25.78 | 17.89 | 159 | 452 | 305 |
+| Window functions: a share of the whole | 10.19 | 5.90 | 5.17 | 200 | 517 | 310 |
+| Set operations: UNION | 9.65 | 4.85 | 3.46 | 210 | 405 | 223 |
+| Set operations: UNION ALL under an aggregate | 14.00 | 4.35 | 2.75 | 180 | 378 | 176 |
+| Set operations: INTERSECT | 2.64 | 0.87 | 0.56 | 158 | 308 | 188 |
+| Set operations: EXCEPT | 2.41 | 1.05 | 0.76 | 167 | 355 | 202 |
+| Set operations: EXCEPT ALL and INTERSECT ALL | 6.00 | 3.78 | 2.38 | 182 | 367 | 240 |
+| WITH: read twice | 3.53 | 1.36 | 1.15 | 198 | 395 | 221 |
+| WITH: MATERIALIZED, joined with itself | 14.51 | 6.30 | 3.29 | 335 | 726 | 370 |
+| WITH: three steps in a row | 51.67 | 10.52 | 6.27 | 407 | 805 | 612 |
+| WITH: RECURSIVE, a counter | 2.14 | 3.47 | 3.16 | 164 | 468 | 180 |
+| WITH: RECURSIVE, a tree | 1.39 | 1.37 | 1.24 | 173 | 494 | 186 |
+| Subqueries: a scalar for each row | 13.70 | 1.19 | 1.04 | 175 | 492 | 225 |
+| Subqueries: LATERAL, the last three | 14.10 | 7.57 | 4.19 | 175 | 421 | 176 |
+| Subqueries: EXISTS with an inequality | 5.97 | 2.55 | 1.72 | 262 | 464 | 233 |
+| Subqueries: NOT IN and ALL | 6.81 | 3.13 | 1.85 | 183 | 468 | 180 |
+| Subqueries: ARRAY of a subquery | 17.04 | 11.32 | 7.21 | 175 | 464 | 179 |
+| Grouping sets: ROLLUP | 45.34 | 31.52 | 24.06 | 160 | 469 | 190 |
+| Grouping sets: CUBE | 20.99 | 12.00 | 9.46 | 162 | 353 | 183 |
+| Grouping sets: GROUPING SETS with DISTINCT | 18.81 | 10.73 | 7.69 | 353 | 668 | 344 |
+| Grouping sets: a ROLLUP over a join | 10.40 | 3.22 | 2.15 | 161 | 569 | 208 |
+| Grouping sets: many groups in two sets | 8.50 | 4.29 | 3.50 | 275 | 479 | 326 |
+| Statistics: a median in each group | 9.21 | 9.57 | 1.05 | 223 | 797 | 212 |
+| Statistics: medians of many small groups | 14.24 | 16.25 | 9.28 | 159 | 481 | 180 |
+| Statistics: several percentiles at once | 13.34 | 13.01 | 10.09 | 223 | 786 | 548 |
+| Statistics: the most frequent value | 1.23 | 1.35 | 1.01 | 163 | 649 | 222 |
+| Statistics: deviation and correlation | 51.44 | 28.48 | 24.91 | 180 | 476 | 180 |
+| JSON: fields of a document | 1.92 | 2.10 | 1.96 | 170 | 334 | 179 |
+| JSON: containment by an index | 1.23 | 0.38 | 0.39 | 177 | 349 | 200 |
+| JSON: documents built and gathered | 9.23 | 8.39 | 8.26 | 173 | 444 | 271 |
+| JSON: elements taken apart | 7.05 | 6.97 | 6.70 | 180 | 454 | 181 |
+| JSON: JSON_TABLE | 5.40 | 5.96 | 2.82 | 186 | 436 | 210 |
+| Text: a key by a regular expression | 56.59 | 7.56 | 6.32 | 155 | 400 | 183 |
+| Text: words split and counted | 8.03 | 5.66 | 5.44 | 226 | 425 | 182 |
+| Text: functions of a string | 25.80 | 18.05 | 16.20 | 154 | 424 | 179 |
+| Text: full-text search | 0.86 | 0.96 | 0.92 | 153 | 424 | 180 |
+| Text: a pattern by trigrams | 0.29 | 0.27 | 0.24 | 153 | 426 | 181 |
+| Arrays and series: UNNEST and count | 5.43 | 2.80 | 2.85 | 207 | 477 | 196 |
+| Arrays and series: arrays gathered | 14.64 | 6.90 | 53.14 | 242 | 1,129 | 254 |
+| Arrays and series: overlap by an index | 0.71 | 0.88 | 0.73 | 154 | 664 | 181 |
+| Arrays and series: a member of a long list | 1.80 | 1.60 | 1.12 | 160 | 581 | 180 |
+| Arrays and series: a series | 5.31 | 0.38 | 0.29 | 215 | 535 | 180 |
+| Dates: by month | 5.18 | 1.76 | 1.25 | 155 | 527 | 181 |
+| Dates: a calendar with its gaps | 1.62 | 0.75 | 0.43 | 156 | 514 | 182 |
+| Dates: parts of a date | 26.35 | 3.97 | 2.50 | 179 | 514 | 184 |
+| Dates: formatted | 7.28 | 7.04 | 6.71 | 155 | 492 | 191 |
+| Dates: intervals and ranges | 11.36 | 9.65 | 8.54 | 179 | 321 | 180 |
+| Partitioned tables: one partition is enough | 0.32 | 0.07 | 0.05 | 154 | 334 | 181 |
+| Partitioned tables: a group over all of them | 5.93 | 2.85 | 2.12 | 156 | 323 | 183 |
+| Partitioned tables: in the order of an index | 0.63 | 0.54 | 0.42 | 151 | 320 | 182 |
+| Partitioned tables: a join | 8.34 | 3.56 | 2.11 | 193 | 337 | 197 |
+| Partitioned tables: a key without the partition's | 2.57 | 0.65 | 0.67 | 248 | 552 | 351 |
+| Indexes: the index alone | 0.53 | 0.41 | 0.38 | 154 | 287 | 182 |
+| Indexes: many single rows | 2.65 | 0.67 | 0.67 | 251 | 495 | 339 |
+| Indexes: two bitmaps | 2.01 | 1.72 | 0.94 | 160 | 497 | 188 |
+| Indexes: BRIN | 2.12 | 1.72 | 1.58 | 176 | 494 | 183 |
+| Indexes: GiST, in a box and nearest | 0.79 | 1.09 | 1.00 | 152 | 495 | 183 |
+| Writing: INSERT .. SELECT with two indexes | 7.05 | 7.11 | 2.80 | 151 | 495 | 193 |
+| Writing: UPDATE from a join | 4.46 | 3.85 | 3.37 | 162 | 630 | 202 |
+| Writing: DELETE with USING | 1.01 | 0.79 | 0.66 | 154 | 763 | 190 |
+| Writing: ON CONFLICT DO UPDATE | 6.97 | 5.20 | 4.59 | 193 | 463 | 195 |
+| Writing: MERGE | 10.07 | 7.92 | 7.20 | 174 | 459 | 215 |
+| Constraints and triggers: a foreign key checked | 9.25 | 10.04 | 8.13 | 154 | 425 | 188 |
+| Constraints and triggers: a cascade | 0.92 | 1.10 | 0.98 | 151 | 442 | 188 |
+| Constraints and triggers: a trigger for each row | 2.66 | 6.43 | 6.22 | 152 | 428 | 185 |
+| Constraints and triggers: checks and a generated column | 12.74 | 13.76 | 12.44 | 161 | 427 | 185 |
+| Constraints and triggers: rows moved by a WITH query | 2.35 | 2.88 | 2.66 | 178 | 628 | 190 |
+| Functions: SQL, for each row | 15.66 | 3.91 | 2.62 | 159 | 542 | 185 |
+| Functions: PL/pgSQL, for each row | 12.67 | 16.10 | 14.80 | 178 | 451 | 194 |
+| Functions: loops | 4.75 | 11.76 | 11.51 | 151 | 394 | 188 |
+| Functions: a query in a loop | 14.66 | 11.08 | 7.14 | 151 | 395 | 190 |
+| Functions: a cursor and caught errors | 4.28 | 10.50 | 9.94 | 151 | 426 | 206 |
+| Column store: two columns of sixteen | 9.44 | 0.29 | 0.29 | 179 | 1,202 | 222 |
+| Column store: a slice by date | 5.64 | 0.02 | 0.02 | 180 | 504 | 225 |
+| Column store: text and distinct values | 153.07 | 3.31 | 3.58 | 241 | 914 | 433 |
+| Column store: a join with a row table | 10.56 | 1.48 | 1.22 | 287 | 949 | 416 |
+| Column store: the top rows | 8.52 | 0.89 | 0.88 | 176 | 1,129 | 748 |
+| Little memory: a join that spills | 22.23 | 10.97 | 8.41 | 163 | 1,341 | 830 |
+| Little memory: a sort that spills | 57.24 | 78.36 | 17.96 | 161 | 979 | 766 |
+| Little memory: groups that spill | 8.36 | 6.68 | 5.51 | 159 | 855 | 754 |
+| Little memory: distinct values that spill | 91.30 | 93.84 | 35.98 | 164 | 872 | 766 |
+| Little memory: a window that spills | 9.00 | 10.22 | 7.69 | 164 | 924 | 777 |
+| Definitions: an index on text | 74.20 | 92.27 | 37.06 | 230 | 917 | 821 |
+| Definitions: a partial index on an expression | 81.06 | 82.61 | 77.78 | 217 | 942 | 814 |
+| Definitions: a table from a query | 48.91 | 110.15 | 7.22 | 712 | 1,051 | 848 |
+| Definitions: a column of another type | 12.73 | 12.67 | 12.10 | 215 | 1,007 | 814 |
+| Definitions: a materialized view refreshed | 13.85 | 15.91 | 15.94 | 206 | 920 | 787 |
+| INSERT .. SELECT all orders | 128.49 | 135.13 | 58.68 | 152 | 919 | 752 |
+| UPDATE all orders | 229.73 | 228.17 | 136.20 | 151 | 814 | 747 |
+| DELETE half the orders | 5.80 | 5.29 | 4.54 | 151 | 813 | 743 |
+| point reads | 2.87 | 2.17 | 2.02 | 152 | 830 | 749 |
+| read-write | 4.73 | 5.76 | 4.93 | 151 | 830 | 752 |
+| point reads, 50 connections | 8.60 | 5.42 | 5.19 | 223 | 922 | 801 |
 
 </details>
 
@@ -134,15 +239,16 @@ rows, and short transactions, all on ordinary row tables.
 One container a server, one after the other, with 4 CPUs, 6 GiB, `work_mem = 64MB`, autovacuum off and everything else as
 each image sets it. This repository's image sets three things differently from PostgreSQL's: `random_page_cost = 1.1` (4),
 `cpu_index_tuple_cost = 0.03` (0.005) and `hash_mem_multiplier = 5` (2). The last lets a hash table grow to 320 MiB here and to
-128 MiB there before it goes to disk, which costs memory and saves instructions, most of all in query 18. Instructions are those of all the server's processes and threads, user and kernel, without the client. Memory
+128 MiB there before it goes to disk, which costs memory and saves instructions, most of all in TPC-H's query 18. Instructions are those of all the server's processes and threads, user and kernel, without the client. Memory
 is anonymous and shared memory, without the page cache, at its highest while the item ran; a server that keeps memory from one
 item to the next shows it in the next one. Each query ran three times: the first runs, in which this server compiles its
 queries, are an item of their own, and the better of the other two counts. Upstream's binaries and this repository's are both
 trained on a sample workload before their last build; [the rules of that training](benchmarks/pgo/README.md) keep benchmark queries out of it. All three servers gave the same answers to
 the queries.
 
-The data and the queries come from DuckDB's TPC-H generator at scale factor 1, with indexes on the keys. The results are not
-audited TPC-H results and cannot be compared with published ones.
+The data come from DuckDB's TPC-H generator at scale factor 1, with indexes on the keys. So do 15 of the queries; the seven
+others of TPC-H repeat a shape. The rest are in [shapes.sql](benchmarks/instructions/shapes.sql). The results are not audited
+TPC-H results and cannot be compared with published ones.
 
 ```bash
 pip install duckdb
