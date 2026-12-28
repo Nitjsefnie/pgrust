@@ -1,0 +1,11 @@
+Parsed test spec with 1 sessions
+
+starting permutation: perform sorted caught execute
+step perform: DO $$ BEGIN PERFORM epr_chk(id) FROM epr_t WHERE g <= (SELECT max(g) FROM epr_t); END $$;
+ERROR:  item 40 is not allowed
+step sorted: DO $$ BEGIN PERFORM epr_chk(id) FROM (SELECT id FROM epr_t ORDER BY g, id) x; END $$;
+ERROR:  item 40 is not allowed
+s1: NOTICE:  caught item 40 is not allowed
+step caught: DO $$ BEGIN PERFORM epr_chk(id) FROM epr_t WHERE g <= (SELECT max(g) FROM epr_t); EXCEPTION WHEN SQLSTATE 'P0077' THEN RAISE NOTICE 'caught %', sqlerrm; END $$;
+s1: NOTICE:  caught item 40 is not allowed
+step execute: DO $$ BEGIN EXECUTE 'WITH w AS MATERIALIZED (SELECT max(g) m FROM epr_t) SELECT epr_chk(id) FROM epr_t, w WHERE g <= m'; EXCEPTION WHEN SQLSTATE 'P0077' THEN RAISE NOTICE 'caught %', sqlerrm; END $$;

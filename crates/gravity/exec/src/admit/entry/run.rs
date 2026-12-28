@@ -419,6 +419,8 @@ impl Serve {
     #[allow(clippy::too_many_arguments)]
     fn run_step(&mut self, b: &mut crate::Backend, depth: usize, count: u64, dest: &mut DestReceiver<'_>, snap_ptr: *const Rc<types_snapshot::SnapshotData<'static>>, params: types_portal::ParamListHandle, instrumented: bool, rewindable: bool) -> PgResult<()> {
         let amcx = b.admit_mcx();
+        // before the open, which runs what the first row waits for: the state a callee's raise left there is not the statement's
+        let pl = crate::runner::PlState::now();
         self.via = if depth > 0 { VIA_NESTED } else if self.rearmed { VIA_REARMED } else { VIA };
         if !self.run.is_open() {
             self.open(&mut b.entry, super::raw::snapshot(snap_ptr), params, amcx)?;
@@ -429,7 +431,7 @@ impl Serve {
             }
         }
         self.lease_slot(false);
-        let complete = match self.step(&mut b.entry, count, dest) {
+        let complete = match self.step(&mut b.entry, count, dest, pl) {
             Ok(c) => c,
             Err(e) => {
                 let _ = self.close_run(&mut b.entry, false);
@@ -618,10 +620,10 @@ impl Serve {
     }
 
     /// Up to `count` rows (0 = all) to the receiver; `true` when the statement completed.
-    fn step(&mut self, entry: &mut gravity_driver::Entry, count: u64, dest: &mut DestReceiver<'_>) -> PgResult<bool> {
+    fn step(&mut self, entry: &mut gravity_driver::Entry, count: u64, dest: &mut DestReceiver<'_>, pl: crate::runner::PlState) -> PgResult<bool> {
         let sent = core::cell::Cell::new(0u64);
         let last = core::cell::Cell::new(None);
-        let r = self.step_counted(entry, count, dest, &sent, &last);
+        let r = self.step_counted(entry, count, dest, pl, &sent, &last);
         self.sent += sent.get();
         if let Some(t) = last.get() {
             self.last_tid = Some(t);
@@ -643,7 +645,7 @@ impl Serve {
         }
     }
 
-    fn step_counted(&mut self, entry: &mut gravity_driver::Entry, count: u64, dest: &mut DestReceiver<'_>, sent: &core::cell::Cell<u64>, last: &core::cell::Cell<Option<(u32, u64)>>) -> PgResult<bool> {
+    fn step_counted(&mut self, entry: &mut gravity_driver::Entry, count: u64, dest: &mut DestReceiver<'_>, pl: crate::runner::PlState, sent: &core::cell::Cell<u64>, last: &core::cell::Cell<Option<(u32, u64)>>) -> PgResult<bool> {
         let cmd = self.cmd;
         // PORTAL_ONE_RETURNING: a RETURNING write runs to completion before its rows (a count never suspends it)
         let want = if count == 0 || cmd != Cmd::Select { usize::MAX } else { count as usize };
@@ -657,8 +659,7 @@ impl Serve {
         // before its SPI_finish, its SPI connection still pushed), while the adapter holds the program's error behind the
         // rows it completed (pull.rs `failed`). Once that state moved, an SPI receiver takes none of those rows (spi_printtup
         // would meet the callee's connection: improper call to spi_printtup) and the fetch ends in the held error: PG's
-        // abort frees what a failed fetch sent SPI, so no caller saw them
-        let pl = crate::runner::PlState::now();
+        // abort frees what a failed fetch sent SPI, so no caller saw them. `pl`: the state before the open (`run_step`)
         let mut rows = RowSend { sent, last, cap, strip, sidecar, pl, spi: matches!(*dest, DestReceiver::SpiPrintTup), sink: self.tupdesc.clone().map(|td| DestSink::new(self.mcx(), td, dest)) };
         let mut consume = |v: &[u64], n: &[u8]| rows.row(v, n);
         let mut total = 0usize;

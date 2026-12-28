@@ -27,6 +27,8 @@ pub struct DestSink {
     /// slices, one pair for either receiver, so the sink (on every nested statement's stack path) stays small.
     vals: Box<[datum::Datum]>,
     nulls: Box<[bool]>,
+    /// The state an SPI receiver's run starts with (`push`): the rows before an error held inside a callee are the caller's.
+    pl: Option<crate::runner::PlState>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +59,8 @@ impl DestSink {
         };
         let k = if matches!(direct, Direct::Slot | Direct::SqlFnRow) { 0 } else { n };
         let (vals, nulls) = (vec![datum::Datum::null(); k].into_boxed_slice(), vec![false; k].into_boxed_slice()); // alloc: Exec
-        DestSink { dest: dest as *mut DestReceiver<'_> as *mut DestReceiver<'static>, slot: None, desc, mcx, rows: 0, direct, vals, nulls }
+        let pl = matches!(*dest, DestReceiver::SpiPrintTup).then(crate::runner::PlState::now);
+        DestSink { dest: core::ptr::from_mut(dest).cast(), slot: None, desc, mcx, rows: 0, direct, vals, nulls, pl }
     }
 }
 
@@ -121,6 +124,10 @@ impl DestSink {
 
 impl Sink for DestSink {
     fn push(&mut self, batch: BorrowedBatch<'_>) -> Result<Flow> {
+        // as the fetch's rows (admit/entry/run.rs `RowSend`): the SPI connection a raise left behind is undone first
+        if self.pl.is_some_and(|pl| !pl.restore()) {
+            return Err(gravity_driver::Error::host("user code's raise left SPI, GUC or subtransaction state behind (D2044)"));
+        }
         for (values, isnull) in batch.iter() {
             if !self.send_row(values, isnull).map_err(gravity_hosts::stash)? {
                 return Ok(Flow::Stop);
