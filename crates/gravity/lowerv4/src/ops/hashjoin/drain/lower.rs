@@ -684,6 +684,8 @@ const MARKING_ARMS: &str = "a top-k / build end over a streamed union's arms (D3
 /// join#212 / join#213: RIGHT / FULL hand the probe's joined rows on, which a nest's embedded inner drain cannot take (the `m` rule
 /// fuses them into the drain's end; an inner has none).
 const INNER_HANDS: &str = "a RIGHT or FULL hash join's drain as a nest's embedded inner (its probe hands joined rows on)";
+/// The marks form hands a build record on with its probe columns NULL.
+const INNER_SEMI: &str = "a RIGHT SEMI hash join's drain as a nest's embedded inner whose rows are read with a probe column";
 const LOUD_ARM: &str = "a drain over a streamed probe union whose arm can raise, call a user or VOLATILE function or read another pipeline before its probe (D393's drain arms)";
 const USER_KEY: &str = "a drain over a streamed probe union whose hash clause, run-time pruning or index scan may call a user support function (D393's drain arms)";
 pub(crate) const LIMIT_ARMS: &str = "a LIMIT over a drain whose probe is a streamed union's arms (D393's drain arms)";
@@ -760,6 +762,7 @@ fn end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
     let Some((d, jd)) = drain_of(gx, run.map_or(k, |r| r.1), m.slot) else {
         // join#212 / join#213: a RIGHT SEMI / RIGHT ANTI drain as a nest's embedded inner reads the build alone
         return match inner_drain_of(gx, run.map_or(k, |r| r.1), m.slot).map(|(d, jd)| (d, jd, &gx.pipelines()[d].ops[jd])) {
+            Some((d, jd, _)) if run.is_none() && gx.inner_spooled(k).is_none() && gx.semi_reads_probe(d, jd) => crate::refuse!(node, Reason::Shape { why: ShapeWhy(INNER_SEMI) }),
             Some((_, _, Op::Join(JoinDesc::Drain { jointype: JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI, .. }))) if run.is_none() && gx.inner_spooled(k).is_none() => mcx::pg_box_dyn!(px.mcx(), NoRows => dyn EndMech + 'g),
             // INNER-SPOOL: a RIGHT / FULL drain as a nest's embedded inner: the probe's joined rows spooled, the inner reading
             // them, then the drained records (spool.rs), where spool_admit.rs `inner_spool_refusal` names no reason; D3915:

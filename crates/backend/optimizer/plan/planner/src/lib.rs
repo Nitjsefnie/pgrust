@@ -144,6 +144,8 @@ pub mod gucs {
         (jit_expressions_cell, bool, jit_expressions, set_jit_expressions, true),
         (jit_tuple_deforming_cell, bool, jit_tuple_deforming, set_jit_tuple_deforming, true),
         (gravity_groupingsets_rewrite_cell, i32, gravity_groupingsets_rewrite, set_gravity_groupingsets_rewrite, guc_tables::consts::GRAVITY_GS_REWRITE_ON),
+        // no setting: whether right semi joins are proposed (replan.rs)
+        (right_semi_cell, bool, right_semi, set_right_semi, true),
     );
 
     pub use ::costsize::gucs::*;

@@ -521,7 +521,9 @@ pub(crate) fn populate_joinrel_with_paths<'mcx>(
                         break 'switch;
                     }
                     crate::joinpath::add_paths_to_joinrel(run, joinrel, rel1, rel2, types_pathnodes::JOIN_SEMI, sjinfo, restrictlist)?;
-                    crate::joinpath::add_paths_to_joinrel(run, joinrel, rel2, rel1, types_pathnodes::JOIN_RIGHT_SEMI, sjinfo, restrictlist)?;
+                    if crate::gucs::right_semi() {
+                        crate::joinpath::add_paths_to_joinrel(run, joinrel, rel2, rel1, types_pathnodes::JOIN_RIGHT_SEMI, sjinfo, restrictlist)?;
+                    }
                 }
                 let unique_ok = relids_equal(&sjinfo.syn_righthand, &run.root.rel(rel2).relids)
                     && {

@@ -11,8 +11,12 @@ use types_portal::ParamListHandle;
 
 /// The settings the other plans are made under: `(defaults, settings)`, `defaults` first turning every plan-method switch
 /// back on that the session turned off (`METHODS`). Each steers the planner away from a node family (or two) whose shapes
-/// the lowering may refuse.
+/// the lowering may refuse. `RIGHT_SEMI` is no setting of the server's: the planner proposes no right semi join, whose rows
+/// carry its probe side's columns only in some places (a write's or a row lock's junk among them); the plain semi join of the
+/// same two relations is always proposed beside it.
 const SETTINGS: &[(bool, &[(&str, &str)])] = &[
+    (false, &[(RIGHT_SEMI, "off")]),
+    (false, &[(RIGHT_SEMI, "off"), ("enable_nestloop", "off")]),
     (false, &[("enable_material", "off")]),
     (false, &[("enable_memoize", "off")]),
     (false, &[("enable_hashjoin", "off")]),
@@ -28,6 +32,17 @@ const SETTINGS: &[(bool, &[(&str, &str)])] = &[
     (true, &[("enable_nestloop", "off")]),
     (true, &[("enable_mergejoin", "off")]),
 ];
+
+const RIGHT_SEMI: &str = "right semi joins";
+
+/// Right semi joins proposed again when it drops, an error's way out included.
+struct Proposed;
+
+impl Drop for Proposed {
+    fn drop(&mut self) {
+        crate::gucs::set_right_semi(true);
+    }
+}
 
 /// The plan-method switches a `defaults` entry turns back on.
 const METHODS: &[&str] = &[
@@ -77,14 +92,20 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, query_
     for set in SETTINGS {
         let input = mcx::leak_in(mcx::alloc_in(mcx, copyfuncs::copy_query(mcx, q)?)?);
         let nest = guc::NewGUCNestLevel();
+        let proposed = Proposed;
         let entered = (|| -> PgResult<()> {
             let on = METHODS.iter().filter(|_| set.0).map(|&n| (n, "on"));
             for (name, value) in on.chain(set.1.iter().copied()) {
+                if name == RIGHT_SEMI {
+                    crate::gucs::set_right_semi(false);
+                    continue;
+                }
                 guc::set_config_option(name, Some(value), types_guc::PGC_USERSET, types_guc::PGC_S_SESSION, guc::GUC_ACTION_SAVE, true, types_error::ERROR, false)?;
             }
             Ok(())
         })();
         let planned = entered.and_then(|()| crate::standard_planner(mcx, input, query_string, cursor_options, bound_params));
+        drop(proposed);
         guc::AtEOXact_GUC(false, nest);
         plans.push((planned?, set));
     }

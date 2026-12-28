@@ -3266,7 +3266,7 @@ mod join {
         };
         let p = plan();
         assert!(p.as_hash_join().is_some(), "the cheapest plan without a merge join, not {:?} at {}", p.node_tag(), p.as_plan().unwrap().total_cost);
-        assert!(crate::gucs::enable_mergejoin(), "the settings held only while it planned");
+        assert!(crate::gucs::enable_mergejoin() && crate::gucs::right_semi(), "the settings held only while it planned");
         // the join under a subquery that is the query's only relation
         let q = leak_q(mcx, super::setops::wrap_subquery(mcx, join_query_rels(mcx, JT3, JT4), "s"));
         let p = planner_seams::planner::call(mcx, q, "SELECT x FROM (SELECT * FROM jt3, jt4 WHERE jt3.a = jt4.a) s", CURSOR_OPT_PARALLEL_OK, ParamListHandle::NULL).unwrap().planTree.unwrap();

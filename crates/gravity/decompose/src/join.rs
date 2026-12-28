@@ -423,10 +423,9 @@ fn map_hash_join<'p>(b: &mut Builder<'p, '_>, hj: &'p HashJoin<'p>) -> Result<Op
         probe
     };
     // D3510: a RIGHT SEMI drain's qual and targetlist read a probe column as the build key its hash clause equates it to,
-    // and a bare probe column no reader above reads as a NULL (a plain SELECT: a write or a row lock over the drain hands
-    // the probe row on in the spooled form, lowerv4 drain/lower.rs `semi_hands`)
-    let plain = b.stmt.commandType == types_nodes::nodes_enums::CmdType::CMD_SELECT && b.stmt.rowMarks.iter().next().is_none() && !b.stmt.hasModifyingCTE;
-    let (qual, tlist) = match form.drains && jt == JoinType::JOIN_RIGHT_SEMI && plain {
+    // and a bare probe column no reader above reads as a NULL (never under a write or a lock, `Parents::lazy`: its junk is
+    // handed on with the probe row in the spooled form, lowerv4 drain/lower.rs `semi_hands`)
+    let (qual, tlist) = match form.drains && jt == JoinType::JOIN_RIGHT_SEMI {
         true => {
             let tlist = semi_build_keys(b, hj, &plan.targetlist, k, id)?;
             (semi_build_keys(b, hj, &plan.qual, k, id)?, crate::facts::demand::readers::rsemi_unread(b, hj, tlist))
