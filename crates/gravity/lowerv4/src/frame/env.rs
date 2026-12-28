@@ -146,13 +146,15 @@ pub struct Env<'e, 'p> {
     pub state: Option<Value>,
     /// The program's frame words (the words site's key cells): per-open words, union flags, resume words.
     pub words: Option<Value>,
-    /// Loop headers whose every back edge is a bounded repeat inside a checked loop (a row loop in its window; D1028: never one a retry shares).
+    /// Loop headers whose every back edge is a bounded repeat inside a checked loop (D1028: never one a retry shares).
     pub bounded: mcx::PgVec<'e, Block>,
     pub site: Option<usize>,
-    /// The pipeline being lowered, its plan node, and the step whose `lower` runs (`None`: the source or the end).
+    /// The pipeline lowered, its plan node, and the step whose `lower` runs (`None`: source or end).
     pub k: usize,
     pub node: i32,
     pub step: Option<usize>,
+    /// The source's `row` runs, not the end.
+    pub sourcing: bool,
     /// The row runs inside a 64-row block whose first step's mask already passed it: that step skips its per-row test.
     pub masked: bool,
     /// The pipeline's expanding steps (step, offset word): a stop inside a row leaves an offset set, and `stop::held`
@@ -361,6 +363,7 @@ impl<'e, 'p> Env<'e, 'p> {
             k: 0,
             node: 0,
             step: None,
+            sourcing: false,
             masked: false,
             expands: mcx::PgVec::new_in(mcx),
             waits: mcx::PgVec::new_in(mcx),

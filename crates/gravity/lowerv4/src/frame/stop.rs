@@ -109,19 +109,35 @@ impl HeldRef {
     }
 }
 
-/// A row's held values (v1's `resumed_row`): on a fresh row `eval`'s, the first `at.len()` stored in the held words `at`;
-/// on the row a stopped call re-enters the words' values (the rest 0: I64 only), so a volatile call runs once per row, as
-/// PG's. `byref`: the first is of a by-reference type, whose bytes lie in the region the next call's entry rewinds: they
-/// are kept apart (`HeldRef`), read by its validity (the second) and raise word (the third). Re-entered: an expanding step after the lowering one has its offset set (`Env::expands`), or `own` (an expanding
-/// step's offset, for its own per-row values). Where neither can be set, `eval` alone.
-pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], byref: Option<HeldRef>, own: Option<i32>, eval: &mut dyn FnMut(&mut FunctionBuilder<'_>, &mut Env<'e, '_>) -> PgVec<'e, Value>) -> PgVec<'e, Value> {
-    let offs: PgVec<'_, i32> = env.expands.iter().filter(|e| env.step.is_some_and(|j| e.0 > j)).map(|e| e.1).chain(own).collect_in(env.mcx);
-    let Some(words) = env.words.filter(|_| !offs.is_empty()) else { return eval(b, env) };
+/// The frame words and whether a stop inside a later expanding step (or `own`'s) hands the row on again (`None`: none can).
+fn reentered(b: &mut FunctionBuilder<'_>, env: &Env<'_, '_>, own: Option<i32>) -> Option<(Value, Value)> {
+    let offs: PgVec<'_, i32> = env.expands.iter().filter(|e| env.step.map_or(env.sourcing, |j| e.0 > j)).map(|e| e.1).chain(own).collect_in(env.mcx);
+    let words = env.words.filter(|_| !offs.is_empty())?;
     let set = offs.iter().fold(env.zero, |a, &o| {
         let w = b.load(Type::I64, words, o);
         b.int_bin(IntBinOp::Or, a, w)
     });
-    let again = b.icmp(IntCond::Ne, set, env.zero);
+    Some((words, b.icmp(IntCond::Ne, set, env.zero)))
+}
+
+/// `eval` on a fresh row only.
+pub fn once<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, eval: &mut dyn FnMut(&mut FunctionBuilder<'_>, &mut Env<'e, '_>)) {
+    let Some((_, again)) = reentered(b, env, None) else { return eval(b, env) };
+    let (l_new, l_on) = (b.create_block(&[]), b.create_block(&[]));
+    b.cond_br(again, (l_on, &[]), (l_new, &[]));
+    b.switch_to(l_new);
+    eval(b, env);
+    b.br(l_on, &[]);
+    b.switch_to(l_on);
+}
+
+/// A row's held values (v1's `resumed_row`): on a fresh row `eval`'s, the first `at.len()` stored in the held words `at`;
+/// on the row a stopped call re-enters the words' values (the rest 0: I64 only), so a volatile call runs once per row, as
+/// PG's. `byref`: the first is of a by-reference type, whose bytes lie in the region the next call's entry rewinds: they
+/// are kept apart (`HeldRef`), read by its validity (the second) and raise word (the third). `own`: an expanding step's
+/// offset, for its own per-row values.
+pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], byref: Option<HeldRef>, own: Option<i32>, eval: &mut dyn FnMut(&mut FunctionBuilder<'_>, &mut Env<'e, '_>) -> PgVec<'e, Value>) -> PgVec<'e, Value> {
+    let Some((words, again)) = reentered(b, env, own) else { return eval(b, env) };
     let (l_old, l_new) = (b.create_block(&[]), b.create_block(&[]));
     b.cond_br(again, (l_old, &[]), (l_new, &[]));
     b.switch_to(l_new);

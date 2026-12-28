@@ -7,6 +7,7 @@ use mcx::Mcx;
 use types_error::PgResult;
 use types_nodes::parsenodes::{Query, RTEKind};
 use types_nodes::plannodes::PlannedStmt;
+use types_nodes::{Node, NodeTag};
 use types_portal::ParamListHandle;
 
 /// The settings the other plans are made under: `(defaults, settings)`, `defaults` first turning every plan-method switch
@@ -84,6 +85,31 @@ pub(crate) fn plan<'mcx>(mcx: Mcx<'mcx>, parse: &'mcx mut Query<'mcx>, query_str
     }
 }
 
+/// Whether a nested loop in `n` runs a volatile call again for each outer row (`inner`: `n` is below one's inner side). How
+/// often such a call runs is part of what the statement does: a plan that repeats one the first plan runs once is no plan of it.
+fn repeats_volatile(n: Node<'_>, inner: bool) -> PgResult<bool> {
+    let Some(p) = n.as_plan() else { return Ok(false) };
+    // what keeps its rows over a rescan runs the calls below it once
+    let keeps = matches!(n.node_tag(), NodeTag::T_Material | NodeTag::T_Sort | NodeTag::T_Hash | NodeTag::T_CteScan | NodeTag::T_FunctionScan | NodeTag::T_TableFuncScan)
+        || n.as_agg().is_some_and(|a| a.aggstrategy == types_pathnodes::AGG_HASHED);
+    let inner = inner && !keeps;
+    if inner {
+        for e in p.targetlist.iter().chain(p.qual.iter()) {
+            if clauses::contain_volatile_functions(e)? {
+                return Ok(true);
+            }
+        }
+    }
+    let arms = n.as_append().map(|a| &a.appendplans).or_else(|| n.as_merge_append().map(|a| &a.mergeplans));
+    let below = p.lefttree.into_iter().chain(n.as_subquery_scan().and_then(|s| s.subplan)).chain(arms.into_iter().flat_map(|l| l.iter()));
+    for (c, inner) in below.map(|c| (c, inner)).chain(p.righttree.map(|c| (c, inner || n.node_tag() == NodeTag::T_NestLoop))) {
+        if repeats_volatile(c, inner)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The cheapest admitted plan of `q` under `SETTINGS`; `first`, the refused plan, when none is admitted, so the statement
 /// ends in its first refusal.
 #[cold]
@@ -113,8 +139,17 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, query_
     plans.sort_by(|a, b| cost(&a.0).total_cmp(&cost(&b.0)));
     // a setting that changed nothing gives a refused plan again: the same cost, not asked twice
     let mut refused = vec![cost(&first)]; // alloc: Cold
+    let repeats = |p: &PlannedStmt<'_>| -> PgResult<bool> {
+        for t in p.planTree.into_iter().chain(p.subplans.iter().flatten()) {
+            if repeats_volatile(t, false)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let repeated = repeats(&first)?;
     for (plan, set) in plans {
-        if refused.contains(&cost(&plan)) {
+        if refused.contains(&cost(&plan)) || !repeated && repeats(&plan)? {
             continue;
         }
         if gravity_entry_seams::plan_refused::call(&plan, bound_params)? {

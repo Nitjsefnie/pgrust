@@ -52,6 +52,9 @@ struct Member<'g> {
     out: ExprOut,
     /// The frame words holding its opened set across a stop (`Opened::words`).
     words: PgVec<'g, i32>,
+    /// Those of an expression's value and validity (`stop::held`), and of a by-reference value's bytes.
+    held: [i32; 2],
+    held_ref: Option<stop::HeldRef>,
 }
 
 struct FromStep<'g> {
@@ -129,8 +132,18 @@ fn member<'g, 'p>(px: &mut Px<'g, 'p>, ex: &dyn ExprMech, (k, j): (usize, usize)
         (None, None) => crate::refuse!(node, Reason::Bug { payload: "a srf.function member that does not run inline" }),
     };
     let n = iter.map_or(0, |it| it.nwords());
-    let words = (0..n).map(|i| px.frame_word(WordKey::Open { face: Face::Step, k, j: crate::frame::px::key_j(j), i: (4 * m + i) as u8 }) as i32 * 8).collect_in(mcx);
-    Member { form, iter, args, col: f.resno, out, words }
+    let mut word = |i: usize| px.frame_word(WordKey::Open { face: Face::Step, k, j: crate::frame::px::key_j(j), i: (4 * m + i) as u8 }) as i32 * 8;
+    let words = (0..n).map(&mut word).collect_in(mcx);
+    let held = if form == Form::Expr { [word(0), word(1)] } else { [0; 2] };
+    let len = match out.rep {
+        _ if form != Form::Expr => None,
+        Rep::VarlenaPtr => Some(-1),
+        Rep::CstrPtr => Some(-2),
+        Rep::FixedPtr { len } => Some(len as i16),
+        _ => None,
+    };
+    let held_ref = len.map(|len| stop::HeldRef { len, buf: word(2), owner: word(3) });
+    Member { form, iter, args, col: f.resno, out, words, held, held_ref }
 }
 
 impl<'g> FromStep<'g> {
@@ -153,8 +166,8 @@ impl<'g> FromStep<'g> {
     }
 
     /// Each member's opened set, from the words `open` stored (a resumed row) or a fresh open, and each expression member's
-    /// value and NULL flag: evaluated at the open only (row 0 is handed on in the call that opens; a resumed row is past
-    /// it, so a volatile or side-effecting expression runs once, as PG's materialization calls it once).
+    /// value and NULL flag: evaluated at the open only, as PG's materialization calls it once, and kept for a later
+    /// expanding step that stops inside row 0 (`resume_at` hands that row on again).
     #[allow(clippy::type_complexity)]
     fn opened<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals) -> (PgVec<'e, Option<Opened>>, PgVec<'e, Option<(Value, Value)>>) {
         let mcx = env.mcx;
@@ -164,32 +177,28 @@ impl<'g> FromStep<'g> {
         let (l_open, l_held) = (b.create_block(&[]), b.create_block(&[]));
         b.cond_br(fresh, (l_open, &[]), (l_held, &[]));
         b.switch_to(l_open);
-        let mut w = self.open(b, env, row);
-        for m in self.members.iter().filter(|m| m.form == Form::Expr) {
-            let (v, nl) = arg(b, env, self.ex, self.node, row, m.args[0]);
-            w.extend_in([v, nl.unwrap_or(env.zero)]);
-        }
-        let go_t: PgVec<'_, Type> = w.iter().map(|&v| b.value_type(v)).collect_in(mcx);
-        let l_go = b.create_block(&go_t[..]);
+        let w = self.open(b, env, row);
+        let l_go = b.create_block(&mcx::pg_vec![in mcx; Type::I64; words][..]);
         b.br(l_go, &w[..]);
         b.switch_to(l_held);
-        let mut w: PgVec<'_, Value> = self.members.iter().flat_map(|m| m.words.iter()).map(|&at| env.load_word(b, at)).collect_in(mcx);
-        for &t in go_t[words..].iter().step_by(2) {
-            let z = match t {
-                Type::F64 => b.f64const(0.0),
-                Type::F32 => b.f32const(0.0),
-                Type::Bool => b.bconst(false),
-                t => b.iconst(t, 0),
-            };
-            let nl = b.bconst(true);
-            w.extend_in([z, nl]);
-        }
+        let w: PgVec<'_, Value> = self.members.iter().flat_map(|m| m.words.iter()).map(|&at| env.load_word(b, at)).collect_in(mcx);
         b.br(l_go, &w[..]);
         b.switch_to(l_go);
-        let p = b.block_params(l_go);
-        let (mut ws, mut es) = (p[..words].iter().copied(), p[words..].chunks(2));
+        let p = mcx::to_vec_in(&b.block_params(l_go)[..], mcx);
+        let mut ws = p.iter().copied();
         let sets = self.members.iter().map(|m| m.iter.map(|it| it.from_words(&ws.by_ref().take(m.words.len()).collect_in(mcx)[..]))).collect_in(mcx);
-        let exprs = self.members.iter().map(|m| (m.form == Form::Expr).then(|| es.next().map(|e| (e[0], e[1]))).flatten()).collect_in(mcx);
+        let later = env.expands.iter().any(|e| env.step.is_some_and(|j| e.0 > j));
+        let mut exprs = mcx::reserved_in(self.members.len(), mcx);
+        for m in self.members.iter() {
+            exprs.push_in((m.form == Form::Expr).then(|| {
+                let h = stop::held(b, env, &m.held, m.held_ref.filter(|_| later), Some(self.offset), &mut |b, env| {
+                    let (v, valid) = self.ex.emit(b, env, self.node, row, m.args[0]);
+                    mcx::pg_vec![in env.mcx; v, valid]
+                });
+                let t = b.bconst(true);
+                (h[0], b.int_bin(IntBinOp::Xor, h[1], t))
+            }));
+        }
         (sets, exprs)
     }
 

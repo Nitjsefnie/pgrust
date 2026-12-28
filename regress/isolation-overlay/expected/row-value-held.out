@@ -1,0 +1,74 @@
+Parsed test spec with 1 sessions
+
+starting permutation: function long number both materialized barrier cursor values uuids replan
+step function: create temp table r as select u, m.id from upper('abc' || pg_backend_pid() * 0) u, many m; select count(*), count(u), min(u), max(u) from r; drop table r;
+count|count|min |max 
+-----+-----+----+----
+ 3000| 3000|ABC0|ABC0
+(1 row)
+
+step long: create temp table r as select u, m.id from repeat('x' || pg_backend_pid() * 0, 5000) u, many m; select count(*), count(u), min(length(u)), max(length(u)) from r; drop table r;
+count|count|  min|  max
+-----+-----+-----+-----
+ 3000| 3000|10000|10000
+(1 row)
+
+step number: create temp table r as select u, m.id from nextval('held_s') u, many m; select count(*), count(distinct u) from r; drop table r;
+count|count
+-----+-----
+ 3000|    1
+(1 row)
+
+step both: create temp table r as select f.*, m.id from rows from (upper('a' || pg_backend_pid() * 0), generate_series(1, 3)) with ordinality f (u, g, o), many m; select o, g, u, count(*) from r group by 1, 2, 3 order by 1; drop table r;
+o|g|u |count
+-+-+--+-----
+1|1|A0| 3000
+2|2|  | 3000
+3|3|  | 3000
+(3 rows)
+
+step materialized: with w as materialized (select u, i from upper('abc' || pg_backend_pid() * 0) u, generate_series(1, 3000) i) select count(u), count(*) from w;
+count|count
+-----+-----
+ 3000| 3000
+(1 row)
+
+step barrier: create temp table r as select * from shown; select owner, count(*) from r group by 1; drop table r;
+owner|count
+-----+-----
+own  | 2000
+(1 row)
+
+step cursor: begin; declare c cursor for select u, m.id from upper('m7' || pg_backend_pid() * 0) u join many m on m.s <> u where m.id < 9; fetch 3 from c; fetch 9 from c; commit;
+u  |id
+---+--
+M70| 1
+M70| 2
+M70| 3
+(3 rows)
+
+u  |id
+---+--
+M70| 4
+M70| 5
+M70| 6
+M70| 7
+M70| 8
+(5 rows)
+
+step values: create temp table r as select q.a, q.x, i from (values (1, nextval('held_s')), (2, nextval('held_s'))) q (a, x), generate_series(1, 3000) i where i <> q.x * 100000; select a, count(*), count(distinct x) from r group by 1 order by 1; drop table r;
+a|count|count
+-+-----+-----
+1| 3000|    1
+2| 3000|    1
+(2 rows)
+
+step uuids: create temp table r as select q.a, q.x, m.id from (values (1, gen_random_uuid()), (2, gen_random_uuid())) q (a, x), many m; select a, count(*), count(distinct x), count(x) from r group by 1 order by 1; drop table r;
+a|count|count|count
+-+-----+-----+-----
+1| 3000|    1| 3000
+2| 3000|    1| 3000
+(2 rows)
+
+step replan: create temp table r as select x, n from two left join (select writes() x) y on x < two.n + 9 and x <> 7; select count(*) from r; select count(*) from log; drop table r; truncate log;
+ERROR:  gravity: refused (graph: lower: lowerv4: Shape: a Material over a child other than one scan of filters and projections that can raise or differ per rescan (D1108) (node 5))

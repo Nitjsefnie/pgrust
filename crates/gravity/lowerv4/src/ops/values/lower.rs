@@ -245,6 +245,7 @@ impl<'g> SourceMech for Values<'g> {
             self.copied_row(b, env, c, l_join);
             b.switch_to(l_list);
         }
+        env.sourcing = true;
         match self.lits {
             Some((m, t)) => {
                 if t.stream {
@@ -253,9 +254,11 @@ impl<'g> SourceMech for Values<'g> {
                     let coded = m.coded(b, env, &t, j);
                     b.cond_br(coded, (l_code, &[]), (l_lits, &[]));
                     b.switch_to(l_code);
-                    let xs: PgVec<'_, (Value, Value)> = self.xparams.iter().map(|&id| crate::step::expr::emit(b, env, self.node, &bare, id)).collect_in(self.mcx);
-                    env.memo.clear();
-                    m.stream(b, env, &t, j, &xs[..]);
+                    crate::frame::stop::once(b, env, &mut |b, env| {
+                        let xs: PgVec<'_, (Value, Value)> = self.xparams.iter().map(|&id| crate::step::expr::emit(b, env, self.node, &bare, id)).collect_in(self.mcx);
+                        env.memo.clear();
+                        m.stream(b, env, &t, j, &xs[..]);
+                    });
                     b.br(l_lits, &[]);
                     b.switch_to(l_lits);
                 } else if !self.code.is_empty() {
@@ -276,6 +279,7 @@ impl<'g> SourceMech for Values<'g> {
             }
             None => self.bisect(b, env, &bare, j, &|i| i, 0, self.rows.len(), l_join),
         }
+        env.sourcing = false;
         b.switch_to(l_join);
         let ps = mcx::to_vec_in(&b.block_params(l_join)[..], self.mcx);
         let t = b.bconst(true);
