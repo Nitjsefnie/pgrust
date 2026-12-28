@@ -1,0 +1,61 @@
+name: actionlint
+
+# actionlint asks whether the workflows are well-formed, zizmor whether they are safe. An exception stands at its line, as
+# `# zizmor: ignore[rule]` with the reason.
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths: [.github/**, requirements-lint.txt]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow == 'actionlint' && format('actionlint-{0}', github.sha) || format('actionlint-called-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # rhysd's 1.7.12 with patches: it knows neither `queue: max` (claim.yml) nor `uses: $/` (ci-gate.yml).
+      PGRUST_ACTIONLINT_VERSION: 1.7.12-queue.3
+      PGRUST_ACTIONLINT_SHA256: 56693f8e7182360d8ecb67cbfc39cc674cde5d1b510507fff562b158bb4fc7bc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Install actionlint
+        run: |
+          tarball="actionlint_${PGRUST_ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          .github/scripts/download.sh "https://github.com/Nitjsefnie-OSC/actionlint/releases/download/v${PGRUST_ACTIONLINT_VERSION}/${tarball}" "$RUNNER_TEMP/$tarball"
+          echo "${PGRUST_ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$tarball" actionlint
+      - name: Install zizmor
+        id: zizmor
+        run: |
+          .github/scripts/retry.sh python3 -m pip install --require-hashes --only-binary=:all: -r requirements-lint.txt
+      - name: actionlint
+        run: |
+          "$RUNNER_TEMP/actionlint" -color .github/workflows/*.yml
+          shellcheck .github/scripts/*.sh benchmarks/instructions/budget/*.sh
+      - name: zizmor
+        if: ${{ !cancelled() && steps.zizmor.outcome == 'success' }}
+        env:
+          # for the audits that ask GitHub about an action
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Exit 1 is an audit that could not run, such as a failed GitHub API call; a finding exits 11 to 14.
+          for attempt in 1 2 3; do
+            status=0
+            zizmor --no-progress .github/workflows/ || status=$?
+            if [ "$status" -ne 1 ] || [ "$attempt" -eq 3 ]; then exit "$status"; fi
+            sleep $(( attempt * 15 ))
+          done

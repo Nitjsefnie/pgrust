@@ -1,0 +1,99 @@
+name: codeql
+
+# Findings go to the Security tab and turn nothing red. The weekly run asks what a new query says about old code.
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', LICENSE, .gitignore, .github/*.json, pyright-baseline.json]
+  schedule:
+    - cron: '47 3 * * 3'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # On main one at a time and the newest commit next.
+  group: ${{ github.workflow == 'codeql' && format('codeql-{0}', github.ref) || format('codeql-called-{0}', github.run_id) }}
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, python]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+
+  # The workspace is too large for one job: whole, it had 12 of 40 queries done after 40 minutes. The parts below hold every
+  # source under crates/ once, but for vendored, generated and test code.
+  rust:
+    name: analyze (rust, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: gravity
+            paths: crates/gravity
+            ignore: target
+          - part: utils
+            paths: crates/backend/utils
+            ignore: target
+          - part: storage
+            paths: crates/backend/access, crates/backend/storage, crates/backend/replication, crates/backend/postmaster, crates/backend/libpq, crates/backend/tcop
+            ignore: target
+          # what the parts above leave
+          - part: backend
+            paths: crates/backend
+            ignore: crates/backend/utils, crates/backend/access, crates/backend/storage, crates/backend/replication, crates/backend/postmaster, crates/backend/libpq, crates/backend/tcop
+          - part: other
+            paths: crates
+            ignore: crates/gravity, crates/backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: rust
+          build-mode: none
+          config: |
+            paths: [${{ matrix.paths }}]
+            paths-ignore:
+              [
+                crates/postgres-18.6-reference, crates/gravity/lint, crates/gravity/fn/src/shims,
+                crates/backend/snowball/dict_snowball/src/stemmers, crates/backend/utils/mb/conv/src/maps,
+                '**/tests/**', '**/tests.rs', '**/*_tests.rs', '**/testdata/**', '**/bench/**', '**/benches/**',
+                ${{ matrix.ignore }}
+              ]
+            # counts and self-checks of the analysis, which take minutes and find nothing
+            query-filters:
+              - exclude:
+                  kind: [diagnostic, metric]
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:rust/${{ matrix.part }}

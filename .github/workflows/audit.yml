@@ -1,0 +1,28 @@
+name: audit
+on:
+  workflow_call:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '12 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow == 'audit' && format('audit-{0}', github.event_name == 'push' && github.sha || github.ref) || format('audit-called-{0}', github.run_id) }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit dependencies
+        uses: Nitjsefnie-Actions/dependency-audit@3c64837521fb13511d5e3c0cb92f9f30c1aa0b6d # v1.2.0
+        with:
+          ecosystems: 'cargo'
