@@ -159,7 +159,7 @@ impl<'a> Presences<'a> {
 
 /// What a reader stores for a column a part lacks: its `attmissingval` (a by-value word, or a by-reference image
 /// copied out of the relcache, so it outlives a relcache rebuild), NULL without one.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     Null,
     Word(u64),
@@ -229,43 +229,8 @@ fn fnv(h: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(h, |h, &b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// The fill of attribute `attno` (1-based) of `desc`: its missing value when it has one.
-pub fn fill_of(desc: &types_tuple::tupdesc::TupleDescData<'_>, attno: u32) -> PgResult<Fill> {
-    let i = attno as usize - 1;
-    let Some(att) = desc.attrs.get(i) else { return Ok(Fill::Null) };
-    if !att.atthasmissing || att.attisdropped {
-        return Ok(Fill::Null);
-    }
-    let Some(m) = desc.constr.as_ref().and_then(|c| c.missing.get(i)).filter(|m| m.am_present) else {
-        return Ok(Fill::Null);
-    };
-    if att.attbyval {
-        return Ok(Fill::Word(m.am_value.as_u64()));
-    }
-    let p = m.am_value.as_u64() as *const u8;
-    // SAFETY: a present by-reference attmissingval addresses its image in the relcache entry (varlena: a plain or
-    // short header, never toasted in pg_attribute's array; cstring: NUL-terminated; else attlen bytes).
-    let len = unsafe {
-        match att.attlen {
-            -1 => types_tuple::varatt::varsize_any(p),
-            -2 => core::ffi::CStr::from_ptr(p as *const core::ffi::c_char).to_bytes_with_nul().len(),
-            n => n as usize,
-        }
-    };
-    let mut img = crate::alloc::try_filled(len.div_ceil(8), 0u64, "fastadd")?.into_boxed_slice(); // alloc: Cold
-    // SAFETY: `img` holds at least `len` bytes; the source is `len` bytes (above).
-    unsafe { core::ptr::copy_nonoverlapping(p, img.as_mut_ptr() as *mut u8, len) };
-    Ok(Fill::Image(Arc::from(img), len))
-}
-
-/// The fills of `schemas`' columns under `desc` (one per column, schema order).
-pub fn fills(desc: &types_tuple::tupdesc::TupleDescData<'_>, schemas: &[ColSchema]) -> PgResult<Vec<Fill>> {
-    let mut out = crate::alloc::try_vec(schemas.len(), "fastadd")?;
-    for s in schemas {
-        out.push(fill_of(desc, s.attno)?);
-    }
-    Ok(out)
-}
+mod missing;
+pub use missing::{fill_of, fills};
 
 /// Stand-in parts' device number (`MemPartIo`): no file system's, so nothing keyed by a part's identity (its uuid:
 /// device, inode, length, footer) takes a stand-in for a file or for another stand-in.

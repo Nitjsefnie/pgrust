@@ -17,7 +17,8 @@ use types_error::{PgError, PgResult};
 use types_slot::SlotData;
 
 use crate::catalog::OpenedPart;
-use crate::scan::{codec_binding, decode_granule, store_cols, ColBuf, PartCursors, SliceBuf};
+use crate::fastadd::Fill;
+use crate::scan::{codec_binding, decode_granule, store_cols, ColBuf, Lacks, PartCursors, SliceBuf};
 
 /// Entries kept per relation: the granule being read and the one before it.
 const PER_REL: usize = 2;
@@ -32,14 +33,25 @@ struct Entry {
     /// The columns `cols` were decoded for: one a dependency's cascade drops (or a ROLLBACK TO brings back) changes the
     /// reader's columns and leaves the generation's key as it was.
     attnos: Vec<u32>,
+    /// What stands in `cols` for each column the part lacks, by its place: after a ROLLBACK TO the number may be another
+    /// column's, of another type and default.
+    filled: Vec<(usize, Fill)>,
     rows: u32,
     cols: Vec<ColBuf>,
 }
 
 impl Entry {
-    fn holds(&self, part: &Arc<OpenPart>, granule: u32, schemas: &[ColSchema]) -> bool {
-        self.granule == granule && std::ptr::eq(self.part.as_ptr(), Arc::as_ptr(part)) && self.attnos.iter().copied().eq(schemas.iter().map(|s| s.attno))
+    /// `same`: whether the reader's column at a place reads that fill.
+    fn holds(&self, part: &Arc<OpenPart>, granule: u32, schemas: &[ColSchema], same: impl Fn(usize, &Fill) -> bool) -> bool {
+        self.granule == granule && std::ptr::eq(self.part.as_ptr(), Arc::as_ptr(part)) && self.attnos.iter().copied().eq(schemas.iter().map(|s| s.attno)) && self.filled.iter().all(|(c, f)| same(*c, f))
     }
+}
+
+fn filled_of(lacks: Option<Lacks<'_>>) -> PgResult<Vec<(usize, Fill)>> {
+    let Some(l) = lacks else { return Ok(Vec::new()) };
+    let mut out = crate::alloc::try_vec(l.fills.len(), "pgrc row cache")?; // alloc: Cold
+    out.extend(l.fills.iter().cloned().enumerate().filter(|(c, _)| !l.present[*c]));
+    Ok(out)
 }
 
 fn attnos_of(schemas: &[ColSchema]) -> PgResult<Vec<u32>> {
@@ -134,17 +146,17 @@ fn take_slot(c: &mut Cache, relid: Oid, ncols: usize) -> Vec<ColBuf> {
 
 /// The scan's decoded granule `granule` of `part` (`rows` rows in `cols`, one for each of `schemas`) as it leaves it: when `relid` is
 /// armed and the granule is not held, `cols` go into the cache and a spare set of the same width comes back.
-pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), schemas: &[ColSchema], rows: u32, cols: &mut Vec<ColBuf>) {
+pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), (schemas, lacks): (&[ColSchema], Option<Lacks<'_>>), rows: u32, cols: &mut Vec<ColBuf>) {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if !c.armed.contains(&relid) || c.entries.iter().any(|e| e.holds(part, granule, schemas)) {
+        if !c.armed.contains(&relid) || c.entries.iter().any(|e| e.holds(part, granule, schemas, |c, f| lacks.is_some_and(|l| l.fills[c] == *f))) {
             return;
         }
         // without memory for its name the granule is not kept: a refetch decodes it
-        let Ok(attnos) = attnos_of(schemas) else { return };
+        let (Ok(attnos), Ok(filled)) = (attnos_of(schemas), filled_of(lacks)) else { return };
         let spare = take_slot(&mut c, relid, cols.len());
         let full = std::mem::replace(cols, spare);
-        c.entries.push(Entry { relid, part: Arc::downgrade(part), granule, attnos, rows, cols: full });
+        c.entries.push(Entry { relid, part: Arc::downgrade(part), granule, attnos, filled, rows, cols: full });
     });
 }
 
@@ -154,7 +166,7 @@ pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), schemas:
 pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, (granule, row): (u32, u32), slot: &mut SlotData<'mcx>) -> PgResult<()> {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let at = match c.entries.iter().position(|e| e.holds(&part.part, granule, schemas)) {
+        let at = match c.entries.iter().position(|e| e.holds(&part.part, granule, schemas, |c, f| f.is_of(desc, schemas[c].attno))) {
             Some(i) => i,
             None => {
                 let mut cols = take_slot(&mut c, relid, schemas.len());
@@ -166,9 +178,9 @@ pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &
                 }
                 let present = crate::fastadd::presence(schemas, fp, part_fp)?;
                 let fills = present.as_ref().map(|_| crate::fastadd::fills(desc, schemas)).transpose()?;
-                let lacks = present.as_deref().zip(fills.as_deref()).map(|(present, fills)| crate::scan::Lacks { present, fills });
+                let lacks = present.as_deref().zip(fills.as_deref()).map(|(present, fills)| Lacks { present, fills });
                 let rows = decode_granule(cursors_for(&mut c, relid, &part.part), codec_binding(), schemas, granule, &mut cols, lacks)?;
-                c.entries.push(Entry { relid, part: Arc::downgrade(&part.part), granule, attnos: attnos_of(schemas)?, rows, cols });
+                c.entries.push(Entry { relid, part: Arc::downgrade(&part.part), granule, attnos: attnos_of(schemas)?, filled: filled_of(lacks)?, rows, cols });
                 c.entries.len() - 1
             }
         };

@@ -1,0 +1,199 @@
+Parsed test spec with 1 sessions
+
+starting permutation: b int one back text two del rows r
+step b: BEGIN; SAVEPOINT s;
+step int: ALTER TABLE ra ADD c int DEFAULT 5;
+s1: NOTICE:  old (1,k1,5)
+step one: UPDATE ra SET k = 'x' WHERE id = 1;
+step back: ROLLBACK TO s;
+step text: ALTER TABLE ra ADD c text DEFAULT 'seven';
+s1: NOTICE:  old (2,k2,seven)
+step two: UPDATE ra SET k = 'y' WHERE id = 2 RETURNING *;
+id|k|c    
+--+-+-----
+ 2|y|seven
+(1 row)
+
+s1: NOTICE:  old (3,k3,seven)
+s1: NOTICE:  old (4,k4,seven)
+step del: DELETE FROM ra WHERE id IN (3, 4) RETURNING *;
+id|k |c    
+--+--+-----
+ 3|k3|seven
+ 4|k4|seven
+(2 rows)
+
+step rows: SELECT * FROM ra WHERE id < 6 ORDER BY id;
+id|k |c    
+--+--+-----
+ 1|k1|seven
+ 2|y |seven
+ 5|k5|seven
+(3 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b int one back int7 two del rows r
+step b: BEGIN; SAVEPOINT s;
+step int: ALTER TABLE ra ADD c int DEFAULT 5;
+s1: NOTICE:  old (1,k1,5)
+step one: UPDATE ra SET k = 'x' WHERE id = 1;
+step back: ROLLBACK TO s;
+step int7: ALTER TABLE ra ADD c int DEFAULT 7;
+s1: NOTICE:  old (2,k2,7)
+step two: UPDATE ra SET k = 'y' WHERE id = 2 RETURNING *;
+id|k|c
+--+-+-
+ 2|y|7
+(1 row)
+
+s1: NOTICE:  old (3,k3,7)
+s1: NOTICE:  old (4,k4,7)
+step del: DELETE FROM ra WHERE id IN (3, 4) RETURNING *;
+id|k |c
+--+--+-
+ 3|k3|7
+ 4|k4|7
+(2 rows)
+
+step rows: SELECT * FROM ra WHERE id < 6 ORDER BY id;
+id|k |c
+--+--+-
+ 1|k1|7
+ 2|y |7
+ 5|k5|7
+(3 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b int one back none two del rows r
+step b: BEGIN; SAVEPOINT s;
+step int: ALTER TABLE ra ADD c int DEFAULT 5;
+s1: NOTICE:  old (1,k1,5)
+step one: UPDATE ra SET k = 'x' WHERE id = 1;
+step back: ROLLBACK TO s;
+step none: ALTER TABLE ra ADD c int;
+s1: NOTICE:  old (2,k2,)
+step two: UPDATE ra SET k = 'y' WHERE id = 2 RETURNING *;
+id|k|c
+--+-+-
+ 2|y| 
+(1 row)
+
+s1: NOTICE:  old (3,k3,)
+s1: NOTICE:  old (4,k4,)
+step del: DELETE FROM ra WHERE id IN (3, 4) RETURNING *;
+id|k |c
+--+--+-
+ 3|k3| 
+ 4|k4| 
+(2 rows)
+
+step rows: SELECT * FROM ra WHERE id < 6 ORDER BY id;
+id|k |c
+--+--+-
+ 1|k1| 
+ 2|y | 
+ 5|k5| 
+(3 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b none one back int two del rows r
+step b: BEGIN; SAVEPOINT s;
+step none: ALTER TABLE ra ADD c int;
+s1: NOTICE:  old (1,k1,)
+step one: UPDATE ra SET k = 'x' WHERE id = 1;
+step back: ROLLBACK TO s;
+step int: ALTER TABLE ra ADD c int DEFAULT 5;
+s1: NOTICE:  old (2,k2,5)
+step two: UPDATE ra SET k = 'y' WHERE id = 2 RETURNING *;
+id|k|c
+--+-+-
+ 2|y|5
+(1 row)
+
+s1: NOTICE:  old (3,k3,5)
+s1: NOTICE:  old (4,k4,5)
+step del: DELETE FROM ra WHERE id IN (3, 4) RETURNING *;
+id|k |c
+--+--+-
+ 3|k3|5
+ 4|k4|5
+(2 rows)
+
+step rows: SELECT * FROM ra WHERE id < 6 ORDER BY id;
+id|k |c
+--+--+-
+ 1|k1|5
+ 2|y |5
+ 5|k5|5
+(3 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b text one back text8 two del rows r
+step b: BEGIN; SAVEPOINT s;
+step text: ALTER TABLE ra ADD c text DEFAULT 'seven';
+s1: NOTICE:  old (1,k1,seven)
+step one: UPDATE ra SET k = 'x' WHERE id = 1;
+step back: ROLLBACK TO s;
+step text8: ALTER TABLE ra ADD c text DEFAULT 'eight';
+s1: NOTICE:  old (2,k2,eight)
+step two: UPDATE ra SET k = 'y' WHERE id = 2 RETURNING *;
+id|k|c    
+--+-+-----
+ 2|y|eight
+(1 row)
+
+s1: NOTICE:  old (3,k3,eight)
+s1: NOTICE:  old (4,k4,eight)
+step del: DELETE FROM ra WHERE id IN (3, 4) RETURNING *;
+id|k |c    
+--+--+-----
+ 3|k3|eight
+ 4|k4|eight
+(2 rows)
+
+step rows: SELECT * FROM ra WHERE id < 6 ORDER BY id;
+id|k |c    
+--+--+-----
+ 1|k1|eight
+ 2|y |eight
+ 5|k5|eight
+(3 rows)
+
+step r: ROLLBACK;
+
+starting permutation: b text one back int two del rows r
+step b: BEGIN; SAVEPOINT s;
+step text: ALTER TABLE ra ADD c text DEFAULT 'seven';
+s1: NOTICE:  old (1,k1,seven)
+step one: UPDATE ra SET k = 'x' WHERE id = 1;
+step back: ROLLBACK TO s;
+step int: ALTER TABLE ra ADD c int DEFAULT 5;
+s1: NOTICE:  old (2,k2,5)
+step two: UPDATE ra SET k = 'y' WHERE id = 2 RETURNING *;
+id|k|c
+--+-+-
+ 2|y|5
+(1 row)
+
+s1: NOTICE:  old (3,k3,5)
+s1: NOTICE:  old (4,k4,5)
+step del: DELETE FROM ra WHERE id IN (3, 4) RETURNING *;
+id|k |c
+--+--+-
+ 3|k3|5
+ 4|k4|5
+(2 rows)
+
+step rows: SELECT * FROM ra WHERE id < 6 ORDER BY id;
+id|k |c
+--+--+-
+ 1|k1|5
+ 2|y |5
+ 5|k5|5
+(3 rows)
+
+step r: ROLLBACK;

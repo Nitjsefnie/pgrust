@@ -1443,7 +1443,7 @@ impl<'mcx> PgrcScanDescData<'mcx> {
             return;
         }
         let (Some(_), Some(pin)) = (&self.gen, &self.parts[self.cur_part].pin) else { return };
-        crate::rowcache::offer(self.rs_base.rs_rd.rd_id, (pin.part(), self.cur_granule), &self.schemas, self.rows_in_granule, &mut self.cols);
+        crate::rowcache::offer(self.rs_base.rs_rd.rd_id, (pin.part(), self.cur_granule), (&self.schemas, self.parts[self.cur_part].present.as_deref().map(|present| Lacks { present, fills: &self.fills })), self.rows_in_granule, &mut self.cols);
         self.rows_in_granule = 0;
     }
 

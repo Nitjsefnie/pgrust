@@ -29,7 +29,7 @@ fn two() -> [ColSchema; 2] {
 fn an_unarmed_relation_keeps_its_buffers() {
     disarm_all();
     let mut c = cols(11);
-    offer(1, (&a_part(1), 0), &two(), 5, &mut c);
+    offer(1, (&a_part(1), 0), (&two(), None), 5, &mut c);
     assert_eq!(c[0].datums[0], 11);
     assert!(held(1).is_empty());
 }
@@ -40,19 +40,19 @@ fn an_armed_relation_swaps_buffers_and_keeps_two_granules() {
     arm(2);
     let p = a_part(2);
     let mut c = cols(21);
-    offer(2, (&p, 0), &two(), 5, &mut c);
+    offer(2, (&p, 0), (&two(), None), 5, &mut c);
     assert_eq!(c.len(), 2);
     assert_eq!(c[0].datums[0], 0, "a spare set came back");
     c[0].datums[0] = 22;
-    offer(2, (&p, 1), &two(), 5, &mut c);
+    offer(2, (&p, 1), (&two(), None), 5, &mut c);
     c[0].datums[0] = 23;
-    offer(2, (&p, 2), &two(), 5, &mut c);
+    offer(2, (&p, 2), (&two(), None), 5, &mut c);
     assert_eq!(held(2), vec![1, 2]);
     assert_eq!(
         c[0].datums[0], 21,
         "the evicted granule's buffers are the spare: nothing allocated once warm"
     );
-    offer(2, (&p, 2), &two(), 5, &mut c);
+    offer(2, (&p, 2), (&two(), None), 5, &mut c);
     assert_eq!(held(2), vec![1, 2], "a held granule is not offered twice");
     disarm_all();
     assert!(held(2).is_empty());
@@ -65,9 +65,14 @@ fn a_granule_answers_only_for_the_columns_it_was_decoded_for() {
     disarm_all();
     arm(4);
     let p = a_part(4);
-    offer(4, (&p, 0), &two(), 5, &mut cols(41));
+    offer(4, (&p, 0), (&two(), None), 5, &mut cols(41));
     let found = |schemas: &[ColSchema]| {
-        CACHE.with(|c| c.borrow().entries.iter().any(|e| e.holds(&p, 0, schemas)))
+        CACHE.with(|c| {
+            c.borrow()
+                .entries
+                .iter()
+                .any(|e| e.holds(&p, 0, schemas, |_, _| true))
+        })
     };
     assert!(found(&two()));
     assert!(!found(&[int8_schema(2)]), "the first column dropped");
@@ -75,8 +80,44 @@ fn a_granule_answers_only_for_the_columns_it_was_decoded_for() {
         !found(&[int8_schema(1), int8_schema(3)]),
         "another column dropped after a ROLLBACK TO"
     );
-    offer(4, (&p, 0), &[int8_schema(2)], 5, &mut vec![ColBuf::new()]);
+    offer(
+        4,
+        (&p, 0),
+        (&[int8_schema(2)], None),
+        5,
+        &mut vec![ColBuf::new()],
+    );
     assert!(found(&[int8_schema(2)]) && found(&two()));
+    disarm_all();
+}
+
+/// A column added again after a ROLLBACK TO has the number of the one that went: a fill of the old one is none of its own.
+#[test]
+fn a_granule_answers_only_for_the_fills_it_was_decoded_with() {
+    disarm_all();
+    arm(6);
+    let p = a_part(7);
+    let fills = |v| [Fill::Null, Fill::Word(v)];
+    let present = [true, false];
+    let put = |v| {
+        let l = Lacks {
+            present: &present,
+            fills: &fills(v),
+        };
+        offer(6, (&p, 0), (&two(), Some(l)), 5, &mut cols(61));
+    };
+    let found = |v| {
+        CACHE.with(|c| {
+            let c = c.borrow();
+            c.entries
+                .iter()
+                .any(|e| e.holds(&p, 0, &two(), |c, f| fills(v)[c] == *f))
+        })
+    };
+    put(5);
+    assert!(found(5) && !found(7));
+    put(7);
+    assert!(found(5) && found(7), "another fill is another granule");
     disarm_all();
 }
 
@@ -86,9 +127,14 @@ fn a_granule_answers_only_for_the_part_it_was_decoded_from() {
     disarm_all();
     arm(5);
     let (old, new) = (a_part(5), a_part(6));
-    offer(5, (&old, 0), &two(), 5, &mut cols(51));
+    offer(5, (&old, 0), (&two(), None), 5, &mut cols(51));
     let found = |p: &Arc<OpenPart>| {
-        CACHE.with(|c| c.borrow().entries.iter().any(|e| e.holds(p, 0, &two())))
+        CACHE.with(|c| {
+            c.borrow()
+                .entries
+                .iter()
+                .any(|e| e.holds(p, 0, &two(), |_, _| true))
+        })
     };
     assert!(found(&old) && !found(&new));
     disarm_all();

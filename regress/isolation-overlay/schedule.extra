@@ -563,6 +563,7 @@ test: join-held-text
 test: pgrc-dropped-column-trigger
 test: cte-shared-with-set
 test: pgrc-rewritten-trigger
+test: pgrc-readded-trigger
 test: cursor-held-value
 test: srf-filter-subplan
 test: replan-two-refusals
