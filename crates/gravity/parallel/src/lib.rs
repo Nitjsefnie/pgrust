@@ -1113,7 +1113,10 @@ impl<'b, D: AsDerive + ?Sized> Leader<'_, 'b, D> {
             }
         };
         match (rerun, refill) {
-            (false, _) => entry.run_nested(exec, binding, members, &mut run),
+            (false, _) => {
+                step_ahead(entry, exec, plan, members)?;
+                entry.run_nested(exec, binding, members, &mut run)
+            }
             (true, false) => {
                 plan.reopen(members)?; // D2289: per-open state reset first
                 entry.rerun_nested(exec, binding, members, &mut run)
@@ -1124,6 +1127,17 @@ impl<'b, D: AsDerive + ?Sized> Leader<'_, 'b, D> {
             }
         }
     }
+}
+
+/// An Init's `members` asked ahead of their place (a one-time filter, by the feeder of an earlier pipeline) read what the
+/// rerun sets before them keep: those sets' members are stepped past now, their slots opened.
+pub fn step_ahead(entry: &mut Entry, exec: &mut Exec, plan: &dyn Plan, members: &[u16]) -> Result<()> {
+    for p in exec.next_pipeline() + 1..members.last().map_or(0, |&m| usize::from(m)) {
+        if plan.deferred(p) && plan.rerun_owner(p).is_some() {
+            entry.step_early(exec, p, |e, x| skip_in_wait(e, x, plan, p).map(drop))?;
+        }
+    }
+    Ok(())
 }
 
 /// D3014 S2' (Form I, inner widening), D3137: whether member `p` of a nested run (a rerun's, `rerun`: this rescan; an

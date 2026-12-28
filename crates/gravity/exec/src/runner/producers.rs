@@ -355,7 +355,10 @@ impl<'b> Leader<'_, 'b> {
             plan.after_pipeline(p, x)
         };
         match how {
-            Nested::Run => entry.run_nested(exec, binding, members, &mut run),
+            Nested::Run => {
+                gravity_parallel::step_ahead(entry, exec, plan, members)?;
+                entry.run_nested(exec, binding, members, &mut run)
+            }
             Nested::Rerun => {
                 plan.reopen(members)?; // D2289: per-open state reset first
                 entry.rerun_nested(exec, binding, members, &mut run)

@@ -397,6 +397,8 @@ pub struct Node {
     /// rescanned set files and unfiles its pins once per rescan, without a list allocated and freed each time.
     pins_spare: Vec<usize>,
     rerun_keep: Option<(u16, usize)>,
+    /// The pipeline inside whose call an Init runs ahead of its own place (`Entry::run_nested`), `usize::MAX` outside one.
+    pub(crate) ahead: usize,
     /// D1339 row C (DEV; review r2 F1): the running call's first pinned chunk (`hold` sets it to the held call's cursor, the
     /// nested run's pinned prefix; `reattach` puts the held call's back): a set's filed pins at or above it move at its next
     /// run, those under it trade places at its `reattach` (D2641).
@@ -489,7 +491,7 @@ impl Node {
         let sched = crate::lives::Schedule::of_in(&program, a);
         let exec_mark = a.mark();
         let rels = inner.rels_read();
-        let mut node = Node { builder: derive.identity(), cells: derive.cells(), inner, widest_arena: 0, exec_regions: regions, program, owner, state: NodeState::Built, image_bytes, exec_mark, arena, workers: Vec::new(), rels, depot_key: None, depot_seen: 0, slots, slot_life, opened, producers, later_claim: false, sorts_revoked: (0, 0), rerun_pins: Vec::new(), pins_spare: Vec::new(), rerun_keep: None, pin_floor: 0, pulls: Vec::new(), held_sites: Vec::new(), swept: core::cell::Cell::new(false), nested: 0, lane_depth: 0, handed: Vec::new(), late_rows: Vec::new(), counters: Counters::default(), spill, sched }; // alloc: Node
+        let mut node = Node { builder: derive.identity(), cells: derive.cells(), inner, widest_arena: 0, exec_regions: regions, program, owner, state: NodeState::Built, image_bytes, exec_mark, arena, workers: Vec::new(), rels, depot_key: None, depot_seen: 0, slots, slot_life, opened, producers, later_claim: false, sorts_revoked: (0, 0), rerun_pins: Vec::new(), pins_spare: Vec::new(), rerun_keep: None, ahead: usize::MAX, pin_floor: 0, pulls: Vec::new(), held_sites: Vec::new(), swept: core::cell::Cell::new(false), nested: 0, lane_depth: 0, handed: Vec::new(), late_rows: Vec::new(), counters: Counters::default(), spill, sched }; // alloc: Node
         node.inner.spill = &mut *node.spill as *mut SpillTable;
         node.inner.spill_index = 0;
         node
@@ -1716,7 +1718,7 @@ impl Node {
             // stream (D1638: a member's next run re-reads a kept Sort's stream; `drop_spills` ends it with the statement)
             let kept = self.slot_life.is_kept(slot);
             // (a pipeline run on demand ends after a later one opened the slot's number: that life is not `q`'s to end)
-            if kept || !self.holds_life(q as usize, slot) {
+            if kept || !self.holds_life(q as usize, slot) || self.waits_ahead(q as usize, slot, p) {
                 continue;
             }
             if flags & crate::lives::DUE_END != 0 && self.spill.stream(slot).life != 0 {
@@ -1738,6 +1740,12 @@ impl Node {
     fn holds_life(&self, q: usize, slot: u8) -> bool {
         let o = self.slot_life.opener(slot) as usize;
         o == q || self.sched.arms.run_of(q).is_some_and(|r| r.contains(&o))
+    }
+
+    /// Whether a reader of `slot`, producer `q`'s, still waits for its place in program order while an Init that runs ahead of
+    /// its own (`ahead`) finished pipeline `p`: what is due after `p` is due there, not yet.
+    fn waits_ahead(&self, q: usize, slot: u8, p: usize) -> bool {
+        self.ahead < p && (q.max(self.ahead) + 1..=self.program.last_consumer(q)).any(|r| !self.is_opened(r) && self.program.pipelines[r].consumes.contains(&slot))
     }
 
     /// Whether live slot `slot`'s life ended before producer `p` in program order, its free missed: it was due after a pipeline

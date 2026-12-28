@@ -466,14 +466,11 @@ fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_node
     all
 }
 
-/// Whether one-time qual `n` reads, through InitPlans, a store made past pipeline `k` (a WITH query's, or what a rerun set
-/// keeps for its owner): it opens as the runner steps past its filler, so a feeder at `k`'s place cannot ask yet.
+/// Whether one-time qual `n` reads, through InitPlans, a WITH query's store made past pipeline `k`: it opens as the runner
+/// steps past its filler, so a feeder at `k`'s place cannot ask yet. (What a rerun set keeps opens early: exec `step_early`.)
 fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> bool {
-    let (inits, ps, reruns) = (&gx.graph.init_plans, gx.pipelines(), &gx.graph.reruns);
-    let stored = |f: usize| inits.iter().any(|c| c.slot.is_some() && c.pipeline as usize == f);
-    let later = inits.iter().any(|i| i.slot.is_some() && i.pipeline as usize > k) || reruns.iter().any(|r| r.pipelines.iter().any(|&f| usize::from(f) > k));
-    let read_past = |f: usize, s: u8, set: &[u16]| (f + 1..ps.len()).any(|o| !set.contains(&(o as u16)) && gx.life_of(o, s).is_some_and(|l| l.0 as usize == f));
-    let kept = |f: usize| ps[f].desc.produces().is_some_and(|s| reruns.iter().any(|r| r.pipelines.contains(&(f as u16)) && read_past(f, s, &r.pipelines)));
+    let (inits, ps) = (&gx.graph.init_plans, gx.pipelines());
+    let later = inits.iter().any(|i| i.slot.is_some() && i.pipeline as usize > k);
     let names = |i: &gravity_decompose::graph::InitPlan<'_>, n: types_nodes::Node<'_>| {
         let mut hit = false;
         let known = gravity_decompose::expr::walk(n, &mut |x| {
@@ -487,7 +484,7 @@ fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> b
     while let Some(&i) = asked.get(at).filter(|_| later) {
         at += 1;
         for f in (0..ps.len()).filter(|&f| crate::frame::px::feeds(gx, inits[i].pipeline as usize, f)) {
-            if f > k && (stored(f) || kept(f)) {
+            if f > k && inits.iter().any(|c| c.slot.is_some() && c.pipeline as usize == f) {
                 return true;
             }
             for o in 0..inits.len() {

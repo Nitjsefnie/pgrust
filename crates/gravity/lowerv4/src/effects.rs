@@ -1693,6 +1693,7 @@ pub(crate) fn pipeline_acts<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRe
         Op::Join(JoinDesc::Build { keys, .. }) => of_list(&cx, keys, &PLAIN).acts,
         Op::Join(JoinDesc::Probe { clauses, keys, qual, .. }) => [clauses, keys, qual].iter().any(|l| of_list(&cx, l, &PLAIN).acts),
         Op::Append(AppendDesc::Feed { .. } | AppendDesc::Arm { .. } | AppendDesc::Union { .. }) => false,
+        Op::Append(AppendDesc::Merge { keys, .. }) => keys.iter().any(|key| key.own_family || op_user_code(gx, key.opno)),
         Op::Window(w) => window(w),
         Op::Running(r) => window(&r.win) || !same(&r.part),
         Op::Srf(d) => d.functions.iter().any(|f| of_expr(&cx, f.node, &PLAIN).acts) || of_list(&cx, d.tlist, &PLAIN).acts,

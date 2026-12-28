@@ -139,6 +139,8 @@ pub struct Exec {
     /// holds no error for a build past it. A WITH query pulled inside a build's own run fed that build too: its feeder's
     /// error was held for the build that was running, and the pull went on over the slots the hold had freed.
     nest_end: usize,
+    /// The rerun members an Init asked ahead of its place stepped past (`Entry::step_early`).
+    early: Vec<u16>,
 }
 
 /// `Exec::nest_end` of a run of `members` (program order).
@@ -792,7 +794,7 @@ impl Entry {
             return Err(e);
         }
         let empty_past = past_words(program.pipelines.len());
-        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER, nest_end: usize::MAX }) // alloc: Exec
+        Ok(Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id: binding as *const Binding<'_> as *const (), slot_salt: None, lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER, nest_end: usize::MAX, early: Vec::new() }) // alloc: Exec
     }
 
     pub fn run(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, call: Call) -> Result<Step> {
@@ -1059,7 +1061,13 @@ impl Entry {
     pub fn run_nested(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, members: &[u16], run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<()> {
         // an Init's members run once per execution: a lazy build of a member probe (its `lazy_for`) opens pending before it
         let _demand = crate::ahead_trace::demand(crate::ahead_trace::Origin::Nested, exec.node.program(), members.last().map_or(usize::MAX, |&m| m as usize));
-        self.run_nested_with(exec, binding, members, Some(&|p: &Program, m: u16| u16::try_from(p.pipelines[m as usize].lazy_for).ok().filter(|q| members.contains(q))), run)
+        let ahead = exec.node.ahead;
+        if members.last().is_some_and(|&m| usize::from(m) > exec.next_pipeline) {
+            exec.node.ahead = ahead.min(exec.next_pipeline);
+        }
+        let r = self.run_nested_with(exec, binding, members, Some(&|p: &Program, m: u16| u16::try_from(p.pipelines[m as usize].lazy_for).ok().filter(|q| members.contains(q))), run);
+        exec.node.ahead = ahead;
+        r
     }
 
     /// `run_nested`, with `lazy_of` naming each member that is the lazy build (D824) of a member probe: that probe (`None`:
@@ -1399,8 +1407,26 @@ impl Entry {
         self.skip_kept(exec, &owners, true)
     }
 
+    /// An Init whose members run ahead of their place (a one-time filter asked by the feeder of an earlier pipeline): `skip`
+    /// steps past `p`, a rerun set's member before them, now; the runner steps past it at its own place with nothing to do.
+    pub fn step_early(&mut self, exec: &mut Exec, p: usize, skip: impl FnOnce(&mut Entry, &mut Exec) -> Result<()>) -> Result<()> {
+        if exec.early.contains(&(p as u16)) {
+            return Ok(());
+        }
+        let (next, state) = (core::mem::replace(&mut exec.next_pipeline, p), exec.state);
+        skip(self, exec)?;
+        (exec.next_pipeline, exec.state) = (next, state);
+        exec.early.push(p as u16); // alloc: Exec
+        Ok(())
+    }
+
     fn skip_kept(&mut self, exec: &mut Exec, owners: &[usize], every: bool) -> Result<()> {
         let p = exec.next_pipeline;
+        if exec.early.contains(&(p as u16)) {
+            exec.next_pipeline += 1;
+            exec.state = ExecState::Running;
+            return Ok(());
+        }
         let split = exec.node.share(p, exec.grant(), 1);
         if let Err(e) = exec.node.defer_rerun(p, owners, every, split.breaker, split.images.bytes) {
             exec.state = ExecState::Failed;
@@ -1872,7 +1898,7 @@ impl Entry {
         // D732: a COPY mark's scan emits the stopped row's stored datum alone
         node.set_copies(Some(r.positions));
         let empty_past = past_words(node.program().pipelines.len());
-        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER, nest_end: usize::MAX }; // alloc: Exec
+        let mut exec = Exec { node, key, state: ExecState::Ready, calls: 0, next_pipeline: 0, binding_id, slot_salt: None, lease: r.lease, empty: 0, empty_by: Vec::new(), fed_empty: Vec::new(), empty_past, resume_next: false, nest_owner: NO_OWNER, nest_end: usize::MAX, early: Vec::new() }; // alloc: Exec
         let mut ran = Ok(());
         while exec.next_pipeline < stopped && ran.is_ok() {
             let q = exec.next_pipeline;
