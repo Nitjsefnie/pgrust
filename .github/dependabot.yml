@@ -22,6 +22,52 @@ updates:
   # The workspace and the crash simulator. The proofs' lock files are left out: some eighty of them, and nothing they build ships.
   - package-ecosystem: cargo
     directories: [/, /crash-simulator]
+    # What the manifests take from a registry, held to them by scripts/ci/dependabot_allow.py: a check takes about a minute, and
+    # the workspace's own crates would each get one.
+    allow:
+      - dependency-name: aes
+      - dependency-name: antithesis-instrumentation
+      - dependency-name: antithesis_sdk
+      - dependency-name: blowfish
+      - dependency-name: brotli-decompressor
+      - dependency-name: cast5
+      - dependency-name: cbc
+      - dependency-name: cc
+      - dependency-name: cfb-mode
+      - dependency-name: cipher
+      - dependency-name: clap
+      - dependency-name: cty
+      - dependency-name: des
+      - dependency-name: ecb
+      - dependency-name: foreign-types
+      - dependency-name: hashbrown
+      - dependency-name: libc
+      - dependency-name: loom
+      - dependency-name: lz4_flex
+      - dependency-name: memchr
+      - dependency-name: mimalloc
+      - dependency-name: miniz_oxide
+      - dependency-name: num-bigint
+      - dependency-name: num-traits
+      - dependency-name: openssl
+      - dependency-name: openssl-src
+      - dependency-name: openssl-sys
+      - dependency-name: pkg-config
+      - dependency-name: postgres
+      - dependency-name: rand
+      - dependency-name: rand_chacha
+      - dependency-name: regex
+      - dependency-name: rustc-hash
+      - dependency-name: serde
+      - dependency-name: serde_json
+      - dependency-name: sha2
+      - dependency-name: shuttle
+      - dependency-name: simdutf8
+      - dependency-name: snap
+      - dependency-name: toml
+      - dependency-name: wasm-encoder
+      - dependency-name: wasmtime
+      - dependency-name: zstd
     schedule:
       interval: weekly
       day: wednesday

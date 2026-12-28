@@ -6,7 +6,7 @@ on:
   workflow_call:
   push:
     branches: [main]
-    paths: ['**.rs', '**/Cargo.toml', Cargo.lock, rust-toolchain.toml, scripts/ci/rust_changed.py, .github/workflows/rust-checks.yml]
+    paths: ['**.rs', '**/Cargo.toml', Cargo.lock, rust-toolchain.toml, scripts/ci/rust_changed.py, scripts/ci/dependabot_allow.py, .github/dependabot.yml, .github/workflows/rust-checks.yml]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,9 @@ jobs:
           python-version: '3.15'
       - name: rustfmt
         run: python3 scripts/ci/rust_changed.py fmt "$PGRUST_BASE"
+      - name: Dependabot's list of registry packages
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/dependabot_allow.py
 
   clippy:
     runs-on: ubuntu-latest
