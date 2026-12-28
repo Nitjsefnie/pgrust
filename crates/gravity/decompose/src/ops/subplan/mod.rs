@@ -71,7 +71,7 @@ pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> R
                 b.graph.cte_reads.push(crate::facts::demand::cte::CteRead { plan_id: s.plan_id, cols });
                 let open = b.plan(root)?;
                 let open = crate::ops::shared::union::settle(&mut b.graph, open);
-                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) {
+                let slot = match reprojects(b, &open) || read_on_demand(b, s.plan_id, sorted_run(b, &open)) || read_by_arm(b, s.plan_id) {
                     true => crate::ops::shared::breaker::close(b, open, BreakerKind::Materialize, ROW_LAYOUT, Budget::Share, Spill::Runs, Kind::CteScan, id)?,
                     false => crate::ops::shared::breaker::spool(b, open, Kind::CteScan, id)?,
                 };
@@ -263,6 +263,29 @@ fn read_on_demand(b: &Builder<'_, '_>, plan_id: i32, sorted: bool) -> bool {
         }
     });
     all == 0 || (inside > 0 && all > 1) || ctes > 1 || (ctes == 1 && all > in_ctes) || (sorted && all > 1)
+}
+
+/// Whether an arm of a union that may be read again (below a nest loop's inner side, or in a subplan) scans CTE `plan_id`:
+/// such an arm reads the CTE's store from its start at every open (lowerv4 rerun/inner_arms.rs `cte_arm`), so it needs one.
+fn read_by_arm(b: &Builder<'_, '_>, plan_id: i32) -> bool {
+    use crate::rerun::each_node;
+    let mut hit = false;
+    let mut arms = |root: Node<'_>| {
+        each_node(root, &mut |n| {
+            if matches!(n.node_tag(), NodeTag::T_Append | NodeTag::T_MergeAppend) {
+                each_node(n, &mut |x| hit |= x.as_cte_scan().is_some_and(|c| c.ctePlanId == plan_id));
+            }
+        })
+    };
+    b.stmt.subplans.iter().flatten().for_each(&mut arms);
+    if let Some(root) = b.stmt.planTree {
+        each_node(root, &mut |n| {
+            if let Some(inner) = n.as_nest_loop().and_then(|_| n.as_plan()?.righttree) {
+                arms(inner);
+            }
+        });
+    }
+    hit
 }
 
 /// Each SubPlan in expression tree `n` (`read_on_demand`'s hashed sets).

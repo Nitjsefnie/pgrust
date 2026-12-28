@@ -38,7 +38,7 @@ use gravity_decompose::catalog::expr_type;
 use gravity_decompose::join::JoinDesc;
 use gravity_decompose::ops::shared::append::{AppendDesc, PruneDesc};
 use gravity_decompose::ops::shared::srf::SrfPlace;
-use gravity_decompose::ops::shared::subplan::{SubForm, SubLink};
+use gravity_decompose::ops::shared::subplan::SubForm;
 use gravity_decompose::catalog::typefacts::{facts_of, TypeFacts};
 use gravity_decompose::{Am, Op, Source};
 use gravity_ir::builder::{FunctionBuilder, ProgramBuilder};
@@ -330,7 +330,7 @@ fn once(gx: &Gx<'_, '_>, q: usize) -> bool {
 /// D3789: feed `f` reads a CTE's store that no rerun set re-runs (a CteScan arm), read again from its start at every open.
 pub(crate) fn cte_arm(gx: &Gx<'_, '_>, f: usize) -> bool {
     let Source::Breaker { slot } = gx.pipelines()[f].source else { return false };
-    gx.life_of(f, slot).is_some_and(|l| gx.graph.init_plans.iter().any(|i| i.pipeline == l.0 && matches!(i.link, SubLink::Cte)) && once(gx, l.0 as usize))
+    gx.life_of(f, slot).is_some_and(|l| crate::ops::ctescan::lower::stored(gx, l.0 as usize) && once(gx, l.0 as usize))
 }
 
 /// D3789 x D3782: feed `f` is a CteScan arm (`cte_arm`) whose ops S2b streams (`arm_body`, with its hashed probes).
