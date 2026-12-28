@@ -332,6 +332,9 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
     if let Some(s) = site.filter(|_| k < gx.pipelines().len() && ident != k || px.site_pins.iter().any(|p| p.1 == ik)) {
         px.site_pins.push((s, ik)); // alloc: Program
     }
+    if let Some(s) = site {
+        crate::rerun::spool::site::pin_shared(px, s, ik);
+    }
     if let Some(d) = outer {
         px.set_site(k, d);
     }

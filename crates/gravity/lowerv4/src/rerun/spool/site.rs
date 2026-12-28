@@ -265,6 +265,21 @@ fn pin_set<'g>(px: &Px<'g, '_>, w: &[Entry], k: Key, kf: usize) -> Option<PgVec<
     Some(out)
 }
 
+/// Site `site` pinned to pipeline `q`'s source where another source reads the same relation by the same index: the walk order
+/// may cross two sites that drive no pipeline.
+pub(crate) fn pin_shared(px: &mut Px<'_, '_>, site: usize, q: usize) {
+    let source = &px.gx.pipelines()[q].source;
+    let Some(k) = key(source).filter(|_| !matches!(source, Source::Range { am: Am::Heap, .. })) else { return };
+    if px.shared_scans.is_none() {
+        let mut keys: Vec<Key> = crate::rerun::inner_arms_index::entries(px.gx).iter().filter_map(|e| e.1).collect(); // alloc: Program
+        keys.sort_unstable();
+        px.shared_scans = Some(keys.chunk_by(|a, b| a == b).filter(|c| c.len() > 1).map(|c| c[0]).collect()); // alloc: Program
+    }
+    if px.shared_scans.as_ref().is_some_and(|s| s.binary_search(&k).is_ok()) && !px.site_pins.iter().any(|p| p.0 == site) {
+        px.site_pins.push((site, q)); // alloc: Program
+    }
+}
+
 /// D3769: `draft` numbered next and pinned to fill pipeline `kf`'s source, the sites `pins` names to theirs.
 fn pin_site(px: &mut Px<'_, '_>, draft: SiteDesc, pins: PgVec<'_, (usize, usize)>, kf: usize) -> usize {
     let site = px.add_site(draft);

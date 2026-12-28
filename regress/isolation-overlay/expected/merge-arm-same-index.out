@@ -1,0 +1,44 @@
+Parsed test spec with 1 sessions
+
+starting permutation: none some other twice limits lateral
+step none: select count(*), sum(id) from few where g > 0; create temp table r as select a.id from (select distinct id, g from few) a join many b on a.g = b.id union all (select id from few where id < 0 union select id from many where id < 0); select count(*), sum(id) from r; drop table r;
+count|sum
+-----+---
+   35|715
+(1 row)
+
+count|sum
+-----+---
+   35|715
+(1 row)
+
+step some: create temp table r as select a.id from (select distinct id, g from few) a join many b on a.g = b.id union all (select id from few where id < 0 union select id from many where id between 3 and 4); select count(*), sum(id) from r; drop table r;
+count|sum
+-----+---
+   37|722
+(1 row)
+
+step other: create temp table r as select a.id from (select distinct id, g from few) a join many b on a.g = b.id union all (select id from few where id < 0 union select g from many where id < 3 order by 1); select count(*), sum(id) from r; drop table r;
+count|sum
+-----+---
+   37|718
+(1 row)
+
+step twice: create temp table r as select a.id, b.id b from (select distinct id, g from few) a join many b on b.g = a.g and b.id < 9 union all (select id, g from many where g = 2 and id < 20 union select id, g from many where g = 3 and id < 20) union all select a.id, b.id from (select distinct id, g from few where id < 9) a join many b on b.g = a.g and b.id > 390; select count(*), sum(id), sum(b) from r; drop table r;
+count| sum| sum
+-----+----+----
+   68|1069|4974
+(1 row)
+
+step limits: create temp table r as select a.id from (select distinct id, g from few) a join many b on a.g = b.id union all (select id from (select id from many where id > 5 union all select id from many where id > 390) m order by id limit 4); select count(*), sum(id) from r; drop table r;
+count|sum
+-----+---
+   39|745
+(1 row)
+
+step lateral: create temp table r as select a.id, l.id b from (select distinct id, g from few) a cross join lateral (select id from many where id = a.g union all select id from many where id = a.g + 100) l union all (select id, 0 from many where id < 3 union select id, 1 from many where id between 5 and 6); select count(*), sum(id), sum(b) from r; drop table r;
+count| sum| sum
+-----+----+----
+   79|1549|4242
+(1 row)
+

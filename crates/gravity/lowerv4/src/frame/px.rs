@@ -269,6 +269,9 @@ pub struct Px<'g, 'p> {
     /// D3769: the sites exec admit pairs with a named source ahead of its walk order, `(site, the view index of the
     /// pipeline whose source it reads)` (rerun/spool/site.rs `walk_site`; the program's `V4Descs::site_pins`).
     pub(crate) site_pins: Vec<(usize, usize)>,
+    /// The relation and index of every source that shares them with another one, made at its first use (rerun/spool/site.rs
+    /// `pin_shared`).
+    pub(crate) shared_scans: Option<Vec<crate::rerun::spool::site::Key>>,
     /// v5 errorhold: graph pipelines that depart under a recheck licence (`licensed`): emit sets their `Pipeline::recheck`.
     pub(crate) recheck: Vec<usize>,
     /// D1922 (the portal-kind fact): graph pipelines served only to a reader that takes every row (`whole_read`): emit sets
@@ -377,6 +380,7 @@ impl<'g, 'p> Px<'g, 'p> {
             recheck: Vec::new(),
             held_at: Vec::new(),
             site_pins: Vec::new(),
+            shared_scans: None,
             whole_read: Vec::new(),
             ahead: Vec::new(),
             lazy_raises: Default::default(),

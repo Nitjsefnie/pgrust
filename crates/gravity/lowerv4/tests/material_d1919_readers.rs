@@ -77,10 +77,8 @@ fn in_walk_order(rel: &str, want: &[u32]) {
     assert_eq!(sites(rel), w, "{rel}: sites");
 }
 
-/// Exec admit's pairing (admit.rs `registry`): each site, in site order, takes the first unused walk source of its relation
-/// and index, else the first. Each site pairs its own source (the same columns), but over a key whose sources are all heap
-/// ranges, where any pairing reads the right rows. `distinct` keys must have one column list per source, so a crossed
-/// pair shows.
+/// Every site pairs its own source as exec admit pairs them (`paired_pinned`). `distinct` keys must have one column list per
+/// source, so a crossed pair shows.
 fn paired(rel: &str, distinct: &[(u32, u32)]) {
     let w = walk_src(rel);
     for &(r, i) in distinct {
@@ -89,13 +87,7 @@ fn paired(rel: &str, distinct: &[(u32, u32)]) {
         cols.dedup();
         assert!(n > 1 && cols.len() == n, "{rel}: ({r}, {i}) has no distinct column lists: {cols:?}");
     }
-    let mut used = vec![false; w.len()];
-    for s in sites(rel) {
-        let same = |e: &(Key, bool)| (e.0 .0, e.0 .1) == (s.0, s.1);
-        let i = (0..w.len()).find(|&i| !used[i] && same(&w[i])).or_else(|| (0..w.len()).find(|&i| same(&w[i]))).unwrap_or_else(|| panic!("{rel}: no source for {s:?}"));
-        used[i] = true;
-        assert!(w.iter().filter(|e| same(e)).all(|e| e.1) || w[i].0 == s, "{rel}: site {s:?} pairs {:?}", w[i].0);
-    }
+    paired_pinned(rel);
 }
 
 /// Exec admit's walk with each source's plan node (admit.rs `sources`' node id, which a pinned site names).

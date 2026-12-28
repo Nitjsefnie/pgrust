@@ -566,3 +566,4 @@ test: pgrc-rewritten-trigger
 test: cursor-held-value
 test: srf-filter-subplan
 test: replan-two-refusals
+test: merge-arm-same-index

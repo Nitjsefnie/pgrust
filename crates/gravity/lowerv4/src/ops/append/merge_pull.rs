@@ -225,7 +225,9 @@ pub(crate) fn make<'g>(px: &mut Px<'g, '_>, k: usize, m: &Merge<'_>, cols: &type
             Some(_) => None,
             None => {
                 let Some(draft) = px.take_site(q) else { bug(p.node_id, "a pull-form arm's source drafted no site") };
-                Some(px.add_site(draft))
+                let site = px.add_site(draft);
+                crate::rerun::spool::site::pin_shared(px, site, q);
+                Some(site)
             }
         };
         let skip = prune.filter(|_| reopen.is_none()).map(|pr| (kind_impl::<crate::face::source::PruneImpl>(&node, crate::face::kinds::KindId::SrcPrune).0)(px, q, a as u16, m.arms.len() as u16, pr, node));

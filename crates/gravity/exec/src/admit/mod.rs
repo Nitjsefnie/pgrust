@@ -881,15 +881,20 @@ fn registry(program: &Program, graph: &PipelineGraph<'static>, pstmt: &'static P
     }
     let mut used = vec![false; all.len()]; // alloc: Program
     // D3769: a pinned site (V4Descs `site_pins`: a plan Material's pulled child, and the sites of its relation and index
-    // numbered before it) takes its named source first, so no site the walk order pairs can take it; fail closed when no
+    // numbered before it; a merge's arm and a nest's inner whose relation and index another source reads too) takes its named source first, so no site the walk order pairs can take it; fail closed when no
     // source of that node fits the site
     let mut pinned: Vec<Option<usize>> = vec![None; program.sites.len()]; // alloc: Program
-    for &(si, node) in program.v4.as_deref().map_or(&[][..], |d| &d.site_pins[..]) {
+    let pins = program.v4.as_deref().map_or(&[][..], |d| &d.site_pins[..]);
+    // the sources by plan node: a self-join of thousands of partitions pins each of its scans
+    let mut by_node: Vec<usize> = if pins.is_empty() { Vec::new() } else { (0..all.len()).collect() }; // alloc: Program
+    by_node.sort_by_key(|&i| (all[i].1, i));
+    for &(si, node) in pins {
         let Some(site) = program.sites.get(si as usize).filter(|s| s.is_source()) else {
             return Ok(refuse("hosts", format!("a pinned site {si} that is no source site"))); // alloc: Cold
         };
         // a second site over that source (a make run twice) takes the used source's recipe base, as the walk order's does
-        let of_node = |unused: bool| (0..all.len()).find(|&i| (!unused || !used[i]) && all[i].1 == node && site_fits(site, all[i].0));
+        let of = &by_node[by_node.partition_point(|&i| all[i].1 < node)..by_node.partition_point(|&i| all[i].1 <= node)];
+        let of_node = |unused: bool| of.iter().copied().find(|&i| (!unused || !used[i]) && site_fits(site, all[i].0));
         let Some(i) = of_node(true).or_else(|| of_node(false)) else {
             return Ok(refuse("hosts", format!("no graph source of node {node} for pinned site relation {}", site.relation))); // alloc: Cold
         };

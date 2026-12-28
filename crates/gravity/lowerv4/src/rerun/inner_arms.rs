@@ -509,6 +509,9 @@ fn make_arm<'g>(px: &mut Px<'g, '_>, ik: usize, kf: usize, a: usize) -> Arm<'g> 
         d
     });
     let site = draft.map(|d| crate::rerun::inner_arms_index::site(px, kf, d)); // an index arm's where exec admit pairs it
+    if let Some(s) = site {
+        crate::rerun::spool::site::pin_shared(px, s, kf);
+    }
     px.set_pipeline_site(kf, site); // a row mark's recheck finds the marked relation's producer here (marks.rs)
     for p in px.protos[protos..].iter_mut().filter(|p| p.site == DRAFT_SITE) {
         p.site = site.map_or(-1, |s| s as i16);
