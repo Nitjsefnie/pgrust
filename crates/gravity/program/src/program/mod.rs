@@ -184,14 +184,17 @@ pub fn lazy_probe(ps: &[Pipeline], i: usize) -> usize {
         seen.push(q); // alloc: Program
         todo.push(probe); // alloc: Program
         let Some(s) = ps[q].produces() else { continue };
+        let mut read = false;
         for r in q + 1..ps.len() {
             if ps[r].consumes.contains(&s) {
+                read = true;
                 last = last.max(r);
                 if next(r).is_some() {
                     todo.push(r); // alloc: Program
                 }
             }
-            if ps[r].produces() == Some(s) {
+            // (before the first reader it is the next arm of the same production)
+            if read && ps[r].produces() == Some(s) {
                 break;
             }
         }

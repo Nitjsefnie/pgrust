@@ -362,10 +362,10 @@ impl State {
         program.consumers_of(gravity_program::LifeId(q as u16)).map(|r| self.runs_in(program, r)).try_fold(None, |m, r| r.map(|r| m.max(Some(r)))).flatten()
     }
 
-    /// The top-level pipeline during whose run pipeline `r` runs: itself, else its rerun set's owner's, its waiting probe's
-    /// (a lazy build), or its pulled set's last reader's. Each step goes to a later pipeline, so the walk ends.
+    /// The top-level pipeline during whose run pipeline `r` runs: itself, else its rerun set's owner's, the last probe's that
+    /// may wait for it (a lazy build, which the first arm with a row runs), or its pulled set's last reader's. Each step goes to a later pipeline, so the walk ends.
     fn runs_in(&self, program: &Program, r: usize) -> Option<usize> {
-        let host = self.rerun_owner(r).or_else(|| usize::try_from(program.pipelines[r].lazy_for).ok());
+        let host = self.rerun_owner(r).or_else(|| usize::try_from(program.pipelines[r].lazy_for).ok().map(|q| gravity_program::lazy_probe(&program.pipelines, r).max(q)));
         match host {
             Some(h) => (h > r && h < program.pipelines.len()).then(|| self.runs_in(program, h)).flatten(),
             None if self.deferred(r) => self.read_until(program, r),
@@ -534,14 +534,21 @@ mod drained_tests {
 
     /// Pipeline 0's store read by 1 and by 2, 1 read by 3, 2 and 3 by 4, 4 by the sink; `lazy`: 1 is 3's lazy build.
     fn until(sets: Vec<Set>, lazy: bool) -> Option<usize> { // alloc: Cold
+        read_until(sets, if lazy { &[(1, 3)] } else { &[] }, &[&[], &[0], &[0], &[1], &[2, 3], &[4]])
+    }
+
+    /// Pipeline 0's last reader, pipeline i producing slot i (the last one the sink) and reading `reads[i]`; `lazy`: (build, probe).
+    fn read_until(sets: Vec<Set>, lazy: &[(usize, i16)], reads: &[&[u8]]) -> Option<usize> { // alloc: Cold
         let st = Arena::new(1 << 16);
         let sites = [SiteDesc::range_source(st.handle(), 7, &[1])];
         let layout = Layout { nsites: 1, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
         let agg = |s| End::Breaker(Breaker::sized(BreakerKind::PlainAgg, 64).in_slot(s));
-        let one = Pipeline { lazy_for: if lazy { 3 } else { -1 }, ..Pipeline::eligible(0, agg(1), 10).consuming(&[0]) };
-        let read = Pipeline::serial(-1, End::Sink, gravity_program::Reason::NoDrivingSite).consuming(&[4]);
-        let pipes = [Pipeline::eligible(0, agg(0), 10), one, Pipeline::eligible(0, agg(2), 10).consuming(&[0]), Pipeline::eligible(0, agg(3), 10).consuming(&[1]), Pipeline::eligible(0, agg(4), 10).consuming(&[2, 3]), read];
-        let p = gravity_program::Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.map(|p| (p, Code::hand(super::ctescan::raw::test_noop))));
+        let pipes = reads.iter().enumerate().map(|(i, r)| {
+            let p = if i + 1 == reads.len() { Pipeline::serial(-1, End::Sink, gravity_program::Reason::NoDrivingSite) } else { Pipeline::eligible(0, agg(i as u8), 10) };
+            let lazy_for = lazy.iter().find(|l| l.0 == i).map_or(-1, |l| l.1);
+            (r.iter().fold(Pipeline { lazy_for, ..p }, |p, &s| p.consuming_in(st.handle(), s)), Code::hand(super::ctescan::raw::test_noop))
+        });
+        let p = gravity_program::Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.collect::<Vec<_>>()); // alloc: Cold
         let mut s = State::default();
         s.asks.with_vec(|v| v.extend(sets.iter().map(|l| l.answers()))); // alloc: Cold
         s.lives.with_vec(|v| v.extend(sets.into_iter().map(|l| Box::new(l) as Box<dyn Live>))); // alloc: Cold
@@ -553,6 +560,8 @@ mod drained_tests {
         assert_eq!(until(vec![], false), Some(2), "both readers in program order"); // alloc: Cold
         assert_eq!(until(vec![], true), Some(3), "a lazy build runs in its probe's wait"); // alloc: Cold
         assert_eq!(until(vec![Set(vec![2], None)], false), Some(4), "a pulled reader runs in its own reader"); // alloc: Cold
+        // pipeline 1 is 2's lazy build, and 3 probes its table too: with no row in 2, 3 runs the build
+        assert_eq!(read_until(vec![], &[(1, 2)], &[&[], &[0], &[0, 1], &[1], &[2, 3], &[4]]), Some(3), "a lazy build runs in the last wait of its probes"); // alloc: Cold
         assert_eq!(until(vec![Set(vec![1, 3], None)], false), Some(4), "a pulled set's member, through its last"); // alloc: Cold
         assert_eq!(until(vec![Set(vec![1], Some(4))], false), Some(4), "a rerun member runs in its owner"); // alloc: Cold
         assert_eq!(until(vec![Set(vec![2, 3, 4, 5], None)], false), None, "a set nothing reads: an InitPlan's"); // alloc: Cold

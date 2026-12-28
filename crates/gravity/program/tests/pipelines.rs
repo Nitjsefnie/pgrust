@@ -379,6 +379,15 @@ mod wide {
         let arms = build(&[Pipeline::eligible(0, produce(0), 10), lazy, other, probe.consuming_in(a, 0), probe, Pipeline::eligible(0, produce(2), 10), other.consuming_in(a, 2)]);
         assert_eq!((arms.last_consumer(0), arms.last_consumer(1)), (4, 4));
         assert!(arms.slots.is_live(4, 0) && !arms.slots.is_live(5, 0));
+        // the build's feeder is itself a union: its next arm is no end of what the build reads
+        let mut arm = Pipeline::eligible(0, produce(1), 10);
+        arm.lazy_for = 4;
+        let mut first_arm = arm.consuming_in(a, 0);
+        first_arm.lazy_for = 4;
+        let mut fed = Pipeline::eligible(0, produce(2), 10).consuming_in(a, 1);
+        fed.lazy_for = 4;
+        let unions = build(&[Pipeline::eligible(0, produce(0), 10), first_arm, arm, fed, other.consuming_in(a, 0).consuming_in(a, 2), other.consuming_in(a, 2)]);
+        assert_eq!(unions.last_consumer(0), 5, "the second arm's first row may run the build and its feeders");
         // two builds, each waiting in a probe of its own: the later one frees it
         let mut second = lazy;
         second.lazy_for = 4;
