@@ -516,7 +516,7 @@
     "crates/backend/nodes/tidbitmap/src/lib.rs": 1312,
     "crates/backend/nodes/tidbitmap/src/tests.rs": 595,
     "crates/backend/optimizer/path/costsize/src/fma_tests.rs": 1127,
-    "crates/backend/optimizer/path/costsize/src/lib.rs": 5023,
+    "crates/backend/optimizer/path/costsize/src/lib.rs": 4999,
     "crates/backend/optimizer/path/equivclass/src/lib.rs": 2310,
     "crates/backend/optimizer/path/indxpath/src/lib.rs": 2891,
     "crates/backend/optimizer/plan/planner/src/agg_algebra.rs": 1964,
