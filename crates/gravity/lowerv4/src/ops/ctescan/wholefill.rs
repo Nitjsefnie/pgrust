@@ -12,7 +12,7 @@
 //! Under this road such a plan is filled as D3040's when it neither acts nor locks (no VOLATILE call by the InitPlan's
 //! effects, no FOR UPDATE, the statement acting nowhere), every reader reads its source whole (no LIMIT bound, no gate,
 //! no named cursor's stream, no LIMIT step: lower.rs `fills_alone`, `stops_early`), and the CTE's own pipeline runs
-//! whole before any row can leave the statement (`Px::ahead_of_rows`: every reader comes before the statement's first
+//! whole before any row can leave the statement (`Gx::ahead_of_rows`: every reader comes before the statement's first
 //! emitting pipeline, none in a rerun set or run on demand), its plan calling no user code (`acting_side`, D3587's
 //! hidden calls). The fill then holds v5 errorhold's licence (`Px::run_ahead`, `Departure::Ahead`): an error raised
 //! before a row left the statement, the plan's or a reader's, re-runs the statement in plan order (exec
@@ -65,7 +65,7 @@ fn init_plan<'g, 'p>(gx: &Gx<'g, 'p>, k: usize) -> Option<&'g InitPlan<'p>> {
 /// Whether CTE `k`'s plan, which may raise, may run whole ahead of its readers under v5 errorhold's licence: the road is
 /// on, the plan may raise but neither acts (no VOLATILE call by the InitPlan's effects) nor locks rows, the statement
 /// acts nowhere and the lowering is not the plan-order run's (`denying`), its pipeline runs whole before any row can leave
-/// the statement (`Px::ahead_of_rows`) and neither it nor what feeds it calls user code (`Px::run_ahead`'s tests, read
+/// the statement (`Gx::ahead_of_rows`) and neither it nor what feeds it calls user code (`Px::run_ahead`'s tests, read
 /// here without granting). A quiet plan is D3040's own (`false`).
 pub(crate) fn licensable(px: &Px<'_, '_>, k: usize) -> bool {
     let gx = px.gx;
@@ -81,7 +81,7 @@ pub(crate) fn licensable(px: &Px<'_, '_>, k: usize) -> bool {
         && !lock()
         && !gx.graph.acts
         && !gravity_decompose::effects::denying()
-        && px.ahead_of_rows(k)
+        && px.gx.ahead_of_rows(k)
         && !crate::effects::visible::hashjoin::acting_user_fn(gx, k)
         && !hides()
 }

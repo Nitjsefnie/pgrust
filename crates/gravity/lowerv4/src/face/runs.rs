@@ -6,7 +6,7 @@ use gravity_decompose::catalog::typefacts::{facts_of, TypeFacts};
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{StackSlot, Type, Value};
 use gravity_kernels::host_abi as h;
-use gravity_program::{DictRef, SiteDesc};
+use gravity_program::{DictRef, NumTypmod, SiteDesc};
 use mcx::{CollectIn, GrowIn, Mcx, PgBox, PgVec};
 use types_nodes::list::NodeList;
 
@@ -255,6 +255,8 @@ fn shape(node: i32, why: &'static str) -> ! { crate::refuse!(node, Reason::Shape
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
     Word,
+    /// A `numeric(p, s)` as its mantissa (ops/sort/numbers.rs).
+    Num(NumTypmod),
     Image { off: u32 },
     Var { off: u32 },
     Code { dict: DictRef, producer: u16 },
@@ -303,21 +305,21 @@ impl Shape {
 
     /// `plan` with each varlena column `c` that `code(c)` names held as its code word (`Form::Code`; runs/topk_rows.rs); `mark`: one int8 column more (V4R-310, runs/heads.rs).
     pub(crate) fn plan_coded(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, code: &dyn Fn(usize) -> Option<(DictRef, u16)>, mark: bool) -> Shape {
-        let mut s = Shape::plan_with(px, node, keys, tlist, cols, code, mark, false, 0);
+        let mut s = Shape::plan_with(px, node, keys, tlist, cols, code, mark, false, 0, &[]);
         s.keys.iter_mut().for_each(|k| k.apart = false);
         s
     }
 
     /// `plan` for a run whose one reader takes the rows alone in their partition as they come (ops/sort/exact_feed.rs
     /// `lone_reader`): the only one that keeps `Key::apart`.
-    pub(crate) fn plan_apart(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, never: u64) -> Shape {
-        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false, never)
+    pub(crate) fn plan_apart(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, never: u64, nums: &[Option<NumTypmod>]) -> Shape {
+        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false, never, nums)
     }
 
     /// `plan` for a run of one reader that takes its columns alone (ops/sort/exact_feed.rs `alone`): the `never` NULL ones
     /// share pairs and need no null bytes.
-    pub(crate) fn plan_alone(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, never: u64) -> Shape {
-        let mut s = Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false, never);
+    pub(crate) fn plan_alone(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, never: u64, nums: &[Option<NumTypmod>]) -> Shape {
+        let mut s = Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false, never, nums);
         s.keys.iter_mut().for_each(|k| k.apart = false);
         s
     }
@@ -326,11 +328,11 @@ impl Shape {
     /// through its comparator on its datum tail (`rep::keylane::exact_proc`, KFLAG_USER), so the run is a var run whatever
     /// its columns (V4R-386's record word last).
     pub(crate) fn plan_exact(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>) -> Shape {
-        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, true, 0)
+        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, true, 0, &[])
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn plan_with(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, code: &dyn Fn(usize) -> Option<(DictRef, u16)>, mark: bool, exact: bool, never: u64) -> Shape {
+    fn plan_with(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, code: &dyn Fn(usize) -> Option<(DictRef, u16)>, mark: bool, exact: bool, never: u64, nums: &[Option<NumTypmod>]) -> Shape {
         let mut tfs: PgVec<'_, TypeFacts> = cols.iter().enumerate().map(|(i, n)| {
             let te = n.as_target_entry().filter(|te| te.resno as usize == i + 1).unwrap_or_else(|| shape(node, "a sort over a projection out of resno order"));
             let typ = gravity_decompose::catalog::expr_type::type_of(te.expr).unwrap_or_else(|| gravity_decompose::catalog::expr_type::result_type(te.expr));
@@ -348,6 +350,7 @@ impl Shape {
         for (c, tf) in tfs.iter().enumerate() {
             let form = match tf.typlen {
                 _ if tf.byval => Form::Word,
+                -1 if nums.get(c).is_some_and(Option::is_some) => Form::Num(nums[c].unwrap_or(NumTypmod::NONE)),
                 1..=h::RUN_IMAGE_MAX => Form::Image { off: 0 },
                 -1 => code(c).map_or(Form::Var { off: 0 }, |(dict, producer)| Form::Code { dict, producer }),
                 -2 if null_const(c) => Form::Word,

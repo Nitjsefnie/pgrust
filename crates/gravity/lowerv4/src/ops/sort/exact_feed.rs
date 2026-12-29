@@ -21,10 +21,11 @@ pub(crate) fn shape(px: &Px<'_, '_>, k: usize, keys: &[SortKey], tlist: Option<&
     // D1596 (D3375): or the Sort PG put under a plain group whose presorted DISTINCT reads PG's comparator calls and tie order
     let exact = tlist.is_some() && (crate::effects::visible::sort::feeds_user_sort(px.gx, k) || crate::frame::iface::presorted_exact(px.gx, px.arena, k));
     let never = if !exact && tlist.is_some() && alone(px, k) { px.gx.never_null(k, cols) } else { 0 };
+    let nums = if !exact && tlist.is_some() { super::numbers::of(px.gx, k, cols) } else { Vec::new() };
     let shape = match exact {
         true => Shape::plan_exact(px, node, keys, tlist, cols),
-        false if keys.first().is_some_and(|x| x.apart) && lone_reader(px.gx, k) => Shape::plan_apart(px, node, keys, tlist, cols, never),
-        false => Shape::plan_alone(px, node, keys, tlist, cols, never),
+        false if keys.first().is_some_and(|x| x.apart) && lone_reader(px.gx, k) => Shape::plan_apart(px, node, keys, tlist, cols, never, &nums),
+        false => Shape::plan_alone(px, node, keys, tlist, cols, never, &nums),
     };
     (shape, exact)
 }

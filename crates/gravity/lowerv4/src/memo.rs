@@ -73,6 +73,8 @@ pub(crate) struct Memo {
     /// D3681: each several-target UPDATE whose targets' SET columns update_cells.rs `set_cells` found the root's, in the
     /// root's order, for every target, by its targets' address.
     pub(crate) set_roots_ok: Vec<usize>,
+    /// `numbers::of`, by pipeline.
+    pub(crate) numbers: Vec<(usize, Vec<Option<gravity_program::NumTypmod>>)>,
     /// D3703: `Gx::graph_group`: per graph pipeline, the index in `graph.groups` of the first group it produces (`u32::MAX`:
     /// none).
     pub(crate) group_ix: Option<Rc<[u32]>>,

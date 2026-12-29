@@ -4,8 +4,10 @@ use gravity_decompose::catalog::typefacts::TypeFacts;
 use gravity_decompose::ops::shared::sort::SortKey;
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{ConvOp, IntBinOp, IntCond, Type, Value};
+use gravity_program::{LifeId, NumTypmod, Rep, Until};
 use types_nodes::list::NodeList;
 
+use crate::cell::{At, Cell, CellHome, CellLife, Nullable};
 use crate::face::runs::{Col, Form, Shape};
 
 /// A datum word by number, or the key whose word gives the value back (`turn`: bits to flip).
@@ -27,8 +29,7 @@ pub(crate) struct Part {
 }
 
 impl Part {
-    fn new(tf: &TypeFacts, desc: bool, at: u16, shift: u32) -> Part {
-        let (bits, signed) = (8 * tf.typlen as u32, tf.image.int_signed() == Some(true));
+    fn new((bits, signed): (u32, bool), desc: bool, at: u16, shift: u32) -> Part {
         let turn = if signed { !0 << (bits - 1) } else { 0 };
         let turn = turn ^ if desc { !0 } else { 0 };
         let turn = if signed {
@@ -99,23 +100,18 @@ pub(crate) fn pack(
     for (i, k) in keys.iter().enumerate() {
         let col = |k: &SortKey| crate::rep::keylane::key_col(k, tlist, cols.len()).map(usize::from);
         let fits = |c: &usize| {
-            *c < 64
-                && never >> c & 1 != 0
-                && cols[*c].form == Form::Word
-                && !by_cmp[*c]
-                && !k.hashed
-                && is_datum(&cols[*c].tf)
+            *c < 64 && never >> c & 1 != 0 && !by_cmp[*c] && !k.hashed && int(&cols[*c]).is_some()
         };
         let c = col(k).filter(fits).filter(|c| {
             keys.iter()
                 .enumerate()
                 .all(|(j, x)| j == i || col(x) != Some(*c))
         });
-        let Some(c) = c else {
+        let Some((c, own)) = c.and_then(|c| Some((c, int(&cols[c])?))) else {
             pairs.push((*k, usize::MAX, 0)); // alloc: Program
             continue;
         };
-        let bits = 8 * cols[c].tf.typlen as u32;
+        let bits = own.0;
         let open = pairs
             .last()
             .filter(|p| p.1 != usize::MAX && p.0.apart == k.apart)
@@ -126,7 +122,7 @@ pub(crate) fn pack(
             None => (pairs.len(), 0),
         };
         parts[c] = Some(Part::new(
-            &cols[c].tf,
+            own,
             k.desc,
             2 * pair as u16 + (from / 64) as u16,
             64 - from % 64 - bits,
@@ -141,6 +137,18 @@ pub(crate) fn pack(
         .filter(|p| p.1 < cols.len())
         .for_each(|p| parts[p.1] = None);
     (pairs.iter().map(|p| p.0).collect(), parts) // alloc: Program
+}
+
+/// The bits of the integer `c` holds, and whether it is signed.
+fn int(c: &Col) -> Option<(u32, bool)> {
+    match c.form {
+        Form::Word if is_datum(&c.tf) => Some((
+            8 * c.tf.typlen as u32,
+            c.tf.image.int_signed() == Some(true),
+        )),
+        Form::Num(_) => Some((64, true)),
+        _ => None,
+    }
 }
 
 /// Whether the type's order word (`int_order`) is the datum itself, widened to 64 bits.
@@ -171,7 +179,7 @@ pub(crate) fn places(
         let key = keys
             .iter()
             .position(own)
-            .filter(|_| col.form == Form::Word && !by_cmp[c] && is_datum(&col.tf));
+            .filter(|_| !by_cmp[c] && int(col).is_some());
         if let Some(i) = key {
             return Slot::Key {
                 key: i as u16,
@@ -202,6 +210,48 @@ impl Shape {
                 (!self.bare).then_some(datums + 8 * self.words as i32 + w as i32),
             )),
             Slot::Key { .. } | Slot::Part(_) => None,
+        }
+    }
+
+    /// Column `c` of a row the run's reader fetched, valid until its next row; a code word renders through its producer's site.
+    pub(crate) fn cell(&self, c: usize, never: bool) -> Cell {
+        let col = &self.cols[c];
+        let life = CellLife {
+            until: Until::Row,
+            home: CellHome::FrameSlot,
+        };
+        let null = if never {
+            Nullable::Never
+        } else {
+            Nullable::Maybe
+        };
+        let (typid, mut num) = (col.tf.typid, NumTypmod::NONE);
+        let rep = match col.form {
+            Form::Word if col.tf.typlen == -2 => Rep::CstrPtr,
+            Form::Word => Rep::Word {
+                bytes: col.tf.typlen as u8,
+            },
+            Form::Num(facts) => {
+                num = facts;
+                crate::ops::sort::numbers::rep(facts)
+            }
+            Form::Image { .. } => Rep::FixedPtr {
+                len: col.tf.typlen as u16,
+            },
+            Form::Var { .. } => Rep::VarlenaPtr,
+            Form::Code { dict, producer } => {
+                let (rep, life) = (Rep::Code { dict }, LifeId(producer));
+                return Cell::of_record(rep, typid, num, life, c as u16, null);
+            }
+        };
+        let at = At::Slot(c as u16);
+        Cell {
+            rep,
+            typid,
+            num,
+            life,
+            at,
+            null,
         }
     }
 

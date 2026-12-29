@@ -8,6 +8,7 @@ pub(crate) mod inc_stream;
 pub use inc_stream::stream_producers;
 pub(crate) mod incremental;
 pub(crate) mod lower;
+pub(crate) mod numbers;
 pub(crate) mod raw;
 pub(crate) mod shapes;
 pub(crate) mod sort_noproc;

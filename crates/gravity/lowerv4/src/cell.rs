@@ -281,13 +281,17 @@ pub(crate) fn row_col_rep(gx: &Gx<'_, '_>, producer: usize, pos: usize, a: i16) 
 }
 
 /// The source row's column `a` of pipeline `k`, read as `varno`: a scan's lane, or (an outer Var over a breaker) a sort run's
-/// drained varlena column, which the drain hands out as its var copy (runs/sort.rs `Form::Var`), or a keyed group emit's
+/// drained varlena column, which the drain hands out as its var copy (runs/sort.rs `Form::Var`) or a mantissa
+/// (`Form::Num`), or a keyed group emit's
 /// kept numeric copy (`emit_copy`) or packed key word (`emit_packed`).
 fn source_rep(gx: &Gx<'_, '_>, k: usize, varno: i32, a: i16) -> Option<Rep> {
     let p = &gx.pipelines()[k];
     if varno == types_nodes::primnodes::OUTER_VAR {
         let gravity_decompose::Source::Breaker { slot } = p.source else { return None };
         let life = gx.life_of(k, slot)?;
+        if let Some(r) = crate::ops::sort::numbers::column(gx, life.0 as usize, a) {
+            return Some(r);
+        }
         let sorted = gx.pipelines()[life.0 as usize].ops.iter().any(|op| matches!(op, gravity_decompose::Op::Sort(_)));
         return (sorted || emit_copy(gx, k, a)).then_some(Rep::VarlenaPtr).or_else(|| emit_packed(gx, k, a));
     }

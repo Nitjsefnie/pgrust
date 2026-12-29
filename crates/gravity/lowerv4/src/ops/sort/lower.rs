@@ -211,6 +211,7 @@ impl RunEnd {
         if exact {
             px.serial.push(k); // alloc: Program
         }
+        super::numbers::hold(px, k, &shape);
         let Arm { keylane, natural, resident, .. } = arm;
         let keylane = keylane && !exact && shape.keys.len() == keys.len(); // lane_key judged the first key, which a Const key drops
         let w_run = px.frame_word(WordKey::Open { face: Face::Runs, k, j: u64::MAX, i: runs_word::END_RUN }) as i32 * 8; // D482
@@ -344,11 +345,16 @@ impl RunEnd {
         let s = &self.shape;
         let mcx = env.mcx;
         let t = b.bconst(true);
+        let read = super::numbers::read(b, env, row, s);
+        let row = read.as_ref().unwrap_or(row);
         let mut cx = env.lx(b, self.node);
         cx.key_word = self.key_word;
         let tfs: PgVec<'_, TypeFacts> = s.cols.iter().map(|c| c.tf).collect_in(env.mcx);
         let vals: PgVec<'_, (Value, Value)> = s.cols.iter().enumerate().map(|(c, col)| {
             let Some(cr) = row.col(c as i16 + 1) else { bug(self.node, "a sorted column past the row") };
+            if let Form::Num(_) = col.form {
+                return (cr.val, cr.null.unwrap_or_else(|| cx.b.bconst(false)));
+            }
             let Form::Code { dict, producer } = col.form else { return crate::rep::datum(&mut cx, cr, &col.tf) };
             if !matches!(cr.cell.rep, Rep::Code { dict: d } if d.lane == dict.lane) {
                 bug(self.node, "a carried code column whose cell is not its lane's code");
@@ -394,7 +400,7 @@ impl RunEnd {
         for (c, col) in s.cols.iter().enumerate() {
             let (Some((datum, nullb)), (v, null)) = (s.word_at(c), vals[c]) else { continue };
             crate::face::run_row::null_byte(b, at, nullb, null);
-            let word = if matches!(col.form, Form::Word | Form::Code { .. }) { b.select(null, env.zero, v) } else { env.zero };
+            let word = if matches!(col.form, Form::Word | Form::Num(_) | Form::Code { .. }) { b.select(null, env.zero, v) } else { env.zero };
             if !held.iter().any(|h| h.col == c) {
                 b.store(at, datum, word);
             }
@@ -722,24 +728,9 @@ impl crate::face::runs::RunReader for RunEmit {
         let s = &self.shape;
         let n = s.cols.len();
         let mut row = RowVals { row: Row { cells: mcx::reserved_in(n, env.mcx) }, vals: mcx::reserved_in(n, env.mcx), cols: (0..n as u16).map(Some).collect_in(env.mcx), carry, next, at: j };
-        for (c, col) in s.cols.iter().enumerate() {
-            let rep = match col.form {
-                // a NULL cstring constant (face/runs.rs `plan_with`): its null byte only
-                Form::Word if col.tf.typlen == -2 => Rep::CstrPtr,
-                Form::Word => Rep::Word { bytes: col.tf.typlen as u8 },
-                Form::Image { .. } => Rep::FixedPtr { len: col.tf.typlen as u16 },
-                Form::Var { .. } => Rep::VarlenaPtr,
-                Form::Code { dict, .. } => Rep::Code { dict },
-            };
-            // valid until the next row: the merge's stash holds one; a code word renders through its producer's site
-            let life = CellLife { until: Until::Row, home: CellHome::FrameSlot };
+        for c in 0..n {
             let never = c < 64 && self.never >> c & 1 != 0;
-            let null = if never { Nullable::Never } else { Nullable::Maybe };
-            let cell = match col.form {
-                Form::Code { producer, .. } => Cell::of_record(rep, col.tf.typid, NumTypmod::NONE, LifeId(producer), c as u16, null),
-                _ => Cell { rep, typid: col.tf.typid, num: NumTypmod::NONE, life, at: At::Slot(c as u16), null },
-            };
-            row.row.cells.push_in(cell);
+            row.row.cells.push_in(s.cell(c, never));
             row.vals.push_in(s.load(b, p, c, never));
         }
         row

@@ -84,7 +84,7 @@ pub(crate) fn guard_of(gx: &Gx<'_, '_>, b: usize) -> Option<(u16, u8)> {
 /// apart, `alike_past`) over a build that runs ahead of rows and carries a guard (`guard_of`).
 pub(crate) fn served(px: &Px<'_, '_>, k: usize) -> bool {
     let gx = px.gx;
-    if !px.ahead_of_rows(k) || !crate::effects::falls_at_run(gx) {
+    if !px.gx.ahead_of_rows(k) || !crate::effects::falls_at_run(gx) {
         return false;
     }
     let ops = &gx.pipelines()[k].ops[..];
@@ -96,7 +96,7 @@ pub(crate) fn served(px: &Px<'_, '_>, k: usize) -> bool {
                 JoinType::JOIN_INNER | JoinType::JOIN_LEFT => *unique || alike_past(ops, j, px.mcx()),
                 _ => false,
             };
-            one && gx.life_of(k, *slot).map(|l| l.0 as usize).is_some_and(|b| px.ahead_of_rows(b) && guard_of(gx, b).is_some())
+            one && gx.life_of(k, *slot).map(|l| l.0 as usize).is_some_and(|b| px.gx.ahead_of_rows(b) && guard_of(gx, b).is_some())
         }
         _ => true,
     })

@@ -624,7 +624,7 @@ pub(crate) fn plan_late(px: &Px<'_, '_>, k: usize) -> Late {
 }
 
 /// D4203: CTE `k`'s producers (its plan's pipelines but its own) all come before the statement's first emitting pipeline
-/// (`Px::ahead_of_rows`'s emit) and sit in no rerun set, its own pipeline in none either: run ahead in program order
+/// (`Gx::ahead_of_rows`'s emit) and sit in no rerun set, its own pipeline in none either: run ahead in program order
 /// (D3037's `CTE_PRODUCERS_AHEAD`), they finish before any row can leave. None is another CTE's plan, and the CTE drains
 /// nothing (a data-modifying CTE's ModifyTable runs at the statement's end).
 fn producers_first(px: &Px<'_, '_>, k: usize) -> bool {
