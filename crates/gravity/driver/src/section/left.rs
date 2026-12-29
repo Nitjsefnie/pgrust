@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::Mutex;
+use pgsync::{Mutex, MutexGuard};
 
 /// The partitions of a one-round owner phase that full owners left. A thread claims partitions as fast as it folds them, so
 /// one may claim more than its region was cut for while the others' have room.
@@ -19,7 +19,7 @@ impl Default for Left {
 }
 
 impl Left {
-    fn parts(&self) -> std::sync::MutexGuard<'_, Vec<u32>> {
+    fn parts(&self) -> MutexGuard<'_, Vec<u32>> {
         self.parts.lock().unwrap_or_else(|e| e.into_inner())
     }
 
