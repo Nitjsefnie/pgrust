@@ -17,6 +17,7 @@ mod os;
 mod os;
 #[cfg(feature = "global")]
 mod global;
+mod pages;
 mod present;
 mod purger;
 mod reserve;
@@ -659,9 +660,8 @@ pub fn thp_partial_counts() -> (u8, u64, u64, u64, u64) {
     (thp_partial(), THP_KEPT.load(Relaxed), THP_KEPT_BYTES.load(Relaxed), THP_SPLITS.load(Relaxed), THP_SPLIT_NS.load(Relaxed))
 }
 
-/// The pool zone on base pages from here on but for the superpages a span fills whole (`span::huge_whole`), the regions of
-/// `pool_lazy_min` and more huge as before: nearly every page of those is used, while a session's first block would hold
-/// 2 MiB. False: the pool is off, nothing is advised.
+/// The pool zone on base pages from here on, but for superpages a span fills whole (`span::huge_whole`) and regions of
+/// `pool_lazy_min` or more: on huge ones a session's first block would hold 2 MiB. False: the pool is off.
 #[cfg(target_os = "linux")]
 pub fn blocks_on_base_pages() -> bool {
     if !on() {
@@ -705,8 +705,7 @@ pub(crate) unsafe fn remap(lo: usize, len: usize, huge: bool) -> core::ffi::c_in
     }
 }
 
-/// `pagegive::give_back` over dead whole pages of a live block from either allocator: named the pool's when the pool owns
-/// the range, else the global allocator's; `huge`: the range's THP advice.
+/// `pagegive::give_back` over dead whole pages of a live block of either allocator; `huge`: the range's THP advice.
 /// # Safety
 /// As `pagegive::give_back`.
 #[cfg(target_os = "linux")]

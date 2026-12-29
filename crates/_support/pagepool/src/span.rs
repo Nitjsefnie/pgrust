@@ -1022,9 +1022,9 @@ fn lazy_grow_locked(s: &mut Span, h: u32, n: u32, want: u32) -> bool {
         drop_va(to, want);
         return false;
     }
-    // SAFETY: our own span moved to free lazy-zone address space; the source stays mapped. One mapping, or several where
-    // `move_on` moved superpages in (a kernel that moves only one refuses: counted, the caller copies).
-    if !unsafe { os::move_pages(base, dst, n as usize * SUPER, true) } {
+    // SAFETY: our own span moved to free PROT_NONE lazy-zone space; the source stays mapped. One mapping, or several where
+    // `move_on` moved superpages in (one that moves one refuses: counted, the caller copies).
+    if !unsafe { crate::pages::move_live(base, dst, n as usize * SUPER) } {
         GROW_REMAP_REFUSED.fetch_add(1, Relaxed);
         drop_va(to, want);
         return false;
