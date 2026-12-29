@@ -31,7 +31,7 @@ jobs:
     # A release build of the whole workspace (thin LTO, one codegen unit) from an empty cache.
     timeout-minutes: 300
     env:
-      STORE: ${{ github.ref_type != 'tag' && !inputs.pgo && inputs.cargo_profile == 'release' && inputs.features == '' && '1' || '0' }}
+      PGRUST_STORE: ${{ github.ref_type != 'tag' && !inputs.pgo && inputs.cargo_profile == 'release' && inputs.features == '' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +72,7 @@ jobs:
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: store
-        if: env.STORE == '1'
+        if: env.PGRUST_STORE == '1'
         with:
           path: ${{ runner.temp }}/crate-store
           key: crate-store-${{ steps.sources.outputs.tree }}
@@ -87,7 +87,7 @@ jobs:
             CARGO_PROFILE=${{ github.ref_type == 'tag' && 'dist' || inputs.cargo_profile || 'release' }}
             PGO=${{ (inputs.pgo || github.ref_type == 'tag') && '1' || '0' }}
             FEATURES=${{ inputs.features }}
-            SCCACHE=${{ env.STORE }}
+            SCCACHE=${{ env.PGRUST_STORE }}
           build-contexts: |
             ${{ steps.pgo.outputs.cache-matched-key && 'profile=pgo-profile' || '' }}
             ${{ steps.store.outputs.cache-matched-key && format('stored={0}/crate-store', runner.temp) || '' }}
@@ -140,12 +140,12 @@ jobs:
       # nothing is compiled again; the arguments left out are the defaults, the only ones a build with the store has.
       - name: Take the store out
         id: out
-        if: env.STORE == '1' && github.ref == 'refs/heads/main' && steps.store.outputs.cache-hit != 'true'
+        if: env.PGRUST_STORE == '1' && github.ref == 'refs/heads/main' && steps.store.outputs.cache-hit != 'true'
         env:
-          STORED: ${{ steps.store.outputs.cache-matched-key && format('--build-context=stored={0}/crate-store', runner.temp) || '' }}
+          PGRUST_STORED: ${{ steps.store.outputs.cache-matched-key && format('--build-context=stored={0}/crate-store', runner.temp) || '' }}
         run: |
           docker buildx build -f docker/pgrust/Dockerfile --target store --build-arg SCCACHE=1 --build-arg "PGRUST_BUILD_ID=$BUILD_ID" \
-            ${STORED:+"$STORED"} --output "type=local,dest=$RUNNER_TEMP/new-store" .
+            ${PGRUST_STORED:+"$PGRUST_STORED"} --output "type=local,dest=$RUNNER_TEMP/new-store" .
           rm -rf "$RUNNER_TEMP/crate-store"
           mv "$RUNNER_TEMP/new-store" "$RUNNER_TEMP/crate-store"
 
