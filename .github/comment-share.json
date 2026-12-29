@@ -2352,8 +2352,8 @@
     34095
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/scan.rs": [
-    49722,
-    139323
+    49633,
+    139353
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/scanstats.rs": [
     12518,
@@ -18332,8 +18332,8 @@
     23060
   ],
   "crates/pl/plpgsql/src/exec.rs": [
-    60662,
-    238589
+    60276,
+    237177
   ],
   "crates/pl/plpgsql/src/gram_audit_b081_tests.rs": [
     1599,
