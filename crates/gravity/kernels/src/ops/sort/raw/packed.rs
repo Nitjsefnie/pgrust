@@ -343,7 +343,7 @@ mod tests {
                         let null = rnd() % 11 == 0;
                         let w = rnd() % kinds[k].0;
                         (r[2 * k], r[2 * k + 1]) = if round % 5 == 4 && k == 0 {
-                            (w << 40 | rnd() % 3000, (rnd() % 7) << 32 | rnd() % 90) // a pair of four keys
+                            ((w << 40) | (rnd() % 3000), ((rnd() % 7) << 32) | (rnd() % 90)) // a pair of four keys
                         } else if null { (2, 0) } else { (1, if wide { w.wrapping_mul(0x9e37_79b9_7f4a_7c15) } else { w << kinds[k].1 }) };
                     }
                     r[10] = rnd() % 3;

@@ -157,9 +157,9 @@ fn shared(types: &[u32], by: &[(i16, bool)], rows: &[Vec<i64>]) -> (usize, Vec<V
     ret.iter()
         .enumerate()
         .for_each(|(i, &w)| b.store(row, 8 * i as i32, w));
-    for c in 0..n {
+    for (c, val) in vals.iter().enumerate().take(n) {
         let got = match s.word_at(c) {
-            Some(_) => vals[c].0,
+            Some(_) => val.0,
             None => s.load(&mut b, row, c, true).0,
         };
         ret.push(got);
@@ -192,7 +192,7 @@ fn keys_that_are_never_null_share_a_pair() {
         .map(|i| {
             vals.iter()
                 .enumerate()
-                .map(|(c, v)| v[(i * 7919 >> c) % v.len()])
+                .map(|(c, v)| v[((i * 7919) >> c) % v.len()])
                 .collect()
         })
         .collect();
