@@ -12,6 +12,7 @@
 //! its later chunks and images go to temp files mapped shared, as PG's per-aggregate sort spills); a keyed group's slot is
 //! its home's, so a group keeps one run. Created by M6-AGG. The run's pointer work and the forms' row / combine / final
 //! are unsafe, so they live in the family's raw half (raw/distinct.rs).
+use gravity_decompose::ops::shared::agg_class::Class;
 use types_core::Oid;
 use types_error::{PgError, PgResult};
 use types_nodes::primnodes::{Aggref, AGGKIND_NORMAL};
@@ -38,7 +39,7 @@ pub(crate) fn shape(what: &str) -> Box<PgError> {
 impl Sorted {
     /// `a`'s DISTINCT sort (every input a DISTINCT column: the parser's transformDistinctClause), or (D458) its ORDER BY
     /// sort (ExecInitAgg's `numSortCols` over `aggorder`: its columns may be resjunk ones of its own, kept beside the
-    /// inputs and never passed to the transfn); `None` without either.
+    /// inputs and never passed to the transfn); `None` without either, or for an ORDER BY its caller does not hand over.
     pub(crate) fn of(a: &Aggref<'_>) -> PgResult<Option<Sorted>> {
         if a.aggkind != AGGKIND_NORMAL {
             return Ok(None); // an ordered-set / hypothetical aggregate's WITHIN GROUP order is its transfn's own sort
@@ -46,6 +47,11 @@ impl Sorted {
         let dedup = !a.aggdistinct.is_nil();
         let clause = if dedup { &a.aggdistinct } else { &a.aggorder };
         if clause.is_nil() {
+            return Ok(None);
+        }
+        // lowerv4 hands over an ORDER BY's own columns for an order-sensitive class alone (its `sort_cols`)
+        let class = gravity_decompose::ops::agg::trans::table::row(a.aggfnoid).map_or(Class::User, |r| r.class);
+        if !dedup && !class.order_sensitive() && a.args.len() > a.aggargtypes.len() {
             return Ok(None);
         }
         let (mut keys, mut eqfns, mut cols) = (Vec::new(), Vec::new(), Vec::new()); // alloc: Exec
@@ -96,7 +102,6 @@ impl Sorted {
 /// the same count. Any other aggregate (its transfn sees the values in sort order), any other sort operator and a
 /// nondeterministic collation (equal values of other bytes) keep `coll`.
 fn count_sort_collation(a: &Aggref<'_>, sortop: Oid, coll: Oid) -> PgResult<Oid> {
-    use gravity_decompose::ops::shared::agg_class::Class;
     use gravity_fn::typesem::collation::{Facts, C_COLLATION_OID};
     if coll == 0 || !gravity_decompose::ops::agg::trans::table::row(a.aggfnoid).is_some_and(|r| r.class == Class::CountAny) {
         return Ok(coll);

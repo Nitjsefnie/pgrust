@@ -583,3 +583,4 @@ test: pgrc-ssi-sealed-twice
 test: plpgsql-expression-fails-again
 test: partitioned-add-index
 test: sort-number-past-its-scale
+test: sum-orders-by-a-number

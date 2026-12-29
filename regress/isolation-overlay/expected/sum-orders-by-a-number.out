@@ -1,0 +1,86 @@
+Parsed test spec with 1 sessions
+
+starting permutation: plain grouped sets beside alone off plain grouped sets beside alone
+step plain: select sum(p order by q), avg(p order by q desc) from son;
+                      sum|                   avg
+-------------------------+----------------------
+9187.50000000000000000000|3.06250000000000000000
+(1 row)
+
+step grouped: select g, sum(p order by q), max(p order by t), min(t order by p) from son group by g order by g;
+g|                      sum|               max|min
+-+-------------------------+------------------+---
+0|3062.50000000000000000000|6.1250000000000000|k0 
+1|3062.50000000000000000000|6.1250000000000000|k0 
+2|3062.50000000000000000000|6.1250000000000000|k0 
+(3 rows)
+
+step sets: select g, sum(p order by q, t) from son group by grouping sets ((g), ()) order by g;
+g|                      sum
+-+-------------------------
+0|3062.50000000000000000000
+1|3062.50000000000000000000
+2|3062.50000000000000000000
+ |9187.50000000000000000000
+(4 rows)
+
+step beside: select g, sum(p order by q), md5(string_agg(t, ',' order by id)) from son group by g order by g;
+g|                      sum|md5                             
+-+-------------------------+--------------------------------
+0|3062.50000000000000000000|88687a0400432790b2c782a6fbedd798
+1|3062.50000000000000000000|54a1f3bd96be66f613eb1eb972cbec8d
+2|3062.50000000000000000000|faa4a0d717dc28bbdb385a8bcee72113
+(3 rows)
+
+step alone: select id, (select sum(o.p order by o.q) from son o where o.g = x.g and o.id < x.id) from son x where id between 10 and 14 order by id;
+id|                   sum
+--+----------------------
+10|1.50000000000000000000
+11|1.87500000000000000000
+12|2.25000000000000000000
+13|2.75000000000000000000
+14|3.25000000000000000000
+(5 rows)
+
+step off: set enable_presorted_aggregate = off;
+step plain: select sum(p order by q), avg(p order by q desc) from son;
+                      sum|                   avg
+-------------------------+----------------------
+9187.50000000000000000000|3.06250000000000000000
+(1 row)
+
+step grouped: select g, sum(p order by q), max(p order by t), min(t order by p) from son group by g order by g;
+g|                      sum|               max|min
+-+-------------------------+------------------+---
+0|3062.50000000000000000000|6.1250000000000000|k0 
+1|3062.50000000000000000000|6.1250000000000000|k0 
+2|3062.50000000000000000000|6.1250000000000000|k0 
+(3 rows)
+
+step sets: select g, sum(p order by q, t) from son group by grouping sets ((g), ()) order by g;
+g|                      sum
+-+-------------------------
+0|3062.50000000000000000000
+1|3062.50000000000000000000
+2|3062.50000000000000000000
+ |9187.50000000000000000000
+(4 rows)
+
+step beside: select g, sum(p order by q), md5(string_agg(t, ',' order by id)) from son group by g order by g;
+g|                      sum|md5                             
+-+-------------------------+--------------------------------
+0|3062.50000000000000000000|88687a0400432790b2c782a6fbedd798
+1|3062.50000000000000000000|54a1f3bd96be66f613eb1eb972cbec8d
+2|3062.50000000000000000000|faa4a0d717dc28bbdb385a8bcee72113
+(3 rows)
+
+step alone: select id, (select sum(o.p order by o.q) from son o where o.g = x.g and o.id < x.id) from son x where id between 10 and 14 order by id;
+id|                   sum
+--+----------------------
+10|1.50000000000000000000
+11|1.87500000000000000000
+12|2.25000000000000000000
+13|2.75000000000000000000
+14|3.25000000000000000000
+(5 rows)
+

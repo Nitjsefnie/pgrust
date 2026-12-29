@@ -13,7 +13,7 @@ use types_core::fmgr::AggFnArgTypes;
 use types_core::Oid;
 use types_error::{PgError, PgResult, ERRCODE_INSUFFICIENT_PRIVILEGE};
 use types_fmgr::{AggStateNode, FmgrInfo, LocalFcinfo};
-use types_nodes::primnodes::{Aggref, AGGKIND_NORMAL, AGGSPLIT_SIMPLE};
+use types_nodes::primnodes::{Aggref, AGGSPLIT_SIMPLE};
 
 mod raw;
 
@@ -157,8 +157,7 @@ pub(crate) fn specs(aggrefs: &[&'static Aggref<'static>], width: u16, keep: &Mem
     // bounded("other: the Agg node's aggregate calls, one bind each (catalog rows, EXECUTE checks, the initcond): the query text bounds them, as PG's ExecInitAgg walks the same aggregates with no poll")
     for &a in aggrefs {
         let distinct = crate::ops::group::hosted_distinct::Sorted::of(a)?; // D1210: its ORDER BY is the DISTINCT's own sort
-        let ordered_set = a.aggkind != AGGKIND_NORMAL; // V4R-425: the transfn sorts its WITHIN GROUP input itself
-        if a.aggsplit != AGGSPLIT_SIMPLE || !ordered_set && distinct.is_none() && !a.aggorder.is_nil() && !a.aggpresorted {
+        if a.aggsplit != AGGSPLIT_SIMPLE {
             return Err(Box::new(PgError::error(format!("gravity: aggregate {} is no plain hosted aggregate", a.aggfnoid)))); // alloc: Cold
         }
         acl("aggregate", a.aggfnoid, user)?;
