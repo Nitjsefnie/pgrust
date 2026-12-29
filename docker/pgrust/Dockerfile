@@ -10,6 +10,7 @@
 #   profile  what the counters say, one file; `--target profile` makes it alone, `--build-context profile=DIR` takes an
 #            earlier one from DIR and skips the training
 #   build    cargo build of postgres, initdb, psql and pg_isready
+#   store    with SCCACHE=1 the crates that build compiled or reused; `--build-context stored=DIR` gives it an earlier store
 #   runtime  debian:trixie-slim with the four binaries, their share/ directory and an entrypoint
 #            that honours the official postgres image's main environment variables
 #
@@ -18,6 +19,7 @@
 #   CARGO_PROFILE   release (default) | fast-profile (no LTO, faster to build) | dist (fat LTO)
 #                   | profiling (release with symbols and line tables)
 #   PGO             1: the server is built with the profile of the stage `profile`
+#   SCCACHE         1: crates compiled before, from unchanged sources, come from the store; never for a published image
 #   FEATURES        cargo features beyond the default ones, for a test image (main_main/refuse-nth)
 #   PGRUST_BUILD_ID short commit stamped into version(); .git is not in the build context
 #
@@ -84,19 +86,40 @@ FROM scratch AS profile-1
 COPY --from=train /pgo/merged.profdata /
 FROM profile-${PGO} AS profile
 
+FROM scratch AS stored
+
 FROM source AS build
 ARG CARGO_PROFILE=release
 ARG PGO=0
+ARG SCCACHE=0
 ARG FEATURES=""
 ARG PGRUST_BUILD_ID=""
 ENV PGRUST_BUILD_ID=${PGRUST_BUILD_ID}
 # With the profile every cargo profile is built as `dist`, whose symbols it names, its own settings by RUSTFLAGS.
 # Thin link-time optimization in place of fat goes to the server's last step alone: rustc refuses that option for a library.
+# sccache takes and keeps libraries alone, under a hash of their sources, dependencies and options. A hit renews its file's
+# time, so what is older than this build was not used by it and leaves the store. Without the program all is compiled.
 RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=pgrust-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=pgrust-target,target=/src/target \
     --mount=from=profile,target=/profile \
+    --mount=from=stored,target=/stored \
     set -eux; \
+    mkdir /store; \
+    if [ "${SCCACHE}" = 1 ]; then \
+        v="sccache-v0.23.0-$(uname -m)-unknown-linux-musl"; \
+        case "$(uname -m)" in \
+            x86_64) sum=14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb ;; \
+            aarch64) sum=1fbb6f1e11cd2ffff123b448c45d4b436f79f308a7134a9f1bfb3f1138109007 ;; \
+        esac; \
+        if curl --proto '=https' --tlsv1.2 --max-time 60 -sSfL -o /tmp/sccache.tar.gz \
+                "https://github.com/mozilla/sccache/releases/download/v0.23.0/$v.tar.gz" \
+            && echo "$sum  /tmp/sccache.tar.gz" | sha256sum -c -; then \
+            tar -xzf /tmp/sccache.tar.gz -C /usr/local/bin --strip-components=1 "$v/sccache"; \
+            cp -a /stored/. /store/; touch /tmp/started; \
+            export RUSTC_WRAPPER=sccache SCCACHE_DIR=/store SCCACHE_DIRECT=false SCCACHE_IGNORE_SERVER_IO_ERROR=1; \
+        fi; \
+    fi; \
     p="${CARGO_PROFILE}"; server="-p main_main"; \
     if [ "${PGO}" = 1 ]; then \
         case "$p" in \
@@ -113,11 +136,18 @@ RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry
         FEATURES=""; \
     fi; \
     cargo build --locked --profile "$p" ${FEATURES:+--features "${FEATURES}"} $server -p initdb -p psql -p pg_isready; \
+    if [ -n "${RUSTC_WRAPPER:-}" ]; then \
+        sccache --show-stats; sccache --stop-server > /dev/null || true; \
+        find /store -type f ! -newer /tmp/started -delete; du -sh /store; \
+    fi; \
     mkdir -p /out/bin; \
     cp "target/$p/postgres" "target/$p/initdb" "target/$p/psql" \
         "target/$p/pg_isready" /out/bin/; \
     cp -a "target/$p/share" /out/bin/share; \
     /out/bin/postgres --version; ldd /out/bin/postgres
+
+FROM scratch AS store
+COPY --from=build /store /
 
 FROM ${DEBIAN_IMAGE} AS runtime
 # libxml2, and the ICU it brings: the server loads both at run time, for the xml type and the ICU collations.
