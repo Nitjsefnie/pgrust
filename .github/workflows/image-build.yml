@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     # A release build of the whole workspace (thin LTO, one codegen unit) from an empty cache.
     timeout-minutes: 300
+    env:
+      STORE: ${{ github.ref_type != 'tag' && !inputs.pgo && inputs.cargo_profile == 'release' && inputs.features == '' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +60,20 @@ jobs:
           key: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: pgo-profile-${{ hashFiles('rust-toolchain.toml') }}-
 
+      # The crates the last build of `main` compiled (sccache's store), for plain builds: a tag's and a trained one compile all
+      # themselves. Named after the sources, so a push that leaves them alone writes no second copy.
+      - name: Name the store
+        id: sources
+        run: echo "tree=$(git rev-parse HEAD:crates)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: store
+        if: env.STORE == '1'
+        with:
+          path: ${{ runner.temp }}/crate-store
+          key: crate-store-${{ steps.sources.outputs.tree }}
+          restore-keys: crate-store-
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -67,7 +83,10 @@ jobs:
             CARGO_PROFILE=${{ github.ref_type == 'tag' && 'dist' || inputs.cargo_profile || 'release' }}
             PGO=${{ (inputs.pgo || github.ref_type == 'tag') && '1' || '0' }}
             FEATURES=${{ inputs.features }}
-          build-contexts: ${{ steps.pgo.outputs.cache-matched-key && 'profile=pgo-profile' || '' }}
+            SCCACHE=${{ env.STORE }}
+          build-contexts: |
+            ${{ steps.pgo.outputs.cache-matched-key && 'profile=pgo-profile' || '' }}
+            ${{ steps.store.outputs.cache-matched-key && format('stored={0}/crate-store', runner.temp) || '' }}
           tags: pgrust:built
           outputs: type=docker,dest=${{ runner.temp }}/pgrust-image.tar
 
@@ -112,3 +131,22 @@ jobs:
           path: ${{ runner.temp }}/pgrust-image.tar
           retention-days: 1
           if-no-files-found: error
+
+      # Only `main` writes the store, which every branch and pull request reads. The layers are those of the build above, so
+      # nothing is compiled again; the arguments left out are the defaults, the only ones a build with the store has.
+      - name: Take the store out
+        id: out
+        if: env.STORE == '1' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/26-image-store') && steps.store.outputs.cache-hit != 'true'
+        env:
+          STORED: ${{ steps.store.outputs.cache-matched-key && format('--build-context=stored={0}/crate-store', runner.temp) || '' }}
+        run: |
+          docker buildx build -f docker/pgrust/Dockerfile --target store --build-arg SCCACHE=1 --build-arg "PGRUST_BUILD_ID=$BUILD_ID" \
+            ${STORED:+"$STORED"} --output "type=local,dest=$RUNNER_TEMP/new-store" .
+          rm -rf "$RUNNER_TEMP/crate-store"
+          mv "$RUNNER_TEMP/new-store" "$RUNNER_TEMP/crate-store"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.out.outcome == 'success'
+        with:
+          path: ${{ runner.temp }}/crate-store
+          key: crate-store-${{ steps.sources.outputs.tree }}
