@@ -85,6 +85,8 @@ mod t_dump_fixture;
 mod t_effects_guard_user_fn;
 #[path = "../../lowerv4/tests/expr_r336_anti_junk.rs"]
 mod t_expr_r336_anti_junk;
+#[path = "../../lowerv4/tests/group_bare_pair.rs"]
+mod t_group_bare_pair;
 #[path = "../../lowerv4/tests/group_d2855_absorb_keeps_rewind.rs"]
 mod t_group_d2855_absorb_keeps_rewind;
 #[path = "../../lowerv4/tests/hashjoin_d1486_joinarms.rs"]

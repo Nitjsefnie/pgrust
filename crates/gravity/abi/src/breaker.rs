@@ -2485,7 +2485,7 @@ impl HashAgg {
                 if !r.moving() {
                     break;
                 }
-                let mut j = self.home(r.hash());
+                let mut j = self.home(r.settled_hash());
                 while self.record(j).used() && !self.record(j).moving() {
                     j = (j + 1) & mask;
                 }
@@ -2711,6 +2711,7 @@ unsafe fn sift_rec(base: *mut u8, rec: usize, koff: usize, mut root: usize, end:
 }
 
 mod heldpool;
+mod keyed;
 pub const TABLE_T1: u8 = 5;
 pub const T1_HDR: usize = size_of::<T1>();
 /// The phase-1 table's default bytes: 512 KiB; a plan may carry another.
@@ -4102,13 +4103,12 @@ impl T1 {
         hot
     }
 
-    /// Whether the table folds: its records hold `FOLD_HOLDS` rows each or more on average (the sentinel counts a record's
-    /// rows, an implicit one from 1). Evictions alone do not tell keys that come in runs, each evicted once it is done,
-    /// from keys spread over the input: a full table evicts for every key it opens in both.
+    /// Whether the table folds: its records hold `FOLD_HOLDS` rows each or more on average (the sentinel counts them, an
+    /// implicit one from 1). Evictions alone do not tell keys that come in runs from keys spread over the input.
     pub fn folds(&self) -> bool {
         let (at, implicit) = (self.layout.sentinel_off() as usize, self.layout.flags & LAYOUT_IMPLICIT_COUNT != 0);
-        // SAFETY: every slot below `cap` is laid out, zeroed or a record
-        let rows: u64 = (0..self.cap as usize).map(|i| unsafe { *(self.slot_ptr(i).add(at) as *const u64) } & !MOVING).sum();
+        // SAFETY: every slot below `cap` is laid out, zeroed or a record; a slot-less one holds no count
+        let rows: u64 = (0..if self.layout.nslots() == 0 { 0 } else { self.cap as usize }).map(|i| unsafe { *(self.slot_ptr(i).add(at) as *const u64) } & !MOVING).sum();
         rows >= (FOLD_HOLDS + implicit as u64) * self.len as u64
     }
 

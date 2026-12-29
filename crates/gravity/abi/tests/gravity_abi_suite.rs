@@ -35,6 +35,8 @@ mod t_hashbuild_mix;
 mod t_home_hash;
 #[path = "host_entry.rs"]
 mod t_host_entry;
+#[path = "keyed_layout.rs"]
+mod t_keyed_layout;
 #[path = "layout.rs"]
 mod t_layout;
 #[path = "layout_words.rs"]

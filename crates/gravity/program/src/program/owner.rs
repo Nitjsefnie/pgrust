@@ -60,7 +60,7 @@ pub struct OwnerDesc {
     /// D3080: the count form's word tie keys (bit `i`: key `i`, below 24) that order by their decimal text under a byte-order
     /// collation, not as signed words: an integer's text keyed by the integer (kernels `reps::int_text_less`); 0: none.
     pub tie_text: u32,
-    /// The tagged distinct form (`tagged`, lowerv4 ops/group/pairs_multi.rs): the pair's first DISTINCT word from bit `tags.1` up is
+    /// The tagged distinct form (`tagged`, lowerv4 ops/group/pairs_multi.rs): the pair's first DISTINCT word holds, in the byte from bit `tags.1`,
     /// a tag (one per count(DISTINCT) argument), below it the argument; a new pair of tag 0 counts into `ACC_PAIRS`, one of tag t > 0
     /// into accumulator slot `tags.0 + t - 1`, and only tag-0 pairs merge their riders. `NULL_ARG_NONE`: not tagged.
     pub tags: (u8, u8),

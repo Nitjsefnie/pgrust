@@ -7,6 +7,9 @@ pub(super) struct Tags {
     shift: u32,
 }
 
+/// Above it a packed word may carry its live bit.
+const TAG_MASK: usize = 0xff;
+
 impl Tags {
     pub(super) fn word(d: &OwnerDesc) -> u64 {
         if d.tags.0 == NULL_ARG_NONE {
@@ -25,7 +28,7 @@ impl Tags {
 
     #[inline(always)]
     pub(super) fn of(self, w: u64) -> usize {
-        (w >> self.shift) as usize
+        (w >> self.shift) as usize & TAG_MASK
     }
 
     #[inline(always)]
@@ -34,5 +37,18 @@ impl Tags {
             0 => ACC_PAIRS as usize,
             t => self.first + t - 1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_packed_word_with_its_live_bit_reads_its_tag() {
+        let t = super::Tags {
+            first: 4,
+            shift: 32,
+        };
+        let word = |tag: u64| 1 << 62 | tag << 32 | 0xffff_ffff;
+        assert_eq!((t.of(word(0)), t.of(word(3)), t.slot(word(3))), (0, 3, 6));
     }
 }

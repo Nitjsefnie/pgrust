@@ -56,7 +56,12 @@ pub(crate) struct Tagged {
     pub flags: bool,
     /// Every argument fits 32 bits: one word `tag << 32 | argument` in place of the tag's and the argument's.
     pub packed: bool,
+    /// The bits every packed word carries: `LIVE` where the pair has no slot of its own.
+    pub live: u64,
 }
+
+/// Clear of the breaker's moving bit, the tag and the argument.
+const LIVE: u64 = 1 << 62;
 
 impl Tagged {
     pub(crate) fn of(arena: gravity_program::ArenaRef, rec: &GroupRec<'_, '_>) -> Tagged {
@@ -80,8 +85,12 @@ impl Tagged {
         let l = &rec.layout;
         let implicit = l.flags & gravity_abi::breaker::LAYOUT_IMPLICIT_COUNT != 0;
         let slots = &l.slot_kinds()[..l.nslots() - implicit as usize];
-        let pair = gravity_program::record_layout_at(arena, &kinds[..n], slots, l.has_validity(), None);
-        Tagged { pair, gk, gw, tags: g.keys.len() - gk, w, flags, packed }
+        let bare = packed && slots.is_empty() && n <= gravity_abi::breaker::MAX_RECORD_KEYS;
+        let pair = match bare {
+            true => RecordLayout::keyed(&kinds[..n], gw),
+            false => gravity_program::record_layout_at(arena, &kinds[..n], slots, l.has_validity(), None),
+        };
+        Tagged { pair, gk, gw, tags: g.keys.len() - gk, w, flags, packed, live: if bare { LIVE } else { 0 } }
     }
 
     /// The owner's accumulator: the group words (and the flags word), `[sentinel, pairs of tag 0]`, the riders, then one
@@ -143,7 +152,7 @@ impl<'p> MultiEnd<'_, 'p> {
         let Tagged { gk, gw, w, flags, .. } = self.tagged;
         let (at, n) = self.rec.key_words(gk + t);
         let src = &img.words.words;
-        let mut tag = [b.iconst(Type::I64, (t as i64) << if self.tagged.packed { 32 } else { 0 })];
+        let mut tag = [b.iconst(Type::I64, (t as i64) << if self.tagged.packed { 32 } else { 0 } | self.tagged.live as i64)];
         let pad = [env.zero; 256];
         let fw = flags.then(|| {
             let f = *src.last().unwrap_or_else(|| bug(self.rec.node, "a nullable image without its flags word"));
@@ -306,7 +315,7 @@ mod tests {
     fn the_tagged_pair_keeps_one_accumulator_per_group_with_a_count_per_tag() {
         let arena = gravity_program::Arena::new(1 << 16);
         let pair = gravity_program::record_layout_at(arena.handle(), &[KeyKind::I64; 4], &[SlotKind::SumI64], false, None);
-        let t = super::Tagged { pair, gk: 1, gw: 1, tags: 3, w: 1, flags: true, packed: false };
+        let t = super::Tagged { pair, gk: 1, gw: 1, tags: 3, w: 1, flags: true, packed: false, live: 0 };
         let (acc, first) = t.acc(arena.handle());
         assert_eq!(acc.key_kinds(), &[KeyKind::I64, KeyKind::I64]);
         assert_eq!(acc.slot_kinds(), &[SlotKind::Count, SlotKind::Count, SlotKind::SumI64, SlotKind::Count, SlotKind::Count]);
