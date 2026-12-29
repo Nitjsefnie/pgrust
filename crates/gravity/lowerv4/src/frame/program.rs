@@ -464,7 +464,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
     }
     // v5 errorhold: a pipeline departing under a recheck licence (`Px::licensed`), and the root pipeline when mapping took
     // one (`PipelineGraph::licensed`)
-    let root = px.gx.graph.recheck.then_some(px.gx.graph.root as usize);
+    let root = (px.gx.graph.recheck || crate::ops::agg::numeric::scale_licence(px.gx)).then_some(px.gx.graph.root as usize);
     for &k in px.recheck.iter().chain(root.iter()) {
         if let Some(i) = mechs.iter().position(|m| m.k == k) {
             pipelines[i].recheck = true;

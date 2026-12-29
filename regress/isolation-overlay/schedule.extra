@@ -586,3 +586,4 @@ test: partitioned-add-index
 test: sort-number-past-its-scale
 test: sum-orders-by-a-number
 test: groups-order-unsigned
+test: sum-number-past-its-scale
