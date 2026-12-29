@@ -6,7 +6,7 @@ use pagepool::Config;
 pub const MIB: usize = 1 << 20;
 pub const SUPER: usize = 2 * MIB;
 
-/// The tests' pool: 1 GiB of pool address space in 256 MiB chunks, small zones, no claimer, pressure-only release.
+/// The tests' pool: small zones, no claimer, pressure-only release.
 pub fn cfg() -> Config {
     Config {
         va: 1 << 30,
@@ -70,10 +70,9 @@ pub fn resident(p: usize, len: usize) -> usize {
     v.iter().filter(|b| **b & 1 != 0).count() * page
 }
 
-/// Whether `[p, p + len)`, every page of it written before, left the process: khugepaged may since have made one huge page
-/// of a superpage given back in part, whose given-back pages are resident again as zeros.
+/// Whether the written `[p, p + len)` was given back; khugepaged may have made it resident again, as zeros.
 pub fn left_process(p: usize, len: usize) -> bool {
-    // SAFETY: the pool's own mapped range, free or dead: nothing writes it.
+    // SAFETY: mapped, and nothing writes it.
     resident(p, len) == 0 || unsafe { core::slice::from_raw_parts(p as *const u8, len) }.iter().all(|&b| b == 0)
 }
 
@@ -115,7 +114,7 @@ pub fn swap_moved(since: (u64, u64)) -> bool {
 
 /// `$cond` exactly, or a loud named SKIP (the calling test function returns) when the host swapped a page in or out since
 /// `$sw` (`swap_counts()`): a page on swap is not resident, so resident reads, a pass's budget (resident bytes given back)
-/// and fault counts move with it. lazy_cap's form (its own copy), for the tests that count resident bytes or faults.
+/// and fault counts move with it.
 #[macro_export]
 macro_rules! swap_exact {
     ($sw:expr, $cond:expr, $($msg:tt)+) => {
