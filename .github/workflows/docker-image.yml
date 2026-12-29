@@ -1,5 +1,5 @@
-# Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64 on every pushed branch and
-# tag v*; a tag's build is trained (docker/pgrust/pgo-train.sh, by pgo-profile.yml ahead of it) and fully link-optimized. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
+# Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64 on a push to main, a branch
+# audit/** and a tag v*; a tag's build is trained (docker/pgrust/pgo-train.sh, by pgo-profile.yml ahead of it) and fully link-optimized. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
 # the image to ghcr.io/<owner>/pgrust as <tag> and latest. A manual run builds another cargo
 # profile of a branch (`profiling`: release codegen with symbols, for perf attribution).
 #
@@ -10,8 +10,8 @@ name: docker image
 
 on:
   push:
-    # a pull request's image is ci-gate.yml's; Dependabot's branches exist for one
-    branches: ['**', '!dependabot/**']
+    # a pull request's image is ci-gate.yml's
+    branches: [main, 'audit/**']
     tags: ['v*']
   workflow_dispatch:
     inputs:
