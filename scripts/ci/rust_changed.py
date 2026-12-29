@@ -2,8 +2,10 @@
 """Holds what a change since the commit BASE adds to rustfmt and clippy: most of the tree was written without either.
 
     rust_changed.py fmt BASE                 a .rs file that is new, or was formatted at BASE, is formatted
-    rust_changed.py clippy BASE MESSAGES     no finding of clippy or rustc lies on an added line, and there is no error;
-                                             MESSAGES is what `cargo clippy --message-format=json` printed
+    rust_changed.py clippy BASE [MESSAGES]   no finding of clippy or rustc lies on an added line, and there is no error;
+                                             MESSAGES is what `cargo clippy --message-format=json` printed, and without it
+                                             clippy runs here, over the crates with added lines
+    rust_changed.py pre-push                 both, for what a push adds to main: .githooks/pre-push hands over git's lines
 
 Vendored sources are left out.
 """
@@ -70,6 +72,32 @@ def edition(path):
     return "2021"
 
 
+def holders(files, crates):
+    """The crates, {folder: name}, that hold the files: of nested ones the innermost.
+
+    >>> holders(["a/src/x.rs", "a/b/src/y.rs", "c/z.rs"], {"a": "outer", "a/b": "inner"})
+    ['inner', 'outer']
+    """
+    found = (next((crates[str(p)] for p in Path(f).parents if str(p) in crates), None) for f in files)
+    return sorted(set(found) - {None})
+
+
+def messages_of(files):
+    """What clippy says of the workspace's crates that hold the files."""
+    asked = subprocess.run(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+                           cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+    crates = {str(Path(p["manifest_path"]).parent.relative_to(ROOT)): p["name"] for p in json.loads(asked)["packages"]}
+    names = holders(files, crates)
+    if not names:
+        return ""
+    # as rust-checks.yml runs it
+    done = subprocess.run(["cargo", "clippy", *(f"-p={n}" for n in names), "--all-targets", "--locked", "--message-format=json",
+                           "--", "-W", "clippy::correctness"], cwd=ROOT, check=False, stdout=subprocess.PIPE, text=True)
+    if done.returncode and '"level":"error"' not in done.stdout:
+        sys.exit(f"cargo clippy could not run (exit {done.returncode})")
+    return done.stdout
+
+
 def formatted(text, year):
     done = subprocess.run(["rustfmt", "--edition", year], input=text, capture_output=True, text=True, check=False)
     return done.returncode == 0 and done.stdout == text
@@ -90,14 +118,27 @@ def fmt(base):
     return bad
 
 
-def clippy(base, report):
+def clippy(base, report=None):
     added = added_lines(git("diff", "-U0", "-M", base, "HEAD", "--", *SOURCES))
-    messages = Path(report).read_text(encoding="utf-8").splitlines()
+    messages = (Path(report).read_text(encoding="utf-8") if report else messages_of(f for f in added if added[f])).splitlines()
     found = findings(messages, added)
     print("\n".join(found))
     print(f"{len(found)} findings on the lines this change adds, {sum('"compiler-message"' in line for line in messages)} messages in all")
     return int(bool(found))
 
 
+def pre_push():
+    """Each of git's lines is `<local ref> <local commit> <remote ref> <remote commit>`."""
+    bad = 0
+    for _, commit, ref, base in map(str.split, sys.stdin):
+        if ref != "refs/heads/main" or not git("diff", "--name-only", base, commit, "--", *SOURCES):
+            continue
+        if commit != git("rev-parse", "HEAD").strip() or git("status", "--porcelain", "--untracked-files=no"):
+            print("rustfmt and clippy read the work tree: push to main from one that has the pushed commit checked out, unchanged")
+            return 1
+        bad |= fmt(base) | clippy(base)
+    return bad
+
+
 if __name__ == "__main__":
-    sys.exit({"fmt": fmt, "clippy": clippy}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"fmt": fmt, "clippy": clippy, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))

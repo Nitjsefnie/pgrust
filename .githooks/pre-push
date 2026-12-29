@@ -1,0 +1,8 @@
+#!/bin/sh
+# rustfmt, clippy for a push to main
+lines=$(cat)
+[ -n "$lines" ] || exit 0
+root=$(git rev-parse --show-toplevel)
+printf '%s\n' "$lines" | python3 "$root/scripts/ci/rust_changed.py" pre-push || exit 1
+own=$(git rev-parse --git-common-dir)/hooks/pre-push
+[ ! -x "$own" ] || printf '%s\n' "$lines" | "$own" "$@"
