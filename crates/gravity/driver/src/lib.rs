@@ -42,7 +42,7 @@ pub use node::{StmtEnds, STMT_ENDS};
 pub use park::Park;
 pub use pull::{exists_cell, is_emit, relocate, PullAdapter, PullBuffer};
 pub use order::{ClaimOrder, Wake};
-pub use section::{Claimed, Open};
+pub use section::{Claimed, Left, Open};
 pub use crate::mem::spill_host::{RUN_CENSUS, SPILL_CENSUS};
 pub use sink::{partition_plan, BatchFold, BorrowedBatch, Flow, Flush, LegRef, Merge, Partial, PartitionPlan, Region, Sink, SinkCalls, SinkLeg, SinkRef, State, WireFormat, MAX_WIRE_ATTS, P2_DIAG, POISON};
 pub use slots::{DepotStats, SlotDepot, WorkerSlot, DEPOT, DEPOT_BYTES, DEPOT_SETS, DEPOT_SETS_PER_KEY};

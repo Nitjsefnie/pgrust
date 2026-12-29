@@ -27,6 +27,8 @@ pub const SLOTS: usize = gravity_abi::breaker::MAX_OWNERS;
 /// The widest grant: a worker's ordinal stays below the nested lanes (`NESTED_LANE_FIRST`, the leader's runs nested inside
 /// a row), so no worker shares one.
 pub const MAX_WIDTH: u16 = if SLOTS - 1 < crate::NESTED_LANE_FIRST as usize { (SLOTS - 1) as u16 } else { crate::NESTED_LANE_FIRST - 1 };
+mod left;
+pub use left::Left;
 const EMPTY: Partial<'static> = Partial { ordinal: 0, bytes: &[], rows_processed: 0 };
 
 struct BusyMark(*const AtomicBool);
@@ -341,6 +343,12 @@ impl Open<'_> {
     /// The owner phase's job: partitions `lo..hi` of every partial folded into owner `ordinal`'s
     /// region (opened at its first), reduced by the merge; the owner's worker site renders.
     pub fn own_partitions(&self, merge: &dyn Merge, ordinal: u16, pbits: u8, lo: u32, hi: u32, opened: &AtomicBool) -> Result<()> {
+        self.own_or_leave(merge, ordinal, pbits, lo, hi, opened, None)
+    }
+
+    /// `own_partitions`; an owner whose region is full leaves its partition, and those it claims later, in `left`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn own_or_leave(&self, merge: &dyn Merge, ordinal: u16, pbits: u8, lo: u32, hi: u32, opened: &AtomicBool, left: Option<&Left>) -> Result<()> {
         let mut partials: [Partial<'_>; SLOTS] = [EMPTY; SLOTS];
         let n = self.partials(&mut partials[..self.width.min(SLOTS as u16) as usize]);
         let region = self.owner_region(ordinal);
@@ -351,7 +359,7 @@ impl Open<'_> {
         // this owner's thread (an ordinal's owner jobs run on one thread at a time, as its claims did)
         raw::bind_pending(self.slot(ordinal))?;
         let site = self.owner_site(ordinal);
-        self.own_with(merge, ordinal, pbits, lo, hi, &partials[..n], site, 1)
+        self.own_with(merge, ordinal, pbits, lo, hi, &partials[..n], site, 1, left)
     }
 
     /// The second round (§3.5): every owner's round-2 buffers and round-2 files are the sources.
@@ -368,7 +376,7 @@ impl Open<'_> {
         // D4695: as round 1 (`own_partitions`)
         raw::bind_pending(self.slot(ordinal))?;
         let site = self.owner_site(ordinal);
-        self.own_with(merge, ordinal, pbits, lo, hi, &partials[..n], site, 2)
+        self.own_with(merge, ordinal, pbits, lo, hi, &partials[..n], site, 2, None)
     }
 
     /// Between the rounds: every owner opened (one that saw no partition, empty) and its round closed.
@@ -389,7 +397,7 @@ impl Open<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn own_with(&self, merge: &dyn Merge, ordinal: u16, pbits: u8, lo: u32, hi: u32, partials: &[Partial<'_>], site: *mut gravity_abi::Site, round: u8) -> Result<()> {
+    fn own_with(&self, merge: &dyn Merge, ordinal: u16, pbits: u8, lo: u32, hi: u32, partials: &[Partial<'_>], site: *mut gravity_abi::Site, round: u8, left: Option<&Left>) -> Result<()> {
         // shapecheck D06/D08/D15: the parallel owner phase over the partitioned record table is taken (pool worker: shared)
         fires::fire_shared(if round == 2 { "owner.round2" } else { "owner.parallel" });
         fire_small_open(partials);
@@ -418,7 +426,11 @@ impl Open<'_> {
             let mut step = cancelpoll::step("section owners: an owner's partitions");
             for part in lo..hi.min(1u32 << pbits) {
                 step.tick()?;
-                merge.own_partition(region, part, pbits, partials, &files[..nf], site, cancel, round, &mut flush)?;
+                let mut fold = || merge.own_partition(region, part, pbits, partials, &files[..nf], site, cancel, round, &mut flush);
+                match left {
+                    Some(l) => l.fold(merge, ordinal, region, part, fold)?,
+                    None => fold()?,
+                }
             }
             Ok(())
         })

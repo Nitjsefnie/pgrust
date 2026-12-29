@@ -4860,6 +4860,10 @@ pub struct OwnerTop {
 /// SRC-38 slice 2: 72 bytes (56 before `key_lo` / `key_hi`); every form's records, run directory and table follow at
 /// `OWNERTOP_HDR` / `OWNER_RUN_OFF`, so they move 16 bytes, nothing else.
 pub const OWNERTOP_HDR: usize = size_of::<OwnerTop>();
+/// An owner's header, saved before a partition's fold.
+pub type OwnerHead = [u64; OWNERTOP_HDR / 8];
+/// `OwnerTop::thr` of the runs form: the header says all of what the owner folded, so laying it back undoes a partition.
+pub const THR_RUNS: i64 = i64::MIN;
 const _: () = assert!(OWNERTOP_HDR == 72);
 /// `OwnerTop::key_lo` / `key_hi` of an owner that observed no key (an empty range: lo > hi).
 pub const KEY_LO_NONE: i64 = i64::MAX;

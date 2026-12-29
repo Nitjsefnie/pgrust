@@ -677,6 +677,18 @@ impl Merge for HashAggPartial {
         }
     }
 
+    fn unfold(&self, owner: Region, before: &gravity_abi::breaker::OwnerHead) -> bool {
+        // SAFETY: the owner's region, opened, this thread's alone.
+        let runs = unsafe { OwnerTop::view(owner.ptr) }.thr == gravity_abi::breaker::THR_RUNS;
+        // a missed domain folds every partition again
+        if !runs || self.missed.load(AtomicOrdering::Acquire) {
+            return false;
+        }
+        // SAFETY: as above; the header as this owner's own open and folds left it.
+        unsafe { *(owner.ptr as *mut gravity_abi::breaker::OwnerHead) = *before };
+        true
+    }
+
     /// A phase-1 table's chain of `part`, block by block (`BLOCK_STAGGER` short of 32 KiB each); nothing while a dense form
     /// may miss its domain, which folds every partition again (D597).
     fn folded_blocks(&self, part: u32, partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {

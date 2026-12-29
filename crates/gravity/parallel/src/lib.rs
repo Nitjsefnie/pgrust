@@ -489,8 +489,12 @@ fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merg
     loop {
         let opened: [std::sync::atomic::AtomicBool; gravity_driver::SLOTS] = core::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false));
         let units = PartitionRange::new(1u64 << pbits, 1);
-        let job_o = |ordinal: u16, range: MorselRange| -> Result<()> { open.own_partitions(merge, ordinal, pbits, range.lo as u32, range.hi as u32, &opened[ordinal as usize]) };
+        let left = gravity_driver::Left::default();
+        let job_o = |ordinal: u16, range: MorselRange| -> Result<()> { open.own_or_leave(merge, ordinal, pbits, range.lo as u32, range.hi as u32, &opened[ordinal as usize], Some(&left)) };
         let mut r = pool.run(width, &units, &job_o);
+        if r.is_ok() && left.count() != 0 {
+            r = own_left(open, pool, merge, pbits, &opened, &left);
+        }
         if r.is_ok() && merge.owned_rounds() == 1 {
             // every owner's round closed on a pool thread (a one-round shape orders its run here)
             let owners = PartitionRange::new(width as u64, 1);
@@ -551,6 +555,28 @@ fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merg
             }
             Err(e) => Err(e),
         };
+    }
+}
+
+/// The partitions full owners left, folded by the owners with room, each on one thread; an overflow where none has any.
+fn own_left(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merge, pbits: u8, opened: &[std::sync::atomic::AtomicBool], left: &gravity_driver::Left) -> core::result::Result<(), FirstError> {
+    let width = open.width();
+    loop {
+        let before = left.count();
+        let job = |_ordinal: u16, range: MorselRange| -> Result<()> {
+            for o in range.lo as u16..range.hi as u16 {
+                while let Some(p) = left.take(o) {
+                    open.own_or_leave(merge, o, pbits, p, p + 1, &opened[o as usize], Some(left))?;
+                }
+            }
+            Ok(())
+        };
+        pool.run(width, &PartitionRange::new(width as u64, 1), &job)?;
+        match left.count() {
+            0 => return Ok(()),
+            n if n < before => {}
+            _ => return Err(FirstError { claim_lo: 0, ordinal: 0, error: Error::Unsupported(gravity_abi::status::UNSUPPORTED_SCRATCH) }),
+        }
     }
 }
 

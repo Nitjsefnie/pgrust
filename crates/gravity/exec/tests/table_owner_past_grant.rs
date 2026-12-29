@@ -15,7 +15,7 @@ use gravity_abi::breaker::{ORDER_KEY, ORDER_NONE};
 use gravity_driver::{footprint, Entry, Grant, Reservation, OWN_PAST_GRANT, POOL};
 use gravity_kernels::table::params as par_hashagg;
 use gravity_kernels::table::params::{DEFAULT_PARAMS, PARAM_ORDER, PARAM_TOPK_N};
-use gravity_parallel::{FixturePool, HashAggPartial};
+use gravity_parallel::{FixturePool, HashAggPartial, OWN_OVERFLOW};
 use gravity_program::{hand as programs, Code, End, OutCol, OwnerDesc, Pipeline, Program, Reason, SiteDesc, WritePlan};
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -143,4 +143,50 @@ fn four_owners_the_pools_room_cannot_hold_leave_the_one_owner_fold_with_no_wait(
     assert_eq!(rows, expect.len() as u64);
     assert_eq!(sink.sorted(), expect);
     assert_eq!((OWN_PAST_GRANT.load(Ordering::Relaxed), POOL.stats().waits, POOL.stats().refusals), before, "no pool room for four owners: none pinned, no wait, no refusal");
+}
+
+/// A pool of four whose first thread is so fast that it claims everything.
+struct OneClaims(FixturePool);
+
+impl gravity_parallel::Pool for OneClaims {
+    fn threads(&self) -> u16 {
+        self.0.threads()
+    }
+    fn run(&self, _width: u16, claims: &dyn gravity_parallel::MorselSource, job: &gravity_parallel::Job<'_>) -> Result<(), gravity_parallel::FirstError> {
+        self.0.run(1, claims, job)
+    }
+}
+
+/// Four owners' regions hold a quarter more than every record between them, one of them a quarter of that: the partitions a
+/// full owner claims go to the other three, and no fold runs twice.
+#[test]
+fn partitions_a_full_owner_claims_go_to_the_others() {
+    let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    install_mem_spill();
+    let table = FixtureTable::new(T_KV, 400, 500, gen_100k);
+    let mut derive = FixtureDerive::new(&[&table]);
+    let pool = OneClaims(FixturePool::new(4));
+    let mut entry = Entry::new(2);
+    let mut groups: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+    for [k, v] in table.rows() {
+        let g = groups.entry(k).or_insert((0, 0));
+        g.0 += v;
+        g.1 += 1;
+    }
+    let mut expect: Vec<Vec<u64>> = groups.iter().map(|(k, (s, c))| vec![*k as u64, *s as u64, *c as u64]).collect();
+    expect.sort();
+    let d = OwnerDesc { groups: groups.len() as u32, ..OwnerDesc::generic(par_hashagg::LAYOUT, ORDER_NONE, 0) };
+    let program = Arc::new(declared(200_000, d));
+    let params = DEFAULT_PARAMS;
+    table.fresh();
+    let before = (OWN_PAST_GRANT.load(Ordering::Relaxed), OWN_OVERFLOW.load(Ordering::Relaxed));
+    let mut sink = LegSink::new(true);
+    admitted(&program, Grant::of(1 << 20), 4, 512 << 20, |lease| {
+        let plan = Keyed { inner: FixturePlan::new(&program, &derive, 4, 33), merge: HashAggPartial::new(0, Some(gravity_exec::table::owner::bind(&d, &mut params.clone(), 3, None))) };
+        run_planned_in(&mut entry, &program, &mut derive, &pool, &plan, lease, &params, &NO_ABORT, &mut sink)
+    })
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(sink.sorted(), expect);
+    let after = (OWN_PAST_GRANT.load(Ordering::Relaxed), OWN_OVERFLOW.load(Ordering::Relaxed));
+    assert_eq!(after, (before.0 + 1, before.1), "one chunk of four owners, no overflow");
 }

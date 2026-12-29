@@ -353,6 +353,12 @@ pub trait Merge: Sync {
         Err(crate::section::no_owner_phase())
     }
 
+    /// The owner's header before a partition whose fold found no room in its region, laid back, so that another owner can
+    /// fold that partition; false where the owner keeps more of a partition than its header says.
+    fn unfold(&self, _owner: Region, _before: &gravity_abi::breaker::OwnerHead) -> bool {
+        false
+    }
+
     /// Partition `part` of `partials` is folded and never read again: `give` gets the memory its records alone lie in.
     /// Nothing for a merge whose owner phase may fold a partition a second time.
     fn folded_blocks(&self, _part: u32, _partials: &[Partial<'_>], _give: &mut dyn FnMut(*const u8, usize)) {}

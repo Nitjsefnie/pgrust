@@ -234,8 +234,8 @@ impl gravity_parallel::Pool for Assigned {
 }
 
 /// D220: the verdict is the real groups', never the scheduling's. The 100,000-group statement at W4 with every claim (rows and
-/// owner partitions) forced onto worker 0 (skewed: owner 0 overflows its slice of the leader region, `own_single` redoes the
-/// fold) and round-robin (spread: the four owners serve): one reservation, one serve / refuse verdict per grant.
+/// owner partitions) forced onto worker 0 (skewed: owner 0's region fills and the other owners take the partitions it leaves)
+/// and round-robin (spread: the four owners serve): one reservation, one serve / refuse verdict per grant.
 #[test]
 fn d220_the_one_owner_verdict_is_the_same_whether_a_groups_rows_land_on_one_worker_or_two() {
     let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -260,7 +260,7 @@ fn d220_the_one_owner_verdict_is_the_same_whether_a_groups_rows_land_on_one_work
         let mut verdicts = Vec::new();
         for (name, pool) in [("skewed", &skewed), ("spread", &spread)] {
             table.fresh();
-            let (bounded, pinned, cut, past) = (OWN_BOUNDED.load(Ordering::Relaxed), OWN_PINNED.load(Ordering::Relaxed), OWN_CUT.load(Ordering::Relaxed), OWN_PAST_GRANT.load(Ordering::Relaxed));
+            let (bounded, pinned, cut) = (OWN_BOUNDED.load(Ordering::Relaxed), OWN_PINNED.load(Ordering::Relaxed), OWN_CUT.load(Ordering::Relaxed));
             let mut sink = LegSink::new(true);
             let mut reserved = 0;
             let r = admitted_with(&program, Grant::of(grant), 4, 256 << 20, |lease| {
@@ -278,11 +278,8 @@ fn d220_the_one_owner_verdict_is_the_same_whether_a_groups_rows_land_on_one_work
                 Err(e) => panic!("{name} at {grant}: {e:?}"),
             };
             if name == "skewed" && grant == 8 << 20 {
-                // DR-12: the footprint reserved the records' bound the estimate's rows give, so the one owner is placed inside the
-                // room: pinned there, or (KN-02 (B)) laid in the chunk the overflowed owners were pinned in
-                assert_eq!(OWN_BOUNDED.load(Ordering::Relaxed), bounded, "skewed: the one owner's records' bound is within the room");
-                let laid = OWN_PAST_GRANT.load(Ordering::Relaxed) > past && OWN_CUT.load(Ordering::Relaxed) > cut;
-                assert!(OWN_PINNED.load(Ordering::Relaxed) > pinned || laid, "skewed: the one owner past the leader region is placed inside the room");
+                let now = (OWN_BOUNDED.load(Ordering::Relaxed), OWN_PINNED.load(Ordering::Relaxed), OWN_CUT.load(Ordering::Relaxed));
+                assert_eq!(now, (bounded, pinned, cut), "skewed: no region of one owner over every partition");
             }
             verdicts.push((name, reserved, served));
         }

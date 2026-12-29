@@ -1241,7 +1241,8 @@ unsafe fn owner_open(params: *const u64, owner: *mut u8, bytes: usize) -> i64 {
     if table_off + HASHAGG_HDR + 2 * p.rec > bytes {
         return unsupported(UNSUPPORTED_SCRATCH);
     }
-    *(owner as *mut OwnerTop) = OwnerTop { len: 0, n: p.n as u32, table_off: table_off as u32, worst: 0, round2_off: 0, resume: 0, total: 0, groups: 0, records: 0, thr: 0, key_lo: gravity_abi::breaker::KEY_LO_NONE, key_hi: gravity_abi::breaker::KEY_HI_NONE, cell: core::cell::UnsafeCell::new([]) };
+    let thr = if p.n == 0 && !p.count { gravity_abi::breaker::THR_RUNS } else { 0 };
+    *(owner as *mut OwnerTop) = OwnerTop { len: 0, n: p.n as u32, table_off: table_off as u32, worst: 0, round2_off: 0, resume: 0, total: 0, groups: 0, records: 0, thr, key_lo: gravity_abi::breaker::KEY_LO_NONE, key_hi: gravity_abi::breaker::KEY_HI_NONE, cell: core::cell::UnsafeCell::new([]) };
     table_off as i64
 }
 
