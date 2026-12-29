@@ -3512,8 +3512,8 @@
     5258
   ],
   "crates/backend/access/table/tableam/src/lib.rs": [
-    31005,
-    110914
+    30689,
+    110976
   ],
   "crates/backend/access/table/tableam/src/write_buffer.rs": [
     2702,
@@ -3940,8 +3940,8 @@
     6019
   ],
   "crates/backend/commands/analyze/src/lib.rs": [
-    19441,
-    108705
+    19409,
+    108576
   ],
   "crates/backend/commands/analyze/src/pgrc_fold.rs": [
     8510,
@@ -4676,8 +4676,8 @@
     17107
   ],
   "crates/backend/optimizer/path/costsize/src/lib.rs": [
-    26735,
-    147486
+    26590,
+    147580
   ],
   "crates/backend/optimizer/path/costsize/src/pgrc_cost.rs": [
     3798,
@@ -4824,8 +4824,8 @@
     9212
   ],
   "crates/backend/optimizer/plan/planner/src/plancat.rs": [
-    12099,
-    59483
+    11656,
+    59530
   ],
   "crates/backend/optimizer/plan/planner/src/predtest.rs": [
     6186,
@@ -16788,8 +16788,8 @@
     2522
   ],
   "crates/gravity/lowerv4/src/ops/srf/project_set.rs": [
-    7080,
-    23350
+    7051,
+    23494
   ],
   "crates/gravity/lowerv4/src/ops/srf/reopen_once.rs": [
     2900,
