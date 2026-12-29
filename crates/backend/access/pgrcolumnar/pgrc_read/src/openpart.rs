@@ -17,10 +17,7 @@ use std::sync::{Arc, Weak};
 use pgrc_format::ident::{part_uuid, PartIdent};
 use pgrc_format::manifest::PartRecord;
 use pgrc_format::meta::{StatsRecord, STATS_RECORD_LEN};
-use pgrc_format::part::{
-    ExtentRecord, FooterFixed, PartHeader, SectionEntry, SectionKind, StreamEntry,
-    FOOTER_FIXED_LEN, PART_HEADER_LEN, PART_TAIL_LEN, SECTION_ENTRY_LEN, TAIL_MAGIC,
-};
+use pgrc_format::part::{ExtentRecord, FooterFixed, PartHeader, SectionEntry, SectionKind, StreamEntry, FOOTER_FIXED_LEN, PART_HEADER_LEN, PART_TAIL_LEN, SECTION_ENTRY_LEN, TAIL_MAGIC};
 use pgrc_format::wire::{crc32c, Cur};
 use pgrc_format::FormatError;
 use pgsync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -30,6 +27,8 @@ use crate::cursor::Residency;
 use crate::io::PartIo;
 use crate::streams::StreamDirectory;
 use crate::{ReadError, ReadResult};
+
+mod granules;
 
 pgsync::process_global! {
     /// Process-global dict-epoch clock (crate doc "Dict epochs"): u64 epochs

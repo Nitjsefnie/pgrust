@@ -37,22 +37,20 @@
 
 use std::sync::Arc;
 
-use pgrc_format::abi::{
-    CodecRegistry, CodecVtable, DecodeOut, KernelCtx, KernelKey, MetaProbeFn, NarrowOut, Selection,
-    ValidityVerdict,
-};
+use pgrc_format::abi::{CodecRegistry, CodecVtable, DecodeOut, KernelCtx, KernelKey, MetaProbeFn, NarrowOut, Selection, ValidityVerdict};
 use pgrc_format::dict::{DictLayout, DictSections};
 use pgrc_format::enc::{EncodingId, Wrapper};
 use pgrc_format::geom;
 use pgrc_format::meta::{ProbeAnswer, MetaProbe};
-use pgrc_format::part::{
-    StreamRole, StreamSectionHdr, STREAMF_HAS_OVERFLOW, STREAM_SECTION_HDR_LEN,
-};
+use pgrc_format::part::{StreamRole, StreamSectionHdr, STREAMF_HAS_OVERFLOW, STREAM_SECTION_HDR_LEN};
 use pgrc_format::{FormatError, FormatResult};
 
 use crate::openpart::{read_vec, OpenPart, PassKey, ReadOwner, SegBuf};
 use crate::streams::ParsedStream;
 use crate::{ReadError, ReadResult};
+
+mod granules;
+pub use granules::WholeExtent;
 
 // ---------------------------------------------------------------------------
 // the binding seam (kernels + unwrappers arrive together, this crate frozen)

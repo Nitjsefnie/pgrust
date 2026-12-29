@@ -125,7 +125,7 @@ pub mod testpart;
 #[cfg(test)]
 mod tests;
 
-pub use cursor::{reference_binding_leaked, CodecBinding, DictTail, KeptPool, Residency, SectionUnwrapper, SideTable, StreamCursor};
+pub use cursor::{reference_binding_leaked, CodecBinding, DictTail, KeptPool, Residency, SectionUnwrapper, SideTable, StreamCursor, WholeExtent};
 
 /// `PGRUST_PGRC_DICT_RESIDENT=frontcoded` keeps FrontZstd dictionary payloads front-coded in
 /// memory (lane dictresident's prototype; `expanded`, the default, rebuilds the v1 image at

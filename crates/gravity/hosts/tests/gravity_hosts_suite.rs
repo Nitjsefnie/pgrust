@@ -29,6 +29,8 @@ mod t_group_distinct_fold_order;
 mod t_registered;
 #[path = "scan_pgrc_answered_whole.rs"]
 mod t_scan_pgrc_answered_whole;
+#[path = "scan_pgrc_fetch_rows.rs"]
+mod t_scan_pgrc_fetch_rows;
 #[path = "scan_pgrc_granule_late.rs"]
 mod t_scan_pgrc_granule_late;
 #[path = "scan_pgrc_merged.rs"]

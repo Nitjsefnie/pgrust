@@ -1,7 +1,7 @@
 //! The by-rowid fetch site (docs/gravity/fetch.md §1.2): `Source::fetch(rowids, lanes)` over pgrc
 //! parts — the request sorted by `RowId` (order-embedding: one sort of the words groups it by
 //! `(part, granule)`), each touched granule decoded ONCE per requested column through the reader's
-//! survivor-only face (`decode_sel`), the values scattered back by request index, the lanes
+//! survivor-only face (`decode_rows`: the part cache keeps the granule, not its extent), the values scattered back by request index, the lanes
 //! published as `KIND_BYVAL` datum words at width 8 (every by-value storage class: ints of any width,
 //! floats, bool) or `KIND_BYREF` varlena pointers (the image in this source's arena, or the writer
 //! dictionary's resident entry). The leader fetches (the survivors exist after the merge); no file is
@@ -14,7 +14,7 @@ use pgrc_format::abi::{ByteArena, DecodeOut, Selection, ValidityVerdict};
 use pgrc_format::class::StorageClass;
 use pgrc_format::rowid::{rowid_granule, rowid_part, rowid_row};
 use pgrc_format::FormatError;
-use pgrc_read::{OpenPart, PartPin, PartRegistry, ReadError, StreamCursor};
+use pgrc_read::{OpenPart, PartPin, PartRegistry, ReadError, StreamCursor, WholeExtent};
 use pgrc_scan::PartDeletes;
 use crate::ops::scan::heap_source::HeldCharge;
 use types_core::Oid;
@@ -106,6 +106,8 @@ pub struct FetchSource {
     /// `ARENA_MIN`), and their published pointers read the freed buffer.
     spent: Vec<Vec<u64>>,
     order: Vec<u32>,
+    /// Per column its last extent, in one fetch.
+    whole: Vec<Option<WholeExtent>>,
     sel: Vec<u16>,
     /// Per request of the current group, its row's index in `sel` (a rowid asked twice decodes once).
     didx: Vec<u16>,
@@ -123,7 +125,7 @@ fn read_err(e: ReadError) -> Error {
 
 impl FetchSource {
     pub fn new(recipe: FetchRecipe) -> FetchSource {
-        FetchSource { held: HeldCharge::new(), recipe, list: None, slots: Vec::new(), held_generation: 0, datums: Vec::new(), valid: Vec::new(), arena: Vec::new(), spent: Vec::new(), order: Vec::new(), sel: Vec::new(), didx: Vec::new(), dense: Vec::new(), vmask: Vec::new(), fetched: 0, granule_decodes: 0, bound: false, cur: Cursor::new() } // alloc: Node
+        FetchSource { held: HeldCharge::new(), recipe, list: None, slots: Vec::new(), held_generation: 0, datums: Vec::new(), valid: Vec::new(), arena: Vec::new(), spent: Vec::new(), order: Vec::new(), whole: Vec::new(), sel: Vec::new(), didx: Vec::new(), dense: Vec::new(), vmask: Vec::new(), fetched: 0, granule_decodes: 0, bound: false, cur: Cursor::new() } // alloc: Node
     }
 
     /// The census: rows fetched, `(granule, column)` decodes.
@@ -222,7 +224,7 @@ impl FetchSource {
                 let mut out = DecodeOut { datums: &mut self.dense[..n], arena };
                 let sel = Selection { rows: &self.sel };
                 let cur = self.slots[p].cursors[k].as_mut().expect("cursor");
-                match cur.decode_sel(lg, &sel, &mut out) {
+                match cur.decode_rows(lg, &sel, &mut out, &mut self.whole[k]) {
                     Ok(got) if got as usize == n => {
                         self.dense[MAX_FETCH_ROWS] = out.arena.used() as u64;
                         break;
@@ -328,6 +330,8 @@ impl Source for FetchSource {
         self.order.sort_unstable_by_key(|&i| rowids[i as usize]);
         self.valid[..natts * VALIDITY_WORDS / 8].fill(0);
         self.dense[MAX_FETCH_ROWS] = 0;
+        self.whole.clear();
+        self.whole.resize_with(natts, || None); // alloc: Node
         let mut from = 0;
         // a tick per (part, granule) group: each pins its part and decodes its columns
         let mut step = cancelpoll::step("fetch_site fetch: a request's granule groups");
@@ -342,6 +346,7 @@ impl Source for FetchSource {
             self.group(rowids, from, to)?;
             from = to;
         }
+        self.whole.clear();
         // bounded("key-columns: one lane per fetched column, its validity over at most MAX_FETCH_ROWS rows, at most MaxTupleAttributeNumber (1664) columns")
         for k in 0..natts {
             let words = n.div_ceil(64);
@@ -379,6 +384,7 @@ impl Source for FetchSource {
 
     fn unbind(&mut self) {
         self.bound = false;
+        self.whole.clear();
         self.list = None;
         // C8: the kept cursors' part uses pass to the backend's session (D1507: they outlive the statement)
         // bounded("other: one O(1) owner move per kept cursor, the read columns of the parts this source keeps")
