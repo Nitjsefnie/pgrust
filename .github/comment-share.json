@@ -11416,8 +11416,8 @@
     3143
   ],
   "crates/gravity/exec/src/admit/entry/mod.rs": [
-    37442,
-    85366
+    37017,
+    84542
   ],
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
@@ -18204,8 +18204,8 @@
     27509
   ],
   "crates/gravity/program/src/program/pipeline.rs": [
-    17775,
-    27789
+    17732,
+    27787
   ],
   "crates/gravity/program/src/program/serial.rs": [
     4652,
