@@ -15,7 +15,11 @@ pub(crate) fn run_bound(p: &[u8], n: usize) -> Option<i64> {
     }
     let r = raw::run_at(p);
     let len = r.len as usize;
-    if r.kind != TABLE_SORT || len < n || SORTRUN_HDR + len * r.row_bytes as usize > p.len() || r.row_bytes < 16 {
+    if r.kind != TABLE_SORT
+        || len < n
+        || SORTRUN_HDR + len * r.row_bytes as usize > p.len()
+        || r.row_bytes < 16
+    {
         return None;
     }
     let pair = |i: usize| raw::row_pair(r, i);
@@ -32,7 +36,10 @@ pub(crate) fn run_bound(p: &[u8], n: usize) -> Option<i64> {
             return image(cut);
         }
         // the n-th smallest of both: the (m + 1)-th largest of those m and the cut's last m + 1
-        let mut c: Vec<[u64; 2]> = (n.saturating_sub(m + 1)..n).map(pair).chain((n..len).map(pair).filter(|p| *p < cut)).collect(); // alloc: Exec
+        let mut c: Vec<[u64; 2]> = (n.saturating_sub(m + 1)..n)
+            .map(pair)
+            .chain((n..len).map(pair).filter(|p| *p < cut))
+            .collect(); // alloc: Exec
         let k = c.len() - (m + 1);
         return image(*c.select_nth_unstable(k).1);
     }
@@ -83,22 +90,54 @@ mod tests {
     fn run_bound_reads_row_n_minus_1_of_a_cut_run() {
         let mut buf = vec![0u64; (SORTRUN_HDR + 8 * 16) / 8]; // alloc: Cold
         let r = buf.as_mut_ptr() as *mut SortRun;
-        let rows: [[u64; 2]; 4] = [[1, (-7i64 ^ i64::MIN) as u64], [1, (-3i64 ^ i64::MIN) as u64], [2, 0], [1, (40i64 ^ i64::MIN) as u64]];
+        let rows: [[u64; 2]; 4] = [
+            [1, (-7i64 ^ i64::MIN) as u64],
+            [1, (-3i64 ^ i64::MIN) as u64],
+            [2, 0],
+            [1, (40i64 ^ i64::MIN) as u64],
+        ];
         unsafe {
-            *r = SortRun { cap: 8, len: 4, row_bytes: 16, pad: [0; 3], kind: TABLE_SORT };
+            *r = SortRun {
+                cap: 8,
+                len: 4,
+                row_bytes: 16,
+                pad: [0; 3],
+                kind: TABLE_SORT,
+            };
             for (i, w) in rows.iter().enumerate() {
                 ((*r).row(i) as *mut [u64; 2]).write_unaligned(*w);
             }
         }
-        let bytes = |b: &Vec<u64>| unsafe { core::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) }.to_vec(); // alloc: Cold
-        assert_eq!(run_bound(&bytes(&buf), 2), Some(-3), "no cut (D538): the 2nd smallest value, read in place");
+        let bytes = |b: &Vec<u64>| {
+            unsafe { core::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) }.to_vec()
+        }; // alloc: Cold
+        assert_eq!(
+            run_bound(&bytes(&buf), 2),
+            Some(-3),
+            "no cut (D538): the 2nd smallest value, read in place"
+        );
         unsafe { (*r).pad[2] = RUN_CUT };
         let b = bytes(&buf);
-        assert_eq!((run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 4)), (Some(-7), Some(-3), Some(40)));
-        assert_eq!((run_bound(&b, 5), run_bound(&b, 0)), (None, None), "fewer rows, no n");
-        assert_eq!(run_bound(&b, 3), Some(40), "WC-01: a NULL row n-1, a value stored after the cut: the 3rd smallest of both");
+        assert_eq!(
+            (run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 4)),
+            (Some(-7), Some(-3), Some(40))
+        );
+        assert_eq!(
+            (run_bound(&b, 5), run_bound(&b, 0)),
+            (None, None),
+            "fewer rows, no n"
+        );
+        assert_eq!(
+            run_bound(&b, 3),
+            Some(40),
+            "WC-01: a NULL row n-1, a value stored after the cut: the 3rd smallest of both"
+        );
         unsafe { (*r).len = 3 };
-        assert_eq!(run_bound(&bytes(&buf), 3), None, "a NULL row n-1, nothing stored after the cut");
+        assert_eq!(
+            run_bound(&bytes(&buf), 3),
+            None,
+            "a NULL row n-1, nothing stored after the cut"
+        );
     }
 
     #[test]
@@ -108,13 +147,23 @@ mod tests {
         let img = |v: i64| (v ^ i64::MIN) as u64;
         let vals: [i64; 8] = [1, 5, 9, 12, 3, 7, 20, 2];
         unsafe {
-            *r = SortRun { cap: 16, len: 8, row_bytes: 16, pad: [0, 0, RUN_CUT], kind: TABLE_SORT };
+            *r = SortRun {
+                cap: 16,
+                len: 8,
+                row_bytes: 16,
+                pad: [0, 0, RUN_CUT],
+                kind: TABLE_SORT,
+            };
             for (i, v) in vals.iter().enumerate() {
                 ((*r).row(i) as *mut [u64; 2]).write_unaligned([1, img(*v)]);
             }
         }
-        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec(); // alloc: Cold
-        assert_eq!((run_bound(&b, 4), run_bound(&b, 2), run_bound(&b, 1)), (Some(5), Some(2), Some(1)));
+        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }
+            .to_vec(); // alloc: Cold
+        assert_eq!(
+            (run_bound(&b, 4), run_bound(&b, 2), run_bound(&b, 1)),
+            (Some(5), Some(2), Some(1))
+        );
         let vals: [i64; 7] = [1, 4, 6, 8, 10, 30, 7];
         unsafe {
             (*r).len = 7;
@@ -122,7 +171,8 @@ mod tests {
                 ((*r).row(i) as *mut [u64; 2]).write_unaligned([1, img(*v)]);
             }
         }
-        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec(); // alloc: Cold
+        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }
+            .to_vec(); // alloc: Cold
         assert_eq!(run_bound(&b, 6), Some(10));
     }
 
@@ -131,15 +181,36 @@ mod tests {
         let mut buf = vec![0u64; (SORTRUN_HDR + 8 * 16) / 8]; // alloc: Cold
         let r = buf.as_mut_ptr() as *mut SortRun;
         let img = |v: i64| (v ^ i64::MIN) as u64;
-        let rows: [[u64; 2]; 5] = [[1, img(40)], [2, 0], [1, img(-7)], [1, img(12)], [1, img(-7)]];
+        let rows: [[u64; 2]; 5] = [
+            [1, img(40)],
+            [2, 0],
+            [1, img(-7)],
+            [1, img(12)],
+            [1, img(-7)],
+        ];
         unsafe {
-            *r = SortRun { cap: 8, len: 5, row_bytes: 16, pad: [0; 3], kind: TABLE_SORT };
+            *r = SortRun {
+                cap: 8,
+                len: 5,
+                row_bytes: 16,
+                pad: [0; 3],
+                kind: TABLE_SORT,
+            };
             for (i, w) in rows.iter().enumerate() {
                 ((*r).row(i) as *mut [u64; 2]).write_unaligned(*w);
             }
         }
-        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec(); // alloc: Cold
-        assert_eq!((run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 4)), (Some(-7), Some(-7), Some(12), Some(40)));
+        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }
+            .to_vec(); // alloc: Cold
+        assert_eq!(
+            (
+                run_bound(&b, 1),
+                run_bound(&b, 2),
+                run_bound(&b, 3),
+                run_bound(&b, 4)
+            ),
+            (Some(-7), Some(-7), Some(12), Some(40))
+        );
         assert_eq!(run_bound(&b, 5), None, "four values, the fifth row a NULL");
     }
 
@@ -150,16 +221,37 @@ mod tests {
         let img = |v: i64| (v ^ i64::MIN) as u64;
         let rows: [[u64; 2]; 4] = [[0, 0], [0, 0], [1, img(5)], [1, img(9)]];
         unsafe {
-            *r = SortRun { cap: 8, len: 4, row_bytes: 16, pad: [0; 3], kind: TABLE_SORT };
+            *r = SortRun {
+                cap: 8,
+                len: 4,
+                row_bytes: 16,
+                pad: [0; 3],
+                kind: TABLE_SORT,
+            };
             for (i, w) in rows.iter().enumerate() {
                 ((*r).row(i) as *mut [u64; 2]).write_unaligned(*w);
             }
         }
-        let bytes = |b: &Vec<u64>| unsafe { core::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) }.to_vec(); // alloc: Cold
+        let bytes = |b: &Vec<u64>| {
+            unsafe { core::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) }.to_vec()
+        }; // alloc: Cold
         let b = bytes(&buf);
-        assert_eq!((run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 4)), (Some(i64::MIN), Some(i64::MIN), Some(5), Some(9)), "uncut: the NULLs first");
+        assert_eq!(
+            (
+                run_bound(&b, 1),
+                run_bound(&b, 2),
+                run_bound(&b, 3),
+                run_bound(&b, 4)
+            ),
+            (Some(i64::MIN), Some(i64::MIN), Some(5), Some(9)),
+            "uncut: the NULLs first"
+        );
         unsafe { (*r).pad[2] = RUN_CUT };
         let b = bytes(&buf);
-        assert_eq!((run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 5)), (Some(i64::MIN), Some(5), None), "cut: row n-1, a NULL first then a value");
+        assert_eq!(
+            (run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 5)),
+            (Some(i64::MIN), Some(5), None),
+            "cut: row n-1, a NULL first then a value"
+        );
     }
 }
