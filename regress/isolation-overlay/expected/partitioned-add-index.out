@@ -1,0 +1,30 @@
+Parsed test spec with 1 sessions
+
+starting permutation: pk type add sel idx
+step pk: ALTER TABLE pai_h ADD PRIMARY KEY (k, d); CREATE INDEX ON pai_h (c); CREATE INDEX ON pai_c (k);
+step type: ALTER TABLE pai_h ALTER k TYPE bigint, ALTER c TYPE text; ALTER TABLE pai_c ALTER k TYPE bigint;
+step add: ALTER TABLE pai_h ADD z int DEFAULT 3, ADD UNIQUE (z, k, d); ALTER TABLE pai_c ADD z int DEFAULT 3;
+step sel: SET enable_seqscan = off; SELECT count(*), max(c), sum(z) FROM pai_h WHERE c > 'c9'; SELECT count(*), max(c), sum(z) FROM pai_c WHERE k > 1990;
+count|max |sum
+-----+----+---
+  110|c999|330
+(1 row)
+
+count|max  |sum
+-----+-----+---
+   10|c2000| 30
+(1 row)
+
+step idx: SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indrelid IN ('pai_h'::regclass, 'pai_h1'::regclass, 'pai_c'::regclass, 'pai_c1'::regclass) ORDER BY indexrelid::regclass::text COLLATE "C";
+indexrelid      |indisvalid
+----------------+----------
+pai_c1_k_idx    |t         
+pai_c_k_idx     |t         
+pai_h1_c_idx    |t         
+pai_h1_pkey     |t         
+pai_h1_z_k_d_key|t         
+pai_h_c_idx     |t         
+pai_h_pkey      |t         
+pai_h_z_k_d_key |t         
+(8 rows)
+
