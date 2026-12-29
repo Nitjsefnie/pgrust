@@ -163,19 +163,22 @@ pub(super) fn pass_rows(table: u64, slots: u64, code: u32) -> u32 {
     unsafe { gravity_kernels::dict::strategies::heads::pass_slot(table as *const u32, slots as usize, code) as u32 }
 }
 
-/// The `n` bytes at `p`: a worker partial's region, idle after the section until its detach.
+/// Runs' `(base, rows)`, their row bytes, shape and copies' bytes.
+pub(crate) type Runs = (Vec<(usize, u32)>, u32, Option<RunShape>, u64);
+
+/// The `n` bytes at `p`.
 pub(super) fn partial_bytes<'a>(p: usize, n: usize) -> &'a [u8] {
     // SAFETY: a worker partial's region, idle after the section until its detach.
     unsafe { core::slice::from_raw_parts(p as *const u8, n) }
 }
 
-/// The shape of the sealed var run whose rows start at `base` (`None`: no table copy).
+/// The shape of the sealed var run at `base` (`None`: no table copy).
 pub(super) fn var_run_shape(base: usize) -> Option<RunShape> {
     // SAFETY: a sealed var run carries the table copy its open reserved.
     unsafe { RunShape::of_run(head(base)) }
 }
 
-/// The bytes of the table copy of the live run whose rows start at `base`.
+/// The bytes of the table copy of the live run at `base`.
 pub(super) fn copy_bytes(base: usize) -> usize {
     // SAFETY: `base` is a live run's rows base.
     unsafe { table_bytes(head(base)) }
@@ -197,10 +200,16 @@ pub(super) fn lay_run(bytes: &mut [u8], need: usize, cap: u32, rb: u32, total: u
     }
 }
 
-/// The copy bytes of the sealed run of shape `s` whose rows start at `base`.
+/// The copy bytes of the sealed run of shape `s` at `base`.
 pub(super) fn var_bytes(s: &RunShape, base: usize) -> u64 {
     // SAFETY: a sealed run of the shape.
     unsafe { s.var_bytes(head(base)) }
+}
+
+/// `RunShape::join_pieces` of the run at `base`.
+pub(super) fn join_pieces(s: &RunShape, base: usize) {
+    // SAFETY: a sealed run of the shape, idle after its section.
+    unsafe { s.join_pieces(head(base) as *mut SortRun) }
 }
 
 /// Rows `a` and `b` of sealed runs of shape `s`, each compared inside its run.

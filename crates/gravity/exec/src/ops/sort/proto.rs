@@ -70,21 +70,19 @@ impl ArmSort {
         }
         if !(last && held.is_empty()) {
             let leader = node.leader(slot);
-            let (mut runs, rb, shape) = match settle(&self.run, leader) {
-                Some(srcs) => self.run.runs(srcs.into_iter())?,
-                None => self.run.runs(core::iter::once((leader.as_ptr() as usize, leader.len())))?,
-            };
+            let srcs = settle(&self.run, leader).unwrap_or_else(|| vec![(leader.as_ptr() as usize, leader.len())]); // alloc: Exec
+            let (mut runs, rb, shape, vb) = self.run.runs(srcs.iter().copied())?;
             if let Some(s) = shape {
-                match merged(&mut |n| node.region(n), &mut runs, rb, s, var, self.run.cap) {
+                match merged(&mut |n| node.region(n), &mut runs, rb, s, (var, vb), self.run.cap) {
                     Ok(b) => held.push(b), // alloc: Exec
                     Err(Error::OutOfMemory { .. }) => {
                         put_held(node, slot, &mut held, var)?;
                         let owner = node.slot_owner(slot);
-                        for r in runs.iter() {
+                        for base in self.run.whole(srcs.iter().copied())?.0 {
                             if var {
-                                raw::compact(&s, r.0, owner)?;
+                                raw::compact(&s, base, owner)?;
                             }
-                            node.put_run(slot, head(r.0) as *mut u8)?;
+                            node.put_run(slot, head(base) as *mut u8)?;
                         }
                     }
                     Err(e) => return Err(e),
@@ -98,11 +96,10 @@ impl ArmSort {
         if !last || held.is_empty() {
             return Ok(());
         }
-        let (mut runs, rb, shape) = self.run.runs(held.iter().map(|b| (b.as_ptr() as usize, b.len())))?;
+        let (mut runs, rb, shape, vb) = self.run.runs(held.iter().map(|b| (b.as_ptr() as usize, b.len())))?;
         let s = shape.expect("a held run");
         let mut sink = NoRows;
         let mut leader = node.leader_state(slot, SinkRef::of(&mut sink));
-        let vb = runs.iter().map(|r| raw::var_bytes(&s, r.0)).sum();
         let (rows, var0) = match crate::ops::sort::merge::Resident::lay(&mut leader, runs.iter().map(|r| r.1 as u64).sum(), rb, vb, var.then_some(runs[0].0), self.run.cap) {
             Ok(at) => at,
             Err(Error::OutOfMemory { .. }) => {
@@ -211,11 +208,10 @@ pub(crate) fn head(base: usize) -> *const SortRun {
     (base - SORTRUN_HDR) as *const SortRun
 }
 
-/// `runs` merged into a statement-lived run of `lay`'s layout (a worker's: it reads back through `RunShape::of_run`
-/// and compacts for a put in place).
-/// D3259: past `max` bytes none is laid (`OutOfMemory`: the caller puts the runs), before any region is drawn.
-fn merged(region: &mut dyn FnMut(usize) -> Result<RegionBuf>, runs: &mut [(usize, u32)], rb: u32, s: RunShape, var: bool, max: u64) -> Result<RegionBuf> {
-    let vb: u64 = runs.iter().map(|r| raw::var_bytes(&s, r.0)).sum();
+/// `runs` merged into a statement-lived run of `lay`'s layout (a worker's: it reads through `RunShape::of_run`
+/// and compacts for a put).
+/// D3259: past `max` bytes none is laid (`OutOfMemory`: the caller puts the runs), before a region is drawn.
+fn merged(region: &mut dyn FnMut(usize) -> Result<RegionBuf>, runs: &mut [(usize, u32)], rb: u32, s: RunShape, (var, vb): (bool, u64), max: u64) -> Result<RegionBuf> {
     let total: u64 = runs.iter().map(|r| r.1 as u64).sum();
     let copy = if var { raw::copy_bytes(runs[0].0) as u64 } else { 0 };
     let need = SORTRUN_HDR as u64 + ((total * rb as u64 + vb + copy).div_ceil(rb as u64) + 1) * rb as u64 + SORTRUN_VAR_WORDS as u64;

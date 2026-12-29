@@ -672,13 +672,13 @@ pub(super) fn site_at<'a>(ctx: *mut Ctx, i: usize) -> &'a mut gravity_abi::Site 
 /// them behind in the pages the give-back returns, and its reader's by-reference cells would read zeros there (D4291's
 /// W8 crash: a zero-length varlena copied as `max(text)`'s first value, mcx's dangling 0x8).
 pub(super) fn sealed_fixed_run(ptr: *const u8, extent: usize) -> bool {
-    use gravity_abi::breaker::{SortRun, SORTRUN_HDR, SORTRUN_SIZED, SORTRUN_SIZED_WORDS, SORTRUN_VAR_WORDS, TABLE_SORT};
+    use gravity_abi::breaker::{SortRun, SORTRUN_HDR, SORTRUN_PIECES, SORTRUN_SIZED, SORTRUN_SIZED_WORDS, SORTRUN_VAR_WORDS, TABLE_SORT};
     if ptr.is_null() || extent < SORTRUN_HDR {
         return false;
     }
     // SAFETY: a live slot region of at least a run header, 8-aligned
     let r = unsafe { &*(ptr as *const SortRun) };
-    if r.kind != TABLE_SORT || r.pad[0] != super::ownspill::SORT_RUN_SEALED || r.cap == 0 || r.len == 0 || r.len > r.cap || r.row_bytes == 0 {
+    if r.kind != TABLE_SORT || r.pad[0] != super::ownspill::SORT_RUN_SEALED || r.pad[2] & SORTRUN_PIECES != 0 || r.cap == 0 || r.len == 0 || r.len > r.cap || r.row_bytes == 0 {
         return false;
     }
     // its var words past `cap` rows inside the region before any is read: `var_top` and `var_bytes` (a share-wide run's

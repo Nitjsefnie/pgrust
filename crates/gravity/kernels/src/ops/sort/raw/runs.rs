@@ -4,7 +4,7 @@
 //! re-exports the entries under their old paths.
 use core::cmp::Ordering;
 
-use gravity_abi::breaker::{prefetch_read, SortRun, SORTRUN_HDR};
+use gravity_abi::breaker::{prefetch_read, SortRun, SORTRUN_HDR, SORTRUN_PIECES};
 use gravity_abi::program::{partial, SPILL_RUNS, SPILL_RUN_PUT, SPILL_SEAL_OVER};
 use gravity_abi::ctx::cancel_pending;
 use gravity_abi::status::{CANCELLED, ERROR};
@@ -21,6 +21,8 @@ use crate::util::spill;
 
 use super::super::runs::{RUN_CUT, RUN_HEAP, RUN_KEYLANE, RUN_ORDERED};
 use super::packed;
+mod pieces;
+use pieces::{in_pieces, seal_in_pieces};
 
 /// `RunShape::compact`'s prefetch distance in rows (a row's copies at half of it, once the row's own line came).
 const GATHER_AHEAD: usize = 16;
@@ -43,7 +45,7 @@ crate::contract::host! {
             if (*ctx).claim.is_section_end() {
                 let st = match resident(ctx) {
                     Err(e) => e,
-                    Ok(true) => seal(ctx, run, nkey as usize, SortSpec(spec)),
+                    Ok(true) => seal_for_merge(ctx, run, nkey as usize, SortSpec(spec)),
                     Ok(false) => put_res(ctx, run, nkey as usize, SortSpec(spec)),
                 };
                 return st as *mut u8;
@@ -70,7 +72,7 @@ crate::contract::host! {
                 let st = match cut_top(run, n, &mut |n, out| super::cut(ctx, run, &RowCmp::fixed(nkey / 2, spec), None, n, flags & CUT_NATURAL, out)) {
                     0 => match resident_top(ctx, n) {
                         Err(e) => e,
-                        Ok(true) => seal(ctx, run, nkey, spec),
+                        Ok(true) => seal_for_merge(ctx, run, nkey, spec),
                         Ok(false) => put_res(ctx, run, nkey, spec),
                     },
                     e => e,
@@ -115,7 +117,7 @@ crate::contract::host! {
             let st = match (st, resident_top(ctx, n), RunShape::of_run(run)) {
                 (e, _, _) if e < 0 => e,
                 (_, Err(e), _) => e,
-                (_, Ok(true), Some(_)) => seal_var(ctx, run, tbl),
+                (_, Ok(true), Some(_)) => seal_var_for_merge(ctx, run, tbl),
                 _ => put_var_res(ctx, run, tbl),
             };
             st as *mut u8
@@ -172,6 +174,14 @@ unsafe fn seal(ctx: *mut Ctx, run: *mut SortRun, nkey: usize, spec: SortSpec) ->
     0
 }
 
+/// `seal` of a run the leader's merge reads.
+unsafe fn seal_for_merge(ctx: *mut Ctx, run: *mut SortRun, nkey: usize, spec: SortSpec) -> i64 {
+    if !in_pieces(ctx, run, nkey, Order::Images) {
+        return seal(ctx, run, nkey, spec);
+    }
+    seal_in_pieces(run, &mut |piece| order(ctx, piece, nkey, spec, Road::Seal))
+}
+
 unsafe fn put_res(ctx: *mut Ctx, run: *mut SortRun, nkey: usize, spec: SortSpec) -> i64 {
     if (*run).len == 0 {
         return 0;
@@ -186,7 +196,7 @@ unsafe fn put_res(ctx: *mut Ctx, run: *mut SortRun, nkey: usize, spec: SortSpec)
 /// An emptied run holds no cut rows (D508: a stale `RUN_CUT` would name a row no cut ordered).
 unsafe fn uncut(run: *mut SortRun) {
     if (*run).len == 0 {
-        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP);
+        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP | SORTRUN_PIECES);
     }
 }
 
@@ -200,7 +210,7 @@ unsafe fn put_at(ctx: *mut Ctx, run: *mut SortRun, region: i64) -> i64 {
     let st = spill(ctx, SPILL_RUN_PUT, region);
     if st >= 0 {
         (*run).clear();
-        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP);
+        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP | SORTRUN_PIECES);
     }
     st.min(0)
 }
@@ -681,6 +691,14 @@ unsafe fn seal_var(ctx: *mut Ctx, run: *mut SortRun, tbl: *const u32) -> i64 {
     seal_var_by(ctx, run, tbl, small_on())
 }
 
+/// `seal_var` of a run the leader's merge reads.
+unsafe fn seal_var_for_merge(ctx: *mut Ctx, run: *mut SortRun, tbl: *const u32) -> i64 {
+    if !in_pieces(ctx, run, tbl_shape(tbl).1, RowCmp::of(tbl).order()) {
+        return seal_var(ctx, run, tbl);
+    }
+    seal_in_pieces(run, &mut |piece| seal_var(ctx, piece, tbl))
+}
+
 /// `seal_var` with the small road (`small_index_by`, then `permute_small`) on or off.
 unsafe fn seal_var_by(ctx: *mut Ctx, run: *mut SortRun, tbl: *const u32, small: bool) -> i64 {
     let cmp = RowCmp::of(tbl);
@@ -739,7 +757,7 @@ crate::contract::host! {
             }
             let st = match (resident(ctx), RunShape::of_run(run)) {
                 (Err(e), _) => e,
-                (Ok(true), Some(_)) => seal_var(ctx, run, tbl),
+                (Ok(true), Some(_)) => seal_var_for_merge(ctx, run, tbl),
                 _ => put_var_res(ctx, run, tbl),
             };
             st as *mut u8
@@ -814,6 +832,8 @@ mod small_road_tests {
     use crate::host_abi::{cmp_rows, sort_image, KFLAG_BPCHAR, VAR_TBL, VAR_WIDTH};
     use crate::ops::sort::rowsort::SMALL_SORT_ROW_BYTES;
     use core::cell::Cell;
+    mod pieces;
+    mod words;
 
     /// Both sides of the small road's bound, and runs past it.
     const SIZES: [usize; 10] = [0, 1, 2, 3, 37, SMALL_SORT_ROWS - 1, SMALL_SORT_ROWS, SMALL_SORT_ROWS + 1, 2 * SMALL_SORT_ROWS + 5, 700];
@@ -945,30 +965,6 @@ mod small_road_tests {
                     }
                 }
             }
-        }
-    }
-
-    /// Where two rows' leading words (`RowCmp::lead`) differ, they are in the order of the rows: a merge matches by them.
-    #[test]
-    fn leading_words_that_differ_order_the_rows() {
-        let check = |run: *const SortRun, tbl: *const u32, what: &str| unsafe {
-            let (rc, n, mut told) = (RowCmp::of(tbl), (*run).len as usize, 0);
-            for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
-                let (a, b) = ((*run).row(i), (*run).row(j));
-                let o = rc.lead(a).cmp(&rc.lead(b));
-                assert!(o == Ordering::Equal || o == rc.cmp(a, b), "{what}: rows {i} and {j}");
-                told += (o != Ordering::Equal) as usize;
-            }
-            assert!(told * 2 > n * n, "{what}: {told} of {} pairs told apart", n * n);
-        };
-        for (desc, nulls_first) in [(false, false), (true, false), (false, true), (true, true)] {
-            for bpchar in [false, true] {
-                let mut r = var_run(150, desc, bpchar, nulls_first, 0, 5);
-                check(r.as_mut_ptr() as *const SortRun, var_tbl(desc, bpchar).as_ptr(), &format!("text desc {desc} bpchar {bpchar}")); // alloc: Cold
-            }
-            let (mut r, spec) = (fixed(150, 1 << 40, nulls_first, desc, 0, 9), fixed_spec(desc).0);
-            let tbl = [FIXED, 4, 0, 0, spec as u32, (spec >> 32) as u32];
-            check(r.as_mut_ptr() as *const SortRun, tbl.as_ptr(), &format!("image desc {desc}")); // alloc: Cold
         }
     }
 

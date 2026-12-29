@@ -10,7 +10,7 @@
 //! merges on the leader. `Proto::new(SortMerge, producer).slot(slot)`, `.arg(spec).peer(nkey)` for a fixed row. M3-HOSTS.
 use core::sync::atomic::{AtomicUsize, Ordering::AcqRel};
 
-use gravity_abi::breaker::{SORTRUN_HDR, SORTRUN_VAR_WORDS, TABLE_SORT};
+use gravity_abi::breaker::{SORTRUN_HDR, SORTRUN_PIECES, SORTRUN_VAR_WORDS, TABLE_SORT};
 use gravity_driver::{Error, Exec, Merge, Partial, PartitionPlan, Region, Result, State};
 use gravity_fn::arena::{AVec, Kind, OpArena, Refused};
 use gravity_kernels::ops::sort::entries::{RunShape, RESIDENT_MAX, RUN_SEALED};
@@ -139,10 +139,9 @@ impl Resident {
 
     /// D3027 (b): whether `runs` (of shape `s`, `rb` bytes a row) merged would pass `cap` (the run `lay` lays). D3259: for
     /// every merge, `over` or not (an `ArmSort`'s too: `finish` then leaves it the runs).
-    fn past_cap(&self, runs: &[(usize, u32)], rb: u32, s: &RunShape) -> bool {
+    fn past_cap(&self, runs: &[(usize, u32)], rb: u32, var: u64) -> bool {
         let (Some(&(first, _)), true) = (runs.first(), rb > 0) else { return false };
         let rows: u64 = runs.iter().map(|r| r.1 as u64).sum();
-        let var: u64 = runs.iter().map(|r| raw::var_bytes(s, r.0)).sum();
         let copy = if self.fixed.is_none() { raw::copy_bytes(first) as u64 } else { 0 };
         laid_bytes(rows, rb, var + copy) > self.cap
     }
@@ -151,11 +150,11 @@ impl Resident {
     /// armed afresh first (it holds no laid run), so the emit's open finds no sealed run and merges the stream, as a sort
     /// whose workers put (ArmSort's put past the grant).
     pub(crate) fn put_over(&self, node: &mut dyn crate::ops::sort::proto::ArmNode, slot: u8, spilled: Vec<(usize, usize)>) -> Result<()> {
-        let (runs, _, shape) = self.runs(spilled.into_iter())?;
+        let (bases, shape) = self.whole(spilled.into_iter())?;
         let Some(s) = shape else { return Ok(()) };
         crate::ops::sort::proto::rearm(node.leader(slot));
         let owner = node.slot_owner(slot);
-        for &(base, _) in runs.iter() {
+        for base in bases {
             if self.fixed.is_none() {
                 raw::compact(&s, base, owner)?;
             }
@@ -164,20 +163,36 @@ impl Resident {
         Ok(())
     }
 
-    /// The sealed runs, their row bytes and their shape (`None` without a run).
-    pub(crate) fn runs(&self, partials: impl Iterator<Item = (usize, usize)>) -> Result<(Vec<(usize, u32)>, u32, Option<RunShape>)> {
-        let (mut rb, mut runs) = (0, Vec::new()); // alloc: Exec
+    /// The sealed runs (each piece of one in pieces), their row bytes, shape (`None` without a run) and copies' bytes.
+    pub(crate) fn runs(&self, partials: impl Iterator<Item = (usize, usize)>) -> Result<raw::Runs> {
+        let (mut rb, mut runs, mut shape, mut var) = (0, Vec::new(), None, 0); // alloc: Exec
         for (p, n) in partials {
-            if let Some(r) = sealed(raw::partial_bytes(p, n), self.fixed.is_none(), &mut rb)? {
-                runs.push(r);
+            let bytes = raw::partial_bytes(p, n);
+            let Some((base, len)) = sealed(bytes, self.fixed.is_none(), &mut rb)? else { continue };
+            let s = match (shape, self.fixed) {
+                (Some(s), _) => s,
+                (None, Some((nkey, spec))) => RunShape::fixed(rb, nkey, spec),
+                (None, None) => raw::var_run_shape(base).ok_or_else(|| Error::host("gravity: runs.sort: a var run without its table copy"))?,
+            };
+            (shape, var) = (Some(s), var + raw::var_bytes(&s, base));
+            let r = raw::run_at(bytes);
+            let step = if r.pad[2] & SORTRUN_PIECES != 0 { r.piece() } else { len };
+            runs.extend((0..len).step_by(step as usize).map(|at| (base + at as usize * rb as usize, step.min(len - at)))); // alloc: Exec
+        }
+        Ok((runs, rb, shape, var))
+    }
+
+    /// The sealed runs' bases, each run in order whole, and their shape: what a put to the stream takes.
+    pub(crate) fn whole(&self, partials: impl Iterator<Item = (usize, usize)> + Clone) -> Result<(Vec<usize>, Option<RunShape>)> {
+        let (_, mut rb, shape, _) = self.runs(partials.clone())?;
+        let mut bases = Vec::new(); // alloc: Exec
+        for (p, n) in partials {
+            if let (Some((base, _)), Some(s)) = (sealed(raw::partial_bytes(p, n), self.fixed.is_none(), &mut rb)?, &shape) {
+                raw::join_pieces(s, base);
+                bases.push(base); // alloc: Exec
             }
         }
-        let shape = match (runs.first(), self.fixed) {
-            (None, _) => None,
-            (Some(_), Some((nkey, spec))) => Some(RunShape::fixed(rb, nkey, spec)),
-            (Some(&(b, _)), None) => Some(raw::var_run_shape(b).ok_or_else(|| Error::host("gravity: runs.sort: a var run without its table copy"))?),
-        };
-        Ok((runs, rb, shape))
+        Ok((bases, shape))
     }
 
     /// The leader laid out as a worker's run of `total` rows of `rb` bytes (grown to hold it): the rows from its base,
@@ -276,13 +291,13 @@ impl Merge for Resident {
     /// Two runs or more past one L2 slice: a part per thread at least, and parts of about one slice each (the machine
     /// profile's destination slice, as the hash merge's), never more parts than rows.
     fn partition_plan(&self, partials: &[Partial<'_>]) -> Option<PartitionPlan> {
-        let (runs, rb, shape) = self.runs(partials.iter().map(|p| (p.bytes.as_ptr() as usize, p.bytes.len()))).ok()?;
+        let (runs, rb, _, var) = self.runs(partials.iter().map(|p| (p.bytes.as_ptr() as usize, p.bytes.len()))).ok()?;
         // D3027 (b): a merge past the cap is laid by no phase: the leader's fold notes the runs and `finish` leaves them
-        if shape.is_some_and(|s| self.past_cap(&runs, rb, &s)) {
+        if self.past_cap(&runs, rb, var) {
             return None;
         }
         let total: u64 = runs.iter().map(|r| r.1 as u64).sum();
-        let bytes = total * rb as u64 + runs.iter().map(|r| shape.map_or(0, |s| raw::var_bytes(&s, r.0))).sum::<u64>();
+        let bytes = total * rb as u64 + var;
         let slice = gravity_driver::sink::partition_bytes().max(1);
         if runs.len() < 2 || bytes <= slice {
             return None;
@@ -295,10 +310,9 @@ impl Merge for Resident {
     /// each splitter's lower bound, so every row of part p sorts before every row of part p + 1 in every run (D3190:
     /// the cut module's `sample` and `cut`, held monotone under an order that is not total).
     fn prepare_partitions_in(&self, leader: &mut State<'_>, plan: PartitionPlan, partials: &[Partial<'_>]) -> Result<()> {
-        let (runs, rb, shape) = self.runs(partials.iter().map(|p| (p.bytes.as_ptr() as usize, p.bytes.len())))?;
+        let (runs, rb, shape, var) = self.runs(partials.iter().map(|p| (p.bytes.as_ptr() as usize, p.bytes.len())))?;
         let (Some(s), parts, rbu) = (shape, 1usize << plan.pbits, rb as usize) else { return Ok(()) };
         let total: u64 = runs.iter().map(|r| r.1 as u64).sum();
-        let var: u64 = runs.iter().map(|r| raw::var_bytes(&s, r.0)).sum();
         let o = leader.op_owner();
         // C10: a merged run past the sort's grant declines phase 2 (`Unsupported`: the driver rearms the leader, nothing
         // drawn), so the leader's fold notes the runs and `finish` puts them
@@ -338,19 +352,23 @@ impl Merge for Resident {
     /// CONVERT wave 2: the run's positions and sums pass through the stack, `PREP_BATCH` parts at a time (the cut locked only
     /// to copy them), so a pool thread allocates nothing here.
     fn prepare_partial(&self, partial: Region, plan: PartitionPlan) -> Result<()> {
-        let (parts, base) = (1usize << plan.pbits, partial.ptr as usize + SORTRUN_HDR);
-        let (Some(s), Some(r)) = ({
+        let (parts, inside) = (1usize << plan.pbits, partial.ptr as usize..partial.ptr as usize + partial.len);
+        let mut from = 0; // the partial's run, or each of its pieces
+        while let Some((s, r, base)) = {
             let c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
-            (c.shape, c.runs.iter().position(|x| x.0 == base).filter(|_| !c.vsum.is_empty()))
-        }) else { return Ok(()) };
-        let (mut at, mut sums) = ([0u32; PREP_BATCH + 1], [0u64; PREP_BATCH]);
-        for p0 in (0..parts).step_by(PREP_BATCH) {
-            let n = PREP_BATCH.min(parts - p0);
-            at[..=n].copy_from_slice(&self.cut.lock().unwrap_or_else(|e| e.into_inner()).at[r * (parts + 1) + p0..][..=n]);
-            for (q, sum) in sums[..n].iter_mut().enumerate() {
-                *sum = raw::var_len(&s, base + at[q] as usize * plan.record as usize, at[q + 1] - at[q]);
+            let next = c.runs.iter().enumerate().skip(from).find(|(_, x)| inside.contains(&x.0)).filter(|_| !c.vsum.is_empty());
+            c.shape.zip(next).map(|(s, (r, x))| (s, r, x.0))
+        } {
+            from = r + 1;
+            let (mut at, mut sums) = ([0u32; PREP_BATCH + 1], [0u64; PREP_BATCH]);
+            for p0 in (0..parts).step_by(PREP_BATCH) {
+                let n = PREP_BATCH.min(parts - p0);
+                at[..=n].copy_from_slice(&self.cut.lock().unwrap_or_else(|e| e.into_inner()).at[r * (parts + 1) + p0..][..=n]);
+                for (q, sum) in sums[..n].iter_mut().enumerate() {
+                    *sum = raw::var_len(&s, base + at[q] as usize * plan.record as usize, at[q + 1] - at[q]);
+                }
+                self.cut.lock().unwrap_or_else(|e| e.into_inner()).vsum[r * parts + p0..][..n].copy_from_slice(&sums[..n]);
             }
-            self.cut.lock().unwrap_or_else(|e| e.into_inner()).vsum[r * parts + p0..][..n].copy_from_slice(&sums[..n]);
         }
         Ok(())
     }
@@ -398,16 +416,15 @@ impl Merge for Resident {
             !cut.runs.is_empty() && self.done.swap(0, AcqRel) + 1 == cut.out.len()
         } else {
             // a held run is a sealed worker run, idle until the section's detach, after `finish`
-            let (mut runs, rb, shape) = self.runs(held.iter().copied())?;
+            let (mut runs, rb, shape, var) = self.runs(held.iter().copied())?;
             let s = shape.expect("a held run");
             // D3027 (b): past the cap the runs stay sealed where they lie for `after_pipeline`'s put; the leader lays none.
             // D3259: under `ArmSort` (no `over`) they go back to `held`, which its `after` merges or puts.
-            if self.past_cap(&runs, rb, &s) {
+            if self.past_cap(&runs, rb, var) {
                 fires::fire("sort.resident.over");
                 *(if self.over.is_some() { &self.spilled } else { &self.held }).lock().unwrap_or_else(|e| e.into_inner()) = held;
                 return Ok(());
             }
-            let var = runs.iter().map(|r| raw::var_bytes(&s, r.0)).sum();
             // C10: past the sort's grant (`lay`'s grow_in refused, nothing drawn) the runs take the cap's road
             let (rows, var0) = match Self::lay(leader, runs.iter().map(|r| r.1 as u64).sum(), rb, var, self.fixed.is_none().then_some(runs[0].0), self.cap) {
                 Err(Error::OutOfMemory { .. }) => {
@@ -438,6 +455,8 @@ pub(crate) mod tests {
     use gravity_driver::{BorrowedBatch, Flow, Sink, SinkRef};
     use gravity_kernels::ops::sort::entries::describe;
     use gravity_kernels::host_abi::{sort_image, SortSpec, VAR_TBL, VAR_WIDTH};
+    mod nulls;
+    mod pieces;
 
     pub(crate) struct Discard;
 
@@ -499,26 +518,6 @@ pub(crate) mod tests {
 
     fn workload(nruns: usize, dups: u64) -> Vec<Vec<u64>> {
         (0..nruns).map(|r| run(&keys_of(r as u64 + 7, (r * 977 + 13) % 3001, dups), r as u64)).collect()
-    }
-
-    /// D443's rule is the producer's (a key's null image is its output's NULL); the merge keeps each null image's place:
-    /// flag 0 (NULLS FIRST) before every value, flag 2 (NULLS LAST) after, across runs and splitter cuts.
-    #[test]
-    fn null_images_keep_their_placement_through_both_merges() {
-        let runs: Vec<Vec<u64>> = (0..6).map(|r| run_flagged(&keys_of(r + 11, 700, 9).into_iter().map(|k| ([0, 1, 1, 2][k as usize % 4], if k % 4 == 1 { k } else { 0 })).collect::<Vec<_>>(), r)).collect();
-        let (m, ps) = (resident(), partials(&runs));
-        let mut leader = vec![0u64; 1 << 18]; // alloc: Cold
-        let bytes = unsafe { core::slice::from_raw_parts_mut(leader.as_mut_ptr() as *mut u8, leader.len() * 8) };
-        let plan = PartitionPlan { pbits: 3, groups: 0, record: RB as u32 };
-        m.prepare_partitions_in(&mut State::new(&mut *bytes, SinkRef::of(&mut Discard)), plan, &ps).unwrap();
-        let region = Region { ptr: bytes.as_mut_ptr(), len: bytes.len() };
-        for part in 0..8 {
-            m.merge_partition(region, part, plan, &ps).unwrap();
-        }
-        m.finish(&mut State::new(bytes, SinkRef::of(&mut Discard))).unwrap();
-        check(&leader, &runs);
-        let flags: Vec<u64> = (0..runs.iter().map(|v| (v[0] >> 32) as usize).sum()).map(|i| leader[SORTRUN_HDR / 8 + i * 3]).collect();
-        assert!(flags.windows(2).all(|w| w[0] <= w[1]) && flags[0] == 0 && flags[flags.len() - 1] == 2, "first NULLs, values, last NULLs");
     }
 
     #[test]
