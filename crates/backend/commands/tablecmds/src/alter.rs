@@ -2210,7 +2210,14 @@ fn add_companion_column<'mcx>(mcx: Mcx<'mcx>, seg: Oid, parent: &Relation<'mcx>,
     let segrel = table::table_open(mcx, seg, AccessExclusiveLock)?;
     let natts = segrel.rd_att.natts;
     // a RENAME COLUMN of the parent leaves the companion's column its old name
-    let taken = segrel.rd_att.attrs.iter().any(|a| !a.attisdropped && a.attname.name_str() == att.attname.name_str());
+    let taken = |name: &[u8]| segrel.rd_att.attrs.iter().any(|a| !a.attisdropped && a.attname.name_str() == name);
+    let own = att.attname.name_str();
+    let name = match (att.attisdropped, taken(own)) {
+        (true, _) => format!("pgrc_dropped_{attnum}"),
+        // the user may have a column of the substitute's name too
+        (false, true) => (0..).map(|n| format!("pgrc_added_{attnum}{}", "_".repeat(n))).find(|n| !taken(n.as_bytes())).expect("a free name"),
+        (false, false) => String::from_utf8_lossy(own).into_owned(),
+    };
     segrel.close(NoLock)?;
     if natts >= attnum as i32 {
         return Ok(());
@@ -2220,11 +2227,6 @@ fn add_companion_column<'mcx>(mcx: Mcx<'mcx>, seg: Oid, parent: &Relation<'mcx>,
     }
     let i = attnum as usize - 1;
     let dropped = att.attisdropped;
-    let name = match (dropped, taken) {
-        (true, _) => format!("pgrc_dropped_{attnum}"),
-        (false, true) => format!("pgrc_added_{attnum}"),
-        (false, false) => String::from_utf8_lossy(att.attname.name_str()).into_owned(),
-    };
     let mut desc = tupdesc::CreateTemplateTupleDesc(mcx, 1)?;
     match dropped {
         true => tupdesc::TupleDescInitEntry(&mut desc, 1, Some(&name), INT4OID, -1, 0)?,

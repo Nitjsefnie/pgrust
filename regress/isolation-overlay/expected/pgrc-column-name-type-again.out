@@ -45,3 +45,12 @@ indisvalid|filled
 t         |t     
 (1 row)
 
+
+starting permutation: sub subr
+step sub: ALTER TABLE pgrc_sb RENAME a TO b; ALTER TABLE pgrc_sb ADD COLUMN a int DEFAULT 5; ALTER TABLE pgrc_sb RENAME a TO c; ALTER TABLE pgrc_sb ADD COLUMN a text; INSERT INTO pgrc_sb SELECT g, g, g, g, g, 't' FROM generate_series(301, 500) g;
+step subr: SELECT count(*), sum(b), sum(pgrc_added_4), sum(pgrc_added_5), sum(c), count(a) FROM pgrc_sb;
+count|   sum|   sum|   sum|  sum|count
+-----+------+------+------+-----+-----
+  500|125250|125250|125250|81600|  200
+(1 row)
+
