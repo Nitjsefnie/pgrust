@@ -1,0 +1,17 @@
+Parsed test spec with 1 sessions
+
+starting permutation: insert held update held
+step insert: INSERT INTO pih SELECT i, repeat('x', 500), CASE WHEN i % 10000 = 0 THEN pih_held() END FROM generate_series(1, 40000) i;
+step held: SELECT count(held), max(held) - min(held) < 2000000 AS steady FROM pih;
+count|steady
+-----+------
+    4|t     
+(1 row)
+
+step update: UPDATE pih SET t = t || 'y', held = CASE WHEN i % 10000 = 0 THEN pih_held() END;
+step held: SELECT count(held), max(held) - min(held) < 2000000 AS steady FROM pih;
+count|steady
+-----+------
+    4|t     
+(1 row)
+
