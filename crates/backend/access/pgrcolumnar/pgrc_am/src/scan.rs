@@ -39,6 +39,8 @@ use crate::read_error;
 use pgrc_read::mem::Guard;
 use pgrc_read::{CommitCheck, EffectiveManifest};
 
+pub(crate) mod dropped;
+
 /// Length-prefix trust: a granule's decode kernel writes exactly the
 /// per-granule value-count (`written`, an untrusted gcount taken from the
 /// part file) datums into the output buffer and returns that count, whereas
@@ -1144,10 +1146,8 @@ impl<'mcx> PgrcScanDescData<'mcx> {
         self.segments.extend(segs);
     }
 
-    /// The executor's column projection (`table_scan_set_needed_attrs`): only
-    /// the attributes flagged here decode; the rest read NULL. `needed` is
-    /// indexed by attribute number - 1 (a column's `attno`, past dropped ones); a short or long slice is read as
-    /// "every attribute past its end is needed".
+    /// The executor's column projection (`table_scan_set_needed_attrs`): only the attributes flagged here decode; the
+    /// rest read NULL. `needed` is indexed by a column's `attno` - 1; past its end every attribute is needed.
     pub fn set_needed_attrs(&mut self, needed: &[bool]) {
         self.add_dropped(needed);
         let ncols = self.schemas.len();
@@ -1155,8 +1155,7 @@ impl<'mcx> PgrcScanDescData<'mcx> {
         if mask == self.needed_mask {
             return;
         }
-        // A column now needed that the current granule did not decode: the
-        // granule is decoded again before its next row is stored.
+        // a granule that did not decode a column now needed is decoded again before its next row is stored
         let grew = mask.iter().zip(&self.needed_mask).any(|(&now, &was)| now && !was);
         if grew && self.cur_part < self.parts.len() && self.rows_in_granule > 0 {
             self.redecode = true;
@@ -1171,40 +1170,6 @@ impl<'mcx> PgrcScanDescData<'mcx> {
         self.needed = (0..ncols).filter(|&c| mask[c]).collect();
         self.needed_mask = mask;
         self.fill_unneeded = true;
-    }
-
-    /// The needed columns the relation has dropped since the plan was made ([`crate::schema::dropped_columns`]) join the
-    /// scan's; a part without one reads NULL there.
-    fn add_dropped(&mut self, needed: &[bool]) {
-        let Some(gen_fp) = self.gen.as_ref().map(|g| g.schema_fp) else { return };
-        let fp_of = |p: &ScanPart| p.expect.schema_fingerprint.unwrap_or(gen_fp);
-        let mut seen = None;
-        for i in 0..self.parts.len() {
-            let fp = fp_of(&self.parts[i]);
-            if seen.replace(fp) == Some(fp) {
-                continue;
-            }
-            for col in crate::schema::dropped_columns(&self.rs_base.rs_rd.rd_att.attrs, needed, fp) {
-                if self.schemas.iter().any(|s| s.attno == col.attno) {
-                    continue;
-                }
-                let n = self.schemas.len();
-                for p in &mut self.parts {
-                    let held = crate::fastadd::schema_of(fp_of(p)).is_some_and(|s| s.iter().any(|s| s.same_storage(&col)));
-                    if !held || p.present.is_some() {
-                        let was = |c: usize| p.present.as_ref().is_none_or(|v| v[c]);
-                        p.present = Some((0..n).map(was).chain([held]).collect()); // alloc: Cold
-                    }
-                }
-                while self.fills.len() <= n {
-                    self.fills.push(crate::fastadd::Fill::Null); // alloc: Cold
-                }
-                self.schemas.push(col); // alloc: Cold
-                self.cols.push(ColBuf::charged(stmt_owner_of(memledger::charge::context().0))); // alloc: Cold
-                self.cursors.push(None); // alloc: Cold
-                self.needed_mask.push(false); // alloc: Cold
-            }
-        }
     }
 
     /// ROWMAP2 M0: the executor's verdict on who reads this scan's positions (`table_scan_set_tid_need`); a scan

@@ -395,7 +395,7 @@ pub fn fetch_cols<'mcx>(
         crate::schema::book_dropped_stamp_of(None, &desc.attrs, part_fp)?;
     }
     let present = crate::fastadd::presence(schemas, fp, part_fp)?;
-    let gone = if part_fp != fp { crate::schema::dropped_columns(&desc.attrs, needed.unwrap_or(&[]), part_fp) } else { Vec::new() };
+    let gone = if part_fp != fp { crate::scan::dropped::dropped_columns(&desc.attrs, needed.unwrap_or(&[]), part_fp) } else { Vec::new() };
     let ncols = schemas.len() + gone.len();
     let uuid = part.part.uuid();
     exectuples::exec_clear_tuple(slot, mcx);
