@@ -16165,6 +16165,7 @@ dependencies = [
  "lsyscache",
  "mbutils",
  "mcx",
+ "memledger",
  "miscinit_seams",
  "namespace_seams",
  "nodes_core",

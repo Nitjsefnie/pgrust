@@ -23,6 +23,7 @@
 // never per row on a steady path).
 mod context;
 mod leaf;
+mod scratch;
 pub use context::{FrameShared, StmtAt};
 pub(crate) use context::{attach_frame_context_at_catch, attach_frame_context_at_exit, frame_context_line_of};
 use context::{outer_context_at_catch, set_raise_fields};
@@ -931,6 +932,7 @@ fn release_plpgsql_state_at_exit(_code: i32, _arg: usize) {
     let casts = SESSION_CASTS.with(|t| core::mem::take(&mut *t.borrow_mut()));
     drop(casts);
     SESSION_CASTS_RESET.set(false);
+    scratch::release();
     EXIT_RELEASE_REGISTERED.with(|c| c.set(false));
 }
 
@@ -1420,7 +1422,7 @@ pub struct Estate<'a> {
     // Invocation-lifetime var values (C's "procedure" context).
     datum_ctx: Ctx,
     // Per-evaluation scratch (C's eval_mcontext); reset by exec_eval_cleanup.
-    eval_ctx: Ctx,
+    eval_ctx: scratch::Scratch,
     // Execution-copy datatype changes (C mutates its per-estate datum copies;
     // the shared AST here is immutable). Consulted wherever a Var's declared
     // type feeds plan/param typing.
@@ -1726,7 +1728,7 @@ impl<'a> Estate<'a> {
             cast_cache: FxHashMap::default(),
             recfield_idx: Vec::new(),
             datum_ctx: Ctx::lazy_aset("PLpgSQL per-invocation values"),
-            eval_ctx: Ctx::new("PLpgSQL eval scratch"),
+            eval_ctx: scratch::Scratch::take(),
             var_type_overrides: FxHashMap::default(),
             rec_type_overrides: FxHashMap::default(),
             rec_origins: Vec::new(),

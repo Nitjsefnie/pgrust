@@ -44,6 +44,7 @@ ipc_seams = { workspace = true }
 lsyscache = { workspace = true }
 mbutils = { workspace = true }
 mcx = { workspace = true }
+memledger = { workspace = true }
 rustc-hash = { version = "2", default-features = false }
 nodes_core = { workspace = true }
 parse_utilcmd = { workspace = true }
