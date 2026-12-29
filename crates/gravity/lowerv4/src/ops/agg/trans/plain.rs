@@ -31,7 +31,7 @@ pub(crate) use crate::ops::agg::trans::args::{args_of, args_ok, n_of, weighted, 
 pub(crate) use crate::ops::agg::trans::class_of::class_of;
 use crate::props::class_kind;
 pub(crate) use crate::ops::agg::trans::slots::host_final;
-use crate::ops::agg::trans::hosted::{arena_word, hosted, hosted_kind, hosted_slot};
+use crate::ops::agg::trans::hosted::{arena_word, hosted, hosted_slot};
 use crate::ops::agg::trans::slots::{layout_of, record, sentinel};
 use crate::ops::shared::slots::slot_valid;
 
@@ -113,7 +113,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
             (true, n) => (n, KindId::KeyedDistinctMulti),
             (false, n) => (n, KindId::KeyedDistinctGrouped),
         };
-        let order = if sorted || !hosted_kind(a) && crate::effects::visible::agg::order_free(a, true) { 0 } else { crate::ops::agg::trans::args::ordered(a) };
+        let order = if sorted || crate::effects::visible::agg::order_free(a, true) { 0 } else { crate::ops::agg::trans::args::ordered(a) };
         let to = [distinct, (order, KindId::RunsGroup)].into_iter().find(|m| m.0 != 0);
         if let Some((_, to)) = to {
             crate::ops::agg::trans::kept::refuse_handoff(g, node); // D345: the other end keeps no first row
