@@ -30,7 +30,7 @@ on their own.
 |---|---|---|
 | image | the image does not build, start or answer | `docker build -f docker/pgrust/Dockerfile -t pgrust .` |
 | tests | a test of the workspace | `cargo test --locked --profile check-test -p <crate>` (needs `libre2-dev` and `libabsl-dev`) |
-| rust | a `.rs` file that is new or was formatted before is not formatted; a finding of clippy on a line you add | `python3 scripts/ci/rust_changed.py fmt origin/main` after a commit; `cargo clippy -p <crate> --all-targets` |
+| rust | a `.rs` file that is new or was formatted before is not formatted; a finding of clippy on a line you add | after a commit `python3 scripts/ci/rust_changed.py fmt origin/main` and `python3 scripts/ci/rust_changed.py clippy origin/main` |
 | python | pycodestyle, pylint, an example in a script | `pip install -r requirements-lint.txt`, then the commands of `python-checks.yml` |
 | types | more pyright errors than `pyright-baseline.json` records | `pyright` |
 | audit | a crate with a published advisory, or a `Cargo.lock` out of step with its manifest | `cargo update --workspace --locked` beside each `Cargo.toml` that changed |
@@ -42,6 +42,9 @@ on their own.
 The recorded numbers (`.github/*.json`, `pyright-baseline.json`) move by themselves on `main` and only in the better direction:
 leave them alone in a pull request. `aggregate` is also red when a merge-conflict marker is committed, when `main` has a newer
 commit that defines a check (rebase), and when a commit's scope breaks the rule below.
+
+A direct push to `main` starts its checks only once it has landed. `git config core.hooksPath .githooks` makes git run rustfmt and
+clippy before such a push, on the crates it changes, and refuse it on a finding; pushes to other branches go through unchecked. The hook in git's own folder still runs.
 
 ### The instruction budget
 

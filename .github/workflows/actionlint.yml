@@ -7,7 +7,7 @@ on:
   workflow_call:
   push:
     branches: [main]
-    paths: [.github/**, requirements-lint.txt]
+    paths: [.github/**, .githooks/**, requirements-lint.txt]
   workflow_dispatch:
 
 permissions:
@@ -49,7 +49,7 @@ jobs:
       - name: actionlint
         run: |
           "$RUNNER_TEMP/actionlint" -color .github/workflows/*.yml
-          shellcheck .github/scripts/*.sh benchmarks/instructions/budget/*.sh
+          shellcheck .githooks/* .github/scripts/*.sh benchmarks/instructions/budget/*.sh
       - name: zizmor
         if: ${{ !cancelled() && steps.zizmor.outcome == 'success' }}
         env:
