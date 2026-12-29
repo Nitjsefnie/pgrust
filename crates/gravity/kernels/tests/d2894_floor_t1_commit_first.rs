@@ -39,6 +39,7 @@ struct Counts {
 static FLOOR_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: SHARE };
 static LARGE_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: SHARE };
 static WHOLE_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: LARGE_RESERVE as u32 };
+static BEGUN_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: LARGE_RESERVE as u32 };
 static SETOP_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: SHARE };
 
 /// The driver's region host: the reservation's length (with `RESERVE_FLOOR` for a floor) at ask 0; a commit's bytes granted
@@ -69,6 +70,11 @@ unsafe extern "C" fn large_host(_ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
         a if op == SPILL_REGION_COMMIT && arg == 0 => a - RESERVE as i64 + LARGE_RESERVE as i64,
         a => a,
     }
+}
+
+/// A floor whose share alone is a large pool.
+unsafe extern "C" fn begun_host(_ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
+    answer(&BEGUN_COUNTS, true, op, arg)
 }
 
 unsafe extern "C" fn setop_host(_ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
@@ -198,6 +204,19 @@ fn a_large_floor_folds_before_it_doubles_where_keys_repeat() {
     assert_eq!(flags & (T1_FLOOR | T1_NOFOLD), T1_FLOOR, "a floor that never ran out");
     assert_eq!((rows, recs), (nrows, nrows), "every row held, each its own record");
     assert!(pool > 3 * T1_FOLD_FIRST, "keys that do not repeat take the floor: a pool of {pool}");
+}
+
+#[test]
+fn a_floor_with_a_large_share_folds_before_it_takes_more_of_it() {
+    let nrows = 3 * T1_FOLD_FIRST / LAYOUT.size() as u64;
+    let over = |key: &dyn Fn(u64) -> u64| fold_over(&BEGUN_COUNTS, begun_host, RESERVE, false, nrows, key);
+    let (flags, commits, rows, recs, pool) = over(&|x| key(x % (nrows / 24)));
+    assert_eq!((flags & (T1_RESERVED | T1_FLOOR | T1_NOFOLD), commits, rows), (T1_RESERVED | T1_FLOOR, 0, nrows));
+    let most = T1_FOLD_FIRST + T1_FOLD_FIRST / 8;
+    assert!(recs < nrows / 2 && pool < most, "{recs} records, a pool of {pool}");
+    let (_, commits, rows, recs, pool) = over(&key);
+    assert_eq!((commits, rows, recs), (0, nrows, nrows), "the share's own blocks come before a draw");
+    assert!(pool > 3 * T1_FOLD_FIRST, "a pool of {pool}");
 }
 
 #[test]

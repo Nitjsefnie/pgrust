@@ -1,10 +1,8 @@
-use super::{T1, T1_HDR, T1_RESERVED};
+use super::{T1, T1_HDR};
 
 impl T1 {
+    /// The blocks within `limit` that `hold_pool` keeps from use, at most as many as are in use.
     pub const fn held_blocks(&self) -> u32 {
-        if self.flags & T1_RESERVED != 0 {
-            return 0;
-        }
         let words = (self.table_off as usize - T1_HDR - 12 * self.parts()) / 4;
         let fit = (self.limit - self.pool_off) as usize / self.block_bytes as usize;
         let most = if words < fit { words } else { fit };
@@ -32,7 +30,7 @@ impl T1 {
             && (*this).buffered == 0
             && (*this).next_block == 0
             && (*this).flushes == 0;
-        if (*this).flags & T1_RESERVED == 0 && fresh && ((*this).nblocks as u64) > first {
+        if fresh && ((*this).nblocks as u64) > first {
             (*this).nblocks = first as u32;
         }
     }
