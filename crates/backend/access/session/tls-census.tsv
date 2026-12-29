@@ -1024,6 +1024,7 @@ backend/utils/cache/relcache/src/l2core.rs	TD_CLEANUP_ARMED	non-session
 backend/utils/cache/relcache/src/l2core.rs	TD_MIRRORS	non-session
 backend/utils/cache/relcache/src/l2core.rs	TD_NEXT_PRUNE	non-session
 backend/utils/cache/relcache/src/lib.rs	STATE	session
+backend/utils/cache/relcache/src/dropped.rs	KEPT	non-session	the defaults of the columns the running transaction dropped, void at the next transaction
 backend/utils/cache/relcache/src/rules.rs	SCANS	non-session
 backend/utils/cache/relcache/src/tests.rs	CAP_OVERRIDE	non-session
 backend/utils/cache/relcache/src/tests.rs	CUR_SUBID	non-session
