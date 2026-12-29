@@ -392,16 +392,13 @@ unsafe fn floor_grown(ctx: *mut Ctx, t: *mut T1) -> bool {
     }
 }
 
-/// A pool doubled in place: first by the blocks it holds back (`T1::open_held`), then, a `T1_RESERVED` table's (option
-/// c'), at most to its reservation, the bytes drawn by the driver (`SPILL_REGION_COMMIT`, past-share growth) and committed
-/// (`T1::grow_pool`); false when the reservation is spent, the table has none, or the draw was refused.
+/// A pool doubled in place: by the blocks it holds back (`T1::open_held`), then (option c': `T1_RESERVED`) by bytes the
+/// driver draws (`SPILL_REGION_COMMIT`), to its reservation; false when that is spent, there is none, or the draw refused.
 unsafe fn pool_grown(ctx: *mut Ctx, t: *mut T1) -> bool {
-    if T1::open_held(t) {
-        return true;
-    }
+    let held = T1::open_held(t);
     let need = (*t).pool_growth();
-    if need == 0 || gravity_abi::program::region_commit(ctx, need) != need {
-        return false;
+    if held || need == 0 || gravity_abi::program::region_commit(ctx, need) != need {
+        return held;
     }
     let grown = T1::grow_pool(t, need);
     debug_assert!(grown, "a drawn growth fits the reservation the table was laid in");

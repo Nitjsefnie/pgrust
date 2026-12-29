@@ -1,7 +1,6 @@
 use super::{T1, T1_HDR};
 
 impl T1 {
-    /// The blocks within `limit` that `hold_pool` keeps from use, at most as many as are in use.
     pub const fn held_blocks(&self) -> u32 {
         let words = (self.table_off as usize - T1_HDR - 12 * self.parts()) / 4;
         let fit = (self.limit - self.pool_off) as usize / self.block_bytes as usize;
@@ -35,7 +34,7 @@ impl T1 {
         }
     }
 
-    /// The table was emptied: `observe`'s window opens a turn from here, since a refill evicts nothing.
+    /// The table was emptied: `observe`'s window opens a turn later.
     pub const fn refills(&mut self) {
         self.win_at = self.inserts + self.cap as u64;
         self.win_ev = self.evictions;

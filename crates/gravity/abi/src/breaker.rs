@@ -3425,7 +3425,7 @@ impl T1 {
             // four blocks per chain at least (two flushed a two-key text group-by at P = 2,048; an eighth of the pool cost a one-key group-by's loop 15 ms); eight
             // (V4R-236) where the pool cannot give each chain BLOCK_FULL_CHAIN full blocks and the halved block keeps BLOCK_HALVED_MIN
             let full = BLOCK_BYTES as usize - BLOCK_STAGGER;
-            // a pool that folds at `T1_FOLD_FIRST` holds two blocks a chain by then, or it doubles over blocks begun and not filled
+            // two a chain in `T1_FOLD_FIRST`
             let full = full.min((T1_FOLD_FIRST as usize / (2 * parts)).max(BLOCK_LEAST));
             let block_of = |pool: usize| {
                 let per = if pool < BLOCK_FULL_CHAIN * parts * full && pool / (8 * parts).max(1) >= BLOCK_HALVED_MIN { 8 } else { 4 };
@@ -4860,9 +4860,7 @@ pub struct OwnerTop {
 /// SRC-38 slice 2: 72 bytes (56 before `key_lo` / `key_hi`); every form's records, run directory and table follow at
 /// `OWNERTOP_HDR` / `OWNER_RUN_OFF`, so they move 16 bytes, nothing else.
 pub const OWNERTOP_HDR: usize = size_of::<OwnerTop>();
-/// An owner's header, saved before a partition's fold.
-pub type OwnerHead = [u64; OWNERTOP_HDR / 8];
-/// `OwnerTop::thr` of the runs form: the header says all of what the owner folded, so laying it back undoes a partition.
+/// `OwnerTop::thr` of the runs form.
 pub const THR_RUNS: i64 = i64::MIN;
 const _: () = assert!(OWNERTOP_HDR == 72);
 /// `OwnerTop::key_lo` / `key_hi` of an owner that observed no key (an empty range: lo > hi).

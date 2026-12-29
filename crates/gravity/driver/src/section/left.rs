@@ -1,8 +1,8 @@
 use super::*;
+use gravity_abi::breaker::{OWNERTOP_HDR, THR_RUNS};
 use pgsync::{Mutex, MutexGuard};
 
-/// The partitions of a one-round owner phase that full owners left. A thread claims partitions as fast as it folds them, so
-/// one may claim more than its region was cut for while the others' have room.
+/// The partitions full owners left; another's region may have room.
 pub struct Left {
     parts: Mutex<Vec<u32>>, // alloc: Exec
     full: [AtomicBool; SLOTS],
@@ -45,9 +45,13 @@ impl Left {
         fold: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         if !self.full[o as usize].load(Ordering::Acquire) {
-            let before = raw::owner_head(region);
+            let mut before = Vec::new(); // alloc: Exec
+            raw::owner_save(region, OWNERTOP_HDR, &mut before);
+            let runs = || raw::owner_top(region).thr == THR_RUNS;
             match fold() {
-                Err(Error::Unsupported(UNSUPPORTED_SCRATCH)) if merge.unfold(region, &before) => {
+                Err(Error::Unsupported(UNSUPPORTED_SCRATCH))
+                    if runs() && merge.unfolds() && raw::owner_restore(region, &before) =>
+                {
                     self.full[o as usize].store(true, Ordering::Release);
                 }
                 r => return r,
@@ -55,5 +59,32 @@ impl Left {
         }
         self.parts().push(part); // alloc: Exec
         Ok(())
+    }
+}
+
+impl Open<'_> {
+    /// A full owner's partitions go to `left`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn own_or_leave(
+        &self,
+        merge: &dyn Merge,
+        ordinal: u16,
+        pbits: u8,
+        lo: u32,
+        hi: u32,
+        opened: &AtomicBool,
+        left: Option<&Left>,
+    ) -> Result<()> {
+        let mut partials: [Partial<'_>; SLOTS] = [EMPTY; SLOTS];
+        let n = self.partials(&mut partials[..self.width.min(SLOTS as u16) as usize]);
+        let region = self.owner_region(ordinal);
+        if !opened.swap(true, Ordering::AcqRel) {
+            merge.open_owner(region, ordinal)?;
+        }
+        // a slot no claim reached binds first (D4695)
+        raw::bind_pending(self.slot(ordinal))?;
+        let site = self.owner_site(ordinal);
+        let partials = &partials[..n];
+        self.own_with(merge, ordinal, pbits, lo, hi, partials, site, 1, left)
     }
 }

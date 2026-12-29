@@ -457,12 +457,6 @@ pub(super) fn owner_top<'a>(r: crate::sink::Region) -> &'a OwnerTop {
     unsafe { &*(r.ptr as *const gravity_abi::breaker::OwnerTop) }
 }
 
-/// An opened owner's header.
-pub(super) fn owner_head(r: crate::sink::Region) -> gravity_abi::breaker::OwnerHead {
-    // SAFETY: as `owner_top`; the region is 8-aligned.
-    unsafe { *(r.ptr as *const gravity_abi::breaker::OwnerHead) }
-}
-
 /// D3111: an opened one-round owner's state before a partition's fold, its header and kept bytes `[0, end)` (`end` a
 /// multiple of 8 at most its table offset), into `snap`.
 pub(super) fn owner_save(r: crate::sink::Region, end: usize, snap: &mut Vec<u64>) {

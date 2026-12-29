@@ -47,6 +47,8 @@ mod t_owned_totals;
 mod t_rec_face;
 #[path = "registered.rs"]
 mod t_registered;
+#[path = "t1_blocks.rs"]
+mod t_t1_blocks;
 #[path = "t1_compact.rs"]
 mod t_t1_compact;
 #[path = "t1_grow.rs"]

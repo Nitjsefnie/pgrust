@@ -632,9 +632,8 @@ impl Merge for HashAggPartial {
         if off >= owner.len {
             return Err(Error::Unsupported(UNSUPPORTED_SCRATCH));
         }
-        // D4033: every phase-1 partial of one owner phase holds the owner phase's partitions (kernels `fold_bits` cuts a
-        // worker share the pool's room opened smaller by its section's share). One at another count is refused by name and
-        // never read: its words past its own partitions are no chains, and a chain below them holds other partitions' records
+        // D4033: every phase-1 partial of one owner phase holds the owner phase's partitions (kernels `fold_bits`). One at
+        // another count is refused by name and never read: its chains hold other partitions' records
         if let Some(t) = partials.iter().filter(|p| partial_shape(p.bytes).is_some()).filter_map(|p| T1::of(p.bytes)).find(|t| t.pbits != pbits) {
             return Err(Error::host(format!("gravity: a phase-1 partial at {} partitions where its owner phase reads {}", 1u32 << t.pbits, 1u32 << pbits))); // alloc: Cold
         }
@@ -677,20 +676,9 @@ impl Merge for HashAggPartial {
         }
     }
 
-    fn unfold(&self, owner: Region, before: &gravity_abi::breaker::OwnerHead) -> bool {
-        // SAFETY: the owner's region, opened, this thread's alone.
-        let runs = unsafe { OwnerTop::view(owner.ptr) }.thr == gravity_abi::breaker::THR_RUNS;
-        // a missed domain folds every partition again
-        if !runs || self.missed.load(AtomicOrdering::Acquire) {
-            return false;
-        }
-        // SAFETY: as above; the header as this owner's own open and folds left it.
-        unsafe { *(owner.ptr as *mut gravity_abi::breaker::OwnerHead) = *before };
-        true
-    }
+    fn unfolds(&self) -> bool { !self.missed.load(AtomicOrdering::Acquire) }
 
-    /// A phase-1 table's chain of `part`, block by block (`BLOCK_STAGGER` short of 32 KiB each); nothing while a dense form
-    /// may miss its domain, which folds every partition again (D597).
+    /// A phase-1 table's chain of `part`, block by block; nothing while a dense form may miss its domain (D597).
     fn folded_blocks(&self, part: u32, partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {
         if self.plain.is_some() {
             return;

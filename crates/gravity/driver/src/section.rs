@@ -346,22 +346,6 @@ impl Open<'_> {
         self.own_or_leave(merge, ordinal, pbits, lo, hi, opened, None)
     }
 
-    /// `own_partitions`; an owner whose region is full leaves its partition, and those it claims later, in `left`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn own_or_leave(&self, merge: &dyn Merge, ordinal: u16, pbits: u8, lo: u32, hi: u32, opened: &AtomicBool, left: Option<&Left>) -> Result<()> {
-        let mut partials: [Partial<'_>; SLOTS] = [EMPTY; SLOTS];
-        let n = self.partials(&mut partials[..self.width.min(SLOTS as u16) as usize]);
-        let region = self.owner_region(ordinal);
-        if !opened.swap(true, Ordering::AcqRel) {
-            merge.open_owner(region, ordinal)?;
-        }
-        // D4695: the owner renders through its own slot's site; a slot no claim reached (`bind_at_claim`) binds first, on
-        // this owner's thread (an ordinal's owner jobs run on one thread at a time, as its claims did)
-        raw::bind_pending(self.slot(ordinal))?;
-        let site = self.owner_site(ordinal);
-        self.own_with(merge, ordinal, pbits, lo, hi, &partials[..n], site, 1, left)
-    }
-
     /// The second round (§3.5): every owner's round-2 buffers and round-2 files are the sources.
     pub fn own_partitions2(&self, merge: &dyn Merge, ordinal: u16, pbits: u8, lo: u32, hi: u32) -> Result<()> {
         let mut partials: [Partial<'_>; SLOTS] = [EMPTY; SLOTS];

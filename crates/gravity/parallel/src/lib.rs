@@ -3,6 +3,7 @@
 pub mod barrier;
 pub mod cancel;
 pub mod claim;
+mod left;
 pub mod merge;
 /// Test support: FixturePool, a thread pool for crate tests and examples (never a server pool; the server's is gravity_pool).
 /// Compiled only under the `fixture-pool` feature, which only dev-dependencies enable (gravity_lint's fixture_pool test).
@@ -473,9 +474,8 @@ pub fn run_section(entry: &mut Entry, exec: &mut Exec, binding: &mut Binding<'_>
 }
 
 /// The owner phase (partitioned-record.md §3.2) at `pbits` over `open`'s partials and its slot's files: the pool's threads
-/// claim partitions one at a time and fold every partial's partition into their own region; no leader fold, no plan.
-/// D3004: where the estimate-sized regions overflow, it runs once more over regions sized from the partials' real records
-/// (`own_past_grant`). `regrow` 2: twice the real records' even share, then four times, then one owner on this thread.
+/// claim partitions one at a time and fold every partial's partition into their own region.
+/// D3004: where these overflow, it runs once more over regions sized from the partials' real records (`own_past_grant`). `regrow` 2: twice the real records' even share, then four times, then one owner on this thread.
 /// 1 (D4620, `Pipeline::cascade`): the even share first. 0: an overflow goes to one owner.
 fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merge, mut pbits: u8, mut regrow: usize) -> core::result::Result<(), FirstError> {
     let (pipeline, width) = (open.pipeline(), open.width());
@@ -488,15 +488,9 @@ fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merg
     }
     loop {
         let opened: [std::sync::atomic::AtomicBool; gravity_driver::SLOTS] = core::array::from_fn(|_| std::sync::atomic::AtomicBool::new(false));
-        let units = PartitionRange::new(1u64 << pbits, 1);
-        let left = gravity_driver::Left::default();
-        let job_o = |ordinal: u16, range: MorselRange| -> Result<()> { open.own_or_leave(merge, ordinal, pbits, range.lo as u32, range.hi as u32, &opened[ordinal as usize], Some(&left)) };
-        let mut r = pool.run(width, &units, &job_o);
-        if r.is_ok() && left.count() != 0 {
-            r = own_left(open, pool, merge, pbits, &opened, &left);
-        }
+        let mut r = left::own(open, pool, merge, pbits, &opened);
         if r.is_ok() && merge.owned_rounds() == 1 {
-            // every owner's round closed on a pool thread (a one-round shape orders its run here)
+            // every round closed on a pool thread
             let owners = PartitionRange::new(width as u64, 1);
             let job_e = |_ordinal: u16, range: MorselRange| -> Result<()> {
                 for o in range.lo..range.hi.min(width as u64) {
@@ -511,7 +505,7 @@ fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merg
             r = pool.run(width, &owners, &job_e);
         }
         if r.is_ok() && merge.owned_rounds() == 2 {
-            // the second round (§3.5): the owners' round-2 buffers re-folded by the group hash
+            // the second round (§3.5): the round-2 buffers re-folded by the group hash
             r = match open.end_round(merge, &opened[..width as usize]) {
                 Ok(pbits2) => {
                     let units2 = PartitionRange::new(1u64 << pbits2, 1);
@@ -521,7 +515,7 @@ fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merg
                 Err(e) => Err(first(e)),
             };
         }
-        // D3004: an overflowed one-round owner phase regrows its owners from the real records (`own_past_grant_at`)
+        // D3004: an overflowed one-round owner phase regrows its owners
         let regrown = matches!(r, Err(FirstError { error: Error::Unsupported(_), .. })) && merge.owned_rounds() == 1 && regrow != 0 && regrow <= 4 && open.own_past_grant_at(merge, regrow).map_err(first)?.inspect(|&p| pbits = p).is_some();
         return match r {
             Ok(()) => open.finish_owners(merge, &opened[..width as usize]).map(|()| open.set_merged()).map_err(first),
@@ -555,28 +549,6 @@ fn own_pooled(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merg
             }
             Err(e) => Err(e),
         };
-    }
-}
-
-/// The partitions full owners left, folded by the owners with room, each on one thread; an overflow where none has any.
-fn own_left(open: &gravity_driver::Open<'_>, pool: &dyn Pool, merge: &dyn Merge, pbits: u8, opened: &[std::sync::atomic::AtomicBool], left: &gravity_driver::Left) -> core::result::Result<(), FirstError> {
-    let width = open.width();
-    loop {
-        let before = left.count();
-        let job = |_ordinal: u16, range: MorselRange| -> Result<()> {
-            for o in range.lo as u16..range.hi as u16 {
-                while let Some(p) = left.take(o) {
-                    open.own_or_leave(merge, o, pbits, p, p + 1, &opened[o as usize], Some(left))?;
-                }
-            }
-            Ok(())
-        };
-        pool.run(width, &PartitionRange::new(width as u64, 1), &job)?;
-        match left.count() {
-            0 => return Ok(()),
-            n if n < before => {}
-            _ => return Err(FirstError { claim_lo: 0, ordinal: 0, error: Error::Unsupported(gravity_abi::status::UNSUPPORTED_SCRATCH) }),
-        }
     }
 }
 

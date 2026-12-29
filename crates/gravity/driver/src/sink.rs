@@ -353,9 +353,8 @@ pub trait Merge: Sync {
         Err(crate::section::no_owner_phase())
     }
 
-    /// The owner's header before a partition whose fold found no room in its region, laid back, so that another owner can
-    /// fold that partition; false where the owner keeps more of a partition than its header says.
-    fn unfold(&self, _owner: Region, _before: &gravity_abi::breaker::OwnerHead) -> bool {
+    /// Its header laid back undoes a fold.
+    fn unfolds(&self) -> bool {
         false
     }
 
