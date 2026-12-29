@@ -81,7 +81,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      - id: init
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: rust
           build-mode: none
@@ -98,6 +99,25 @@ jobs:
             query-filters:
               - exclude:
                   kind: [diagnostic, metric]
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      - id: analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:rust/${{ matrix.part }}
+          # uploaded by the step below: the action sets no limit on it, and one that hung cancelled a finished analysis
+          upload-database: false
+      # what the action does on the default branch (its src/database-upload.ts)
+      - if: github.ref == 'refs/heads/main'
+        name: upload the database
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+          DATABASE: ${{ fromJSON(steps.analyze.outputs.db-locations).rust }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$CODEQL" database cleanup "$DATABASE" --cache-cleanup=clear
+          "$CODEQL" database bundle "$DATABASE" --output="$RUNNER_TEMP/rust.zip" --name=rust
+          curl --fail-with-body --silent --show-error --speed-limit 1000 --speed-time 60 --retry 3 --retry-all-errors \
+            --request POST --upload-file "$RUNNER_TEMP/rust.zip" \
+            --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/zip' \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/code-scanning/codeql/databases/rust?name=rust-database&commit_oid=$GITHUB_SHA"
