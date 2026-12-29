@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::sync::Once;
 
 use cache_syscache::cacheinfo::CASTSOURCETARGET;
 use types_core::catalog::NUMERICOID;
@@ -13,17 +12,20 @@ thread_local! {
 }
 
 fn forget(_arg: Datum, _cacheid: i32, _hash: u32) {
+    forget_here();
+}
+
+fn forget_here() {
     KNOWN.set(None);
 }
 
-/// Whether a `numeric(p, s)` column may hold a value of another scale: a user's cast function that takes the typmod is
-/// trusted to apply it (parse_coerce.c), every other road to a column applies it.
+/// Whether a `numeric(p, s)` column may hold a value of another scale: only a user's cast function that takes the typmod
+/// is trusted to apply it (parse_coerce.c).
 pub fn other_scales(mcx: Mcx<'_>) -> PgResult<bool> {
     if let Some(known) = KNOWN.get() {
         return Ok(known);
     }
-    static REUSE: Once = Once::new();
-    REUSE.call_once(|| mcx::register_thread_reuse_hook(|| KNOWN.set(None)));
+    mcx::register_thread_reuse_hook(forget_here);
     inval::invalidate::CacheRegisterSyscacheCallback(CASTSOURCETARGET, forget, Datum::null())?;
     let rel = table::table_open(mcx, CastRelationId, AccessShareLock)?;
     let mut key = ScanKeyData::empty();
