@@ -5,7 +5,7 @@
     rust_changed.py clippy BASE [MESSAGES]   no finding of clippy or rustc lies on an added line, and there is no error;
                                              MESSAGES is what `cargo clippy --message-format=json` printed, and without it
                                              clippy runs here, over the crates with added lines
-    rust_changed.py scans                    sites without their row or tag
+    rust_changed.py scans                    sites without row or tag
     rust_changed.py sizes BASE               no changed file has more lines than its record, or than 500
     rust_changed.py pre-push                 all of them, for what a push adds to main: .githooks/pre-push hands over git's lines
 
@@ -135,7 +135,7 @@ def clippy(base, report=None):
 
 
 def scans(commands=SCANS):
-    """Side by side; what a failed one printed.
+    """Side by side, with what a failed one said.
 
     >>> scans([["true"], ["sh", "-c", "echo a new site; exit 1"]])
     a new site
