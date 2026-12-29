@@ -5105,6 +5105,8 @@ pub const SORTRUN_SIZED: u8 = 0x52;
 pub const SORTRUN_SIZED_WORDS: u32 = SORTRUN_VAR_WORDS + 8;
 /// The bit of `pad[2]` of a run sealed in pieces.
 pub const SORTRUN_PIECES: u8 = 0x10;
+/// Beside `SORTRUN_PIECES`: each piece's by-reference copies lie in its rows' order, one block.
+pub const SORTRUN_COPIES_IN_ORDER: u8 = 0x20;
 const SORTRUN_PIECE_COUNT: u32 = 8;
 const SORTRUN_PIECE_FLOOR_BYTES: u32 = 2 << 20;
 

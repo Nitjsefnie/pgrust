@@ -1,4 +1,5 @@
 use super::*;
+use gravity_abi::breaker::SORTRUN_COPIES_IN_ORDER;
 
 /// Run `v`'s rows from its middle on before the ones ahead of them, each piece then put in order.
 fn in_pieces(mut v: Vec<u64>, rb: usize) -> Vec<u64> {
@@ -26,6 +27,39 @@ fn in_pieces(mut v: Vec<u64>, rb: usize) -> Vec<u64> {
     v
 }
 
+/// The copies of run `v`'s pieces laid in their rows' order.
+fn laid(mut v: Vec<u64>) -> Vec<u64> {
+    // SAFETY: the vector holds a sealed var run in pieces.
+    unsafe {
+        let r = &mut *(v.as_mut_ptr() as *mut SortRun);
+        r.pad[2] |= SORTRUN_COPIES_IN_ORDER;
+        let (len, step) = (r.len as usize, r.piece() as usize);
+        let mut top =
+            r.rows_ptr() as usize + r.cap as usize * VRB - raw::copy_bytes(r.rows_ptr() as usize);
+        let copies: Vec<(*mut u32, Vec<u8>)> = (0..len)
+            .map(|i| r.row(i).add(16) as *mut u32)
+            .map(|s| {
+                (
+                    s,
+                    (s as *const u8).add(*s.add(1) as usize),
+                    (*s).next_multiple_of(8).max(16),
+                )
+            })
+            .map(|(s, at, n)| (s, core::slice::from_raw_parts(at, n as usize).to_vec()))
+            .collect(); // alloc: Cold
+        for piece in copies.chunks(step) {
+            top -= piece.iter().map(|c| c.1.len()).sum::<usize>();
+            let mut at = top;
+            for (s, copy) in piece {
+                core::ptr::copy_nonoverlapping(copy.as_ptr(), at as *mut u8, copy.len());
+                *s.add(1) = (at - *s as usize) as u32;
+                at += copy.len();
+            }
+        }
+    }
+    v
+}
+
 #[test]
 fn runs_in_pieces_merge_as_runs() {
     const ROWS: usize = 120_000;
@@ -38,7 +72,10 @@ fn runs_in_pieces_merge_as_runs() {
         .iter()
         .enumerate()
         .map(|(i, t)| in_pieces(vrun(t, i as u64), VRB))
+        .enumerate()
+        .map(|(i, v)| if i == 0 { laid(v) } else { v })
         .collect();
+    let mut given = 0;
     for (m, runs, rb) in [(resident(), &runs, RB), (var_resident(), &vruns, VRB)] {
         for on_leader in [true, false] {
             let ps = partials(runs);
@@ -84,6 +121,16 @@ fn runs_in_pieces_merge_as_runs() {
                         &ps,
                     )
                     .unwrap();
+                    let region = Region {
+                        ptr: bytes.as_mut_ptr(),
+                        len: bytes.len(),
+                    };
+                    m.copied_blocks(region, part, plan, &ps, &mut |at, n| {
+                        if rb == VRB {
+                            given += n;
+                            unsafe { core::ptr::write_bytes(at as *mut u8, 0xA5, n) };
+                        }
+                    });
                 }
             }
             m.finish(&mut State::new(bytes, SinkRef::of(&mut Discard)))
@@ -95,4 +142,11 @@ fn runs_in_pieces_merge_as_runs() {
             }
         }
     }
+    let copies = |t: &Vec<u8>| (t.len() + 4).next_multiple_of(8).max(16);
+    let first: usize = ts[0].iter().map(copies).sum();
+    assert_eq!(
+        given,
+        2 * ROWS * VRB + first,
+        "the rows, and the copies laid in order"
+    );
 }

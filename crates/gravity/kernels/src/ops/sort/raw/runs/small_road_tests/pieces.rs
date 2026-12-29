@@ -58,13 +58,40 @@ fn a_run_sealed_in_pieces_joins_into_the_bytes_of_one_sealed_whole() {
         );
         let cmp = RowCmp::of(tbl.as_ptr());
         pieces(b, &|x, y| cmp.cmp(x, y));
-        RunShape {
+        let shape = RunShape {
             cmp,
             rb: VAR as usize,
             var: var_shape(tbl.as_ptr()),
+        };
+        assert_ne!((*b).pad[2] & SORTRUN_COPIES_IN_ORDER, 0);
+        for at in (0..(*b).len).step_by((*b).piece() as usize) {
+            let n = (*b).piece().min((*b).len - at);
+            let (row, half) = ((*b).row(at as usize), n / 2);
+            let (first, bytes) = (shape.first_copy(row, n).unwrap(), shape.var_len(row, half));
+            let next = shape.first_copy(row.add(half as usize * VAR as usize), n - half);
+            assert_eq!(
+                next,
+                Some(first.add(bytes as usize)),
+                "one block, in the rows' order"
+            );
         }
-        .join_pieces(b);
-        assert!(whole == cut, "var rows and their copies");
+        shape.join_pieces(b);
+        assert_eq!((*b).pad[2] & SORTRUN_COPIES_IN_ORDER, 0);
+        let row = |r: *const SortRun, i: usize| {
+            let row = (*r).row(i);
+            let slot = row.add(32) as *const u32;
+            let (size, off) = (slot.read_unaligned(), slot.add(1).read_unaligned());
+            let copy = core::slice::from_raw_parts(row.add(32 + off as usize), size as usize);
+            (
+                *(row as *const [u64; 4]),
+                *(row.add(40) as *const [u64; 1]),
+                copy.to_vec(),
+            )
+        };
+        assert!(
+            (0..ROWS).all(|i| row(a, i) == row(b, i)),
+            "var rows and their copies"
+        );
         // a lone worker's run is read as it lies
         ctx.width = 1;
         let (mut lone, mut row) = (make(), fixed(ROWS, 1 << 20, true, true, 0, 3));

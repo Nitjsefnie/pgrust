@@ -396,14 +396,20 @@ impl Merge for Resident {
         Ok(())
     }
 
-    /// The rows `merge_partition` copied for `part`; a var row's copies stay, each run's lying in the order they came.
-    fn copied_blocks(&self, _leader: Region, part: u32, plan: PartitionPlan, _partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {
+    /// The rows `merge_partition` copied for `part`, and a var row's copies where its run lays them in its rows' order.
+    fn copied_blocks(&self, _leader: Region, part: u32, plan: PartitionPlan, partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {
         let (p, rb, parts) = (part as usize, plan.record as usize, 1usize << plan.pbits);
         let slice = |r: usize| {
             let c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
-            c.runs.get(r).map(|&(base, _)| (base, c.at[r * (parts + 1) + p] as usize, c.at[r * (parts + 1) + p + 1] as usize))
+            let copies = c.shape.zip(c.vsum.get(r * parts + p).copied());
+            c.runs.get(r).map(|&(base, _)| (base, c.at[r * (parts + 1) + p] as usize, c.at[r * (parts + 1) + p + 1] as usize, copies))
         };
-        for (base, lo, hi) in (0..).map_while(slice) {
+        for (base, lo, hi, copies) in (0..).map_while(slice) {
+            if let Some((s, bytes)) = copies.filter(|_| raw::copies_in_order(partials, base)) {
+                if let Some(at) = raw::first_copy(&s, base + lo * rb, (hi - lo) as u32) {
+                    give(at, bytes as usize);
+                }
+            }
             give((base + lo * rb) as *const u8, (hi - lo) * rb);
         }
     }

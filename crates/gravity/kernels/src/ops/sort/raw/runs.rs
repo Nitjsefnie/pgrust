@@ -4,7 +4,7 @@
 //! re-exports the entries under their old paths.
 use core::cmp::Ordering;
 
-use gravity_abi::breaker::{prefetch_read, SortRun, SORTRUN_HDR, SORTRUN_PIECES};
+use gravity_abi::breaker::{prefetch_read, SortRun, SORTRUN_COPIES_IN_ORDER, SORTRUN_HDR, SORTRUN_PIECES};
 use gravity_abi::program::{partial, SPILL_RUNS, SPILL_RUN_PUT, SPILL_SEAL_OVER};
 use gravity_abi::ctx::cancel_pending;
 use gravity_abi::status::{CANCELLED, ERROR};
@@ -22,7 +22,7 @@ use crate::util::spill;
 use super::super::runs::{RUN_CUT, RUN_HEAP, RUN_KEYLANE, RUN_ORDERED};
 use super::packed;
 mod pieces;
-use pieces::{in_pieces, seal_in_pieces};
+use pieces::{in_pieces, lay_copies, seal_in_pieces};
 
 /// `RunShape::compact`'s prefetch distance in rows (a row's copies at half of it, once the row's own line came).
 const GATHER_AHEAD: usize = 16;
@@ -196,7 +196,7 @@ unsafe fn put_res(ctx: *mut Ctx, run: *mut SortRun, nkey: usize, spec: SortSpec)
 /// An emptied run holds no cut rows (D508: a stale `RUN_CUT` would name a row no cut ordered).
 unsafe fn uncut(run: *mut SortRun) {
     if (*run).len == 0 {
-        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP | SORTRUN_PIECES);
+        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP | SORTRUN_PIECES | SORTRUN_COPIES_IN_ORDER);
     }
 }
 
@@ -210,7 +210,7 @@ unsafe fn put_at(ctx: *mut Ctx, run: *mut SortRun, region: i64) -> i64 {
     let st = spill(ctx, SPILL_RUN_PUT, region);
     if st >= 0 {
         (*run).clear();
-        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP | SORTRUN_PIECES);
+        (*run).pad[2] &= !(RUN_CUT | RUN_HEAP | SORTRUN_PIECES | SORTRUN_COPIES_IN_ORDER);
     }
     st.min(0)
 }
@@ -696,7 +696,16 @@ unsafe fn seal_var_for_merge(ctx: *mut Ctx, run: *mut SortRun, tbl: *const u32) 
     if !in_pieces(ctx, run, tbl_shape(tbl).1, RowCmp::of(tbl).order()) {
         return seal_var(ctx, run, tbl);
     }
-    seal_in_pieces(run, &mut |piece| seal_var(ctx, piece, tbl))
+    let (var, mut laid) = (var_shape(tbl), true);
+    let st = seal_in_pieces(run, &mut |piece| {
+        let st = seal_var(ctx, piece, tbl);
+        laid = st >= 0 && laid && var.is_some_and(|v| lay_copies(ctx, piece, v));
+        st
+    });
+    if st >= 0 && laid {
+        (*run).pad[2] |= SORTRUN_COPIES_IN_ORDER;
+    }
+    st
 }
 
 /// `seal_var` with the small road (`small_index_by`, then `permute_small`) on or off.

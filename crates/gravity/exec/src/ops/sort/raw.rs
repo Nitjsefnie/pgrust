@@ -2,8 +2,8 @@
 //! (walk.rs `WalkLive::after_pipeline`, `WALK_GROUP`): the `n`-th smallest distinct first key they hold, then each run
 //! keeps, in place and in order, the records at or under it.
 #![allow(unsafe_code)]
-use gravity_abi::breaker::{table_kind, HashAgg, Owned, OwnerTop, RecordLayout, SortRun, OWNED_HDR, OWNERTOP_HDR, SORTRUN_HDR, TABLE_OWNED, TABLE_SORT};
-use gravity_driver::{Error, Exec, RegionBuf, Result};
+use gravity_abi::breaker::{table_kind, HashAgg, Owned, OwnerTop, RecordLayout, SortRun, OWNED_HDR, OWNERTOP_HDR, SORTRUN_COPIES_IN_ORDER, SORTRUN_HDR, TABLE_OWNED, TABLE_SORT};
+use gravity_driver::{Error, Exec, Partial, RegionBuf, Result};
 use gravity_fn::arena::Owner;
 use gravity_kernels::ops::sort::entries::{table_bytes, take_table, RunShape, RUN_SEALED};
 use memledger::{ChargedVec, Kind};
@@ -235,6 +235,18 @@ pub(crate) fn cmp_cross(sa: &RunShape, a: usize, sb: &RunShape, b: usize, nkey: 
 pub(super) fn var_len(s: &RunShape, row: usize, n: u32) -> u64 {
     // SAFETY: the run's rows `row..row + n`, sealed rows of the shape.
     unsafe { s.var_len(row as *const u8, n) }
+}
+
+/// Whether the partial that holds the rows at `base` lays its copies in its rows' order.
+pub(super) fn copies_in_order(partials: &[Partial<'_>], base: usize) -> bool {
+    let of = partials.iter().find(|p| p.bytes.as_ptr_range().contains(&(base as *const u8)));
+    of.is_some_and(|p| run_at(p.bytes).pad[2] & SORTRUN_COPIES_IN_ORDER != 0)
+}
+
+/// Where the copies of the `n` sealed rows of shape `s` from `row` start, in a run that lays them in order.
+pub(super) fn first_copy(s: &RunShape, row: usize, n: u32) -> Option<*const u8> {
+    // SAFETY: the run's rows `row..row + n`, sealed rows of the shape.
+    unsafe { s.first_copy(row as *const u8, n) }
 }
 
 /// Part runs `srcs` of shape `s` merged into the leader at `base`: their rows from offset `rows`, their copies from
