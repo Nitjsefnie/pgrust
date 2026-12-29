@@ -150,9 +150,8 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
         let sees = matches!(how, How::Cell { .. }) && effects::of_expr(&ecx, f.node, &effects::PLAIN).acts;
         let after_volatile = !sees && f.args.iter().all(plain);
         let args_act = f.args.iter().any(|a| effects::of_expr(&ecx, a, &effects::PLAIN).acts || acting_subplan(p, a));
-        // an iterator is an integer series: its open raises only on a zero step (effects reads the two-argument forms as
-        // raise-free, types_core::quiet::int_series; a literal step is a word bound per execution, D691, so every stepped
-        // series counts); an array opens without a check
+        // an integer series raises only on a zero step (effects reads the two-argument forms as raise-free; a literal step
+        // is a word bound per execution, D691, so every stepped one counts); an array opens without a check
         let raises = match &how {
             How::Iter { .. } => effects::of_call(gx.facts, f.funcid).may_raise,
             How::Cell { m, .. } => !m.is_array() || f.args.iter().any(|a| !plain(a) && effects::of_expr(&ecx, a, &effects::PLAIN).may_raise),
@@ -317,11 +316,7 @@ impl<'g> PSet<'g> {
         let (l_err, l_ok) = (b.create_block(&[]), b.create_block(&[]));
         b.cond_br(raised, (l_err, &[]), (l_ok, &[]));
         b.switch_to(l_err);
-        env.aside(|env| {
-            for ex in vols {
-                let _ = self.xm.emit(b, env, self.node, row, ex);
-            }
-        });
+        env.aside(|env| vols.iter().for_each(|&ex| _ = self.xm.emit(b, env, self.node, row, ex)));
         match env.l_raise_row {
             Some(l) => b.br(l, &[err, row.carry.out, row.next]),
             None => b.br(env.l_raise, &[err]),
@@ -370,10 +365,9 @@ impl<'g> PSet<'g> {
     fn ending_call(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, k: Value) {
         let eval = |b: &mut FunctionBuilder<'_>, env: &mut Env, all: bool| {
             for e in self.ents.iter() {
-                if let Ent::Plain { ex, volatile, .. } = *e {
-                    if all || volatile {
-                        let _ = self.xm.emit(b, env, self.node, row, ex);
-                    }
+                match *e {
+                    Ent::Plain { ex, volatile, .. } if all || volatile => _ = self.xm.emit(b, env, self.node, row, ex),
+                    _ => {}
                 }
             }
         };

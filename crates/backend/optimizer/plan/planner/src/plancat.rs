@@ -389,21 +389,8 @@ pub fn get_relation_info<'mcx>(
             r.pgrcolumnar_sorted_attnos = sorted2_attnos;
             r.pgrcolumnar_parts = parts;
             r.amflags |= AMFLAG_HAS_TID_RANGE;
-            // M5a (the S-2 planner wiring RE-LANDED — v2-10/v2-11/v3-21;
-            // the M4-S5 revert's re-home): the v4 AM's exact-at-seal
-            // footer facts feed the SAME colfraction-costing and
-            // footer-NDV consumer faces the v3 arm feeds
-            // (costsize::pgrcolumnar_scan_col_fraction /
-            // selfuncs::add_unique_group_var), under the same GUCs — one
-            // consumer face, two producer AMs. The S5 landing measured
-            // this consult at +3ms/plan (1m) and +22ms/plan (10m) — the
-            // per-CONNECTION cold deep fold (zstd meta-section walks ×
-            // 105 columns × parts) — and reverted it. The fold now lives
-            // in `pgrc_am::factcache` at PROCESS grain, keyed by
-            // (gen, publisher_fxid, schema fingerprint): a cold session's
-            // consult is one manifest resolve + a nanosecond cache probe,
-            // and the meta band's 1ms cells hold (the M5a no-regression
-            // cell re-runs the S5 taxed-take measurement expecting ~0).
+            // The footer facts feed costsize::pgrcolumnar_scan_col_fraction and selfuncs::add_unique_group_var. Their fold
+            // is cached per process (`pgrc_am::factcache`), so a cold session's plan pays one manifest resolve.
             if ::costsize::gucs::pgrcolumnar_colfrac_cost() {
                 if let Some(v) = ::tableam::pgrc_footer_col_bytes(&relation)? {
                     let mut pv: PgVec<'_, u64> = PgVec::new_in(run.mcx);
