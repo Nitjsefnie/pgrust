@@ -13,7 +13,7 @@ use crate::ops::hashjoin::build::{ALLOW, A_MARKS, END};
 use crate::ops::hashjoin::rt::{rd, settle, Rt};
 use crate::ops::hashjoin::spill::build::{SPILL, SPILLED};
 use crate::ops::hashjoin::spill::load::{arg_bits, owners, part_region, records, Buf};
-use crate::ops::hashjoin::spill::pair::{DRAIN_MARKED, FIRST, META, M_PART};
+use crate::ops::hashjoin::spill::pair::{DRAIN_MARKED, META, M_PART};
 use crate::ops::hashjoin::spill::raw::{file_len, serialize_each, serialize_over};
 use crate::ops::hashjoin::drain::part::{claim_parts, phase, resume, CLAIMED, PH_END};
 use crate::ops::hashjoin::drain::spill::{drain_head, u_part, MAGIC_U};
@@ -166,7 +166,7 @@ pub(crate) unsafe fn drain_records<'a>(orig: *const u8, owners: &[&'a [u8]]) -> 
 /// build part is always `Some` (no bytes: no record). A drain part (`u_part`) is `None` when no claim opened its partition
 /// (`drain_records`). The region stays until `give_part` or the statement's end.
 pub(crate) unsafe fn load_part(ctx: *mut Ctx, stream: u64, part: u32, orig: *const u8, from: usize) -> gravity_driver::Result<Option<(*mut u8, usize, usize, usize)>> {
-    let mut raw = Buf::new(ctx, FIRST)?;
+    let mut raw = Buf::for_part(ctx, stream, part)?;
     let r = (|| {
         // the first two owners that wrote bytes of the part: `drain_records` reads one, and refuses a second by name
         let (mut wrote, mut got) = ([(0usize, 0usize); 2], 0);

@@ -632,6 +632,9 @@ pub mod v4 {
     use super::{guarded, inner_of};
     use crate::{Error, Result};
 
+    mod readers;
+    pub use readers::{close, open, owners, part_bytes, read};
+
     pub const FAILED: i64 = -1;
 
     unsafe fn run(ctx: *mut Ctx, body: impl FnOnce(&mut crate::node::Inner) -> Result<i64>) -> i64 {
@@ -694,71 +697,17 @@ pub mod v4 {
         })
     }
 
-    /// The owners of `stream`'s files (a pair claim reads a partition from each).
-    /// # Safety — `ctx` is bound.
-    pub unsafe fn owners(ctx: *mut Ctx, stream: u64) -> i64 {
-        run(ctx, |n| {
-            let slot = n.stream_of(stream)?;
-            Ok(n.spill_table().owners(slot) as i64)
-        })
-    }
-
-    /// A reader over owner `owner`'s partition `part` of `stream`: its handle + 1, 0 when that owner wrote nothing there.
-    /// A read must not miss the caller's own staged bytes: they are flushed first.
-    /// # Safety — `ctx` is bound.
-    pub unsafe fn open(ctx: *mut Ctx, stream: u64, owner: usize, part: u32) -> i64 {
-        run(ctx, |n| {
-            let (slot, index) = (n.stream_of(stream)?, n.spill_index);
-            if n.spill_table().staged(slot, index) {
-                return Err(Error::host("gravity: a kind-7 spill read before its owner's staged bytes were flushed"));
-            }
-            let Some(r) = n.spill_table().open_stored(slot, owner, part)? else { return Ok(0) };
-            let h = n.readers.iter().position(Option::is_none).unwrap_or_else(|| {
-                n.readers.push(None); // alloc: Exec
-                n.readers.len() - 1
-            });
-            n.readers[h] = Some(r);
-            Ok(h as i64 + 1)
-        })
-    }
-
-    /// Up to `buf.len()` bytes of reader `handle` (open's value - 1); 0 at its end, where the reader is dropped.
-    /// # Safety — `ctx` is bound.
-    pub unsafe fn read(ctx: *mut Ctx, handle: usize, buf: &mut [u8]) -> i64 {
-        run(ctx, |n| {
-            cancelpoll::step("spill v4 read: a reader's chunk").tick()?;
-            let Some(Some(r)) = n.readers.get_mut(handle) else { return Err(Error::host(format!("gravity: a kind-7 spill read of reader {handle}, not open"))) }; // alloc: Cold
-            let got = r.read(buf)?;
-            if got == 0 {
-                n.readers[handle] = None;
-            }
-            Ok(got as i64)
-        })
-    }
-
-    /// Reader `handle` dropped before its end (a cancelled or failed pair claim); 0.
-    /// # Safety — `ctx` is bound.
-    pub unsafe fn close(ctx: *mut Ctx, handle: usize) -> i64 {
-        run(ctx, |n| {
-            if let Some(r) = n.readers.get_mut(handle) {
-                *r = None;
-            }
-            Ok(0)
-        })
-    }
-
     /// A region of `bytes` for a pair claim's reloaded partition or its kept rows, drawn as `arena::spill_region` draws (W,
     /// else G, else D225's reserve past both: named growth) and held by the owner until `give` or the statement's end; null
     /// with OutOfMemory held when the pool refuses and the session has no file road. D3021: past the pool the region is a
-    /// session temp file mapped shared (D491's road, `arena::map_owners`: temp_file_limit charged, never the pool's), so a
-    /// partition no split separates (one join key whose rows pass the grant: they share every route bit) reloads whole as
-    /// PostgreSQL's batch file does, instead of raising; the page cache writes it back under memory pressure.
+    /// session temp file mapped shared (`arena::map_owners`: temp_file_limit charged), so a
+    /// partition no split separates (one join key whose rows pass the grant) reloads whole as PostgreSQL's batch file does.
     /// # Safety — `ctx` is bound.
     pub unsafe fn take(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         take_road(ctx, bytes, true)
     }
 
-    /// D3644 (b): `take` whose pool region is not zeroed (`spill_region_unzeroed`; a mapped file is zero as made).
+    /// D3644 (b): `take` whose pool region is not zeroed (a mapped file is zero as made).
     /// # Safety — `ctx` is bound; the taker writes every byte it reads.
     pub unsafe fn take_unzeroed(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         take_road(ctx, bytes, false)
@@ -769,8 +718,7 @@ pub mod v4 {
     /// held as `take`'s until `give` or the statement's end. In a session with a temp-file road: W, else G, else the pool's
     /// room as it is now (`arena::spill_region_now`: no wait, no refusal kept), else the statement's mapped temp file, as
     /// D4373's sort block (`work_within`). On `take`'s road every reload past W and G waited out the pool's draw budget
-    /// (`GrantPool::take_wait`, 2 s) while another statement held the pool, and then mapped the file anyway: four trimmed
-    /// W4 joins in cell e2 (8G) ran 423-446 s, 85% of their workers' off-CPU time in that wait. With no file road, `take`.
+    /// (`GrantPool::take_wait`, 2 s) while another statement held the pool, then mapped the file. With no file road, `take`.
     /// # Safety — `ctx` is bound.
     pub unsafe fn take_reload(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         if !crate::mem::spill::file_road() {

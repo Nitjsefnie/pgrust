@@ -23,8 +23,11 @@ use crate::ops::hashjoin::layout;
 use crate::ops::hashjoin::rt::{lay_out, rd, tail, wr, Rt};
 use crate::ops::hashjoin::spill::build::{put_record, serialized_len, PBITS, ROW_STACK, SPILL, SPILLED};
 use crate::ops::hashjoin::drain::spill::write_drain;
-use crate::ops::hashjoin::spill::pair::{DRAIN, FILL, FIRST, MAGIC, META, M_BND, M_DP, M_GRP, M_HI, M_KBND, M_KEPT, M_KOFF, M_MORE, M_NKEPT, M_OFFS, M_ORIG, M_PART, M_SBITS, M_SUB};
+use crate::ops::hashjoin::spill::pair::{DRAIN, FILL, MAGIC, META, M_BND, M_DP, M_GRP, M_HI, M_KBND, M_KEPT, M_KOFF, M_MORE, M_NKEPT, M_OFFS, M_ORIG, M_PART, M_SBITS, M_SUB};
 use crate::ops::hashjoin::spill::raw as split;
+
+mod buf;
+pub(crate) use buf::Buf;
 
 /// The partition bits of the hosts' `bits` argument (its flags above them: `FILL`, `DRAIN`, `DRAIN_MARKED`).
 pub(crate) const fn arg_bits(arg: u64) -> u8 {
@@ -56,67 +59,11 @@ gravity_abi::host! {
     }
 }
 
-/// The kept row of `cells` and KeyHash `h` in a buffer of its own (the tests').
 #[cfg(test)]
 pub(crate) unsafe fn kept_row(cells: &[u64], h: u64) -> Vec<u8> {
     let mut row = vec![0u8; split::kept_len(cells)];
     split::kept_fill(cells, h, &mut row);
     row
-}
-
-/// A reload buffer drawn by `v4::take_reload`, doubling (the old one given back).
-pub(crate) struct Buf {
-    ctx: *mut Ctx,
-    pub(crate) p: *mut u8,
-    cap: usize,
-    pub(crate) len: usize,
-}
-
-impl Buf {
-    pub(crate) unsafe fn new(ctx: *mut Ctx, cap: usize) -> gravity_driver::Result<Buf> {
-        let p = v4::take_reload(ctx, cap);
-        if p.is_null() {
-            return Err(Error::host("gravity: a spill pair's reload buffer was refused"));
-        }
-        Ok(Buf { ctx, p, cap, len: 0 })
-    }
-
-    unsafe fn reserve(&mut self, more: usize) -> gravity_driver::Result<()> {
-        if self.len + more <= self.cap {
-            return Ok(());
-        }
-        let n = Buf::new(self.ctx, (2 * self.cap).max(self.len + more))?;
-        core::ptr::copy_nonoverlapping(self.p, n.p, self.len);
-        v4::give(self.ctx, self.p);
-        (self.p, self.cap) = (n.p, n.cap);
-        Ok(())
-    }
-
-    /// Every owner's part `part` of `stream` appended.
-    unsafe fn read(&mut self, stream: u64, part: u32) -> gravity_driver::Result<()> {
-        for o in 0..owners(self.ctx, stream)? {
-            self.read_owner(stream, o, part)?;
-        }
-        Ok(())
-    }
-
-    /// Owner `o`'s part `part` of `stream` appended.
-    pub(crate) unsafe fn read_owner(&mut self, stream: u64, o: usize, part: u32) -> gravity_driver::Result<()> {
-        let h = match v4::open(self.ctx, stream, o, part) {
-            v4::FAILED => return Err(Error::host("gravity: a spill pair's part did not open")),
-            0 => return Ok(()),
-            h => h as usize - 1,
-        };
-        loop {
-            self.reserve(FIRST)?;
-            let got = v4::read(self.ctx, h, core::slice::from_raw_parts_mut(self.p.add(self.len), self.cap - self.len));
-            match got {
-                v4::FAILED => return Err(Error::host("gravity: a spill pair's part read failed")),
-                0 => return Ok(()),
-                g => self.len += g as usize,
-            }
-        }
-    }
 }
 
 pub(crate) unsafe fn owners(ctx: *mut Ctx, stream: u64) -> gravity_driver::Result<usize> {
@@ -130,15 +77,14 @@ unsafe fn consumed_at(pp: *mut Partials, i: usize) -> *mut u8 {
     if i < 2 { (*pp).consumed[i].ptr() } else { (*(*pp).more.ptr().add(i)).ptr() }
 }
 
-/// The pair region's header whose build region is `cur`, when `cur` is one (this owner took it and it carries `MAGIC`).
+/// The pair region's header whose build region is `cur`, when `cur` is one.
 unsafe fn meta_of(ctx: *mut Ctx, cur: *mut u8) -> Option<*mut u8> {
     let m = cur.wrapping_sub(META);
     (v4::taken(ctx, m) && rd::<u64>(m, 0) == MAGIC).then_some(m)
 }
 
-/// The probe's build pointed back at the original region and the pair's regions given back: the region and its kept
-/// rows' offsets (a D2715 split's are its partition's), and with `all` (the partition's end) the kept rows and the split's
-/// groups and drain records. At its end a drained build's partition first writes its drain part (`write_drain`; a split
+/// The probe's build pointed back at the original region and the pair's regions given back, with `all` (the partition's
+/// end) its kept rows and the split's groups and drain records too. At its end a drained build's partition first writes its drain part (`write_drain`; a split
 /// one's gathered, `split::drain_end`). 0, or `FAILED` with the error held.
 pub(crate) unsafe fn close(ctx: *mut Ctx, pp: *mut Partials, i: usize, m: *mut u8, stream: u64, arg: u64, all: bool) -> i64 {
     let split = rd::<u64>(m, M_SBITS) != 0;
@@ -162,7 +108,7 @@ pub(crate) unsafe fn close(ctx: *mut Ctx, pp: *mut Partials, i: usize, m: *mut u
     st
 }
 
-/// The serialized records of `raw` under header `orig`: (count, their image bytes).
+/// `raw`'s records: (count, their image bytes).
 pub(crate) unsafe fn records(orig: *const u8, raw: &[u8]) -> gravity_driver::Result<(usize, usize)> {
     let rec = rd::<u32>(orig, REC) as usize;
     let (mut n, mut imgs, mut o) = (0usize, 0usize, 0usize);
@@ -176,14 +122,14 @@ pub(crate) unsafe fn records(orig: *const u8, raw: &[u8]) -> gravity_driver::Res
     Ok((n, imgs))
 }
 
-/// The bytes a partition region of `n` records (from `base`) with `imgs` image bytes needs before its directory is sized.
+/// The bytes a region of `n` records (from `base`) and `imgs` image bytes needs before its directory.
 pub(crate) fn part_len(orig: *const u8, n: usize, imgs: usize, base: usize) -> usize {
     // SAFETY: `orig` is a laid-out build region's header (the caller's).
     let rec = unsafe { rd::<u32>(orig, REC) } as usize;
     (base + n * rec + imgs + (8 << crate::ops::hashjoin::rt::dir_bits(n as u64)) + 64).next_multiple_of(64)
 }
 
-/// Region `d` (`len` bytes) headed as the original build `orig` with `raw`'s `n` records put in, before its lay-out. The
+/// Region `d` (`len` bytes) headed as the build `orig` with `raw`'s `n` records in, before its lay-out. The
 /// original's ALLOW and record shape stay (lay_out splits a keeping build's NULL-key records and lays the marks of a
 /// marking one as the original's did); its lay-out words and flags but F_RANGE, F_RANGE0 and F_FP128 are cleared.
 unsafe fn fill_part(orig: *const u8, raw: &[u8], n: usize, d: *mut u8, len: usize) {
@@ -285,7 +231,7 @@ gravity_abi::host! {
 }
 
 /// Partition `p` (of the claim's `..end`) of the probe's build `i`: its records from every owner's file laid out in a region
-/// of their own, headed as the original build (`M_ORIG`), and its kept rows with their offsets. The probe's build `i` and
+/// of their own, headed as the build (`M_ORIG`), and its kept rows with offsets. The probe's build `i` and
 /// the owner's `more` table then point at it; a pair still open (an unfinished claim, the previous partition) is closed
 /// first. `p == end` (a claim past the partitions) opens an empty pair. `Err(None)`: an error already held (`close`).
 unsafe fn open_pair(ctx: *mut Ctx, stream: u64, i: usize, arg: u64, ncons: usize, p: u32, end: u64) -> Result<(), Option<Error>> {
@@ -299,10 +245,10 @@ unsafe fn open_pair(ctx: *mut Ctx, stream: u64, i: usize, arg: u64, ncons: usize
         cur = consumed_at(pp, i);
     }
     let orig = cur as *const u8;
-    let mut kept = Buf::new(ctx, FIRST)?;
-    if (p as u64) < end {
-        kept.read(stream, (1u32 << bits) + p)?;
-    }
+    let kept = match (1u32 << bits) + p {
+        k if (p as u64) < end => Buf::read(ctx, stream, k)?,
+        _ => Buf::new(ctx, 8)?,
+    };
     let (mut rows, mut o) = (0usize, 0usize);
     while o < kept.len {
         (rows, o) = (rows + 1, o + rd::<u32>(kept.p, o) as usize);
@@ -311,10 +257,7 @@ unsafe fn open_pair(ctx: *mut Ctx, stream: u64, i: usize, arg: u64, ncons: usize
         return Err(Some(Error::host("gravity: a spill pair's kept part ends inside a row")));
     }
     // a partition no probe row reached needs no build region: an empty one (EMPTY ends the probe)
-    let mut raw = Buf::new(ctx, if rows == 0 { 8 } else { FIRST })?;
-    if rows > 0 {
-        raw.read(stream, p)?;
-    }
+    let raw = if rows == 0 { Buf::new(ctx, 8)? } else { Buf::read(ctx, stream, p)? };
     let bytes = core::slice::from_raw_parts(raw.p, raw.len);
     // D2715: a partition whose region would pass its length joins in sub-passes
     let sbits = if rows > 0 { split::split_bits(orig, bytes, bits, split::part_cap(), OpArena::slot_owner_kind(ctx)) } else { Ok(0) };
@@ -342,7 +285,7 @@ unsafe fn open_pair(ctx: *mut Ctx, stream: u64, i: usize, arg: u64, ncons: usize
     Ok(())
 }
 
-/// A region of `len` bytes behind `head` bytes of its own header, or the pool's refusal (held by `take`).
+/// A region of `len` bytes behind a header of `head`, or the pool's refusal.
 unsafe fn take_pair(ctx: *mut Ctx, head: usize, len: usize) -> gravity_driver::Result<*mut u8> {
     if len > u32::MAX as usize {
         return Err(Error::host("gravity: a spilled build partition past 4 GiB"));

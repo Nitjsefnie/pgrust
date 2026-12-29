@@ -97,6 +97,7 @@ pub struct MemFile {
 /// CONVERSION WAVE 2 (R4 b): one hand-off's chunk (`chunk.rs`), charged to the slot owner by construction (Kind Spill:
 /// records handed on in place of a spill file).
 mod chunk;
+mod stored;
 use chunk::ChunkRef;
 
 impl MemFile {
@@ -1148,23 +1149,6 @@ impl SpillTable {
     /// M7-SPILL: whether owner `index` holds staged bytes of `slot` (a read before its flush would miss them).
     pub fn staged(&self, slot: u8, index: usize) -> bool {
         self.streams[slot as usize].stage.get(index).is_some_and(|st| st.bufs.iter().any(|b| !b.is_empty()))
-    }
-
-    /// M7-SPILL: the owners of `slot`'s stream (its provisioned file entries) and a reader over owner `index`'s partition
-    /// `part` of its stored file (`None`: that owner wrote no file, or the partition holds no bytes).
-    pub fn owners(&self, slot: u8) -> usize {
-        self.streams[slot as usize].files.len()
-    }
-
-    pub fn open_stored(&self, slot: u8, index: usize, part: u32) -> Result<Option<Box<dyn RunReader>>> {
-        // D1719: the open reads the file's epoch list (and the file entry a first write fills): never beside a write.
-        // D4210: that write can hold the lock through an I/O stall; the wait polls the statement's cancel
-        let mut step = cancelpoll::step("spill open_stored: the stored file's lock");
-        let _io = cancelpoll::lock_or_cancel(&mut step, &self.stored_io)?;
-        match self.streams[slot as usize].files.get(index) {
-            Some(Some(f)) => f.open_part(part),
-            _ => Ok(None),
-        }
     }
 
     /// The round-2 buffers at `region` (an owner's phase-1 table) flushed as one epoch of owner
