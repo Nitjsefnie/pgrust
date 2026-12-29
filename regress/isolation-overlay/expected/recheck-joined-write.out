@@ -1,6 +1,7 @@
 Parsed test spec with 2 sessions
 
-starting permutation: chg upd c sel
+starting permutation: hash chg upd c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
 step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
 step upd: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND b.w > (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
 step c: COMMIT;
@@ -25,7 +26,8 @@ id|  v|note
 (5 rows)
 
 
-starting permutation: chg del c sel
+starting permutation: hash chg del c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
 step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
 step del: DELETE FROM rjw_a a USING rjw_b b WHERE b.a_id = a.id AND b.id IN (1, 7) AND (SELECT count(*) FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w) > 0 RETURNING a.id, a.v, b.id; <waiting ...>
 step c: COMMIT;
@@ -43,4 +45,433 @@ id|v|note
  4|4|    
  5|5|    
 (3 rows)
+
+
+starting permutation: hash chg own c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step own: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 50 + (SELECT min(x) FROM rjw_c c WHERE c.k = a.id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step own: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(4 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|102|    
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: hash chg both c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step both: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 500 + b.w + (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step both: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: hash chg in c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step in: DELETE FROM rjw_a WHERE id IN (SELECT a_id FROM rjw_b b WHERE b.id BETWEEN 6 AND 10 AND (b.w = 80 OR EXISTS (SELECT 1 FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w))) RETURNING id, v; <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+id|  v
+--+---
+ 1|  1
+ 2|102
+ 3|  3
+ 4|  4
+ 5|  5
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+(0 rows)
+
+
+starting permutation: merge chg upd c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step upd: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND b.w > (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: merge chg del c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step del: DELETE FROM rjw_a a USING rjw_b b WHERE b.a_id = a.id AND b.id IN (1, 7) AND (SELECT count(*) FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w) > 0 RETURNING a.id, a.v, b.id; <waiting ...>
+step c: COMMIT;
+step del: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 7
+(2 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+ 3|3|    
+ 4|4|    
+ 5|5|    
+(3 rows)
+
+
+starting permutation: merge chg own c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step own: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 50 + (SELECT min(x) FROM rjw_c c WHERE c.k = a.id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step own: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(4 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|102|    
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: merge chg both c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step both: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 500 + b.w + (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step both: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: merge chg in c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step in: DELETE FROM rjw_a WHERE id IN (SELECT a_id FROM rjw_b b WHERE b.id BETWEEN 6 AND 10 AND (b.w = 80 OR EXISTS (SELECT 1 FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w))) RETURNING id, v; <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+id|  v
+--+---
+ 1|  1
+ 2|102
+ 3|  3
+ 4|  4
+ 5|  5
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+(0 rows)
+
+
+starting permutation: nest chg upd c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step upd: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND b.w > (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: nest chg del c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step del: DELETE FROM rjw_a a USING rjw_b b WHERE b.a_id = a.id AND b.id IN (1, 7) AND (SELECT count(*) FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w) > 0 RETURNING a.id, a.v, b.id; <waiting ...>
+step c: COMMIT;
+step del: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 7
+(2 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+ 3|3|    
+ 4|4|    
+ 5|5|    
+(3 rows)
+
+
+starting permutation: nest chg own c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step own: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 50 + (SELECT min(x) FROM rjw_c c WHERE c.k = a.id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step own: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(4 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|102|    
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: nest chg both c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step both: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 500 + b.w + (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step both: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: nest chg in c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step in: DELETE FROM rjw_a WHERE id IN (SELECT a_id FROM rjw_b b WHERE b.id BETWEEN 6 AND 10 AND (b.w = 80 OR EXISTS (SELECT 1 FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w))) RETURNING id, v; <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+id|  v
+--+---
+ 1|  1
+ 2|102
+ 3|  3
+ 4|  4
+ 5|  5
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+(0 rows)
+
+
+starting permutation: mat chg upd c sel
+step mat: SET enable_mergejoin = off; SET enable_hashjoin = off; SET enable_indexscan = off; SET enable_bitmapscan = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step upd: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND b.w > (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: mat chg del c sel
+step mat: SET enable_mergejoin = off; SET enable_hashjoin = off; SET enable_indexscan = off; SET enable_bitmapscan = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step del: DELETE FROM rjw_a a USING rjw_b b WHERE b.a_id = a.id AND b.id IN (1, 7) AND (SELECT count(*) FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w) > 0 RETURNING a.id, a.v, b.id; <waiting ...>
+step c: COMMIT;
+step del: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 7
+(2 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+ 3|3|    
+ 4|4|    
+ 5|5|    
+(3 rows)
+
+
+starting permutation: mat chg own c sel
+step mat: SET enable_mergejoin = off; SET enable_hashjoin = off; SET enable_indexscan = off; SET enable_bitmapscan = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step own: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 50 + (SELECT min(x) FROM rjw_c c WHERE c.k = a.id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step own: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(4 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|102|    
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: mat chg both c sel
+step mat: SET enable_mergejoin = off; SET enable_hashjoin = off; SET enable_indexscan = off; SET enable_bitmapscan = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step both: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND a.v < 500 + b.w + (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step both: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: mat chg in c sel
+step mat: SET enable_mergejoin = off; SET enable_hashjoin = off; SET enable_indexscan = off; SET enable_bitmapscan = off;
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step in: DELETE FROM rjw_a WHERE id IN (SELECT a_id FROM rjw_b b WHERE b.id BETWEEN 6 AND 10 AND (b.w = 80 OR EXISTS (SELECT 1 FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w))) RETURNING id, v; <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+id|  v
+--+---
+ 1|  1
+ 2|102
+ 3|  3
+ 4|  4
+ 5|  5
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+(0 rows)
 
