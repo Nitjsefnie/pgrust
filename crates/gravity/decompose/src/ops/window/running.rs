@@ -1,15 +1,16 @@
 //! Road `win.running`: a WindowAgg whose functions need no row but the current and the last one keeps no partition: over
 //! an input in its order each row goes on with its values as it comes (lowerv4 ops/window/running.rs, `Op::Running`).
-//! row_number(), lag() of by-value columns, and count() over `ROWS UNBOUNDED PRECEDING` are such functions. Anything
-//! else, and every shape this file does not name, keeps the partition buffer.
+//! row_number(), lag() of by-value columns, and an aggregate over the rows so far (a count, or a state of a few words:
+//! `ops::agg::running`) are such functions. Anything else, and every shape this file does not name, keeps the partition buffer.
 use types_nodes::primnodes::{ParamKind, OUTER_VAR};
-use types_nodes::Node;
+use types_nodes::{Node, NodeTag};
 
 use super::{WinFn, WinFnKind, WindowDesc};
 use crate::catalog::typefacts::{facts_of, FIRST_NORMAL_OID};
 use crate::effects::{code_may_write, expr_acts, of_plan, Cx};
 use crate::graph::{Op, OrderKey, Source};
 use crate::ledger::Kind;
+use crate::ops::shared::agg::AggDecl;
 use crate::ops::shared::append::AppendDesc;
 use crate::ops::shared::sort::{read_out, ReadOut};
 use crate::ops::shared::window::{Exclude, FrameBound, FrameMode};
@@ -27,6 +28,8 @@ const COUNT: [u32; 2] = [2803, 2147];
 
 pub struct RunningDesc<'p> {
     pub win: WindowDesc<'p>,
+    /// Each function's fold, `None` for one that is no aggregate and for a count.
+    pub folds: ArenaVec<Option<AggDecl<'p>>>,
     /// The partition keys (none: one partition), the input ordered by them.
     pub part: TieDesc,
     /// The step is PostgreSQL's only for a reader that takes every row (`Px::whole_read`): PostgreSQL's aggregate reads one
@@ -35,6 +38,17 @@ pub struct RunningDesc<'p> {
     /// The Incremental Sort above, by the partition keys and then this running count of the step's, is none: the rows stand in
     /// that order (ops/sort/standing.rs).
     pub rises: Option<OrderKey>,
+}
+
+impl RunningDesc<'_> {
+    /// What the program's key takes of the step besides its nodes and partition keys.
+    pub fn key(&self, out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        self.win.dump(out)?;
+        for a in self.folds.iter().flatten() {
+            write!(out, " {:?} {} {}", a.reg, a.scale, a.dscale_slot)?;
+        }
+        Ok(())
+    }
 }
 
 /// The most columns a lag's argument is kept as.
@@ -60,9 +74,47 @@ pub fn lag_columns(f: &WinFn<'_>) -> Option<([(i16, u32); LAG_COLUMNS], usize)> 
     (known && plain).then_some((cols, n))
 }
 
-/// WindowAgg `w` over `open` as a step without a buffer: its partition keys and `RunningDesc::whole`, `None` for the
-/// buffer. `none`: the input raises before its first row or has none.
-pub(super) fn part<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, open: &Open<'p>, functions: &[WinFn<'p>], none: bool, k: Kind) -> Option<(TieDesc, bool)> {
+/// No two rows of window `w` are equal in its partition and order keys: its input is one scan of a table, sorted or
+/// gathered, and a unique index of the table lies within the keys.
+fn untied<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>) -> bool {
+    let mut below = w.plan.lefttree;
+    let Some(tlist) = below.and_then(|c| c.as_plan()).map(|c| &c.targetlist) else {
+        return false;
+    };
+    while let Some(n) = below {
+        match n.node_tag() {
+            NodeTag::T_Sort
+            | NodeTag::T_IncrementalSort
+            | NodeTag::T_Gather
+            | NodeTag::T_GatherMerge => below = n.as_plan().and_then(|p| p.lefttree),
+            NodeTag::T_SeqScan
+            | NodeTag::T_IndexScan
+            | NodeTag::T_IndexOnlyScan
+            | NodeTag::T_BitmapHeapScan => break,
+            _ => return false,
+        }
+    }
+    let part = w.partColIdx.iter().zip(w.partOperators).zip(w.partCollations);
+    let order = w.ordColIdx.iter().zip(w.ordOperators).zip(w.ordCollations);
+    let mut keys = ArenaVec::new_in(b.arena);
+    for ((&col, &op), &coll) in part.chain(order) {
+        let at = usize::try_from(col - 1).ok().filter(|&i| i < tlist.len());
+        if let Some(t) = at.and_then(|i| tlist.nth(i).as_target_entry()) {
+            keys.push((t.expr, op, coll));
+        }
+    }
+    below.is_some()
+        && keys
+            .iter()
+            .any(|&(e, ..)| crate::facts::passenger::unique_determined(b, &keys, e))
+}
+
+/// What `part` finds: the partition keys, `RunningDesc::whole` and `RunningDesc::folds`.
+pub(super) type Part<'p> = (TieDesc, bool, ArenaVec<Option<AggDecl<'p>>>);
+
+/// WindowAgg `w` over `open` as a step without a buffer, `None` for the buffer. `none`: the input raises before its first
+/// row or has none.
+pub(super) fn part<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, open: &Open<'p>, functions: &[WinFn<'p>], none: bool, k: Kind) -> Option<Part<'p>> {
     let id = w.plan.plan_node_id;
     if none || w.partNumCols <= 0 && w.ordNumCols <= 0 || !w.runCondition.is_nil() || !w.plan.qual.is_nil() || w.partOperators.iter().any(|&o| o >= FIRST_NORMAL_OID) {
         return None;
@@ -78,6 +130,7 @@ pub(super) fn part<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, open: &Open<'p
     if !source || open.union.is_some() || !open.ops.iter().all(|o| matches!(o, Op::Project(_) | Op::Filter(_)) || merge(o)) {
         return None;
     }
+    let counts = |f: &WinFn<'p>| COUNT.contains(&f.func.winfnoid);
     let plain = |f: &WinFn<'p>| match f.kind {
         WinFnKind::RowNumber => true,
         WinFnKind::Lag => {
@@ -86,7 +139,7 @@ pub(super) fn part<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, open: &Open<'p
         }
         WinFnKind::Aggregate => {
             let c = &f.cursor;
-            COUNT.contains(&f.func.winfnoid) && matches!((c.mode, &c.start, &c.end, c.exclude), (FrameMode::Rows, FrameBound::UnboundedPreceding, FrameBound::CurrentRow, Exclude::None))
+            matches!((&c.start, &c.end, c.exclude), (FrameBound::UnboundedPreceding, FrameBound::CurrentRow, Exclude::None)) && (c.mode == FrameMode::Rows || untied(b, w))
         }
         _ => false,
     };
@@ -104,6 +157,13 @@ pub(super) fn part<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, open: &Open<'p
     if !functions.iter().all(plain) || !functions.iter().all(|f| still(f.node)) || !w.plan.targetlist.iter().all(still) {
         return None;
     }
+    let mut folds = ArenaVec::new_in(b.arena);
+    for f in functions.iter() {
+        folds.push(match f.kind {
+            WinFnKind::Aggregate if !counts(f) => Some(crate::ops::agg::running::of(b, open, f.func, k, id)?),
+            _ => None,
+        });
+    }
     let child = of_plan(&cx, w.plan.lefttree?);
     if child.acts {
         return None;
@@ -119,5 +179,5 @@ pub(super) fn part<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, open: &Open<'p
         _ => TieDesc { keys: ArenaVec::new_in(b.arena), colls: ArenaVec::new_in(b.arena), rows: ArenaVec::new_in(b.arena), over: TIE_SOURCES.iter().position(|s| (s.is)(b, open))? as u8 },
     };
     // asked last: only a window that takes the road is mapped again without it (hosts facts.rs `buffer_windows`)
-    b.facts.default_on_road_on(ROAD).then_some((tie, whole))
+    b.facts.default_on_road_on(ROAD).then_some((tie, whole, folds))
 }

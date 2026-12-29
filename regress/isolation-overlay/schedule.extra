@@ -586,6 +586,7 @@ test: top-by-enum-late-text
 test: plpgsql-expression-fails-again
 test: partitioned-add-index
 test: sets-sort-their-own
+test: window-sums-so-far
 test: sort-number-past-its-scale
 test: write-number-past-its-scale
 test: sum-orders-by-a-number

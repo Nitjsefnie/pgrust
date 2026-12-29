@@ -1221,7 +1221,7 @@ fn pipeline_body<'p>(h: &mut Fnv128, v: Visit<'_, 'p>, p: &PipelineNode<'p>) {
             }
             Op::Running(r) => {
                 15u8.hash(h);
-                dumped(h, &|w| r.win.dump(w));
+                dumped(h, &|w| r.key(w));
                 nodes(h, v, r.win.tlist);
                 for f in r.win.functions.iter() {
                     node(h, v, f.node);

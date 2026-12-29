@@ -1,10 +1,11 @@
 //! Road `win.running` (decompose ops/window/running.rs): the step of a WindowAgg that keeps no partition, `Op::Running`
 //! over an input in its order. Its frame words hold the last row's partition keys (group/strategies/per_group.rs
-//! `RunKeys`), each count so far and the columns each lag reads (its argument is evaluated over them at the next row, where
-//! PostgreSQL evaluates it). A row's values are the last row's moved on by one: from
-//! their start where a partition key differs. They are stored once the row is through the steps above (`through`): a stop
+//! `RunKeys`), each count so far, each other aggregate's state (its class's registers) and the columns each lag reads (its
+//! argument is evaluated over them at the next row, where PostgreSQL evaluates it). A row's values are the last row's moved on by
+//! one: from their start where a partition key differs. They are stored once the row is through the steps above (`through`): a stop
 //! that resumes at the row computes them again from the same words. Serial, as the buffer's fill is. Owner M10-WINDOW.
 use gravity_decompose::catalog::typefacts::TypeFacts;
+use gravity_decompose::ops::shared::agg::AggDecl;
 use gravity_decompose::ops::window::running::lag_columns;
 use gravity_decompose::ops::window::WinFnKind;
 use gravity_decompose::Op;
@@ -15,13 +16,15 @@ use mcx::{GrowIn, PgBox, PgVec};
 
 use crate::admit::refusal::Reason;
 use crate::cell::{At, Cell, CellHome, CellLife, Nullable, Row};
-use crate::face::kinds::Face;
+use crate::face::fold::{Acc, FoldClass};
+use crate::face::kinds::{Face, KindId};
 use crate::face::step::{ExprMech, StepMech};
 use crate::frame::env::Env;
 use crate::frame::frame::{Next, StepMaker};
 use crate::frame::open::{Base, OpenWord, OpenWords, Scope};
 use crate::frame::px::{key_j, ExId, Px, WordKey};
 use crate::frame::row::{Carry, RowVals};
+use crate::ops::agg::trans::{args, filter};
 use crate::ops::group::strategies::per_group::{run_keys, RunKeys};
 use crate::ops::window::lower::shape;
 use crate::ops::window::rows::{datum_of, ev, Ev};
@@ -51,8 +54,19 @@ enum Kind<'g> {
     Row,
     /// count: the rows so far whose FILTER passes and whose argument is not NULL.
     Count { filter: Option<ExId>, arg: Option<Ev> },
+    /// Any other aggregate over the rows so far.
+    Fold(Fold<'g>),
     /// lag: the last row's columns, and the argument over them where it is not the one column itself.
     Lag { cols: PgVec<'g, Kept>, arg: Option<Ev> },
+}
+
+struct Fold<'g> {
+    a: &'g AggDecl<'g>,
+    class: &'static dyn FoldClass,
+    args: PgVec<'g, args::Arg>,
+    filter: Option<ExId>,
+    /// The state's frame words.
+    words: PgVec<'g, i32>,
 }
 
 struct Func<'g> {
@@ -86,13 +100,32 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
     for (n, f) in d.win.functions.iter().enumerate() {
         let word = |px: &mut Px<'g, '_>, i: u8| px.frame_word(WordKey::Open { face: Face::Step, k, j: key_j(j) ^ VALUE_TAG ^ (n as u64) << 40, i }) as i32 * 8;
         let tf = ex.tf_of(px.gx, f.func.wintype);
-        let kind = match f.kind {
-            WinFnKind::RowNumber => Kind::Row,
-            WinFnKind::Aggregate => Kind::Count {
+        let kind = match (f.kind, &d.folds[n]) {
+            (WinFnKind::RowNumber, _) => Kind::Row,
+            (_, Some(a)) => {
+                let class = crate::ops::agg::trans::class_of::class_of(&node, a, px.mcx());
+                if !matches!(
+                    class.class_kind(),
+                    Some(KindId::ClassWord | KindId::ClassNumPacked)
+                ) {
+                    shape(node, "win.running: an aggregate's state past a few words");
+                }
+                let count = class.shape(a).words;
+                let mut words = mcx::reserved_in(count as usize, px.mcx());
+                (0..count).for_each(|i| words.push_in(word(px, i)));
+                Kind::Fold(Fold {
+                    a,
+                    class,
+                    args: args::args_of(px, k, j, a, node),
+                    filter: filter::compile(px, k, j, a, node),
+                    words,
+                })
+            }
+            (WinFnKind::Aggregate, _) => Kind::Count {
                 filter: f.func.aggfilter.map(|e| ex.compile_at(px, (k, j), e, None, node)),
                 arg: f.func.args.iter().next().map(|e| ev(px, ex, Some((k, j)), e, node)),
             },
-            WinFnKind::Lag => {
+            (WinFnKind::Lag, _) => {
                 let (Some((cols, n)), Some(e)) = (lag_columns(f), f.func.args.iter().next()) else { crate::refuse!(node, Reason::Bug { payload: "a running lag of more than columns" }) };
                 let mut kept = mcx::reserved_in(n, px.mcx());
                 for (c, &(col, typid)) in cols[..n].iter().enumerate() {
@@ -169,6 +202,38 @@ impl Running<'_> {
     }
 }
 
+impl Running<'_> {
+    /// Aggregate `f` over the rows up to `row`: its state from the last row's words, or anew where a partition begins, a
+    /// step further; `kept` takes the state's words.
+    #[allow(clippy::too_many_arguments)]
+    fn fold(
+        &self,
+        b: &mut FunctionBuilder<'_>,
+        env: &mut Env,
+        st: Value,
+        row: &RowVals,
+        same: Value,
+        f: &Fold<'_>,
+        kept: &mut PgVec<'_, (i32, Value)>,
+    ) -> (Value, Value) {
+        let mut acc: PgVec<'_, Value> = mcx::pg_vec![in env.mcx; env.zero; f.words.len()];
+        f.class.init(b, env, f.a, Acc::Regs(&mut acc));
+        for (v, &off) in acc.iter_mut().zip(f.words.iter()) {
+            let last = b.load(Type::I64, st, off);
+            *v = b.select(same, last, *v);
+        }
+        filter::step_if(b, env, self.node, row, f.filter, &mut acc, |b, env, acc| {
+            args::with_args(b, env, self.node, row, &f.args, |b, env, args| {
+                f.class.step(b, env, f.a, Acc::Regs(acc), args)
+            })
+        });
+        for (&off, &v) in f.words.iter().zip(acc.iter()) {
+            kept.push_in((off, v));
+        }
+        f.class.finish(b, env, f.a, Acc::Regs(&mut acc))
+    }
+}
+
 /// The last row's cells, numbered past the functions' results.
 const LAST_CELLS: u16 = 0x4000;
 
@@ -189,6 +254,7 @@ impl StepMech for Running<'_> {
             let mut declare = |off| w.declare(OpenWord { what: "running window value", base: Base::Words, off, ty: Type::I64, init: 0, scope: Scope::Open });
             match &f.kind {
                 Kind::Lag { cols, .. } => cols.iter().flat_map(|c| c.words).for_each(&mut declare),
+                Kind::Fold(f) => f.words.iter().copied().for_each(&mut declare),
                 _ => declare(f.word),
             }
         }
@@ -204,7 +270,7 @@ impl StepMech for Running<'_> {
         self.funcs.iter().for_each(|_| vals.push_in(None));
         // PostgreSQL's WindowAgg runs its plain functions, then its aggregates
         for aggs in [false, true] {
-            for (i, f) in self.funcs.iter().enumerate().filter(|(_, f)| matches!(f.kind, Kind::Count { .. }) == aggs) {
+            for (i, f) in self.funcs.iter().enumerate().filter(|(_, f)| matches!(f.kind, Kind::Count { .. } | Kind::Fold(_)) == aggs) {
                 vals[i] = Some(match &f.kind {
                     Kind::Lag { cols, arg } => {
                         for k in cols.iter() {
@@ -218,6 +284,10 @@ impl StepMech for Running<'_> {
                             kept.push_in((k.words[1], nw));
                         }
                         self.last(b, env, st, row, same, i, cols, arg.as_ref())
+                    }
+                    Kind::Fold(f) => {
+                        let (v, null) = self.fold(b, env, st, row, same, f, &mut kept);
+                        (v, Some(null))
                     }
                     Kind::Row | Kind::Count { .. } => {
                         let inc = match &f.kind {

@@ -8,8 +8,7 @@ use types_nodes::{Node, NodeTag};
 use mcx::{GrowIn, PgVec};
 
 use crate::ops::shared::append::AppendDesc;
-use crate::breakers;
-use crate::expr;
+use crate::{breakers, expr};
 use crate::graph::{Col, KeyForm, Layout, Op, Order, OrderKey, Source};
 use crate::facts::demand::{reads_above, Read};
 use crate::facts::hints::Hint;
@@ -40,6 +39,7 @@ mod gsets;
 mod gsets_tag;
 mod keys;
 mod numeric;
+pub(in crate::ops) mod running;
 use gsets::*;
 pub use keys::*;
 pub use numeric::*;
