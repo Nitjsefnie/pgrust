@@ -36,15 +36,15 @@ fn flags(name: &str, outer: bool) -> usize {
     }
     let l = common::lower_fixture(&t).expect("the fixture decomposes").unwrap_or_else(|e| panic!("{name} refused: {e:?}"));
     let ir = gravity_ir::text::print_program(&l.ir);
-    ir.lines().filter(|l| l.contains("(loadz i8 ")).count()
+    ir.lines().filter(|l| l.contains("(loadz i8 ") || l.contains("(icmp ne ")).count()
 }
 
 #[test]
 fn a_stored_column_that_is_never_null_has_no_flag_read() {
     for name in ["inner", "left", "merge"] {
         let (with, without) = (flags(name, false), flags(name, true));
-        println!("{name}: {with} byte loads, {without} without the rule");
-        assert!(with < without, "{name}: {with} byte loads, {without} without the rule");
+        println!("{name}: {with} flags read, {without} without the rule");
+        assert!(with < without, "{name}: {with} flags read, {without} without the rule");
     }
     assert_eq!(flags("runcond", false), flags("runcond", true));
 }

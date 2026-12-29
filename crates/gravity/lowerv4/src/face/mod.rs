@@ -5,6 +5,7 @@ pub mod end;
 pub mod kinds;
 pub mod policy;
 pub mod rewrite;
+pub(crate) mod run_row;
 pub mod runs;
 pub mod source;
 pub mod spill;

@@ -32,6 +32,7 @@ use crate::ops::Table;
 use crate::rep::keylane::Key;
 use crate::ops::sort::strategies::resident as res;
 use crate::ops::sort::lower::{sort_of, RunEmit};
+use crate::face::run_row::Slot;
 use crate::face::runs::{Col, Form, Shape};
 
 crate::strategies! {
@@ -91,7 +92,8 @@ pub(crate) fn narrow<'g>(full: &Shape, node: i32, mcx: Mcx<'g>) -> (Shape, PgVec
     cols.push(word); // alloc: Program
     let (nk, n) = (keys.len() as u32, cols.len() as u32);
     let rec_off = 16 * nk + 8 * n + n.next_multiple_of(8);
-    (Shape { cols, keys, row_bytes: rec_off, spec: 0, rec_off }, keycols)
+    let slots = (0..n as u16).map(Slot::Word).collect(); // alloc: Program
+    (Shape { cols, slots, words: n, keys, row_bytes: rec_off, spec: 0, rec_off }, keycols)
 }
 
 /// The producer's row for the run: its key columns (`keycols`, by the full row's column; a packed numeric's as its order
@@ -178,7 +180,7 @@ pub(crate) fn emit<'g>(px: &mut Px<'g, '_>, k: usize, producer: usize, shape: Sh
     fires::fire("topk.fetch");
     let site = px.add_site(SiteDesc::range_source(px.arena, relid, attnos).with_lane(LaneDesc::rowid(), false));
     crate::rerun::spool::site::pin_shared(px, site, producer);
-    let loc_off = shape.datums() + 8 * (shape.cols.len() as i32 - 1);
+    let Some((loc_off, _)) = shape.word_at(shape.cols.len() - 1) else { bug(px.gx.pipelines()[k].node_id, "a fetch run with no locator word") };
     let mut word = |i: u8| px.frame_word(WordKey::Open { face: Face::Runs, k, j: u64::MAX, i }) as i32 * 8;
     let (w_from, w_to) = (word(runs_word::FETCH_FROM), word(runs_word::FETCH_TO));
     let tfs = full.cols.iter().map(|c| c.tf).collect_in(px.mcx());

@@ -178,14 +178,14 @@ pub(crate) fn packed_words<'g>(gx: &crate::graph::Gx<'g, '_>, cols: &NodeList<'_
 
 /// Each run column's key tail `(offset, width)` (runs/sort.rs `Shape::plan_coded`): a name's image, a uuid's, an interval's
 /// big-endian pair (M6-TYPES), a bytes-ordered or `hosted` varlena's copy (not a packed lane's numeric, HO condition (d)),
-/// an enum's datum word at `datums` (`WORD_WIDTH`); else none. USEROP: a column a CompareFn key orders (`cmp`, `cmp_cols`)
+/// an enum's datum word at `datum` (`WORD_WIDTH`); else none. USEROP: a column a CompareFn key orders (`cmp`, `cmp_cols`)
 /// takes its comparator's argument whatever its type (`keysem::call`'s datum): its datum word (`WORD_WIDTH`), its
 /// fixed image as it is stored (its width), or its varlena copy (`VAR_WIDTH`); a packed lane's numeric or a code column
 /// keeps none (keys refuses the key by D1346's name).
-pub(crate) fn tails<'m>(cols: &[Col], packed: &[bool], datums: u32, cmp: &[bool], mcx: Mcx<'m>) -> PgVec<'m, Option<(u32, u16)>> {
+pub(crate) fn tails<'m>(cols: &[Col], packed: &[bool], datum: &dyn Fn(usize) -> u32, cmp: &[bool], mcx: Mcx<'m>) -> PgVec<'m, Option<(u32, u16)>> {
     cols.iter().enumerate().map(|(i, c)| match (c.tf.base, c.form) {
         _ if cmp.get(i).copied().unwrap_or(false) => match c.form {
-            Form::Word => Some((datums + 8 * i as u32, WORD_WIDTH)),
+            Form::Word => Some((datum(i), WORD_WIDTH)),
             Form::Image { off } if (c.tf.typlen as u16) < WORD_WIDTH => Some((off, c.tf.typlen as u16)),
             Form::Var { off } if !packed.get(i).copied().unwrap_or(false) => Some((off, VAR_WIDTH)),
             _ => None,
@@ -195,7 +195,7 @@ pub(crate) fn tails<'m>(cols: &[Col], packed: &[bool], datums: u32, cmp: &[bool]
         (_, Form::Image { off }) if ivl(&c.tf) => Some((off + 16, 16)),
         (_, Form::Image { off }) if no_image(&c.tf) && (c.tf.typlen as u16) < WORD_WIDTH => Some((off, c.tf.typlen as u16)),
         (_, Form::Var { off }) if c.tf.image.is_bytes() || hosted(&c.tf) && !packed.get(i).copied().unwrap_or(false) => Some((off, VAR_WIDTH)),
-        (_, Form::Word) if hosted(&c.tf) => Some((datums + 8 * i as u32, WORD_WIDTH)),
+        (_, Form::Word) if hosted(&c.tf) => Some((datum(i), WORD_WIDTH)),
         _ => None,
     }).collect_in(mcx)
 }

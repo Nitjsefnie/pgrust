@@ -386,18 +386,17 @@ impl RunEnd {
         b.switch_to(l_store);
         let off = b.int_bin(IntBinOp::Mul, len, rb);
         let at = b.ptr_add(run, off, 1, SORTRUN_HDR as i32);
-        let (dv, dn) = (s.datums(), s.nulls());
         let held = super::held_text::in_records(&self.held, row);
         if s.var() {
-            res::store_vars(b, env, run, at, &vals[..], &s.vars(), &s.payloads(mcx), (&held, dv), s.row_bytes, s.rec_off, l_full);
+            res::store_vars(b, env, run, at, &vals[..], s, &held, l_full);
         }
         for (c, col) in s.cols.iter().enumerate() {
-            let (v, null) = vals[c];
+            let (Some((datum, nullb)), (v, null)) = (s.word_at(c), vals[c]) else { continue };
             let nb = b.conv(ConvOp::Zext, Type::I8, null);
-            b.store(at, dn + c as i32, nb);
+            b.store(at, nullb, nb);
             let word = if matches!(col.form, Form::Word | Form::Code { .. }) { b.select(null, env.zero, v) } else { env.zero };
             if !held.iter().any(|h| h.col == c) {
-                b.store(at, dv + 8 * c as i32, word);
+                b.store(at, datum, word);
             }
             if let Form::Image { off } = col.form {
                 let valid = b.int_bin(IntBinOp::Xor, null, t);
@@ -741,12 +740,7 @@ impl crate::face::runs::RunReader for RunEmit {
                 _ => Cell { rep, typid: col.tf.typid, num: NumTypmod::NONE, life, at: At::Slot(c as u16), null },
             };
             row.row.cells.push_in(cell);
-            let v = b.load(Type::I64, p, s.datums() + 8 * c as i32);
-            let null = (!never).then(|| {
-                let nb = b.load_zext(Type::I8, p, s.nulls() + c as i32);
-                b.icmp(IntCond::Ne, nb, env.zero)
-            });
-            row.vals.push_in((v, null));
+            row.vals.push_in(s.load(b, p, c, never));
         }
         row
     }

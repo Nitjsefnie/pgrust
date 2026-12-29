@@ -431,7 +431,7 @@ fn view_table(b: &mut FunctionBuilder<'_>, sh: &Shape, lean: bool) -> Value {
     if !lean {
         return sh.table(b);
     }
-    crate::face::runs::stack_words(b, &[sh.row_bytes, 2 * sh.keys.len() as u32, sh.cols.len() as u32, 0, sh.spec as u32, (sh.spec >> 32) as u32])
+    crate::face::runs::stack_words(b, &[sh.row_bytes, 2 * sh.keys.len() as u32, sh.words, 0, sh.spec as u32, (sh.spec >> 32) as u32])
 }
 
 /// `SpoolPoint(ctx, run, tbl, from)`: rows `[from, len)` of a pulled run pointed at their images.

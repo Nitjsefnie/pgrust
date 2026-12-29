@@ -13,6 +13,7 @@ use gravity_kernels::host_abi as h;
 use gravity_kernels::ops::sort::entries as r;
 use gravity_program::protos::{Proto, ProtoKind};
 
+use crate::face::runs::Shape;
 use crate::face::strategy::Strategy;
 use crate::frame::env::Env;
 use crate::frame::px::Px;
@@ -113,16 +114,17 @@ pub(crate) fn next_run(b: &mut FunctionBuilder<'_>, env: &Env, w_run: i32, statu
 /// payload through `sort_image_key`): the record word armed with the row's bytes, then each non-NULL varlena (`vars`:
 /// column, slot offset) copied and its slot written; `l_full` when a copy has no room (1: the run is put and the row
 /// written again into the emptied run), `l_exit` on a status below zero. A column of `held` is stored by its address, its
-/// slot empty, where its build still holds it (held_text.rs); its datum word (from `dv`) is this function's.
+/// slot empty, where its build still holds it (held_text.rs); its datum word is this function's.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn store_vars(b: &mut FunctionBuilder<'_>, env: &Env, run: Value, at: Value, vals: &[(Value, Value)], vars: &[(usize, u32)], keyed: &[usize], (held, dv): (&[Held], i32), row_bytes: u32, rec_off: u32, l_full: Block) {
-    let w = b.iconst(Type::I32, row_bytes as i64);
+pub(crate) fn store_vars(b: &mut FunctionBuilder<'_>, env: &Env, run: Value, at: Value, vals: &[(Value, Value)], s: &Shape, held: &[Held], l_full: Block) {
+    let (rec_off, keyed) = (s.rec_off, s.payloads(env.mcx));
+    let w = b.iconst(Type::I32, s.row_bytes as i64);
     b.store(at, rec_off as i32, w);
     let img = host(b, "sort_image_raw", &[Type::Ptr, Type::Ptr, Type::I64, Type::I64, Type::I64], Type::I64, gravity_abi::host_words!(h::sort_image_raw(run, ptr, total, slot_off, rec_off)));
-    for &(c, off) in vars {
-        let (v, null) = vals[c];
+    for (c, off) in s.vars() {
+        let (Some((datum, _)), (v, null)) = (s.word_at(c), vals[c]) else { continue };
         if held.iter().any(|h| h.col == c) {
-            b.store(at, dv + 8 * c as i32, env.zero);
+            b.store(at, datum, env.zero);
         }
         let (l_go, l_null, l_next) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[]));
         b.cond_br(null, (l_null, &[]), (l_go, &[]));
@@ -135,7 +137,7 @@ pub(crate) fn store_vars(b: &mut FunctionBuilder<'_>, env: &Env, run: Value, at:
             let holds = crate::ops::sort::held_text::holds(b, env, h, v);
             b.cond_br(holds, (l_held, &[]), (l_copy, &[]));
             b.switch_to(l_held);
-            b.store(at, dv + 8 * c as i32, v);
+            b.store(at, datum, v);
             b.store(at, off as i32, env.zero);
             b.br(l_next, &[]);
             b.switch_to(l_copy);

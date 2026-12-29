@@ -11,6 +11,7 @@ use mcx::{CollectIn, GrowIn, Mcx, PgBox, PgVec};
 use types_nodes::list::NodeList;
 
 use crate::face::end::EndMech;
+use crate::face::run_row::{places, Slot};
 use crate::face::source::SourceMech;
 use crate::frame::env::Env;
 use crate::frame::open::OpenWords;
@@ -265,10 +266,12 @@ pub(crate) struct Col {
     pub(crate) form: Form,
 }
 
-/// The run row (v2 `RowSpec`): `[flags, word]` per key at 0, the datum words at `16 * keys`, the null bytes after them, the
-/// record word (var rows), the images (8-rounded each), the var slots last (a var run of no var column: its record word last).
+/// The run row (v2 `RowSpec`): `[flags, word]` per key at 0, the datum words of the columns no key holds (face/run_row.rs),
+/// their null bytes, the record word (var rows), the images (8-rounded each), the var slots last (a var run of no var column: its record word last).
 pub(crate) struct Shape {
     pub(crate) cols: Vec<Col>,
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) words: u32,
     pub(crate) keys: Vec<Key>,
     pub(crate) row_bytes: u32,
     pub(crate) spec: u64,
@@ -276,8 +279,6 @@ pub(crate) struct Shape {
 }
 
 impl Shape {
-    pub(crate) fn datums(&self) -> i32 { 16 * self.keys.len() as i32 }
-    pub(crate) fn nulls(&self) -> i32 { self.datums() + 8 * self.cols.len() as i32 }
     pub(crate) fn var(&self) -> bool { self.cols.iter().any(|c| matches!(c.form, Form::Var { .. })) || self.keys.iter().enumerate().any(|(i, x)| crate::rep::keylane::var_key(i, x.tail, x.proc)) }
     pub(crate) fn tails(&self) -> bool { self.keys.iter().any(|k| k.tail != 0) }
     /// Each key's having an image tail (`natural::mark`).
@@ -325,7 +326,6 @@ impl Shape {
             facts_of(px.gx.facts, typ).unwrap_or_else(|| shape(node, "a sorted column whose type the catalog does not know"))
         }).collect_in(px.mcx());
         tfs.extend_in(mark.then(|| *gravity_decompose::catalog::typefacts::row_of(20).unwrap_or_else(|| shape(node, "no int8 type facts"))));
-        let natts = tfs.len() as u32;
         // a Const key in a Sort's target list (setrefs keeps it: `SELECT 42, 42, x ... ORDER BY 1, 2` under a union) orders nothing
         let konst = |k: &&SortKey| tlist.is_some_and(|l| l.iter().filter_map(|n| n.as_target_entry()).any(|te| te.resno == k.resno && te.expr.as_const().is_some()));
         let keys: PgVec<'_, SortKey> = keys.iter().filter(|k| !konst(k)).copied().collect_in(px.mcx());
@@ -351,22 +351,23 @@ impl Shape {
         // D3931: one decision for every writer of the run (a MergeAppend's arms) and its reader: `packed_words`
         let packed = crate::rep::keylane::packed_words(px.gx, cols);
         let var = out.iter().any(|c| matches!(c.form, Form::Var { .. }));
-        let mut rec_off = 16 * nk + 8 * natts + natts.next_multiple_of(8);
-        let mut at = rec_off + 8 * var as u32;
-        // the images (8-rounded each), then the var slots
-        out.iter_mut().for_each(|c| if let Form::Image { off } = &mut c.form { (*off, at) = (at, at + (c.tf.typlen as u32).next_multiple_of(8) + 16 * ivl(&c.tf) as u32) });
-        out.iter_mut().for_each(|c| if let Form::Var { off } = &mut c.form { (*off, at) = (at, at + 8) });
         let mut by_cmp = crate::rep::keylane::cmp_cols(keys, tlist, out.len(), px.mcx());
         if exact {
             keys.iter().filter_map(|k| crate::rep::keylane::key_col(k, tlist, out.len())).for_each(|c| by_cmp[c as usize] = true);
         }
-        let tails = crate::rep::keylane::tails(&out, &packed, 16 * nk, &by_cmp, px.mcx());
+        let (slots, words) = places(&out, keys, tlist, &by_cmp);
+        let mut rec_off = 16 * nk + 8 * words + words.next_multiple_of(8);
+        let mut at = rec_off + 8 * var as u32;
+        // the images (8-rounded each), then the var slots
+        out.iter_mut().for_each(|c| if let Form::Image { off } = &mut c.form { (*off, at) = (at, at + (c.tf.typlen as u32).next_multiple_of(8) + 16 * ivl(&c.tf) as u32) });
+        out.iter_mut().for_each(|c| if let Form::Var { off } = &mut c.form { (*off, at) = (at, at + 8) });
+        let tails = crate::rep::keylane::tails(&out, &packed, &|c| if let Slot::Word(w) = slots[c] { 16 * nk + 8 * w as u32 } else { 0 }, &by_cmp, px.mcx());
         let proc = |sk: &SortKey, c: usize| if exact { crate::rep::keylane::exact_proc(px.gx.catalog, node, sk, &out[c].tf) } else { crate::rep::keylane::cmp_proc(px.gx.catalog, node, sk, &out[c].tf) };
         let (keys, spec) = crate::rep::keylane::keys(node, keys, tlist, &tails, &proc);
         // V4R-386 / V4R-548: a hosted key (an enum word, a collated name), or a tail from key 4, makes a var run of no var column (its entry rides the table): its record word last
         (rec_off, at) = if !var && keys.iter().enumerate().any(|(i, x)| crate::rep::keylane::var_key(i, x.tail, x.proc)) { (at, at + 8) } else { (rec_off, at) };
         // a row of no key and no column still takes its place: a run's capacity is its room by the row's width
-        Shape { cols: out, keys, row_bytes: at.max(8), spec, rec_off }
+        Shape { cols: out, slots, words, keys, row_bytes: at.max(8), spec, rec_off }
     }
 
     /// The emit table on the stack (`table`).
@@ -388,14 +389,14 @@ impl Shape {
 /// `Key::proc`, its btree support function's resolution id, `gravity_fn::resolved`) carries its collation and `KFLAG_HOSTED`, and
 /// the table ends with the hosted section, one resolution id per key (0 for the others).
 fn table(b: &mut FunctionBuilder<'_>, s: &Shape) -> (Value, StackSlot) {
-    let imgs: Vec<(u32, u32, u32)> = s.cols.iter().enumerate().filter_map(|(c, x)| if let Form::Image { off } = x.form { Some((c as u32, off, x.tf.typlen as u32)) } else { None }).collect(); // alloc: Program
+    let imgs: Vec<(u32, u32, u32)> = s.cols.iter().enumerate().filter_map(|(c, x)| if let Form::Image { off } = x.form { Some((s.word_of(c), off, x.tf.typlen as u32)) } else { None }).collect(); // alloc: Program
     let vars = s.vars();
-    let natts = s.cols.len() as u32 | if s.var() { h::VAR_TBL } else { 0 }; // V4R-386: a hosted enum key's run, no var column
+    let natts = s.words | if s.var() { h::VAR_TBL } else { 0 }; // V4R-386: a hosted enum key's run, no var column
     let mut w = vec![s.row_bytes, 2 * s.keys.len() as u32, natts, imgs.len() as u32, s.spec as u32, (s.spec >> 32) as u32]; // alloc: Program
     imgs.iter().for_each(|&(c, o, t)| w.extend([c, o, t]));
     if s.var() {
         w.extend([vars.len() as u32, s.rec_off]);
-        vars.iter().for_each(|&(c, o)| w.extend([c as u32, o]));
+        vars.iter().for_each(|&(c, o)| w.extend([s.word_of(c), o]));
         for (i, k) in s.keys.iter().enumerate() {
             let (text, bpchar) = crate::rep::keylane::key_tf(&s.cols[k.col as usize].tf, k).image.bytes_form().unwrap_or((false, false));
             let coll = if k.proc != 0 { k.coll.oid } else if text && k.tail != 0 && !k.coll.bytes_order { k.coll.oid } else { 0 };
