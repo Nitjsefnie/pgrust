@@ -16,7 +16,7 @@ types_error = { workspace = true }
 # store's frame codec, miniz_oxide = pure-Rust inflate for GZIP pages
 # (already in the lockfile), brotli-decompressor = pure-Rust brotli.
 snap = "1"
-lz4_flex = "0.14"
+lz4_flex = "1.0"
 miniz_oxide = "0.9"
 brotli-decompressor = "6"
 # Batched UTF-8 validation for string pages (dictionary values validated

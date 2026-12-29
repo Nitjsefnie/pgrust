@@ -35,7 +35,7 @@ mcx = { workspace = true }
 zstd = { version = "0.14", default-features = false }  # D4503: default features carry the pre-1.0 "legacy" frame decoders; every zstd dependent must keep them off
 
 [dev-dependencies]
-lz4_flex = "0.14"
+lz4_flex = "1.0"
 fd = { workspace = true }
 lwlock = { workspace = true }
 shmem = { workspace = true }

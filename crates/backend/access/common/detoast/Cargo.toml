@@ -11,6 +11,6 @@ types_error = { workspace = true }
 types_tuple = { workspace = true }
 pglz = { workspace = true }
 # lz4 TOAST codec, block mode; same crate already in-tree for basebackup.
-lz4_flex = "0.14"
+lz4_flex = "1.0"
 detoast_seams = { workspace = true }
 toast_internals_seams = { workspace = true }
