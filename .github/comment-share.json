@@ -10316,8 +10316,8 @@
     3612
   ],
   "crates/gravity/decompose/tests/group_distinct_presort.rs": [
-    616,
-    1695
+    555,
+    1696
   ],
   "crates/gravity/decompose/tests/harness/mod.rs": [
     1357,
@@ -12096,8 +12096,8 @@
     226
   ],
   "crates/gravity/exec/src/table/raw/owner.rs": [
-    20612,
-    63884
+    20423,
+    63590
   ],
   "crates/gravity/exec/tests/admit_d842_kept_key_expr.rs": [
     1887,
@@ -17376,8 +17376,8 @@
     8598
   ],
   "crates/gravity/lowerv4/src/table/emit_group.rs": [
-    31174,
-    77102
+    31087,
+    77078
   ],
   "crates/gravity/lowerv4/src/table/emit_key.rs": [
     8498,
