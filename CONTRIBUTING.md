@@ -44,7 +44,10 @@ leave them alone in a pull request. `aggregate` is also red when a merge-conflic
 commit that defines a check (rebase), and when a commit's scope breaks the rule below.
 
 A direct push to `main` starts its checks only once it has landed. `git config core.hooksPath .githooks` makes git run rustfmt and
-clippy before such a push, on the crates it changes, and refuse it on a finding; pushes to other branches go through unchecked. The hook in git's own folder still runs.
+clippy before such a push, on the crates it changes, and the tests that read every source for a site without its row or tag
+(`lint-determinism.sh` and `lint-alloc.sh` of `seams_init`, `gravity_lint`, the thread-local census of `session`), and refuse it
+on a finding; `python3 scripts/ci/rust_changed.py scans` runs those tests alone. Pushes to other branches go through unchecked.
+The hook in git's own folder still runs.
 
 ### The instruction budget
 

@@ -5,7 +5,8 @@
     rust_changed.py clippy BASE [MESSAGES]   no finding of clippy or rustc lies on an added line, and there is no error;
                                              MESSAGES is what `cargo clippy --message-format=json` printed, and without it
                                              clippy runs here, over the crates with added lines
-    rust_changed.py pre-push                 both, for what a push adds to main: .githooks/pre-push hands over git's lines
+    rust_changed.py scans                    the tests that read every source for a site without its row or tag
+    rust_changed.py pre-push                 all three, for what a push adds to main: .githooks/pre-push hands over git's lines
 
 Vendored sources are left out.
 """
@@ -16,6 +17,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+LINTS = "crates/_support/seams_init/tests/"
+# the two scripts are what seams_init's tests run, without building the workspace that crate links
+SCANS = (["bash", LINTS + "lint-determinism.sh"], ["bash", LINTS + "lint-alloc.sh"],
+         ["cargo", "test", "--locked", "-p=gravity_lint"], ["cargo", "test", "--locked", "-p=session", "--lib", "census"])
 SOURCES = ("*.rs", ":!third_party", ":!crates/postgres-*-reference/*")
 
 
@@ -127,6 +132,24 @@ def clippy(base, report=None):
     return int(bool(found))
 
 
+def scans(commands=SCANS):
+    """Side by side; what a failed one printed.
+
+    >>> scans([["true"], ["sh", "-c", "echo a new site; exit 1"]])
+    a new site
+    failed: sh -c echo a new site; exit 1
+    1
+    """
+    running = [(c, subprocess.Popen(c, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for c in commands]
+    bad = 0
+    for command, process in running:
+        said = process.communicate()[0]
+        if process.returncode:
+            print(f"{said}failed: {' '.join(command)}")
+            bad = 1
+    return bad
+
+
 def pre_push():
     """Each of git's lines is `<local ref> <local commit> <remote ref> <remote commit>`."""
     bad = 0
@@ -134,11 +157,11 @@ def pre_push():
         if ref != "refs/heads/main" or not git("diff", "--name-only", base, commit, "--", *SOURCES):
             continue
         if commit != git("rev-parse", "HEAD").strip() or git("status", "--porcelain", "--untracked-files=no"):
-            print("rustfmt and clippy read the work tree: push to main from one that has the pushed commit checked out, unchanged")
+            print("these checks read the work tree: push to main from one that has the pushed commit checked out, unchanged")
             return 1
-        bad |= fmt(base) | clippy(base)
+        bad |= fmt(base) | clippy(base) | scans()
     return bad
 
 
 if __name__ == "__main__":
-    sys.exit({"fmt": fmt, "clippy": clippy, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
