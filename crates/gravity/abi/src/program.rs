@@ -148,7 +148,6 @@ pub const SPILL_REGION_PLACE: u32 = 26;
 /// D3644 (b): a sort's block of `arg` bytes drawn as `SPILL_MERGE_BIG`'s; 1 under mempolicy `work_floor`; 0 refused.
 pub const SPILL_WORK_TAKE: u32 = 27;
 pub const SPILL_WORK_GIVE: u32 = 28;
-/// `work_keep` on; 0: off.
 pub const WORK_KEEP: u64 = 1;
 /// C10: `SPILL_REGION_GROW` whose grow past the grant counts as a named debt: `arg` = the address of `[need, head, tail,
 /// why]` (`region_grow_debt`, `why` a gravity_program `spill::NoSpill` code).
@@ -351,8 +350,9 @@ unsafe fn work_block(ctx: *mut Ctx, op: u32, arg: u64) -> Option<*mut u8> {
     }
 }
 
-/// # Safety — `ctx` is null or a ctx whose program block, when set, is live. `None`: the allocator's (no spill host, or
-/// the floor); null: refused.
+/// `None`: the allocator's (no spill host, or the floor); null: refused.
+/// # Safety
+/// `ctx` is null or a ctx whose program block, when set, is live.
 pub unsafe fn work_take(ctx: *mut Ctx, bytes: u64) -> Option<*mut u8> {
     work_block(ctx, SPILL_WORK_TAKE, bytes)
 }
@@ -375,7 +375,8 @@ pub unsafe fn work_give(ctx: *mut Ctx, p: *mut u8) {
 }
 
 /// While `on`, given blocks serve the next asks.
-/// # Safety — as `work_take`.
+/// # Safety
+/// As `work_take`.
 pub unsafe fn work_keep(ctx: *mut Ctx, on: bool) {
     spill_host(ctx, SPILL_WORK_GIVE, if on { WORK_KEEP } else { 0 });
 }
