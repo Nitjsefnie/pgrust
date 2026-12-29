@@ -1659,6 +1659,14 @@ pub fn pgrc_footer_size(rel: &Relation<'_>) -> PgResult<Option<(u64, u64)>> {
     ::pgrc_am::footer::footer_size(rel)
 }
 
+/// `pg_class.relpages` of a pgrcolumnar table: its parts' bytes in blocks and the blocks of its unsealed segments.
+pub fn pgrc_relpages(rel: &Relation<'_>) -> PgResult<BlockNumber> {
+    let ctx = mcx::MemoryContext::new("pgrc relpages");
+    let front: u64 = pgrc_front_shapes(ctx.mcx(), rel)?.iter().map(|&(blocks, ..)| blocks).sum();
+    let parts = pgrc_footer_size(rel)?.map_or(0, |(_rows, bytes)| bytes.div_ceil(::types_core::BLCKSZ as u64));
+    Ok((parts + front) as BlockNumber)
+}
+
 // `sorted_by` (pgrc_am::reloptions): DDL's per-column verdict, the
 // ALTER SET emptiness gate, and the planner's claimable key.
 pub fn pgrc_sorted_by_column_sortable(atts: &[types_tuple::FormData_pg_attribute], col: &str) -> Option<bool> {
@@ -3583,6 +3591,7 @@ pub fn table_block_relation_size(rel: &Relation<'_>, forkNumber: ForkNumber) -> 
 /// table_block_relation_estimate_size). `get_rel_data_width` lives in the
 /// planner's plancat (a direct dep here would cycle), so the never-vacuumed
 /// density fallback arrives as `data_width` (called with the attr-width cache).
+/// A pgrcolumnar table's figures are its parts' alone: plancat adds the front's.
 #[allow(clippy::too_many_arguments)]
 pub fn table_relation_estimate_size(
     rel: &Relation<'_>,

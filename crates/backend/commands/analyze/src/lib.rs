@@ -2033,15 +2033,12 @@ fn acquire_sample_rows<'mcx>(
 // P6-5 relstats truth: the relpages ANALYZE writes to pg_class. pgrc's main
 // fork is a deliberately EMPTY smgr file (the O-7 directory lifecycle), so
 // the heap block count sized every pgrc rel at relpages 0 — a lie beside
-// the footer-derived pages plan-time estimation serves. Serve the SAME
-// convention table_relation_estimate_size uses: on-disk part bytes at
-// BLCKSZ grain (0 while never-published — C's never-analyzed convention).
+// the pages plan-time estimation serves. Serve the SAME convention
+// estimate_rel_size uses: on-disk part bytes at BLCKSZ grain and the
+// blocks of the segments not yet sealed into parts.
 fn analyzable_relpages(onerel: &Relation<'_>) -> PgResult<BlockNumber> {
     if tableam::TableAm::of(onerel) == Some(tableam::TableAm::Pgrcolumnar) {
-        return Ok(match tableam::pgrc_footer_size(onerel)? {
-            Some((_rows, bytes)) => bytes.div_ceil(types_core::BLCKSZ as u64) as BlockNumber,
-            None => 0,
-        });
+        return tableam::pgrc_relpages(onerel);
     }
     bufmgr_seams::relation_get_number_of_blocks_in_fork::call(onerel, ForkNumber::MAIN_FORKNUM)
 }

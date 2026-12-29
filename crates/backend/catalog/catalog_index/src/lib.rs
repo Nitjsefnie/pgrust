@@ -1440,10 +1440,9 @@ fn index_update_stats<'mcx>(
 
     let (mut relpages, mut relallvisible, mut relallfrozen) = (0u32, 0u32, 0u32);
     if update_stats {
-        // pgrcolumnar's main fork is empty: its pages are ANALYZE's (`analyzable_relpages`), the planner's footer bytes.
+        // pgrcolumnar's main fork is empty: its pages are ANALYZE's (`analyzable_relpages`), the planner's.
         relpages = match tableam::TableAm::of(rel) {
-            Some(tableam::TableAm::Pgrcolumnar) => tableam::pgrc_footer_size(rel)?
-                .map_or(0, |(_rows, bytes)| bytes.div_ceil(types_core::BLCKSZ as u64) as u32),
+            Some(tableam::TableAm::Pgrcolumnar) => tableam::pgrc_relpages(rel)?,
             _ => bufmgr::RelationGetNumberOfBlocksInFork(rel, ForkNumber::MAIN_FORKNUM)?,
         };
         if rel.rd_rel.relkind != RELKIND_INDEX {
