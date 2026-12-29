@@ -658,9 +658,8 @@ mod door_tests {
     /// prefix keeps the charge (the pages stay resident), and the drop takes it all off.
     #[test]
     fn mapped_arena_charges_its_bumped_prefix() {
-        let a = memledger::Acct::backend(3090);
         memledger::bind_backend(3090, 9090);
-        let mapped = || (memledger::fold(), memledger::account_row(a).mapped_bytes).1;
+        let mapped = || (memledger::fold(), memledger::account_row(memledger::bound()).mapped_bytes).1;
         let base = mapped();
         {
             let arena = Arena::new(16 << 20);
@@ -668,14 +667,13 @@ mod door_tests {
             assert_eq!(mapped(), base, "a fresh mapping has nothing on account");
             let m = h.mark();
             h.alloc((3 << 20) - 4096);
-            let charged = mapped() - base;
-            assert_eq!(charged, 3 << 20, "charged to the step past the bump");
+            assert_eq!(mapped() - base, 3 << 20, "charged to the step past the bump");
             h.alloc(100);
-            assert_eq!(mapped() - base, charged, "inside the charged step: no new charge");
+            assert_eq!(mapped() - base, 3 << 20, "inside the charged step: no new charge");
             h.reset_to(m);
-            assert_eq!(mapped() - base, charged, "below KEEP_BYTES the pages stay, and so does the charge");
+            assert_eq!(mapped() - base, 3 << 20, "below KEEP_BYTES the pages stay, and so does the charge");
             assert!(h.try_alloc((16 << 20) + 8).is_none(), "past the capacity: refused, nothing charged");
-            assert_eq!(mapped() - base, charged);
+            assert_eq!(mapped() - base, 3 << 20);
         }
         assert_eq!(mapped(), base, "the drop discharges the charged prefix");
         // a boxed (small) arena is the allocator's: door 2 never charges it
