@@ -1,0 +1,130 @@
+Parsed test spec with 2 sessions
+
+starting permutation: chg all c
+step chg: UPDATE rkp_a SET v = v + 100 WHERE id = 2;
+step all: SELECT a.id, a.v, b.id FROM rkp_a a JOIN rkp_b b ON b.a_id = a.id WHERE b.w > ALL (SELECT x FROM rkp_c) FOR UPDATE OF a; <waiting ...>
+step c: COMMIT;
+step all: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 2
+ 3|  3| 3
+ 4|  4| 4
+ 5|  5| 5
+ 1|  1| 6
+ 2|102| 7
+ 3|  3| 8
+ 4|  4| 9
+ 5|  5|10
+ 1|  1|11
+ 2|102|12
+ 3|  3|13
+ 4|  4|14
+ 5|  5|15
+(15 rows)
+
+
+starting permutation: chg cor c
+step chg: UPDATE rkp_a SET v = v + 100 WHERE id = 2;
+step cor: SELECT a.id, a.v, b.id FROM rkp_a a JOIN rkp_b b ON b.a_id = a.id WHERE b.w > (SELECT min(x) FROM rkp_c c WHERE c.k = b.a_id) FOR UPDATE; <waiting ...>
+step c: COMMIT;
+step cor: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 2
+ 3|  3| 3
+ 4|  4| 4
+ 5|  5| 5
+ 1|  1| 6
+ 2|102| 7
+ 3|  3| 8
+ 4|  4| 9
+ 5|  5|10
+ 1|  1|11
+ 2|102|12
+ 3|  3|13
+ 4|  4|14
+ 5|  5|15
+(15 rows)
+
+
+starting permutation: chg two c
+step chg: UPDATE rkp_a SET v = v + 100 WHERE id = 2;
+step two: SELECT a.id, a.v, b.id FROM rkp_a a JOIN rkp_b b ON b.a_id = a.id WHERE b.w > (SELECT min(x) FROM rkp_c c WHERE c.k = b.a_id) AND b.w > ALL (SELECT x FROM rkp_c) AND b.w < 1000 + (SELECT count(*) FROM rkp_c c JOIN rkp_c d USING (k) WHERE c.x < b.id) FOR UPDATE OF a; <waiting ...>
+step c: COMMIT;
+step two: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 2
+ 3|  3| 3
+ 4|  4| 4
+ 5|  5| 5
+ 1|  1| 6
+ 2|102| 7
+ 3|  3| 8
+ 4|  4| 9
+ 5|  5|10
+ 1|  1|11
+ 2|102|12
+ 3|  3|13
+ 4|  4|14
+ 5|  5|15
+(15 rows)
+
+
+starting permutation: chg list c
+step chg: UPDATE rkp_a SET v = v + 100 WHERE id = 2;
+step list: SELECT a.id, a.v, b.id, (SELECT max(x) FROM rkp_c c WHERE c.k = b.a_id) FROM rkp_a a JOIN rkp_b b ON b.a_id = a.id FOR UPDATE OF a; <waiting ...>
+step c: COMMIT;
+step list: <... completed>
+id|  v|id|max
+--+---+--+---
+ 1|  1| 1|  5
+ 2|102| 2|  6
+ 3|  3| 3|  7
+ 4|  4| 4|  8
+ 5|  5| 5|  9
+ 1|  1| 6|  5
+ 2|102| 7|  6
+ 3|  3| 8|  7
+ 4|  4| 9|  8
+ 5|  5|10|  9
+ 1|  1|11|  5
+ 2|102|12|  6
+ 3|  3|13|  7
+ 4|  4|14|  8
+ 5|  5|15|  9
+(15 rows)
+
+
+starting permutation: chg mrg c sel
+step chg: UPDATE rkp_a SET v = v + 100 WHERE id = 2;
+step mrg: MERGE INTO rkp_a a USING (SELECT * FROM rkp_b WHERE id < 8) b ON a.id = b.id WHEN MATCHED AND b.w > (SELECT min(x) FROM rkp_c c WHERE c.k = b.a_id) THEN UPDATE SET v = a.v + b.w, note = 'm' WHEN NOT MATCHED THEN INSERT VALUES (b.id, b.w, 'n') RETURNING merge_action(), (SELECT count(*) FROM rkp_c c WHERE c.x < a.id) AS n, a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step mrg: <... completed>
+merge_action|n|id|  v|note
+------------+-+--+---+----
+UPDATE      |0| 1| 11|m   
+UPDATE      |1| 2|122|m   
+UPDATE      |2| 3| 33|m   
+UPDATE      |3| 4| 44|m   
+UPDATE      |4| 5| 55|m   
+INSERT      |5| 6| 60|n   
+INSERT      |6| 7| 70|n   
+(7 rows)
+
+step sel: SELECT * FROM rkp_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 11|m   
+ 2|122|m   
+ 3| 33|m   
+ 4| 44|m   
+ 5| 55|m   
+ 6| 60|n   
+ 7| 70|n   
+(7 rows)
+

@@ -555,6 +555,7 @@ test: right-semi-nest-inner
 test: gate-later-cte
 test: cte-write-grouped-input
 test: merge-recheck-subquery-join
+test: recheck-keeps-partner
 test: cte-union-arms-lazy-build
 test: epq-grouped-lazy-build
 test: cte-late-readers

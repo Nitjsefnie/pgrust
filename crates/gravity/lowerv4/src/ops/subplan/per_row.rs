@@ -655,9 +655,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
         shape(node, why);
     }
     sr::rescan(px, k, ik, if let Body::Scan(i) = &body { i.site() } else { None });
-    if px.sites.len() > first + 1 {
-        px.sub_sites.push((k, first, px.sites.len())); // alloc: Program
-    }
+    crate::pipes::note_sub_sites(px, k, first);
     let mut word = |i: u8| px.frame_word(WordKey::Open { face: Face::Nest, k, j: crate::frame::px::key_j(j), i }) as i32 * 8;
     let (val, flags, found, unk, decided) = (word(0), word(1), word(2), word(3), word(4));
     // D2246: a window function's argument is read by the window step only where PG's function reads it (window/lower.rs

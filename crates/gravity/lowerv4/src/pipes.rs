@@ -167,6 +167,16 @@ pub(crate) fn reserve_site(px: &mut Px<'_, '_>, key: usize) {
     }
 }
 
+/// A SubPlan's own sites from `first` on: a held number is the outer scan's, whose row a recheck keeps.
+pub(crate) fn note_sub_sites(px: &mut Px<'_, '_>, k: usize, first: usize) {
+    for n in first..px.sites.len() {
+        let held = px.ext::<NestExt>(Face::Nest).is_some_and(|x| x.sites.iter().any(|s| s.1 == n));
+        if !held && px.sites.len() > first + 1 {
+            px.sub_sites.push((k, n)); // alloc: Program
+        }
+    }
+}
+
 /// Pipeline `key`'s site `d` numbered: the number `reserve_site` held for it, else the next.
 pub(crate) fn place_site(px: &mut Px<'_, '_>, key: usize, d: SiteDesc) -> usize {
     match px.ext::<NestExt>(Face::Nest).and_then(|x| x.sites.iter().position(|s| s.0 == key)) {

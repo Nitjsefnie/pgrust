@@ -151,8 +151,8 @@ pub struct Px<'g, 'p> {
     /// Each made pipeline's own sites, its embedded inners' among them: `(k, first, past the last)` (`resolve` records it;
     /// ops/subplan/result.rs `rescan_inners` reads it).
     pub(crate) own_sites: Vec<(usize, usize, usize)>,
-    /// The same of each SubPlan step's inner that made more than one site, `k` the pipeline that holds the step.
-    pub(crate) sub_sites: Vec<(usize, usize, usize)>,
+    /// The sites of each SubPlan step's inner that made more than one, `k` the pipeline that holds the step: `(k, site)`.
+    pub(crate) sub_sites: Vec<(usize, usize)>,
     /// The write plan a row-op end declares; `None`: a SELECT. C11 WriteOwner: private, the methods below are its only
     /// readers and writers.
     write: Option<WritePlan>,

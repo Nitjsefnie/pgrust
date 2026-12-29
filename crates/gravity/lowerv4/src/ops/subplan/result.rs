@@ -144,8 +144,8 @@ pub(crate) fn rescan_inners(px: &mut Px<'_, '_>) {
         return;
     }
     let name = |px: &mut Px<'_, '_>, k: usize, s: usize| px.declare_proto(Proto::new(ProtoKind::Rescan, k as u16).site(s as i16));
-    for (k, from, to) in core::mem::take(&mut px.sub_sites) {
-        (from..to).for_each(|s| name(px, k, s));
+    for (k, s) in core::mem::take(&mut px.sub_sites) {
+        name(px, k, s);
     }
     let gx = px.gx;
     let mut seen: PgVec<'_, usize> = PgVec::new_in(px.mcx());
