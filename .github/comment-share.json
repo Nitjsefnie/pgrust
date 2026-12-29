@@ -18332,8 +18332,8 @@
     23060
   ],
   "crates/pl/plpgsql/src/exec.rs": [
-    60779,
-    238669
+    60662,
+    238589
   ],
   "crates/pl/plpgsql/src/gram_audit_b081_tests.rs": [
     1599,
