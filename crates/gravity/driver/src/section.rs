@@ -2184,8 +2184,8 @@ mod kept_tests {
         std::thread::spawn(|| {
             struct Plain;
             impl crate::Merge for Plain {}
-            let a = memledger::Acct::backend(4530);
-            memledger::bind_backend(4530, 9530);
+            let a = memledger::Acct::backend(3530);
+            memledger::bind_backend(3530, 9530);
             let row = |x| {
                 memledger::fold();
                 memledger::account_row(x).account_bytes

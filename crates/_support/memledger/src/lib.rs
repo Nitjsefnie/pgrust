@@ -1901,12 +1901,12 @@ pub fn bind_backend(procno: u32, pid: u32) {
     // B2: a session this thread unbound before and no teardown drained ends before the next one binds
     charge::session_drained();
     let a = Acct::backend(procno);
+    debug_assert!(a.is_backend(), "backend {procno} has no account of its own: {ACCOUNT_SLOTS} slots");
     if a.is_backend() {
         SLOTS[a.0 as usize].pid.store(pid, Ordering::Relaxed);
     }
-    let armed = exit_fold::arm();
     DOOR.with(|d| {
-        d.exit_armed.set(d.exit_armed.get() || armed);
+        d.exit_armed.set(exit_fold::arm() || d.exit_armed.get());
         d.bound.set(a.0);
     });
     switch(a);

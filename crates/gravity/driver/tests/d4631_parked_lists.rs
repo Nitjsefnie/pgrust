@@ -199,8 +199,8 @@ fn a_parked_sets_lists_leave_with_their_statement_and_its_drop_on_another_backen
         memledger::set_floor(true);
         // the same program at the same width builds the same slots: what a flat statement's set frees on C at the trim is
         // the slots' own build, which a grown statement's set frees there too
-        let (flat, ff, fb) = park_then_trim(4631, 4633, FLAT);
-        let (grown, gf, gb) = park_then_trim(4632, 4634, GROWN);
+        let (flat, ff, fb) = park_then_trim(3631, 3633, FLAT);
+        let (grown, gf, gb) = park_then_trim(3632, 3634, GROWN);
         memledger::set_floor(false);
         assert_eq!((ff, fb, gf, gb), (0, 0, 0, 0), "no fold of either trim floored its backend's account (folds, bytes)");
         assert_eq!(grown, flat, "the grown statement's lists freed nothing on the trimming backend past the slots' own build");

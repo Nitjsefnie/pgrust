@@ -433,8 +433,8 @@ fn d4834_a_registry_parts_drop_hands_a_kept_image_its_bytes() {
 fn d4487_a_readers_image_carries_its_block_in_its_charge() {
     use crate::openpart::{SegBuf, IMG_BLOCK};
     std::thread::spawn(|| {
-        memledger::bind_backend(4489, 9489);
-        let owner = Some((memledger::Owner::Session(memledger::Acct::backend(4489)), memledger::Kind::Region));
+        memledger::bind_backend(3489, 9489);
+        let owner = Some((memledger::Owner::Session(memledger::Acct::backend(3489)), memledger::Kind::Region));
         let img = SegBuf::from_bytes_for(owner, &[7u8; 5000]).expect("an image");
         assert_eq!(img.carried_bytes(), img.cap_bytes() + IMG_BLOCK, "its bytes and its block");
         drop(img);

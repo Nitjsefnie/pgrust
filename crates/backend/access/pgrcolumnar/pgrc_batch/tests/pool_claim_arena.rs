@@ -17,8 +17,8 @@ fn a_claim_arenas_chunks_are_the_pools_on_the_threads_account() {
     assert!(pagepool::switches().gravity, "the switch, read at its first call");
     assert!(pagepool::init(&pagepool::Config::from_policy()), "the pool reserves its zones");
     std::thread::spawn(|| {
-        memledger::bind_backend(4801, 9000 + 4801);
-        let a = Acct::backend(4801);
+        memledger::bind_backend(3801, 9000 + 4801);
+        let a = Acct::backend(3801);
         let q0 = pool_bytes(a);
         let mut arena = ClaimArena::new();
         let p = arena.alloc_copy(&[1, 2, 3]);
