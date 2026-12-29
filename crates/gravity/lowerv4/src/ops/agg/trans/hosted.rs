@@ -40,7 +40,7 @@ const HOSTED: &[KindId] = &[KindId::ClassNumVarlena, KindId::ClassStats, KindId:
 /// slot (`Var`; class.stats' `Stat24` / `Stat48`), with no DISTINCT, ordered input or split (other ends' and forms'), or
 /// a host-sorted DISTINCT of any class (D1210, src/regroup.rs `sorted`: the host folds it at its final).
 pub(crate) fn hosted(d: &AggDecl<'_>) -> bool {
-    let plain = d.mods.distinct == 0 && crate::ops::agg::trans::args::ordered(d) == 0;
+    let plain = d.mods.distinct == 0 && (d.mods.order == 0 || agg::order_free(d, true));
     hosted_kind(d) && (plain || crate::ops::shared::agg::sorted(d)) && matches!(d.mods.split, Split::Simple)
 }
 

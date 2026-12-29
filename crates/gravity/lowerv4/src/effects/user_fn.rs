@@ -102,8 +102,22 @@ pub(in crate::effects) fn walk(f: &dyn Facts, n: Node<'_>, r: &Reading) -> bool 
 pub(in crate::effects) fn walk_by(f: &dyn Facts, n: Node<'_>, r: &Reading, free: &dyn Fn(u32) -> bool) -> bool {
     crate::stack_check();
     let mut any = own(f, n, r, free);
-    let known = gravity_decompose::expr::kids(n, &mut |c| any = any || walk_by(f, c, r, free));
+    let agg = n.as_aggref().filter(|_| matches!(r.kinds, Kinds::Hidden));
+    let known = gravity_decompose::expr::kids(n, &mut |c| {
+        any = any || match (agg, c.as_sort_group_clause()) {
+            (Some(a), Some(s)) => sort_item(a, s, free),
+            _ => walk_by(f, c, r, free),
+        }
+    });
     any || r.unknown && !known
+}
+
+/// volatile.rs `sort_item` for `Kinds::Hidden`: an Aggref's ORDER BY or DISTINCT item compares by user code when an operator
+/// of it is not built in, or is polymorphic (array, record, range) over a type `free` does not name.
+fn sort_item(a: &types_nodes::primnodes::Aggref<'_>, s: &types_nodes::parsenodes::SortGroupClause, free: &dyn Fn(u32) -> bool) -> bool {
+    let item = a.args.iter().filter_map(|t| t.as_target_entry()).find(|t| t.ressortgroupref == s.tleSortGroupRef);
+    let plain = item.and_then(|t| gravity_decompose::catalog::expr_type::type_of(t.expr)).is_some_and(free);
+    [s.sortop, s.eqop].into_iter().any(|o| o != 0 && gravity_decompose::effects::builtin_oper(o).is_none_or(|p| p.poly && !plain))
 }
 
 /// Whether node `n` itself counts.

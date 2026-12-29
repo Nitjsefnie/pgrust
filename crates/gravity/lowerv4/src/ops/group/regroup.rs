@@ -84,7 +84,7 @@ fn past_owner_words(g: &GroupDecl<'_>) -> bool {
 /// G10 (D458): or a group whose riders meet their rows in PG's order (`fed_in_order`); rnde-0356: or a sorted one whose
 /// riders meet them so beside host-sorted DISTINCT aggregates (`distinct_fed`).
 pub fn riders_free(a: ArenaRef, graph: &PipelineGraph<'_>, g: &GroupDecl<'_>) -> bool {
-    let own = |d: &&AggDecl<'_>| d.mods.distinct > 0 || sort_cols(d) || matches!(d.class, Class::OrderedSet(_) | Class::Hypothetical(_));
+    let own = |d: &&AggDecl<'_>| d.mods.distinct > 0 || sort_cols(d) || d.mods.order > 0 && crate::effects::visible::agg::order_free(d, true) || matches!(d.class, Class::OrderedSet(_) | Class::Hypothetical(_));
     let presorted = gravity_decompose::facts::order::presorted(g);
     g.form == GroupForm::Plain && !presorted || fed_in_order(graph, g) || distinct_fed(graph, g) || crate::graph::order_free(&copy(a, g, g.form, g.keys.len(), g.aggs.iter().filter(|d| !own(d)).copied()))
 }
@@ -168,7 +168,11 @@ pub fn call_order(px: &mut Px<'_, '_>, g: &GroupDecl<'_>, (k, nops): (usize, usi
     let hs: PgVec<'_, &AggDecl<'_>> = g.aggs.iter().filter(|d| sorted(d)).collect_in(px.mcx());
     let cmp = |d: &AggDecl<'_>| !crate::effects::resorts_presorted(gx, g, d);
     let (p, acts) = (&gx.pipelines()[k], hs.iter().any(|d| trans_acts(gx.facts, gx.catalog, d, cmp(d)) || fin_acts(gx, d)));
-    if acts && g.set.is_some() { return Err("D1371: a host-sorted aggregate that may raise or act in a grouping set (the emit runs its groups in another order than PG's)") }
+    if acts && g.set.is_some() {
+        // one that only raises shows the order of the groups by which of two errors comes first, or by one PG never reaches
+        let l = (!crate::effects::visible::group::acts(gx, g)).then(|| px.ahead_unchecked(k, Effects::RAISES)).flatten();
+        return l.map(Some).ok_or("D1371: a host-sorted aggregate that may raise or act in a grouping set (the emit runs its groups in another order than PG's)");
+    }
     let keyed = acts && g.form != GroupForm::Plain && !matches!(p.ops.get(nops), Some(Op::GroupRun(_)));
     let user = g.aggs.iter().any(|d| sort_cols(d) && d.class == Class::User) && hs.iter().any(|d| presorted_call(d));
     let own = |d: &AggDecl<'_>| (sorted(d) || !trans_acts(gx.facts, gx.catalog, d, true)) && d.node.as_aggref().is_some_and(|r| r.args.iter().all(quiet) && r.aggfilter.is_none_or(quiet));
