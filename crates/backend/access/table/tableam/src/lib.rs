@@ -1674,11 +1674,10 @@ fn pgrc_front_bearing(rel: &Relation<'_>) -> PgResult<bool> {
 
 pub use ::pgrc_am::schema::ColumnsVerdict as PgrcColumnsVerdict;
 
-/// What ALTER does to `rel`'s stored columns, which were `old`'s (F1 L5; FASTADD, pgrc-plans/FASTADD.done): nothing
-/// for a table that is not pgrcolumnar or whose stored columns did not change; metadata-only for added and dropped
+/// What ALTER does to `rel`'s stored columns, which were `old`'s (FASTADD): nothing
+/// for a table without storage of its own (partitioned), not pgrcolumnar or whose stored columns did not change; metadata-only for added and dropped
 /// columns; the rewrite for a changed one. An unsupported new column type refuses here.
 pub fn pgrc_columns_verdict(rel: &Relation<'_>, old: &types_tuple::tupdesc::TupleDescData<'_>) -> PgResult<PgrcColumnsVerdict> {
-    // a partitioned table names no access method, or its partitions' without storage of its own
     if !types_rel::RELKIND_HAS_TABLE_AM(rel.rd_rel.relkind) || am(rel) != TableAm::Pgrcolumnar {
         return Ok(PgrcColumnsVerdict::Same);
     }
