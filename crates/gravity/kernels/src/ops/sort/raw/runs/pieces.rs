@@ -23,7 +23,7 @@ pub(super) unsafe fn in_pieces(
         && r.pad[2] & (RUN_ORDERED | RUN_HEAP | RUN_CUT) == 0
 }
 
-/// The pieces take their scratch blocks one after the other from the same memory.
+/// The pieces share their scratch blocks.
 pub(super) unsafe fn seal_in_pieces(
     ctx: *mut Ctx,
     run: *mut SortRun,

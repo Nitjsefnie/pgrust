@@ -9,6 +9,9 @@ use crate::node::Inner;
 use crate::mem::spill::{region_live, SpillTable};
 use crate::{Error, Result};
 
+mod work;
+use work::{give_kept, work_give, work_take, KEPT};
+
 impl Inner {
     /// The ctx owner's own produced table (`Partials.own`), live; `at` the refill target offset.
     unsafe fn own_region(&self, at: usize) -> Result<*mut u8> {
@@ -461,29 +464,6 @@ unsafe fn merge_big(ctx: *mut Ctx, arg: u64) -> i64 {
     p as i64
 }
 
-/// D3644 (b) (`SPILL_WORK_TAKE`): as `merge_big`, keyed by the block's own address; 1 where mempolicy leaves it to the
-/// allocator (`grow::work_from_grant`).
-/// # Safety — `ctx` is a bound ctx.
-unsafe fn work_take(ctx: *mut Ctx, bytes: usize) -> i64 {
-    if !mempolicy::grow::work_from_grant(bytes as u64) {
-        return 1;
-    }
-    let n = inner_of(ctx);
-    if let Some(b) = n.bigs.iter_mut().filter(|b| b.0 == 0 && b.2 >= bytes).min_by_key(|b| b.2) {
-        b.0 = b.1;
-        let p = b.1;
-        own_reused(n, p);
-        return p as i64;
-    }
-    let want = bytes.next_multiple_of(8);
-    let p = v4::take_unzeroed(ctx, want);
-    if p.is_null() {
-        return 0;
-    }
-    inner_of(ctx).bigs.push((p as usize, p as usize, want)); // alloc: Exec
-    p as i64
-}
-
 /// LEDGER2 step 5: a free block of this owner's (`Inner::bigs`, a `spills` region or an `owner_maps` mapping) taken again
 /// for the running pipeline: charged to its slot's owner now (a block an earlier pipeline drew stays with whom it is lent to).
 fn own_reused(n: &mut crate::node::Inner, p: usize) {
@@ -607,45 +587,6 @@ unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i6
     }
     inner_of(ctx).bigs.push((p as usize, p as usize, size)); // alloc: Exec
     p as i64
-}
-
-/// D3644 (b): a pool block back to the pool now; a mapped file held free to the statement's end (the report counts it).
-/// D4373: a sort's block mapped past W and G (`work_within`) too: the next run's index, scratch and put copy take it again
-/// (a sort of 15 runs mapped, faulted in and unlinked a file of the run's bytes for each run's put copy: 35% of the
-/// statement's kernel instructions in those page faults); `work_within` unmaps the ones a larger ask leaves too small.
-/// # Safety — `ctx` is a bound ctx; nothing reads the block at `p` after.
-unsafe fn work_give(ctx: *mut Ctx, p: usize) -> i64 {
-    let n = inner_of(ctx);
-    if p <= KEPT {
-        n.work_keep = p == KEPT;
-        if p != KEPT {
-            give_kept(ctx, 0..usize::MAX);
-        }
-        return OK;
-    }
-    let Some(i) = n.bigs.iter().position(|b| b.1 == p) else { return OK };
-    if n.owner_maps.iter().any(|m| m.as_mut_ptr() as usize == p) {
-        n.bigs[i].0 = 0;
-    } else if n.work_keep {
-        n.bigs[i].0 = KEPT;
-    } else {
-        n.bigs.swap_remove(i);
-        v4::give(ctx, p as *mut u8);
-    }
-    OK
-}
-
-/// The key of a free block in `Inner::bigs` that goes when the owner stops keeping them.
-const KEPT: usize = gravity_abi::program::WORK_KEEP as usize;
-
-/// The kept blocks of these sizes back to the pool.
-/// # Safety
-/// `ctx` is a bound ctx.
-unsafe fn give_kept(ctx: *mut Ctx, sizes: core::ops::Range<usize>) {
-    while let Some(i) = inner_of(ctx).bigs.iter().position(|b| b.0 == KEPT && sizes.contains(&b.2)) {
-        let p = inner_of(ctx).bigs.swap_remove(i).1;
-        v4::give(ctx, p as *mut u8);
-    }
 }
 
 /// M7-SPILL (V4R-359): the host side of a v4 kind-7 build's Grace spill over the S5 streams, called on the calling owner's

@@ -147,13 +147,11 @@ pub(crate) struct Inner {
     pub(crate) pin_map: (usize, usize),
     /// D1327: the sort merge's big buffers (`SPILL_MERGE_BIG`): `(merge region, address, bytes)`, region 0 when free; each a
     /// `spills` region, reused by the next merge (a rescanned sort draws none past its first run's), dropped with them.
-    /// D3644 (b): also `SPILL_WORK_TAKE`'s blocks, keyed by their own address while in use.
+    /// D3644 (b): also `SPILL_WORK_TAKE`'s blocks, keyed by their own address in use, by `WORK_KEEP` while `work_keep` holds one.
     pub(crate) bigs: Vec<(usize, usize, usize)>,
-    /// A given work block stays, under the key `WORK_KEEP` (`gravity_abi::program::work_keep`).
     pub(crate) work_keep: bool,
     /// D4373: the bases of the `owner_maps` a sort's `SPILL_WORK_WITHIN` block mapped past W and G: held free at its give
-    /// (`work_give`) for the sort's next run, and unmapped when a larger ask of its size class maps anew (`work_within`), so
-    /// a put's copies do not pile up as dirty file pages.
+    /// (`work_give`) for the sort's next run, unmapped when a larger ask of its size class maps anew (`work_within`).
     pub(crate) work_maps: Vec<usize>,
     /// LEDGER2 step 5: the ledger owner of the breaker slot the running pipeline produces into (`own_slot`'s
     /// `SlotRegion::owner`, copied at each bind beside `own_slot`); `None` when it has none. Every region, block and map

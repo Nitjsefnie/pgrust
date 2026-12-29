@@ -148,11 +148,10 @@ pub const SPILL_REGION_PLACE: u32 = 26;
 /// D3644 (b): a sort's block of `arg` bytes drawn as `SPILL_MERGE_BIG`'s; 1 under mempolicy `work_floor`; 0 refused.
 pub const SPILL_WORK_TAKE: u32 = 27;
 pub const SPILL_WORK_GIVE: u32 = 28;
-/// `SPILL_WORK_GIVE`'s arg that starts keeping blocks (`work_keep`); 0 ends it.
+/// `work_keep` on; 0: off.
 pub const WORK_KEEP: u64 = 1;
-/// C10: `SPILL_REGION_GROW` from a spilling breaker's road that names its debt: `arg` = the address of `[need, head, tail,
-/// why]` (`region_grow_debt`, `why` a gravity_program `spill::NoSpill` code); answered as `SPILL_REGION_GROW`, the grow
-/// past the grant counted as that named debt, not as an unnamed one.
+/// C10: `SPILL_REGION_GROW` whose grow past the grant counts as a named debt: `arg` = the address of `[need, head, tail,
+/// why]` (`region_grow_debt`, `why` a gravity_program `spill::NoSpill` code).
 pub const SPILL_REGION_GROW_DEBT: u32 = 29;
 /// C10 2b (D3582): the batched slot the running emit consumes first (`breaker::Owned::batched`), one batch of its
 /// partitions folded into its one owner region at a time: `arg` the emit's record bytes (low 32 bits) and `OWNED_REWIND`
@@ -340,57 +339,45 @@ pub unsafe fn region_grow_place(ctx: *mut Ctx, need: u64, head: u64) -> u64 {
     }
 }
 
+#[inline(never)]
+unsafe fn spill_host(ctx: *mut Ctx, op: u32, arg: u64) -> Option<i64> {
+    ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill)).map(|f| f(ctx, op, arg))
+}
+
+unsafe fn work_block(ctx: *mut Ctx, op: u32, arg: u64) -> Option<*mut u8> {
+    match spill_host(ctx, op, arg)? {
+        1 => None,
+        p => Some(p.max(0) as usize as *mut u8),
+    }
+}
+
 /// # Safety — `ctx` is null or a ctx whose program block, when set, is live. `None`: the allocator's (no spill host, or
 /// the floor); null: refused.
-#[inline(never)]
 pub unsafe fn work_take(ctx: *mut Ctx, bytes: u64) -> Option<*mut u8> {
-    let f = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill))?;
-    match f(ctx, SPILL_WORK_TAKE, bytes) {
-        1 => None,
-        p => Some(p.max(0) as usize as *mut u8),
-    }
+    work_block(ctx, SPILL_WORK_TAKE, bytes)
 }
 
-/// D4373: `work_take` on the road within the grant (`SPILL_WORK_TRY`): `None` the allocator's (no spill host, or the
-/// floor); null: no room (nothing held, nothing raised); the block is given back with `work_give`.
+/// D4373: `work_take` on the road within the grant (`SPILL_WORK_TRY`); null: no room (nothing held, nothing raised).
 /// # Safety — as `work_take`.
-#[inline(never)]
 pub unsafe fn work_try(ctx: *mut Ctx, bytes: u64) -> Option<*mut u8> {
-    let f = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill))?;
-    match f(ctx, SPILL_WORK_TRY, bytes) {
-        1 => None,
-        p => Some(p.max(0) as usize as *mut u8),
-    }
+    work_block(ctx, SPILL_WORK_TRY, bytes)
 }
 
-/// D4373: `work_take` on the road within the grant (`SPILL_WORK_WITHIN`; `seal`: `WORK_SEAL`): `None` the allocator's;
-/// null: refused (the refusal held for the emit's raise); the block is given back with `work_give`.
+/// D4373: as `work_try`; `seal`: `WORK_SEAL`; null: refused (the refusal held for the emit's raise).
 /// # Safety — as `work_take`.
-#[inline(never)]
 pub unsafe fn work_within(ctx: *mut Ctx, bytes: u64, seal: bool) -> Option<*mut u8> {
-    let f = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill))?;
-    match f(ctx, SPILL_WORK_WITHIN, bytes | if seal { WORK_SEAL } else { 0 }) {
-        1 => None,
-        p => Some(p.max(0) as usize as *mut u8),
-    }
+    work_block(ctx, SPILL_WORK_WITHIN, bytes | if seal { WORK_SEAL } else { 0 })
 }
 
 /// # Safety — `p` is a live `work_take` block of `ctx`'s owner, read by nothing after.
-#[inline(never)]
 pub unsafe fn work_give(ctx: *mut Ctx, p: *mut u8) {
-    if let Some(f) = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill)) {
-        f(ctx, SPILL_WORK_GIVE, p as usize as u64);
-    }
+    spill_host(ctx, SPILL_WORK_GIVE, p as usize as u64);
 }
 
-/// Until it is turned off, the blocks `work_give` hands back serve the owner's next `work_try` and `work_within`.
-/// # Safety
-/// As `work_take`.
-#[inline(never)]
+/// While `on`, given blocks serve the next asks.
+/// # Safety — as `work_take`.
 pub unsafe fn work_keep(ctx: *mut Ctx, on: bool) {
-    if let Some(f) = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill)) {
-        f(ctx, SPILL_WORK_GIVE, if on { WORK_KEEP } else { 0 });
-    }
+    spill_host(ctx, SPILL_WORK_GIVE, if on { WORK_KEEP } else { 0 });
 }
 
 /// LEDGER2 step 3 (`SPILL_ARENA_CHUNK`): `bytes` for an operator arena whose ledger owner is `owner` (memledger
