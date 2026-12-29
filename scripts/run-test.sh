@@ -1,6 +1,4 @@
 #!/bin/sh
-# cargo starts every program through this (.cargo/config.toml, `runner`). A test program gets a temporary folder of its own
-# below the target directory, removed when it ends; what a killed one left goes with the next.
 case "$1" in */deps/*) ;; *) exec "$@" ;; esac
 all="${1%/deps/*}/tmp"
 for dir in "$all"/*; do
