@@ -54,3 +54,19 @@ count|   sum|   sum|   sum|  sum|count
   500|125250|125250|125250|81600|  200
 (1 row)
 
+
+starting permutation: pcoll pcolr
+step pcoll: ALTER TABLE pgrc_pc ALTER c TYPE text; INSERT INTO pgrc_pc VALUES (1, 'd'), (500, 'd');
+step pcolr: SET enable_seqscan = off; SELECT count(*), max(c) FROM pgrc_pc WHERE c > 'c29'; SELECT indexrelid::regclass::text, indisvalid, pg_relation_size(indexrelid) > 8192 AS filled FROM pg_index WHERE indrelid::regclass::text LIKE 'pgrc_pc%' ORDER BY 1;
+count|max
+-----+---
+  490|d  
+(1 row)
+
+indexrelid    |indisvalid|filled
+--------------+----------+------
+pgrc_pc1_c_idx|t         |t     
+pgrc_pc2_c_idx|t         |t     
+pgrc_pc_c     |t         |f     
+(3 rows)
+

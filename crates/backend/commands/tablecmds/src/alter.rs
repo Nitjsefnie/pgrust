@@ -24,6 +24,8 @@ use types_rel::{
 use types_scan::scankey::{BTEqualStrategyNumber, ScanKeyData};
 use types_tuple::{MaxHeapAttributeNumber, TupleDescData, ATTNULLABLE_VALID};
 
+mod add_index;
+use add_index::ATExecAddIndex;
 use crate::typedeps::find_composite_type_dependencies_rel;
 
 const AT_NUM_PASSES: usize = 12;
@@ -1521,10 +1523,10 @@ fn ATRewriteCatalogs<'mcx>(
                         )?;
                     }
                     AlterTableType::AT_AddIndex => {
-                        ATExecAddIndex(mcx, &mut wqueue[tabidx], &rel, cmd, false)?;
+                        ATExecAddIndex(mcx, wqueue, tabidx, &rel, cmd, false)?;
                     }
                     AlterTableType::AT_ReAddIndex => {
-                        ATExecAddIndex(mcx, &mut wqueue[tabidx], &rel, cmd, true)?;
+                        ATExecAddIndex(mcx, wqueue, tabidx, &rel, cmd, true)?;
                     }
                     AlterTableType::AT_ReAddStatistics => {
                         // ATExecAddStatistics (tablecmds.c:9683); the stmt has
@@ -5331,26 +5333,11 @@ fn dropconstraint_internal<'mcx>(
     Ok(())
 }
 
-// ATExecAddIndex: the IndexStmt is already transformed; indexcmds depends on
-// tablecmds, so DefineIndex rides a seam.
 fn str_in_mcx<'mcx>(mcx: Mcx<'mcx>, s: &str) -> PgResult<&'mcx str> {
     let mut v = mcx::PgString::new_in(mcx);
     v.try_push_str(s)?;
     // SAFETY: PgString invariant — bytes are valid UTF-8.
     Ok(unsafe { core::str::from_utf8_unchecked(v.into_bytes().leak()) })
-}
-
-fn ATExecAddIndex<'mcx>(mcx: Mcx<'mcx>, tab: &mut AlteredTableInfo<'mcx>, rel: &Relation<'mcx>, cmd: &AlterTableCmd<'mcx>, is_rebuild: bool) -> PgResult<()> {
-    let stmt_node = cmd.def.expect("AT_AddIndex IndexStmt");
-    let old_number = stmt_node.as_variant::<types_nodes::rawnodes::IndexStmt>().expect("IndexStmt").oldNumber;
-    // a column table whose parts phase 3 will write anew for a change heap needs no rewrite for (a collation): its parts
-    // cannot be read under the new columns, and the rewrite builds every index
-    if tab.rewrite == 0 && matches!(tableam::pgrc_columns_verdict(rel, &tab.old_desc)?, tableam::PgrcColumnsVerdict::Rewrite) {
-        tab.rewrite |= AT_REWRITE_COLUMN_REWRITE;
-    }
-    let skip_build = tab.rewrite > 0 || old_number != 0;
-    indexcmds_seams::define_index_for_alter::call(mcx, rel.rd_id, stmt_node, is_rebuild, skip_build)?;
-    Ok(())
 }
 
 const MAX_STATISTICS_TARGET: i32 = 10000;
