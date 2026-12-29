@@ -10688,16 +10688,16 @@
     59843
   ],
   "crates/gravity/driver/src/mem/spill.rs": [
-    40289,
-    96763
+    39936,
+    96036
   ],
   "crates/gravity/driver/src/mem/spill/chunk.rs": [
     1065,
     2017
   ],
   "crates/gravity/driver/src/mem/spill_host.rs": [
-    14419,
-    33603
+    13675,
+    31875
   ],
   "crates/gravity/driver/src/node/ends.rs": [
     2511,
@@ -15928,8 +15928,8 @@
     22385
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw/load.rs": [
-    6828,
-    26427
+    6410,
+    24810
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw/region.rs": [
     7783,
@@ -18088,8 +18088,8 @@
     1675
   ],
   "crates/gravity/program/src/arena.rs": [
-    13752,
-    30684
+    13574,
+    30293
   ],
   "crates/gravity/program/src/cache.rs": [
     3910,
