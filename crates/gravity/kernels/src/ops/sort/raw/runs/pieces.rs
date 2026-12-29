@@ -127,7 +127,7 @@ impl RunShape {
         };
         let held = |s: &*const u8| (*s as *const u32).read_unaligned() != 0;
         (0..n as usize * var.nvar)
-            .map(|i| slot(i))
+            .map(slot)
             .find(held)
             .map(|s| copy_of(s) as *const u8)
     }

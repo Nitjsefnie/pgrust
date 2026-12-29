@@ -113,7 +113,13 @@ pub(crate) struct Cut {
     pub(crate) runs: Vec<(usize, u32)>,
     pub(crate) out: Vec<u64>,
     var0: usize,
+    /// Per group of `group` parts beside each other: its parts not merged yet (`copied_blocks`).
+    left: Vec<u32>,
+    group: usize,
 }
+
+/// A run's rows given back at once, about: whole pages alone go back, and its slice of one part is a page or two.
+const GIVE_BYTES: u64 = 32 << 10;
 
 /// A worker's run when it holds sealed rows: `(rows base, rows)`; `Err` for rows left unsealed (a bug's wall).
 fn sealed(p: &[u8], var: bool, rb: &mut u32) -> Result<Option<(usize, u32)>> {
@@ -339,7 +345,10 @@ impl Merge for Resident {
         let out = (0..=parts).map(|p| (0..runs.len()).map(|r| at[r * (parts + 1) + p] as u64).sum()).collect();
         let mut vsum: ChargedVec<u64> = ChargedVec::new(o, Kind::Sort); // alloc: Exec charged o
         vsum.with_vec(|v| v.resize(if var > 0 { runs.len() * parts } else { 0 }, 0)); // alloc: Exec charged o
-        *self.cut.lock().unwrap_or_else(|e| e.into_inner()) = Cut { shape, runs, at, out, vsum, vbase: ChargedVec::default(), var0 }; // alloc: Exec
+        let share = total * rb as u64 / (runs.len() * parts) as u64;
+        let group = GIVE_BYTES.div_ceil(share.max(1)).next_power_of_two().min(parts as u64 / 8).max(1) as usize;
+        let left = vec![group as u32; parts / group]; // alloc: Exec
+        *self.cut.lock().unwrap_or_else(|e| e.into_inner()) = Cut { shape, runs, at, out, vsum, vbase: ChargedVec::default(), var0, left, group }; // alloc: Exec
         self.done.store(0, core::sync::atomic::Ordering::Release);
         Ok(())
     }
@@ -396,13 +405,23 @@ impl Merge for Resident {
         Ok(())
     }
 
-    /// The rows `merge_partition` copied for `part`, and a var row's copies where its run lays them in its rows' order.
+    /// The rows `merge_partition` copied for `part` and the parts beside it, once its group is merged, and a var row's
+    /// copies where its run lays them in its rows' order.
     fn copied_blocks(&self, _leader: Region, part: u32, plan: PartitionPlan, partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {
-        let (p, rb, parts) = (part as usize, plan.record as usize, 1usize << plan.pbits);
+        let (rb, parts) = (plan.record as usize, 1usize << plan.pbits);
+        let (from, to) = {
+            let mut c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
+            let (g, n) = (part as usize / c.group, c.group);
+            c.left[g] -= 1;
+            if c.left[g] > 0 {
+                return;
+            }
+            (g * n, (g + 1) * n)
+        };
         let slice = |r: usize| {
             let c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
-            let copies = c.shape.zip(c.vsum.get(r * parts + p).copied());
-            c.runs.get(r).map(|&(base, _)| (base, c.at[r * (parts + 1) + p] as usize, c.at[r * (parts + 1) + p + 1] as usize, copies))
+            let copies = c.shape.zip(c.vsum.get(r * parts + from..r * parts + to).map(|v| v.iter().sum::<u64>()));
+            c.runs.get(r).map(|&(base, _)| (base, c.at[r * (parts + 1) + from] as usize, c.at[r * (parts + 1) + to] as usize, copies))
         };
         for (base, lo, hi, copies) in (0..).map_while(slice) {
             if let Some((s, bytes)) = copies.filter(|_| raw::copies_in_order(partials, base)) {

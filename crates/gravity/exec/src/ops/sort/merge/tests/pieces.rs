@@ -75,7 +75,7 @@ fn runs_in_pieces_merge_as_runs() {
         .enumerate()
         .map(|(i, v)| if i == 0 { laid(v) } else { v })
         .collect();
-    let mut given = 0;
+    let (mut given, mut calls) = (0, 0);
     for (m, runs, rb) in [(resident(), &runs, RB), (var_resident(), &vruns, VRB)] {
         for on_leader in [true, false] {
             let ps = partials(runs);
@@ -90,7 +90,7 @@ fn runs_in_pieces_merge_as_runs() {
                 }
             } else {
                 let plan = PartitionPlan {
-                    pbits: 3,
+                    pbits: 8,
                     groups: 0,
                     record: rb as u32,
                 };
@@ -110,7 +110,7 @@ fn runs_in_pieces_merge_as_runs() {
                     )
                     .unwrap();
                 }
-                for part in 0..8 {
+                for part in 0..256 {
                     m.merge_partition(
                         Region {
                             ptr: bytes.as_mut_ptr(),
@@ -127,7 +127,7 @@ fn runs_in_pieces_merge_as_runs() {
                     };
                     m.copied_blocks(region, part, plan, &ps, &mut |at, n| {
                         if rb == VRB {
-                            given += n;
+                            (given, calls) = (given + n, calls + 1);
                             unsafe { core::ptr::write_bytes(at as *mut u8, 0xA5, n) };
                         }
                     });
@@ -148,5 +148,9 @@ fn runs_in_pieces_merge_as_runs() {
         given,
         2 * ROWS * VRB + first,
         "the rows, and the copies laid in order"
+    );
+    assert!(
+        given / calls >= GIVE_BYTES as usize,
+        "several parts at once, by whole pages: {given} bytes in {calls} calls"
     );
 }
