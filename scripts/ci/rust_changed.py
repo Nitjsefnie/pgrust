@@ -163,7 +163,8 @@ def grown(lines, records):
 
 def sizes(base):
     changed = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", *SOURCES).splitlines()
-    lines = {path: (ROOT / path).read_bytes().count(b"\n") for path in changed}
+    texts = ((path, (ROOT / path).read_bytes()) for path in changed)
+    lines = {path: text.count(b"\n") for path, text in texts if b"\0" not in text}  # a binary has no record
     over = grown(lines, json.loads((ROOT / RECORDS).read_text(encoding="utf-8"))["baseline"])
     for path, n, record in over:
         print(f"{path} has {n} lines, {n - record} over the {record} it may have ({RECORDS}): move code to a file of its own")
