@@ -1,5 +1,5 @@
 #!/bin/sh
-# rustfmt, clippy, the source scans and the size records for a push to main
+# what a push to main has to pass
 lines=$(cat)
 [ -n "$lines" ] || exit 0
 root=$(git rev-parse --show-toplevel)
