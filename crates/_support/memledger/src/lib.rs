@@ -38,6 +38,7 @@ use pgsync::Mutex;
 pub mod arena;
 pub mod charge;
 pub mod charged_vec;
+pub mod door;
 pub mod ladder_pass;
 pub mod pins;
 pub mod owner_end;
@@ -1067,8 +1068,8 @@ mod exit_fold {
     }
 }
 
-/// Door 1, every global allocator call: `delta` bytes in (+) or out (-) on the calling thread's current account. One
-/// thread-local add and one compare; the account itself is touched once per `DOOR_FOLD_BYTES` of movement.
+/// Door 1, every global allocator call: `delta` bytes in (+) or out (-) on the calling thread's current account, touched
+/// once per `DOOR_FOLD_BYTES` of movement.
 #[inline(always)]
 pub fn door_heap(delta: isize) {
     DOOR.with(|d| {
@@ -1082,8 +1083,7 @@ pub fn door_heap(delta: isize) {
 }
 
 /// The page pool's warm reserve: `delta` bytes of whole free superpages in (+) or out (-), on [`Acct::POOL_RESERVE`] as
-/// pooled bytes (the pool's door claimed them: they leave `pool_unowned`, and `pagepool_total` counts them for the
-/// allocator's in-use reading, so the retained term drops by what the account gains). One atomic add per superpage.
+/// pooled bytes (they leave `pool_unowned`, and `pagepool_total` counts them for the allocator's in-use reading).
 pub fn door_pool_reserve(delta: i64) {
     add_q(Acct::POOL_RESERVE, delta, 0, delta);
 }
@@ -1128,7 +1128,7 @@ fn fold_pending(d: &Door, p: i64) {
 
 /// D4321 step 1: this thread's open cache scopes (`arena::cache_scope`); 0 when the thread-local is gone.
 #[inline(always)]
-pub(crate) fn door_cache_depth() -> u32 {
+pub fn door_cache_depth() -> u32 {
     DOOR.try_with(|d| d.cache.get()).unwrap_or(0)
 }
 
