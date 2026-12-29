@@ -78,8 +78,8 @@ def holders(files, crates):
     >>> holders(["a/src/x.rs", "a/b/src/y.rs", "c/z.rs"], {"a": "outer", "a/b": "inner"})
     ['inner', 'outer']
     """
-    found = (next((crates[str(p)] for p in Path(f).parents if str(p) in crates), None) for f in files)
-    return sorted(set(found) - {None})
+    found = (next(([crates[str(p)]] for p in Path(f).parents if str(p) in crates), []) for f in files)
+    return sorted({name for names in found for name in names})
 
 
 def messages_of(files):
