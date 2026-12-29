@@ -42,12 +42,7 @@ const CONSTRAINT_FOREIGN: i8 = b'f' as i8;
 const ATTRIBUTE_GENERATED_STORED: i8 = b's' as i8;
 const ATTRIBUTE_GENERATED_VIRTUAL: i8 = b'v' as i8;
 
-// RelationBuildTupleDesc (relcache.c:530-670). The descriptor has exactly
-// relnatts slots: a row outside 1..=relnatts is C's "invalid attribute number"
-// ERROR (:563), and every slot the scan leaves empty -- a missing trailing row
-// included -- is counted into C's "pg_attribute catalog is missing %d
-// attribute(s)" ERROR (:666), instead of silently building a narrower
-// descriptor than the heap tuples carry.
+// RelationBuildTupleDesc (relcache.c:530-670), relnatts slots, none left empty.
 pub(crate) fn relation_build_tuple_desc(
     mcx: Mcx<'static>,
     smcx: Mcx<'_>,
@@ -77,14 +72,21 @@ pub(crate) fn relation_build_tuple_desc(
     let mut rows: PgVec<'_, FormData_pg_attribute> = PgVec::new_in(smcx);
     let mut missing_pairs: Vec<(i16, Datum, Option<PgVec<'_, u8>>)> = Vec::new();
     while let Some(tup) = genam::systable_getnext(smcx, &mut scan)? {
-        let a = decode(rel.descr(), tup, relid)?;
+        let mut a = decode(rel.descr(), tup, relid)?;
         if a.attnum <= 0 || a.attnum > relnatts {
             return Err(invalid_attribute_number(a.attnum, form));
         }
-        if a.atthasmissing {
-            if let Some((v, image)) = attr_missing_fetch(smcx, rel.descr(), tup, &a)? {
-                missing_pairs.push((a.attnum, v, image));
+        let missing = match (a.atthasmissing, a.attisdropped) {
+            (true, _) => attr_missing_fetch(smcx, rel.descr(), tup, &a)?,
+            (_, true) => {
+                let kept = relcache::dropped::kept_missing(smcx, relid, a.attnum)?;
+                a.atthasmissing = kept.is_some();
+                kept.flatten()
             }
+            _ => None,
+        };
+        if let Some((v, image)) = missing {
+            missing_pairs.push((a.attnum, v, image));
         }
         rows.push(a);
         if rows.len() >= relnatts.max(0) as usize {
@@ -117,7 +119,7 @@ pub(crate) fn relation_build_tuple_desc(
             ndef += 1;
         }
     }
-    let has_missing = !missing_pairs.is_empty();
+    let has_missing = slots.iter().any(|a| a.atthasmissing);
 
     let mut td = tupdesc::CreateTupleDesc(mcx, &slots)?;
     td.tdtypeid = if form.reltype != InvalidOid { form.reltype } else { RECORDOID };
@@ -209,8 +211,7 @@ pub(crate) fn text_str<'mcx>(mcx: Mcx<'mcx>, scratch: Mcx<'_>, d: Datum) -> PgRe
 }
 
 // AttrDefaultFetch (relcache.c:4496-4558): an extra row, a null adbin and a
-// short count are each C's elog(WARNING) (:4530/:4539/:4557); the
-// descriptor is built from whatever was found.
+// short count are each C's elog(WARNING); what was found is built.
 fn attr_default_fetch(
     mcx: Mcx<'static>,
     smcx: Mcx<'_>,
@@ -270,8 +271,7 @@ fn attr_default_fetch(
 
 // CheckNNConstraintFetch (relcache.c:4606-4700): 'c' rows fill the check
 // array; invalid 'n' rows mark their column ATTNULLABLE_INVALID. An extra
-// CHECK row, a null conbin and a short count are each C's elog(WARNING)
-// (:4658/:4674/:4691).
+// CHECK row, a null conbin and a short count are each C's elog(WARNING).
 fn check_nn_constraint_fetch(
     mcx: Mcx<'static>,
     smcx: Mcx<'_>,

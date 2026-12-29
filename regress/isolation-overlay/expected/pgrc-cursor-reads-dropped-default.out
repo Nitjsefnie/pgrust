@@ -1,0 +1,132 @@
+Parsed test spec with 1 sessions
+
+starting permutation: declare drop fetch after
+step declare: DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcf WHERE a IN (1, 2, 2001, 2002);
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+a|b|c                      
+-+-+-----------------------
+1|7|a default of many bytes
+2|7|a default of many bytes
+(2 rows)
+
+step after: SELECT * FROM pcf WHERE a < 3;
+a
+-
+1
+2
+(2 rows)
+
+
+starting permutation: newer declare drop fetch
+step newer: INSERT INTO pcf VALUES (2001, 8, 'own'), (2002, NULL, NULL);
+step declare: DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcf WHERE a IN (1, 2, 2001, 2002);
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+   a|b|c                      
+----+-+-----------------------
+   1|7|a default of many bytes
+   2|7|a default of many bytes
+2001|8|own                    
+2002| |                       
+(4 rows)
+
+
+starting permutation: byindex drop fetch
+step byindex: SET LOCAL enable_seqscan = off; DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcf WHERE a BETWEEN 1999 AND 2002;
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+   a|b|c                      
+----+-+-----------------------
+1999|7|a default of many bytes
+2000|7|a default of many bytes
+(2 rows)
+
+
+starting permutation: newer byindex drop fetch
+step newer: INSERT INTO pcf VALUES (2001, 8, 'own'), (2002, NULL, NULL);
+step byindex: SET LOCAL enable_seqscan = off; DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcf WHERE a BETWEEN 1999 AND 2002;
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+   a|b|c                      
+----+-+-----------------------
+1999|7|a default of many bytes
+2000|7|a default of many bytes
+2001|8|own                    
+2002| |                       
+(4 rows)
+
+
+starting permutation: newer total drop fetch
+step newer: INSERT INTO pcf VALUES (2001, 8, 'own'), (2002, NULL, NULL);
+step total: DECLARE c CURSOR FOR SELECT count(*), sum(b), min(c), count(d) FROM pcf WHERE b = 7;
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+count|  sum|min                    |count
+-----+-----+-----------------------+-----
+ 2000|14000|a default of many bytes|    0
+(1 row)
+
+
+starting permutation: total drop fetch
+step total: DECLARE c CURSOR FOR SELECT count(*), sum(b), min(c), count(d) FROM pcf WHERE b = 7;
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+count|  sum|min                    |count
+-----+-----+-----------------------+-----
+ 2000|14000|a default of many bytes|    0
+(1 row)
+
+
+starting permutation: heap drop fetch
+step heap: SET LOCAL enable_seqscan = off; DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcfh WHERE a < 3;
+s1: NOTICE:  drop cascades to 5 other objects
+DETAIL:  drop cascades to column c of table pcf
+drop cascades to column c of table pcfh
+drop cascades to column d of table pcf
+drop cascades to column b of table pcf
+drop cascades to column b of table pcfh
+step drop: DROP DOMAIN pcf_i, pcf_t CASCADE;
+step fetch: FETCH ALL FROM c;
+a|b|c                      
+-+-+-----------------------
+1|7|a default of many bytes
+2|7|a default of many bytes
+(2 rows)
+

@@ -394,6 +394,7 @@ pub fn RemoveAttributeById<'mcx>(mcx: Mcx<'mcx>, relid: Oid, attnum: AttrNumber)
         heaptuple::heap_modify_tuple(mcx, tup, attr_rel.descr(), &values, &isnull, &replace)?;
     let otid = tup.t_self;
     genam::systable_endscan(mcx, scan)?;
+    relcache::dropped::keep_missing(xact::GetTopTransactionId()?, &rel, attnum);
     catalog_indexing::CatalogTupleUpdate(mcx, &attr_rel, &otid, &mut newtup)?;
 
     attr_rel.close(RowExclusiveLock)?;

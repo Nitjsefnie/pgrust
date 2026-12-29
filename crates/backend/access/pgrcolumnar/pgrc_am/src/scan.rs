@@ -1148,12 +1148,12 @@ impl<'mcx> PgrcScanDescData<'mcx> {
 
     /// The executor's column projection (`table_scan_set_needed_attrs`): only the attributes flagged here decode; the
     /// rest read NULL. `needed` is indexed by a column's `attno` - 1; past its end every attribute is needed.
-    pub fn set_needed_attrs(&mut self, needed: &[bool]) {
-        self.add_dropped(needed);
+    pub fn set_needed_attrs(&mut self, needed: &[bool]) -> PgResult<()> {
+        self.add_dropped(needed)?;
         let ncols = self.schemas.len();
         let mask: Vec<bool> = (0..ncols).map(|c| needed.get(self.schemas[c].attno as usize - 1).copied().unwrap_or(true)).collect();
         if mask == self.needed_mask {
-            return;
+            return Ok(());
         }
         // a granule that did not decode a column now needed is decoded again before its next row is stored
         let grew = mask.iter().zip(&self.needed_mask).any(|(&now, &was)| now && !was);
@@ -1165,11 +1165,11 @@ impl<'mcx> PgrcScanDescData<'mcx> {
                 self.cursors[c] = None;
             }
         }
-        // PGRCSERVE M0: a pushed row qual reads a decoded column only
         self.rowq.retain(|p| mask[p.col]);
         self.needed = (0..ncols).filter(|&c| mask[c]).collect();
         self.needed_mask = mask;
         self.fill_unneeded = true;
+        Ok(())
     }
 
     /// ROWMAP2 M0: the executor's verdict on who reads this scan's positions (`table_scan_set_tid_need`); a scan

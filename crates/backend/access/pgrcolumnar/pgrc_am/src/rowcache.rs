@@ -1,10 +1,8 @@
 //! F2-2: the per-backend cache of decoded granules a refetch by position reads (UPDATE's old row, an EPQ rowmark
-//! source, a row trigger's tuple). All columns of a granule, keyed by the open part and the granule's number in it, two
-//! entries per relation. A scan of an armed relation offers each granule as it leaves it: its decoded buffers are swapped in and
-//! a spare set swapped back, so nothing is copied or allocated once warm. A miss decodes the granule here: through
-//! `Residency::Private` cursors when a bulk scan of the relation began in the statement (PostgreSQL's BAS_BULKREAD
-//! posture: a bulk operation never floods the cache), else `Cached` ones, bounded by the decoded-column cap. Each
-//! `ColBuf` carries the guard over what its datums alias (C1 L5), so an entry needs nothing else to stay valid.
+//! source, a row trigger's tuple): all columns of a granule, by the open part and the granule's number, two entries per
+//! relation. A scan of an armed relation swaps each granule's buffers in as it leaves it, so nothing is copied. A miss
+//! decodes the granule through `Residency::Private` cursors when a bulk scan of the relation began in the statement
+//! (PostgreSQL's BAS_BULKREAD posture), else `Cached` ones. Each `ColBuf` guards what its datums alias (C1 L5).
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
@@ -25,13 +23,11 @@ const PER_REL: usize = 2;
 
 struct Entry {
     relid: Oid,
-    /// The part the granule was decoded from, never its place in a generation: a rewrite in the same transaction (ALTER
-    /// COLUMN TYPE, TRUNCATE) numbers the new file's generations and parts from the start again. While the `Weak` lives no
-    /// other part opens at its address (as [`ColEntry::part`]).
+    /// The part the granule was decoded from, never its place in a generation: a rewrite in the same transaction numbers
+    /// them from the start again. While the `Weak` lives no other part opens at its address.
     part: Weak<OpenPart>,
     granule: u32,
-    /// The columns `cols` were decoded for: one a dependency's cascade drops (or a ROLLBACK TO brings back) changes the
-    /// reader's columns and leaves the generation's key as it was.
+    /// The columns `cols` were decoded for: one a dependency's cascade drops leaves the generation's key as it was.
     attnos: Vec<u32>,
     /// What stands in `cols` for each column the part lacks, by its place: after a ROLLBACK TO the number may be another
     /// column's, of another type and default.
@@ -68,8 +64,7 @@ struct Cache {
     /// C1 L5: relations a bulk scan of this statement reads (`scan::read_residency`); their refetch misses read
     /// `Private`.
     bulk: Vec<Oid>,
-    /// C1 L5: per relation, the cursors of the part its refetch misses last read, kept until another part's miss (a
-    /// bulk statement's `Private` refetches re-read an extent only when they leave it).
+    /// C1 L5: per relation, the cursors of the part its refetch misses last read, kept until another part's miss.
     cursors: Vec<(Oid, PartCursors)>,
 }
 
@@ -144,8 +139,8 @@ fn take_slot(c: &mut Cache, relid: Oid, ncols: usize) -> Vec<ColBuf> {
     }
 }
 
-/// The scan's decoded granule `granule` of `part` (`rows` rows in `cols`, one for each of `schemas`) as it leaves it: when `relid` is
-/// armed and the granule is not held, `cols` go into the cache and a spare set of the same width comes back.
+/// The scan's decoded granule `granule` of `part` as it leaves it: when `relid` is armed and the granule is not held,
+/// `cols` go into the cache and a spare set of the same width comes back.
 pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), (schemas, lacks): (&[ColSchema], Option<Lacks<'_>>), rows: u32, cols: &mut Vec<ColBuf>) {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
@@ -161,8 +156,7 @@ pub(crate) fn offer(relid: Oid, (part, granule): (&Arc<OpenPart>, u32), (schemas
 }
 
 /// Row `row` of granule `granule` of `part` into `slot`, decoding the granule on a miss. The slot is materialized in
-/// `mcx` (one row copy): the cache may evict the granule before the slot dies. An absent row is `22023`. FASTADD: a
-/// column the part lacks reads its missing value under `desc` (the relation's descriptor).
+/// `mcx`. An absent row is `22023`. A column the part lacks reads its missing value under `desc`.
 pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &[ColSchema], desc: &types_tuple::tupdesc::TupleDescData<'_>, (granule, row): (u32, u32), slot: &mut SlotData<'mcx>) -> PgResult<()> {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
@@ -198,12 +192,10 @@ pub fn fetch_row<'mcx>(mcx: Mcx<'mcx>, relid: Oid, part: &OpenedPart, schemas: &
     })
 }
 
-// --- IX1 L0 (choice 6): the column-selective cache index and TID fetches read ---------------------------------
+// The column cache index and TID fetches read (IX1 L0).
 
-/// One column of one granule of a part file (its `OpenPart::uuid`: device, inode, length, footer). D4674: the uuid
-/// alone does not name one part: once every holder of a part lets go its inode can be reused, and a new part of the
-/// same length and footer offset derives the same uuid (pgrc_format `ident.rs`), so an entry also keeps the part it
-/// was decoded from ([`ColEntry::part`]).
+/// One column of one granule of a part file (its `OpenPart::uuid`). D4674: a reused inode can give a new part the same uuid,
+/// so an entry also keeps the part it was decoded from ([`ColEntry::part`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ColKey {
     part: [u8; 16],
@@ -213,9 +205,8 @@ struct ColKey {
 
 struct ColEntry {
     key: ColKey,
-    /// D4674: the part this entry was decoded from, checked on every hit ([`ColCache::held`]). A `Weak` holds no fd
-    /// (the part's file may go and its inode be reused); while it lives the part's allocation stays, so no other part
-    /// opens at its address.
+    /// D4674: the part this entry was decoded from, checked on every hit ([`ColCache::held`]): while the `Weak` lives no
+    /// other part opens at its address.
     part: Weak<OpenPart>,
     rows: u32,
     buf: ColBuf,
@@ -224,8 +215,8 @@ struct ColEntry {
     used: u64,
 }
 
-/// What a backend's part-row fetches decoded (`pgrc_ixfetch_stats`): fetches, column granules decoded, column
-/// granules found decoded, and (IXPERF F1) single column values decoded without their granule.
+/// What a backend's part-row fetches decoded (`pgrc_ixfetch_stats`): fetches, column granules decoded and found
+/// decoded, and single values decoded without their granule.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ColStats {
     pub fetches: u64,
@@ -240,8 +231,7 @@ struct ColCache {
     entries: Vec<ColEntry>,
     bytes: usize,
     tick: u64,
-    /// The cursors of the part the last miss read (as [`Cache::cursors`]: a run of misses in one part opens each
-    /// column's cursor once).
+    /// The cursors of the part the last miss read (as [`Cache::cursors`]).
     cursors: Option<PartCursors>,
     /// Buffers of evicted entries, reused by the next miss.
     spare: Vec<ColBuf>,
@@ -282,8 +272,7 @@ impl ColCache {
         }
     }
 
-    /// D4674: the entry of `key` if `part` itself decoded it. An entry of the key another part decoded (a part of the
-    /// same uuid: a reused inode) goes, and the caller decodes `part`'s own.
+    /// D4674: the entry of `key` if `part` itself decoded it; one that another part of its uuid decoded goes.
     fn held(&mut self, key: &ColKey, part: &Arc<OpenPart>) -> Option<usize> {
         let i = *self.index.get(key)?;
         if std::ptr::eq(self.entries[i].part.as_ptr(), Arc::as_ptr(part)) {
@@ -293,8 +282,7 @@ impl ColCache {
         None
     }
 
-    /// A miss: column `c` (of `schemas`) of `granule` of `part` decoded whole into a new entry of `key`, its `rows`
-    /// checked, room made under `cap`; the entry's index.
+    /// A miss: column `c` of `granule` of `part` decoded whole into a new entry of `key`; the entry's index.
     #[allow(clippy::too_many_arguments)]
     fn decode(&mut self, part: &Arc<OpenPart>, (ncols, c, schema): (usize, usize, &ColSchema), granule: u32, rows: u32, key: ColKey, cap: usize) -> PgResult<usize> {
         let mut buf = self.spare.pop().unwrap_or_else(ColBuf::new);
@@ -326,19 +314,16 @@ thread_local! {
 /// The column cache's byte cap per backend.
 const COL_CAP: usize = 32 << 20;
 
-/// IXPERF F1: the column granules one [`Touches`] remembers having sliced; past it the set forgets (a long scan of
-/// random keys keeps slicing).
+/// The column granules one [`Touches`] remembers; past it the set forgets.
 const SEEN_CAP: usize = 1 << 16;
 
 /// IXPERF F1 teeth (pgrc-ixfetch-e2e): while attached, a slice reads the granule's next row.
 const SLICE_SKEW_POINT: &str = "pgrc-rowcache-slice-skew";
 
-/// IXPERF F1: the column granules one fetch state (an index or TID scan, a one-off fetch: `pgrc_front::ixfetch`'s
-/// `PgrcIndexFetch`) sliced. [`fetch_cols`] slices a granule's column on the scan's first touch and decodes the granule
-/// into the column cache on its second, so a point fetch reads one row and a scan that keeps returning to a granule
-/// (a range of clustered keys, a nested loop's inner side) decodes it once. The set lives with the scan, not with the
-/// column cache: the cache lasts until `disarm_all`, which a session that never scanned or wrote a pgrc table does not
-/// reach at transaction end, so a cache-lived set would turn every later point fetch into a granule decode.
+/// The column granules one fetch state (`pgrc_front::ixfetch`'s `PgrcIndexFetch`) sliced: [`fetch_cols`] slices on the first
+/// touch and decodes on the second, so a point fetch reads one row and a scan that keeps returning to a granule decodes it
+/// once. The set lives with the scan: the cache lasts until `disarm_all`, which a session that never scanned or wrote a
+/// pgrc table does not reach, and there every later point fetch would decode a granule.
 #[derive(Default)]
 pub struct Touches {
     seen: std::collections::HashSet<ColKey>,
@@ -363,12 +348,11 @@ pub fn col_stats() -> ColStats {
     COLS.with(|c| c.try_borrow().map_or(ColStats::default(), |c| c.stats))
 }
 
-/// IX1 L0 (choice 6): row `row` of granule `granule` of `part` into `slot`, decoding only the columns `needed` names
-/// (by `attno - 1`; `None`, or an attribute past the slice's end, = needed), each through the per-backend column
-/// cache; the others read NULL. IXPERF F1: a column granule the cache lacks is sliced on `touches`' first touch (the
-/// row alone, [`crate::scan::decode_one_row`]) and decoded whole into the cache on the second ([`Touches`]). The slot
-/// is materialized in `mcx` (an entry may be evicted after the call). An absent row is `22023`. FASTADD: a column the part lacks reads its missing value under `desc`. `fp` is
-/// `schema_fingerprint(schemas)` (IXPERF F3a: the caller keeps it with the schemas).
+/// Row `row` of granule `granule` of `part` into `slot`, decoding only the columns `needed` names (by `attno - 1`; `None`,
+/// or an attribute past its end, = needed) through the column cache; the others read NULL. A column granule's first touch
+/// slices the row alone ([`crate::scan::decode_one_row`]), its second decodes it whole ([`Touches`]). The slot is
+/// materialized in `mcx`. An absent row is `22023`. A column the part lacks reads its missing value under `desc`. `fp` is
+/// `schema_fingerprint(schemas)`.
 #[allow(clippy::too_many_arguments)]
 pub fn fetch_cols<'mcx>(
     mcx: Mcx<'mcx>,
@@ -395,7 +379,13 @@ pub fn fetch_cols<'mcx>(
         crate::schema::book_dropped_stamp_of(None, &desc.attrs, part_fp)?;
     }
     let present = crate::fastadd::presence(schemas, fp, part_fp)?;
-    let gone = if part_fp != fp { crate::scan::dropped::dropped_columns(&desc.attrs, needed.unwrap_or(&[]), part_fp) } else { Vec::new() };
+    let mut gone = if part_fp != fp { crate::scan::dropped::dropped_columns(&desc.attrs, needed.unwrap_or(&[]), part_fp) } else { Vec::new() };
+    let held = schemas.len() + gone.len();
+    if desc.constr.as_ref().is_some_and(|c| !c.missing.is_empty()) {
+        let of = |i: usize| needed.is_some_and(|n| n.get(i) == Some(&true)) && !gone.iter().any(|g| g.attno as usize == i + 1);
+        let lacked = crate::fastadd::gone_columns(desc, of)?;
+        gone.extend(lacked.iter().map(|g| g.0)); // alloc: Cold
+    }
     let ncols = schemas.len() + gone.len();
     let uuid = part.part.uuid();
     exectuples::exec_clear_tuple(slot, mcx);
@@ -419,7 +409,7 @@ pub fn fetch_cols<'mcx>(
                 continue;
             }
             let base = slot.base_mut();
-            if present.as_deref().is_some_and(|p| p.get(c) == Some(&false)) {
+            if c >= held || present.as_deref().is_some_and(|p| p.get(c) == Some(&false)) {
                 let fill = crate::fastadd::fills(desc, std::slice::from_ref(schema))?;
                 if let Some(w) = fill[0].word() {
                     base.tts_isnull[a] = false;
