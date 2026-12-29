@@ -47,12 +47,14 @@ pub fn keep_missing(xid: TransactionId, rel: &RelationData<'_>, attnum: i16) {
     });
 }
 
+pub type KeptValue<'s> = (Datum, Option<PgVec<'s, u8>>);
+
 /// Whether column `attnum` was, and its value.
 pub fn kept_missing<'s>(
     smcx: Mcx<'s>,
     rel: Oid,
     attnum: i16,
-) -> PgResult<Option<Option<(Datum, Option<PgVec<'s, u8>>)>>> {
+) -> PgResult<Option<Option<KeptValue<'s>>>> {
     KEPT.with_borrow(|(xid, kept)| {
         let kept = kept.iter().find(|c| (c.rel, c.attnum) == (rel, attnum));
         let mine = |_: &&Kept| *xid == xact_seams::get_top_transaction_id_if_any::call();

@@ -262,7 +262,7 @@ impl Lacking {
         if gone.is_empty() && part_fps.iter().all(|f| f.is_none_or(|f| f == fp)) {
             return Ok(None);
         }
-        let mut absent: Vec<Box<[(u16, OnceLock<Arc<OpenPart>>)]>> = crate::alloc::try_vec(part_fps.len(), "fastadd")?; // alloc: Cold
+        let mut absent: Vec<Box<[_]>> = crate::alloc::try_vec(part_fps.len(), "fastadd")?; // alloc: Cold
         {
             let mut pres = Presences::new(&cols, fp);
             for f in part_fps {
