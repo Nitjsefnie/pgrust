@@ -8849,6 +8849,7 @@ dependencies = [
  "catalog_seams",
  "catalog_storage_seams",
  "copyfuncs",
+ "datum",
  "elog",
  "fd",
  "fmgr_core",
