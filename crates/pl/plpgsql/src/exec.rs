@@ -99,11 +99,9 @@ impl Ctx {
     }
     // C's datum_context (plpgsql_estate_setup, pl_exec.c:4027: the SPI
     // procedure context, an AllocSet): values are pfree'd one at a time on
-    // reassignment, so the backend must give chunks back. Never reset()
-    // (the aset reset asserts nothing is still charged); dropped with the
-    // estate. Made when the first value is copied into it (D3885): an
-    // invocation whose variables are all by-value makes none, as C's
-    // datum_context costs nothing when nothing is palloc'd in it.
+    // reassignment, so the backend must give chunks back. Never reset(),
+    // which asserts that nothing is still charged; dropped with the estate.
+    // Made for the first value copied into it (D3885).
     pub fn lazy_aset(name: &'static str) -> Ctx {
         Ctx { ptr: core::cell::Cell::new(core::ptr::null_mut()), name }
     }
