@@ -64,7 +64,8 @@
       "crates/_support/seams_init/Cargo.toml": [
         54.22,
         39.84,
-        34.87
+        34.87,
+        58.29
       ],
       "crates/_support/secure_zero/Cargo.toml": [
         0.04
@@ -392,7 +393,8 @@
       "crates/backend/access/pgrcolumnar/pgrc_colcache/Cargo.toml": [
         89.39,
         181.63,
-        92.66
+        92.66,
+        184.33
       ],
       "crates/backend/access/pgrcolumnar/pgrc_compact/Cargo.toml": [
         11.86
@@ -420,7 +422,8 @@
         6.37
       ],
       "crates/backend/access/pgrcolumnar/pgrc_qa/Cargo.toml": [
-        3.39
+        3.39,
+        5.14
       ],
       "crates/backend/access/pgrcolumnar/pgrc_read/Cargo.toml": [
         8.1
@@ -1122,7 +1125,8 @@
         0.53
       ],
       "crates/backend/libpq/auth/Cargo.toml": [
-        5.04
+        5.04,
+        6.74
       ],
       "crates/backend/libpq/auth_oauth/Cargo.toml": [
         0.2
@@ -1435,7 +1439,8 @@
         0.11
       ],
       "crates/backend/regex/regex_core/Cargo.toml": [
-        9.72
+        9.72,
+        14.63
       ],
       "crates/backend/regex/regex_core_seams/Cargo.toml": [
         0.02
@@ -1875,7 +1880,8 @@
       ],
       "crates/backend/utils/adt/arrayfuncs/Cargo.toml": [
         5.54,
-        3.96
+        3.96,
+        9.8
       ],
       "crates/backend/utils/adt/arrayutils/Cargo.toml": [
         0.06
@@ -2025,7 +2031,8 @@
       ],
       "crates/backend/utils/adt/rangetypes/Cargo.toml": [
         13.67,
-        9.49
+        9.49,
+        26.5
       ],
       "crates/backend/utils/adt/rangetypes_gist/Cargo.toml": [
         0.32
@@ -2221,7 +2228,8 @@
         0.29
       ],
       "crates/backend/utils/fmgr/fmgr_core/Cargo.toml": [
-        4.54
+        4.54,
+        5.69
       ],
       "crates/backend/utils/fmgr/fmgr_seams/Cargo.toml": [
         0.02
@@ -2384,7 +2392,8 @@
         0.03
       ],
       "crates/bin/fuzzgen/Cargo.toml": [
-        31.97
+        31.97,
+        49.68
       ],
       "crates/bin/initdb/Cargo.toml": [
         0.38
@@ -2393,7 +2402,8 @@
         0.04
       ],
       "crates/bin/pg_combinebackup/Cargo.toml": [
-        1.26
+        1.26,
+        2.29
       ],
       "crates/bin/pg_isready/Cargo.toml": [
         0.22
@@ -2402,7 +2412,8 @@
         0.25
       ],
       "crates/bin/psql/Cargo.toml": [
-        5.92
+        5.92,
+        12.17
       ],
       "crates/bin/waldesc/Cargo.toml": [
         0.09
@@ -2676,7 +2687,8 @@
       ],
       "crates/gravity/abi/Cargo.toml": [
         6.23,
-        4.38
+        4.38,
+        7.31
       ],
       "crates/gravity/backend/Cargo.toml": [
         6.19
@@ -2693,7 +2705,8 @@
       "crates/gravity/decompose/Cargo.toml": [
         60.55,
         45.34,
-        38.08
+        38.08,
+        61.56
       ],
       "crates/gravity/deps/Cargo.toml": [
         0.49
@@ -2701,7 +2714,8 @@
       "crates/gravity/dict/Cargo.toml": [
         14.06,
         8.69,
-        8.36
+        8.36,
+        17.02
       ],
       "crates/gravity/driver/Cargo.toml": [
         158.36
@@ -2717,7 +2731,8 @@
       "crates/gravity/expr/Cargo.toml": [
         20.88,
         15.3,
-        13.19
+        13.19,
+        22.17
       ],
       "crates/gravity/fn/Cargo.toml": [
         33.1,
@@ -2738,13 +2753,15 @@
       ],
       "crates/gravity/kernels/Cargo.toml": [
         31.87,
-        22.35
+        22.35,
+        41.28
       ],
       "crates/gravity/kernels_rig/Cargo.toml": [
         0.0
       ],
       "crates/gravity/lint/Cargo.toml": [
-        5.95
+        5.95,
+        8.56
       ],
       "crates/gravity/lower/Cargo.toml": [
         4.65,
@@ -2776,7 +2793,8 @@
         0.68
       ],
       "crates/interfaces/pgclient/Cargo.toml": [
-        9.37
+        9.37,
+        14.29
       ],
       "crates/pl/plpgsql/Cargo.toml": [
         4.46,
@@ -2820,7 +2838,8 @@
         2.11
       ],
       "crates/tpde/compiler/Cargo.toml": [
-        6.02
+        6.02,
+        4.39
       ],
       "crates/tpde/core/Cargo.toml": [
         2.2
@@ -2830,7 +2849,8 @@
       ],
       "crates/tpde/disarm/Cargo.toml": [
         3.25,
-        4.39
+        4.39,
+        5.4
       ],
       "crates/tpde/elf-mapper/Cargo.toml": [
         1.89
@@ -2841,7 +2861,8 @@
       ],
       "crates/tpde/fadec/Cargo.toml": [
         7.37,
-        9.92
+        9.92,
+        11.52
       ],
       "crates/tpde/function-writer-a64/Cargo.toml": [
         0.38
