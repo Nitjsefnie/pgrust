@@ -2761,9 +2761,9 @@ pub const T1_DEDUPE_WORD: usize = 8;
 pub const T1_DEDUPE_ENTRIES: usize = 2048;
 /// The sparse evictions within one flush's fill that arm the dedupe: a table whose keys only outrun its slots counts none.
 pub const T1_DEDUPE_ARM: u64 = 512;
-/// The records a table that bypasses (`T1_BYPASS`) holds before its dedupe arms: each comes with a copy of its key's text.
+/// The records a table's pool holds before its dedupe arms: each came with a copy of its key's text.
 pub const T1_SHARE_MIN: u64 = 8192;
-/// The copies after which a bypassing table's cache goes (`DEDUPE_OFF`) if fewer than one in nine was found.
+/// The copies after which a table's cache goes (`DEDUPE_OFF`) if fewer than one in nine was found.
 pub const T1_SHARE_TRIAL: u64 = 8192;
 /// The pool bytes from which a table folds its records by key before it doubles (kernels `folded_in_memory`); a smaller
 /// pool is not worth reading once more.
@@ -2997,6 +2997,8 @@ pub const BLOCK_FULL_CHAIN: usize = 6;
 /// MEASURED-HELDOUT (CR2-02, same corpus): 2 KiB..32 KiB within 0.8% (130.1..131.1 s); the shipped 8 KiB stays
 /// (sweep file shapecheck/sweep-NEW-constants-259.tsv).
 pub const BLOCK_HALVED_MIN: usize = 8 << 10;
+/// The smallest block a table of many partitions is cut for.
+pub const BLOCK_LEAST: usize = 4 << 10;
 /// D08: the most partitions a phase-1 table routes into: a format fact, not a tuning knob. It sizes the owner's run
 /// directory (`OWNER_RUN_OFF`), the build partial's counting sort (`MAX_BUILD_PARTS`) and the split depth's route bits
 /// (`Depth`: pbits <= 11). The fan-out itself is picked from the bytes (`driver::sink::partition_plan`: twice the
@@ -3423,6 +3425,8 @@ impl T1 {
             // four blocks per chain at least (two flushed a two-key text group-by at P = 2,048; an eighth of the pool cost a one-key group-by's loop 15 ms); eight
             // (V4R-236) where the pool cannot give each chain BLOCK_FULL_CHAIN full blocks and the halved block keeps BLOCK_HALVED_MIN
             let full = BLOCK_BYTES as usize - BLOCK_STAGGER;
+            // a pool that folds at `T1_FOLD_FIRST` holds two blocks a chain by then, or it doubles over blocks begun and not filled
+            let full = full.min((T1_FOLD_FIRST as usize / (2 * parts)).max(BLOCK_LEAST));
             let block_of = |pool: usize| {
                 let per = if pool < BLOCK_FULL_CHAIN * parts * full && pool / (8 * parts).max(1) >= BLOCK_HALVED_MIN { 8 } else { 4 };
                 (full.min(pool / (per * parts).max(1)) / rec * rec).max(rec)
@@ -3561,17 +3565,17 @@ impl T1 {
     /// arena, pinned to the statement's end: 6.75 M copies, 64 MiB past a 1 MB work_mem for 300 groups. Once its sparse
     /// evictions since its last flush reach `T1_DEDUPE_ARM`, the cache is pinned (`pin(bytes)`, the arena's own pins, so it
     /// lives as long as the images it names) and a copy of bytes already in the arena takes that image instead. A refused
-    /// pin leaves the copies as they were and counts again. A table that bypasses arms it by its records alone
-    /// (`T1_SHARE_MIN`), and drops it for good where its texts do not repeat.
+    /// pin leaves the copies as they were and counts again. A pool of `T1_SHARE_MIN` records arms it too, and a cache whose
+    /// texts do not repeat goes for good.
     /// # Safety
     /// `this` is a live table laid out by `at_reserved`; `pin` returns null or that many writable bytes.
     pub unsafe fn img_cache(this: *mut T1, pin: impl FnOnce(u64) -> *mut u8) -> *mut u64 {
         let w = T1::dedupe_word(this);
         let v = *w;
-        let bypass = (*this).flags & T1_BYPASS != 0;
+        let full = (*this).buffered >= T1_SHARE_MIN;
         if v != 0 && v & 1 == 0 {
             let c = v as usize as *mut u64;
-            if *c.add(DEDUPE_COPIED) >= T1_SHARE_TRIAL && bypass {
+            if *c.add(DEDUPE_COPIED) >= T1_SHARE_TRIAL {
                 if 8 * *c.add(DEDUPE_FOUND) < *c.add(DEDUPE_COPIED) {
                     *w = DEDUPE_OFF;
                     return core::ptr::null_mut();
@@ -3580,12 +3584,12 @@ impl T1 {
             }
             return c;
         }
-        if v >= DEDUPE_OFF || v >> 1 < T1_DEDUPE_ARM && !(bypass && (*this).buffered >= T1_SHARE_MIN) {
+        if v >= DEDUPE_OFF || v >> 1 < T1_DEDUPE_ARM && !full {
             return core::ptr::null_mut();
         }
         let p = pin(8 * (DEDUPE_COPIED + 1) as u64) as *mut u64;
         if p.is_null() {
-            *w = if bypass { DEDUPE_OFF } else { 0 };
+            *w = if full { DEDUPE_OFF } else { 0 };
             return core::ptr::null_mut();
         }
         core::ptr::write_bytes(p, 0, DEDUPE_COPIED + 1);
@@ -3964,7 +3968,7 @@ impl T1 {
         }
         core::ptr::write_bytes(p, 0, (*this).layout.size() as usize);
         // D3312: an eviction from a table under a quarter full (a home pair two other keys hold) counts toward the image
-        // dedupe (`img_cache`); a fuller table's evictions are its keys outrunning its slots and count nothing
+        // dedupe (`img_cache`); a fuller table's evictions are its keys outrunning its slots: they arm it by their records
         if 4 * (*this).len < (*this).cap {
             let w = T1::dedupe_word(this);
             if (*w & 1 != 0 || *w == 0) && *w < DEDUPE_OFF {

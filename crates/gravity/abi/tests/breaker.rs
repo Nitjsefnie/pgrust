@@ -982,7 +982,7 @@ mod phase1 {
 
     /// D3312: a table under a quarter full that keeps evicting (a home pair two other keys hold, an input that cycles
     /// them) arms its image dedupe once `T1_DEDUPE_ARM` such evictions come between two flushes, and its cache then answers
-    /// a copy of bytes it names with that image; evictions at a fuller load (keys outrunning the slots) never arm it.
+    /// a copy of bytes it names with that image; as many at a fuller load (keys outrunning the slots) do not.
     #[test]
     fn sparse_evictions_arm_the_image_dedupe_and_fuller_ones_do_not() {
         use gravity_abi::breaker::{T1_DEDUPE_ARM, T1_DEDUPE_ENTRIES};
@@ -1051,14 +1051,14 @@ mod phase1 {
             unsafe { T1::open_at(t2, home, &[k]) };
         }
         assert!(unsafe { (*t2).evictions } >= 4 * T1_DEDUPE_ARM);
-        assert!(unsafe { T1::img_cache(t2, pin) }.is_null(), "evictions at half full never arm");
+        assert!(unsafe { T1::img_cache(t2, pin) }.is_null(), "a few evictions at half full do not arm");
     }
 
-    /// A table that bypasses arms its dedupe by its records alone; one whose texts do not repeat drops it for good, one
-    /// whose texts do keeps it.
+    /// A table arms its dedupe by its pool's records alone; one whose texts do not repeat drops it for good, one whose
+    /// texts do keeps it.
     #[test]
-    fn a_bypassing_table_shares_its_texts_while_they_repeat() {
-        use gravity_abi::breaker::{T1_BYPASS, T1_SHARE_MIN, T1_SHARE_TRIAL};
+    fn a_table_with_many_records_shares_its_texts_while_they_repeat() {
+        use gravity_abi::breaker::{T1_SHARE_MIN, T1_SHARE_TRIAL};
         let l = RecordLayout::new_nn(&[KeyKind::I64], &[SlotKind::Count]);
         let limit = 1 << 20;
         for repeats in [false, true] {
@@ -1073,9 +1073,7 @@ mod phase1 {
                     })
                 }
             };
-            unsafe { (*t).buffered = T1_SHARE_MIN };
-            assert!(cache(t).is_null(), "a table that folds does not arm by its records");
-            unsafe { ((*t).flags, (*t).buffered) = ((*t).flags | T1_BYPASS, T1_SHARE_MIN - 1) };
+            unsafe { (*t).buffered = T1_SHARE_MIN - 1 };
             assert!(cache(t).is_null(), "one record short");
             unsafe { (*t).buffered = T1_SHARE_MIN };
             let texts: Vec<[u8; 8]> = (0..T1_SHARE_TRIAL).map(|i| (if repeats { i % 1000 } else { i }).to_le_bytes()).collect();
@@ -1103,7 +1101,7 @@ mod phase1 {
 }
 
 /// A three-key count at W = 8 (2026-09-16): the worker share is `u32::MAX / 8` = 536,870,911 bytes, the phase-1 record 56 B,
-/// 64 partitions — the block count came out odd and the table's 8-alignment overran the share by one byte.
+/// 64 partitions of 32 KiB blocks — the block count came out odd and the table's 8-alignment overran the share by one byte.
 #[test]
 fn the_phase1_layout_fits_an_odd_share() {
     use gravity_abi::breaker::{T1, t1_default_bytes};
@@ -1116,11 +1114,29 @@ fn the_phase1_layout_fits_an_odd_share() {
         assert!(t.pool_off as usize + t.nblocks as usize * t.block_bytes as usize <= limit as usize, "limit {limit}");
         (t.nblocks, t.block_bytes)
     };
-    assert_eq!(fits(u32::MAX / 8, 6, t1_default_bytes()), (16_398, 32_704), "one block fewer than the unaligned count (16,399)");
+    assert_eq!(fits(u32::MAX / 8, 6, t1_default_bytes()), (21_864, 24_528));
     // a window of shares holding the odd counts (1,141,028..=1,141,031 overran before the fix)
     for limit in 1_140_000..1_142_000 {
         fits(limit, 3, 64 << 10);
     }
+}
+
+/// A pool of `T1_FOLD_FIRST` bytes has two blocks for each of many partitions, down to blocks of `BLOCK_LEAST`.
+#[test]
+fn the_blocks_of_many_partitions_are_smaller() {
+    use gravity_abi::breaker::{t1_default_bytes, BLOCK_BYTES, BLOCK_LEAST, BLOCK_STAGGER, T1, T1_FOLD_FIRST};
+    let l = RecordLayout::new_nn(&[KeyKind::I64], &[SlotKind::Count]);
+    let limit = 128u32 << 20;
+    let mut region = vec![0u64; limit as usize / 8];
+    let mut block = |pbits: u8| {
+        region[..32].fill(0);
+        let t = unsafe { T1::at(region.as_mut_ptr() as *mut u8, &l, pbits, t1_default_bytes(), limit) };
+        t.block_bytes as usize
+    };
+    let whole = |bytes: usize| bytes / l.size() as usize * l.size() as usize;
+    assert_eq!(block(5), whole(BLOCK_BYTES as usize - BLOCK_STAGGER));
+    assert_eq!(block(8), whole(T1_FOLD_FIRST as usize / 512));
+    assert_eq!(block(11), whole(BLOCK_LEAST));
 }
 
 /// The setop posture (option c'): a T1 laid in a region reserved past its share keeps the share's table, block size and
