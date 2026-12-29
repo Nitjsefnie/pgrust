@@ -548,9 +548,9 @@ unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i6
     }
     let mut want = bytes.next_multiple_of(8);
     if n.work_keep {
-        // sizes a few bytes apart share a block, and a kept one that is a little too small goes first
+        // sizes a few bytes apart share a block; the kept ones, all too small, make room
         want = want.next_multiple_of((want.next_power_of_two() / 16).max(8));
-        give_kept(ctx, want / 2..want);
+        give_kept(ctx);
     }
     let mut size = want;
     let mut p = crate::hostimpl::arena::spill_region_within(ctx, want, seal);

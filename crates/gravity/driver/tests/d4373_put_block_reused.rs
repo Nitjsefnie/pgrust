@@ -64,7 +64,7 @@ fn a_put_block_past_the_grant_is_mapped_once_for_the_asks_it_covers() {
     let exec = entry.start(None, &program, &mut derive, &mut b, res.clone()).expect("started");
     let ctx = exec.node().ctx();
     let left = res.left();
-    let room = || unsafe { work_within(ctx, 9 * MIB - 64, false) }.expect("a block of the grant's road");
+    let room = || unsafe { work_within(ctx, 2 * MIB - 64, false) }.expect("a block of the grant's road");
     unsafe {
         work_give(ctx, room());
         assert_eq!(res.left(), left, "a given block goes back to the grant");
@@ -73,9 +73,14 @@ fn a_put_block_past_the_grant_is_mapped_once_for_the_asks_it_covers() {
         work_give(ctx, one);
         assert!(res.left() < left, "a kept one stays drawn");
         let kept = res.left();
-        let next = work_within(ctx, 9 * MIB - 8, false).expect("a block of the grant's road");
+        let next = work_within(ctx, 2 * MIB - 8, false).expect("a block of the grant's road");
         assert_eq!((res.left(), next != one), (kept, false), "and serves an ask a few bytes larger");
         work_give(ctx, next);
+        let larger = work_within(ctx, 5 * MIB, false).expect("a block of the grant's road");
+        assert_eq!(left - res.left(), 5 << 20, "a larger ask has the kept one's room");
+        work_give(ctx, larger);
+        assert_eq!(res.left(), left, "which is not kept");
+        work_give(ctx, room());
         work_keep(ctx, false);
         assert_eq!(res.left(), left, "until the keeping ends");
     }

@@ -1,13 +1,13 @@
-use core::ops::Range;
-
 use gravity_abi::status::OK;
 use gravity_abi::Ctx;
 
 use super::{own_reused, v4};
 use crate::hostimpl::inner_of;
 
-/// The key of a free block that goes when the keeping ends.
+/// Keys a free block that goes when the keeping ends.
 pub(super) const KEPT: usize = gravity_abi::program::WORK_KEEP as usize;
+/// Larger ones cost more.
+const KEEP_MAX: usize = gravity_abi::breaker::SORTRUN_PIECE_FLOOR_BYTES as usize;
 
 /// # Safety
 /// `ctx` is a bound ctx.
@@ -32,7 +32,7 @@ pub(super) unsafe fn work_take(ctx: *mut Ctx, bytes: usize) -> i64 {
     p as i64
 }
 
-/// A mapped file stays to the statement's end: mapping one a run costs its page faults each time.
+/// A mapped file stays to the statement's end: mapping costs page faults.
 /// # Safety
 /// Nothing reads the block at `p` after.
 pub(super) unsafe fn work_give(ctx: *mut Ctx, p: usize) -> i64 {
@@ -40,7 +40,7 @@ pub(super) unsafe fn work_give(ctx: *mut Ctx, p: usize) -> i64 {
     if p <= KEPT {
         n.work_keep = p == KEPT;
         if !n.work_keep {
-            give_kept(ctx, 0..usize::MAX);
+            give_kept(ctx);
         }
         return OK;
     }
@@ -49,7 +49,7 @@ pub(super) unsafe fn work_give(ctx: *mut Ctx, p: usize) -> i64 {
     };
     if n.owner_maps.iter().any(|m| m.as_mut_ptr() as usize == p) {
         n.bigs[i].0 = 0;
-    } else if n.work_keep {
+    } else if n.work_keep && n.bigs[i].2 <= KEEP_MAX {
         n.bigs[i].0 = KEPT;
     } else {
         n.bigs.swap_remove(i);
@@ -58,9 +58,8 @@ pub(super) unsafe fn work_give(ctx: *mut Ctx, p: usize) -> i64 {
     OK
 }
 
-pub(super) unsafe fn give_kept(ctx: *mut Ctx, sizes: Range<usize>) {
-    let kept = |b: &(usize, usize, usize)| b.0 == KEPT && sizes.contains(&b.2);
-    while let Some(i) = inner_of(ctx).bigs.iter().position(kept) {
+pub(super) unsafe fn give_kept(ctx: *mut Ctx) {
+    while let Some(i) = inner_of(ctx).bigs.iter().position(|b| b.0 == KEPT) {
         let p = inner_of(ctx).bigs.swap_remove(i).1;
         v4::give(ctx, p as *mut u8);
     }
