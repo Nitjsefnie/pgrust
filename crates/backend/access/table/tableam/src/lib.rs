@@ -1651,10 +1651,8 @@ pub fn pgrc_analyze_stored_sample(
     }
 }
 
-// pgrc-relstats: committed (rows, on-disk part bytes) from the effective
-// manifest — the SAME facts table_relation_estimate_size serves the
-// planner, re-exported so ANALYZE writes a pg_class.relpages/reltuples
-// that agrees with plan-time truth (P6-5). None: no committed publish.
+// Committed (rows, on-disk part bytes) from the effective manifest, as
+// table_relation_estimate_size has them. None: no committed publish.
 pub fn pgrc_footer_size(rel: &Relation<'_>) -> PgResult<Option<(u64, u64)>> {
     ::pgrc_am::footer::footer_size(rel)
 }
@@ -3591,7 +3589,6 @@ pub fn table_block_relation_size(rel: &Relation<'_>, forkNumber: ForkNumber) -> 
 /// table_block_relation_estimate_size). `get_rel_data_width` lives in the
 /// planner's plancat (a direct dep here would cycle), so the never-vacuumed
 /// density fallback arrives as `data_width` (called with the attr-width cache).
-/// A pgrcolumnar table's figures are its parts' alone: plancat adds the front's.
 #[allow(clippy::too_many_arguments)]
 pub fn table_relation_estimate_size(
     rel: &Relation<'_>,
@@ -3603,14 +3600,8 @@ pub fn table_relation_estimate_size(
     tuples: &mut f64,
     allvisfrac: &mut f64,
 ) -> PgResult<()> {
-    // pgrcolumnar (WW-2): the main fork is a deliberately EMPTY smgr file
-    // (the O-7 directory lifecycle), so the heap math below sized every
-    // pgrc rel at 0 pages / 0 tuples — plan-time tuples were structurally
-    // zero, analyzed or not (curpages == 0 short-circuits before reltuples
-    // is consulted). tuples/pages come from the effective manifest's part
-    // records (rows exact, pages = on-disk part bytes at BLCKSZ grain). allvisfrac 0.0: no
-    // visibility map, index-only scans refuse. A never-published table
-    // falls through to C's never-analyzed convention below.
+    // pgrcolumnar's main fork is empty: its size is the manifest's (exact rows, part bytes in blocks). allvisfrac 0.0:
+    // no visibility map. plancat adds the front's. A never-published table falls through to C's convention below.
     if am(rel) == TableAm::Pgrcolumnar {
         if let Some((nrows, nbytes)) = ::pgrc_am::footer::footer_size(rel)? {
             *pages = nbytes.div_ceil(::types_core::BLCKSZ as u64) as BlockNumber;

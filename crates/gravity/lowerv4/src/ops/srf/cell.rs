@@ -139,7 +139,6 @@ fn open_array(b: &mut FunctionBuilder<'_>, env: &Env, cell: Value, (v, null): (V
 }
 
 impl Member {
-    /// `unnest` of one array.
     pub(crate) fn is_array(&self) -> bool {
         matches!(self.host, Host::Array { .. })
     }

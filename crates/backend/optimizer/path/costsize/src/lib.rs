@@ -858,9 +858,8 @@ fn pgrcolumnar_scan_col_fraction(
     (needed as f64 / total as f64).clamp(0.0, 1.0)
 }
 
-// The columnar model needs the footer facts plancat publishes for a
-// pgrcolumnar relation (granule count and per-column bytes); without them
-// the relation is priced by the heap-shaped arm as before.
+// The columnar model needs the footer facts plancat publishes (granule count
+// and per-column bytes); without them the heap-shaped arm prices the relation.
 fn pgrc_model_applies(run: &PlannerRun<'_>, rel: RelId) -> bool {
     let r = run.root.rel(rel);
     r.amflags & types_pathnodes::AMFLAG_PGRCOLUMNAR != 0
@@ -954,11 +953,8 @@ fn pgrc_qual(run: &mut PlannerRun<'_>, rel: RelId, rid: RinfoId) -> PgResult<(pg
 }
 
 /// The pgrc scan model over a granule subset.
-/// Prices the scan `path_id` of `rel` as if only `granules` of its granules
-/// were read (the zone walk's survivors), everything else as `cost_seqscan`'s
-/// pgrcolumnar arm prices it; `None` when the model does not apply to the
-/// relation (heap, fact-less pgrcolumnar). Returns the
-/// priced scan's run cost and the rows it scans.
+/// Prices the scan `path_id` of `rel` as `cost_seqscan` does, but as if only `granules` of its granules were read (the
+/// zone walk's survivors); `None` when the model does not apply to the relation.
 pub fn pgrc_scan_cost_over_granules(
     run: &mut PlannerRun<'_>,
     rel: RelId,
@@ -1131,10 +1127,7 @@ pub fn cost_seqscan(
     };
     startup_cost += target_startup;
 
-    // A pgrcolumnar relation with published facts is
-    // priced by the columnar scan model (granule census, per-class quals,
-    // decode and io terms); the heap-shaped arm below is for heap and
-    // fact-less pgrcolumnar relations, unchanged.
+    // A pgrcolumnar relation with published facts is priced by the columnar scan model.
     let (disk_run_cost, mut cpu_run_cost) = if pgrc_model_applies(run, rel) {
         let sealed = pgrc_sealed_tuples(run.root.rel(rel));
         let sealed_rows = if tuples > 0.0 { rows * (sealed / tuples) } else { rows };

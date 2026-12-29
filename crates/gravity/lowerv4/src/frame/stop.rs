@@ -143,7 +143,6 @@ pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], 
     let (l_old, l_new) = (b.create_block(&[]), b.create_block(&[]));
     b.cond_br(again, (l_old, &[]), (l_new, &[]));
     b.switch_to(l_new);
-    // what the row's columns are read into here serves no read past the join
     let memo = env.memo.fork();
     let new = eval(b, env);
     env.memo.restore(memo);
