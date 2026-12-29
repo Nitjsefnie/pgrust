@@ -16680,8 +16680,8 @@
     3125
   ],
   "crates/gravity/lowerv4/src/ops/sort/strategies/resident.rs": [
-    3243,
-    11867
+    3233,
+    11913
   ],
   "crates/gravity/lowerv4/src/ops/sort/strategies/walk.rs": [
     6850,
@@ -16976,8 +16976,8 @@
     4425
   ],
   "crates/gravity/lowerv4/src/rep/keylane.rs": [
-    14947,
-    35268
+    14946,
+    35267
   ],
   "crates/gravity/lowerv4/src/rep/mod.rs": [
     5313,
