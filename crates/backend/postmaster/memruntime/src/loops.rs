@@ -19,6 +19,8 @@ pub struct IdleHooks {
     /// What the process caches keep for no running statement given back (the parked slot sets and regions, the part cache
     /// to its trim target, the allocator's retained memory).
     pub release_caches: fn(),
+    /// What single entries of the caches keep unused for long given back, whatever else runs (paced by its owner).
+    pub release_unused: fn(),
     /// The build-buffer pool's kept pages given back (the buffers stay kept).
     pub release_kept: fn(),
     /// A release past the governor's bar done, and an idle release done (their counts and report lines).
@@ -47,6 +49,7 @@ pub fn idle_loop(h: &IdleHooks) -> ! {
             (h.release_caches)();
             (h.pressure_released)();
         }
+        (h.release_unused)();
         let last = (h.last_ms)();
         if !mempolicy::keep::idle_due(last, done, (h.now_ms)(), (h.idle_ms)()) {
             continue;
@@ -66,6 +69,7 @@ mod tests {
     /// What `on_ladder_thread` read in the loop's reclaimer tick and in its idle release (bit 0: read; bit 1: true).
     static TICK: AtomicU8 = AtomicU8::new(0);
     static IDLE: AtomicU8 = AtomicU8::new(0);
+    static UNUSED: AtomicU8 = AtomicU8::new(0);
 
     fn read(at: &AtomicU8) {
         at.store(1 | (memledger::ladder_pass::on_ladder_thread() as u8) << 1, Relaxed);
@@ -78,6 +82,9 @@ mod tests {
     }
     fn caches() {
         read(&IDLE);
+    }
+    fn unused() {
+        read(&UNUSED);
     }
     fn nothing() {}
     fn one() -> u64 {
@@ -95,6 +102,7 @@ mod tests {
         last_ms: one,
         now_ms: later,
         release_caches: caches,
+        release_unused: unused,
         release_kept: nothing,
         pressure_released: nothing,
         idle_released: nothing,
@@ -106,10 +114,10 @@ mod tests {
     fn the_loops_tick_and_idle_release_run_on_the_ladder_thread() {
         std::thread::spawn(|| idle_loop(&HOOKS));
         let t0 = std::time::Instant::now();
-        while (TICK.load(Relaxed) == 0 || IDLE.load(Relaxed) == 0) && t0.elapsed() < Duration::from_secs(10) {
+        while (TICK.load(Relaxed) == 0 || IDLE.load(Relaxed) == 0 || UNUSED.load(Relaxed) == 0) && t0.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!((TICK.load(Relaxed), IDLE.load(Relaxed)), (3, 3), "both read true on the marked loop thread");
+        assert_eq!((TICK.load(Relaxed), IDLE.load(Relaxed), UNUSED.load(Relaxed)), (3, 3, 3), "each reads true on the marked loop thread");
         assert!(!memledger::ladder_pass::on_ladder_thread(), "the starting thread is no ladder thread");
     }
 }

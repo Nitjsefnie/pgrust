@@ -963,9 +963,8 @@ pub mod reuse {
         mcx::give_back_caches();
     }
 
-    /// The idle loop's mechanisms (memruntime's `loops::idle_loop` runs the loop on this thread and asks the memory policy
-    /// when each step is due): memory step 5b's reclaimer while it applies, the release past the governor's bar, and the
-    /// idle release.
+    /// The idle loop's mechanisms (memruntime's `loops::idle_loop` runs it on this thread, asking the memory policy when each
+    /// is due): step 5b's reclaimer while it applies, the release past the governor's bar, the unused parts', the idle one.
     static IDLE_HOOKS: memruntime::loops::IdleHooks = memruntime::loops::IdleHooks {
         reclaim_applies: gravity_driver::mem::reclaim::applies,
         reclaim_tick: reclaim_tick,
@@ -974,6 +973,7 @@ pub mod reuse {
         last_ms,
         now_ms,
         release_caches: release_process_caches,
+        release_unused: crate::memory_budget::release_idle_parts,
         release_kept,
         pressure_released,
         idle_released,

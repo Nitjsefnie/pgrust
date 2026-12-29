@@ -15,11 +15,11 @@ use crate::testpart::{build_part, seq_i64_col, BuiltPart, PartSpec};
 
 use super::ArenaBuf;
 
-fn small_part() -> BuiltPart {
+pub(super) fn small_part() -> BuiltPart {
     build_part(&PartSpec::new(9_000, vec![seq_i64_col(1, 9_000)]))
 }
 
-fn opener(b: &BuiltPart, dev: u64, ino: u64) -> impl FnOnce() -> crate::ReadResult<Box<dyn PartIo>> {
+pub(super) fn opener(b: &BuiltPart, dev: u64, ino: u64) -> impl FnOnce() -> crate::ReadResult<Box<dyn PartIo>> {
     let io = b.mem_io(dev, ino);
     move || Ok(Box::new(io) as Box<dyn PartIo>)
 }
@@ -28,7 +28,7 @@ fn opener(b: &BuiltPart, dev: u64, ino: u64) -> impl FnOnce() -> crate::ReadResu
 /// runs one binary's tests on parallel threads, and a boundary from another test between one test's uses put its later
 /// use in a newer statement (d3109's trim order read [3, 2, 0, 1] for [3, 2, 1, 0]). Every test that calls
 /// `statement_boundary` holds this for its whole body.
-static EPOCH_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static EPOCH_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn epoch_test() -> std::sync::MutexGuard<'static, ()> {
     EPOCH_TESTS.lock().unwrap_or_else(|p| p.into_inner())
