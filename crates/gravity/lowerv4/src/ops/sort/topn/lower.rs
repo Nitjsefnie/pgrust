@@ -15,7 +15,7 @@ use gravity_decompose::ops::shared::sort::{SortDesc, SortForm};
 use gravity_decompose::{Op, Source};
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{Block, ConvOp, IntBinOp, IntCond, Type, Value};
-use gravity_kernels::host_abi::{sk_key, sk_null, FORM_BOUND_MAX, FORM_BOUND_SHIFT, FORM_COUNT_TOPK, FORM_NULLKEY_SHIFT, FORM_RUNS, FORM_TIES, SK_CMP, SK_DESC, SK_FLOAT, SK_HEAP, SK_NULLS_FIRST, SK_SLOT, SK_TEXT, SK_UNSIGNED, SK_TEXT_COLL_SHIFT, SK_TEXT_LANE_SHIFT, SK_TEXT_SITE_SHIFT, SK_TEXT_SLOT_SHIFT};
+use gravity_kernels::host_abi::{sk_key, sk_null, FORM_BOUND_MAX, FORM_BOUND_SHIFT, FORM_COUNT_TOPK, FORM_NULLKEY_SHIFT, FORM_RUNS, FORM_TIES, SK_CMP, SK_DESC, SK_FLOAT, SK_HEAP, SK_NULLS_FIRST, SK_SLOT, SK_TEXT, SK_TEXT_COLL_SHIFT, SK_TEXT_LANE_SHIFT, SK_TEXT_SITE_SHIFT, SK_TEXT_SLOT_SHIFT};
 use gravity_program::{LifeId, Pipeline, Rep};
 use mcx::{CollectIn, GrowIn, PgBox, PgVec};
 use types_nodes::primnodes::OUTER_VAR;
@@ -287,7 +287,7 @@ pub(crate) fn sort_words_upto<'g>(px: &Px<'g, '_>, k: usize, rec: &GroupRec<'_, 
                         form = ((f as u64) + 1) << FORM_NULLKEY_SHIFT;
                         sk_null(i + 1)
                     });
-                    sk_key(word) | null_bit | float | cmp
+                    sk_key(word) | null_bit | float | crate::ops::sort::topn::copy_words::unsigned_word(rec, i) | cmp
                 }
             }
             }
@@ -373,7 +373,7 @@ pub(crate) fn key_words<'g>(px: &Px<'g, '_>, rec: &GroupRec<'_, '_>) -> (PgVec<'
                 // a float by its total order (V4R-111); an unsigned 8-byte by-value image (pg_lsn, xid8) unsigned (V4R-135, D466).
                 // D2474: a by-reference one (macaddr8) keys by rep.hosted.order.fixed's word, already signed-comparable
                 let float = if matches!(kd.kind, KeyKind::F32 | KeyKind::F64) { SK_FLOAT } else { 0 };
-                let unsigned = if rec.tfs[i].image.is_unsigned_word() && rec.tfs[i].typlen == 8 && rec.tfs[i].byval { SK_UNSIGNED } else { 0 };
+                let unsigned = crate::ops::sort::topn::copy_words::unsigned_word(rec, i);
                 // the image's NULL bit is the key's index, not its word's (a text key before it takes more words, D456)
                 let null_bit = rec.flags_word().map_or(0, |f| {
                     form |= ((f as u64) + 1) << FORM_NULLKEY_SHIFT;

@@ -5,7 +5,7 @@
 //! compares by its type's btree comparator through fmgr (SK_CMP, D1165), resolved at lowering (`gravity_fn::resolved`).
 //! A hosted key the record keeps only as its Fp128 has no copy to order and refuses D1165. Owner M6-HOSTED.
 use gravity_abi::breaker::KeyKind;
-use gravity_kernels::host_abi::{sk_key_cmp, sk_slot_cmp, SK_CMP, SK_HEAP, SK_NAME, SK_TEXT, SK_TEXT_COLL_SHIFT, SK_TEXT_SITE_SHIFT, SK_TEXT_SLOT_SHIFT};
+use gravity_kernels::host_abi::{sk_key_cmp, sk_slot_cmp, SK_CMP, SK_HEAP, SK_NAME, SK_TEXT, SK_TEXT_COLL_SHIFT, SK_TEXT_SITE_SHIFT, SK_TEXT_SLOT_SHIFT, SK_UNSIGNED};
 use gravity_decompose::ops::shared::agg::KeyDecl;
 use gravity_decompose::catalog::typefacts::{KeyColl, TypeFacts};
 use gravity_ir::Value;
@@ -93,6 +93,12 @@ fn cmp_word(px: &Px<'_, '_>, rec: &GroupRec<'_, '_>, i: usize, slot: u64, node: 
 /// Back: the bits to or into the key word's sort word.
 pub(crate) fn enum_word(px: &Px<'_, '_>, rec: &GroupRec<'_, '_>, i: usize, node: i32, opno: Option<u32>) -> u64 {
     SK_CMP | (cmp_word(px, rec, i, 0, node, opno, 0) & 0xff << SK_TEXT_SITE_SHIFT)
+}
+
+/// `SK_UNSIGNED` for key `i` whose word orders unsigned: an 8-byte by-value one (pg_lsn, xid8).
+pub(crate) fn unsigned_word(rec: &GroupRec<'_, '_>, i: usize) -> u64 {
+    let t = &rec.tfs[i];
+    if t.image.is_unsigned_word() && t.typlen == 8 && t.byval { SK_UNSIGNED } else { 0 }
 }
 
 /// A hosted key (its hash arm rep.hosted.hash: an array, a record, a range, ...) the record keeps only as its Fp128: those
