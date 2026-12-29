@@ -11,22 +11,20 @@ pub(crate) mod num_word;
 pub(crate) mod raw;
 pub mod strategies;
 
-/// Whether the statement runs again without the columns' scales when a value has another one (`num_word::raise`).
+/// Whether an aggregate reads a column's values at the column's scale (`num_word::raise`).
+pub(crate) fn scaled(gx: &crate::graph::Gx<'_, '_>) -> bool {
+    let groups = gx.graph.groups.iter().chain(gx.graph.streams.iter());
+    groups
+        .flat_map(|g| g.aggs.iter())
+        .any(|a| a.scale != gravity_decompose::ops::shared::sort::NO_SCALE)
+}
+
+/// Whether the statement runs again without the columns' scales when a value has another one.
 pub(crate) fn scale_licence(gx: &crate::graph::Gx<'_, '_>) -> bool {
     use gravity_decompose::effects::{licence, Departure, Effects};
-    let mut aggs = gx
-        .graph
-        .groups
-        .iter()
-        .chain(gx.graph.streams.iter())
-        .flat_map(|g| g.aggs.iter());
-    aggs.any(|a| a.scale != gravity_decompose::ops::shared::sort::NO_SCALE)
-        && licence(
-            Effects {
-                acts: gx.graph.acts,
-                ..Effects::RAISES
-            },
-            Departure::Ahead,
-        )
-        .is_ok()
+    let e = Effects {
+        acts: gx.graph.acts,
+        ..Effects::RAISES
+    };
+    scaled(gx) && licence(e, Departure::Ahead).is_ok()
 }

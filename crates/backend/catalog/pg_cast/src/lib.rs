@@ -2,6 +2,9 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
+mod scales;
+pub use scales::other_scales;
+
 use datum::Datum;
 use mcx::Mcx;
 use pg_depend::{DependencyType, ObjectAddress};

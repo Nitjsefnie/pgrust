@@ -327,6 +327,7 @@ backend/catalog/objectaccess/src/lib.rs	OBJECT_ACCESS_HOOK	non-session
 backend/catalog/objectaccess/src/lib.rs	OBJECT_ACCESS_HOOK_STR	non-session
 backend/catalog/objectaccess/src/tests.rs	CALLS	non-session
 backend/catalog/objectaccess/src/tests.rs	STR_CALLS	non-session
+backend/catalog/pg_cast/src/scales.rs	KNOWN	non-session
 backend/catalog/pg_depend/src/lib.rs	CREATING_EXTENSION	non-session
 backend/catalog/pg_depend/src/lib.rs	CURRENT_EXTENSION_OBJECT	non-session
 backend/catalog/pg_enum/src/lib.rs	NEXT_PG_ENUM_OID	non-session

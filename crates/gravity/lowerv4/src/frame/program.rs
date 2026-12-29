@@ -470,6 +470,9 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
             pipelines[i].recheck = true;
         }
     }
+    if let Some(i) = mechs.iter().position(|m| m.k == px.gx.graph.root as usize) {
+        pipelines[i].scaled = crate::ops::agg::numeric::scaled(px.gx);
+    }
     // D3788: a pipeline a declared lazy group waits past only because it raises and acts nowhere (build_class
     // `raise_only`, `Px::lazy_raises`) runs ahead of PostgreSQL's order unchecked: tagged as `Px::ahead_unchecked` tags,
     // where EXPLAIN names its node

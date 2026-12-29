@@ -616,7 +616,8 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         };
         crate::phases::mark("admit");
         // v5 errorhold: a licensed SELECT into another receiver goes to the portal path, which re-runs into it (`admit::entry`)
-        if !remote && !debug && rechecks(a, pstmt_s) {
+        // the portal path starts it without the columns' scales
+        if (!remote && !debug && rechecks(a, pstmt_s)) || off_scales(a)? {
             return Ok(None);
         }
         grant_start();

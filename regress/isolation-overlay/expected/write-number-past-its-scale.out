@@ -1,0 +1,70 @@
+Parsed test spec with 1 sessions
+
+starting permutation: insert grouped update with next sent prepared function into
+step insert: insert into wur select 9, sum(p) from wup; select * from wur;
+g|              s
+-+---------------
+9|123456897.03456
+(1 row)
+
+step grouped: insert into wur select g, avg(p) from wup group by g returning *;
+g|                   s
+-+--------------------
+0|  2.2042857142857143
+2|8818344.430714285714
+1|  2.7590350000000000
+(3 rows)
+
+step update: update wur set s = (select max(p) from wup where wup.g = wur.g) where g < 9; select * from wur order by g;
+g|              s
+-+---------------
+0|           4.88
+1|              7
+2|    123456789.5
+9|123456897.03456
+(4 rows)
+
+step with: with w as (insert into wur select 7, min(p) from wup returning s) select s, (select sum(p) from wup) from w;
+   s|            sum
+----+---------------
+-3.3|123456897.03456
+(1 row)
+
+step next: select nextval('wuq'), sum(p) from wup;
+nextval|            sum
+-------+---------------
+      1|123456897.03456
+(1 row)
+
+step sent: select 'first' union all select sum(p)::text from wup;
+?column?       
+---------------
+first          
+123456897.03456
+(2 rows)
+
+step prepared: prepare w(int4) as insert into wur select $1, sum(p) from wup where g < $1 returning *; execute w(1); execute w(2); deallocate w;
+g|    s
+-+-----
+1|30.86
+(1 row)
+
+g|       s
+-+--------
+2|75.00456
+(1 row)
+
+step function: create function pg_temp.f() returns numeric language plpgsql as 'declare r numeric; begin insert into wur select 5, sum(p) from wup returning s into r; return r; end'; select pg_temp.f(), pg_temp.f();
+              f|              f
+---------------+---------------
+123456897.03456|123456897.03456
+(1 row)
+
+step into: create temp table wut as select g, sum(p) from wup group by g; select * from wut order by g; drop table wut;
+g|         sum
+-+------------
+0|       30.86
+1|    44.14456
+2|123456822.03
+(3 rows)
+
