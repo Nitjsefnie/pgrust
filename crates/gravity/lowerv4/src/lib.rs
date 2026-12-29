@@ -110,7 +110,8 @@ pub(crate) fn lower_in<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<
         Err(r) if retry && matches!(r.reason, Reason::Shape { .. } | Reason::NotBuilt { .. }) && plan.reset() => {
             let again = gravity_decompose::facts::order::lowering(graph, || memo::scoped(graph, || lower_scoped(arena, mcx, graph, facts, catalog, plan, opts, None, true)));
             match again {
-                Ok(l) => {
+                Ok(mut l) => {
+                    l.descs.write.unrechecked = true;
                     fires::fire("write.lazy_recheck"); // shapecheck fire signal: a refused write statement served with no recheck
                     // the all-blockers mode reports as the mode-off lowering ends: a served statement has no blocker
                     if let Some(report) = diag {

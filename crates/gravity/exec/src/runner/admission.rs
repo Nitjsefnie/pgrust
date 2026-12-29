@@ -227,26 +227,25 @@ pub fn admit_unkeyed(b: &mut Backend, pstmt: &'static PlannedStmt<'static>, para
     Ok(slot)
 }
 
-/// Re-plan and retry (planner replan.rs): whether the decomposition or the lowering refuses `pstmt`, asked at the end of
-/// its planning as an EXPLAIN asks (nothing runs; the lowered program stays in the cache for the execution). A refusal of
-/// any later stage is this execution's, no other plan's to cure, and an error is left to
-/// the execution, but for one that would not come again there.
-pub fn plan_refused(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<bool> {
+/// Re-plan and retry (planner replan.rs): how the decomposition and the lowering take `pstmt`, asked at the end of
+/// its planning as an EXPLAIN asks (nothing runs; the lowered program stays in the cache for the execution). A refusal of any
+/// later stage is this execution's, no other plan's to cure, and an error that comes again there is left to the execution.
+pub fn plan_fit(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<gravity_entry_seams::Fit> {
+    use gravity_entry_seams::Fit;
     struct Restore(bool);
     impl Drop for Restore {
-        fn drop(&mut self) {
-            admit::explain_only(self.0);
-        }
+        fn drop(&mut self) { admit::explain_only(self.0); }
     }
     let pstmt = super::raw::current_stmt(pstmt);
     if !admit::offered(pstmt) {
-        return Ok(false);
+        return Ok(Fit::Served);
     }
     let _mark = Restore(admit::explain_only(true));
-    match crate::with_backend(|b| admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true)).map(|a| a.is_some())) {
-        Some(Ok(false)) => Ok(REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s)))),
+    match crate::with_backend(|b| admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true)).map(|a| a.map(|a| a.program.write.unrechecked))) {
+        Some(Ok(None)) if REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s))) => Ok(Fit::Refused),
+        Some(Ok(Some(true))) => Ok(Fit::Unrechecked),
         Some(Err(e)) if gravity_hosts::comes_once(&e) => Err(e),
-        _ => Ok(false),
+        _ => Ok(Fit::Served),
     }
 }
 

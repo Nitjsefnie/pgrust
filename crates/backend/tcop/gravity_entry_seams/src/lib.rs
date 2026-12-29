@@ -31,9 +31,17 @@ seam_core::seam!(
 );
 
 seam_core::seam!(
-    /// Re-plan and retry: whether Gravity refuses `pstmt` for its shape, asked at the end of its planning (nothing runs).
-    pub fn plan_refused<'p, 'a>(pstmt: &'p PlannedStmt<'a>, params: ParamListHandle) -> PgResult<bool>
+    /// Re-plan and retry: how Gravity takes `pstmt`, asked at the end of its planning.
+    pub fn plan_fit<'p, 'a>(pstmt: &'p PlannedStmt<'a>, params: ParamListHandle) -> PgResult<Fit>
 );
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Served,
+    /// A row another session changed ends it.
+    Unrechecked,
+    Refused,
+}
 
 seam_core::seam!(
     /// Re-plan and retry: a statement's plan is one made under `settings`, its first plan refused.
