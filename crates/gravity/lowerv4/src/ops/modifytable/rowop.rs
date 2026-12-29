@@ -522,7 +522,7 @@ fn shares(s: &WritePlan, p: &WritePlan, several: bool) -> bool {
     if !several {
         return s == p;
     }
-    let WritePlan { target_rel, indexes, cmd, lock, wait, conflict, arbiters, route, old, sys, sys_header, cte, sys_old, epq_ir, checks_of, defer, whole } = s;
+    let WritePlan { target_rel, indexes, cmd, lock, wait, conflict, arbiters, route, old, sys, sys_header, cte, sys_old, epq_ir, checks_of, defer, whole, unrechecked: _ } = s;
     let route = match (route, &p.route) {
         (Some(a), Some(b)) => a.root == b.root && a.moves == b.moves && b.leaves.is_empty(),
         _ => false,

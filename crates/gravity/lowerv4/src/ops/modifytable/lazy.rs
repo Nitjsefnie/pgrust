@@ -15,8 +15,8 @@
 //!
 //! Served: an UPDATE or DELETE of one result relation that is no view, the target's junk ctid in the child's
 //! projection. A MERGE, a row lock and a write of several result relations keep their forms and refusals.
-//! shortcut: a recheck fails the statement instead of rerunning the plan; a shape that meets concurrent updates in
-//! practice wants its own admitted form.
+//! The planner takes another plan, one with a served recheck, where it costs no more than a few times this one (planner
+//! replan.rs `RECHECK_WORTH`).
 use gravity_decompose::ops::shared::modifytable::{Member, WriteDesc};
 use gravity_decompose::{Am, Op, PipelineGraph, Source};
 use gravity_program::Cmd;

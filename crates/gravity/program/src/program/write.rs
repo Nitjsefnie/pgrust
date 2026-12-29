@@ -78,15 +78,15 @@ pub struct WritePlan {
     pub arbiters: ArenaVec<u32>,
     /// A write routed through a partitioned parent (`hosts/src/write_route.rs`): the leaves as admitted.
     pub route: Option<RoutePlan>,
-    /// M4-RET R4a (V4R-286): an UPDATE whose RETURNING reads OLD: after Done the host fetches the version it replaced into
+    /// An UPDATE whose RETURNING reads OLD: after Done the host fetches the version it replaced into
     /// the write site's successor (driver dml.rs); off, no fetch.
     pub old: bool,
-    /// D774 (M4-CLOSE B3): a RETURNING that reads the written row's system columns: after Done the host hands `ctid`,
+    /// A RETURNING that reads the written row's system columns: after Done the host hands `ctid`,
     /// `xmin`, `cmin`, `xmax`, `cmax` and `tableoid` into the site after the old site (driver dml.rs `Writer::sys`);
     /// `sys_header` when it reads xmin .. cmax (a row PostgreSQL returns from a virtual slot then errors); off, nothing.
     pub sys: bool,
     pub sys_header: bool,
-    /// M8-WRITE (the CTE-write seam): a data-modifying CTE's write (its ModifyTable's `canSetTag` false): the statement's
+    /// A data-modifying CTE's write (its ModifyTable's `canSetTag` false): the statement's
     /// completion tag and row count are the main statement's (SELECT n over the rows sent), not this write's Done rows.
     pub cte: bool,
     /// V4R-501: a RETURNING that reads OLD's system columns: the old site (`old`) carries six more cells after the row's,
@@ -102,6 +102,8 @@ pub struct WritePlan {
     pub defer: bool,
     /// A DELETE of every row of its target that the statement's snapshot sees (decompose `deletes_all`).
     pub whole: bool,
+    /// A row that needs a recheck ends the statement (lowerv4 ops/modifytable/lazy.rs).
+    pub unrechecked: bool,
 }
 
 /// One admitted leaf of a routed write: the host re-reads it under the leaf's lock at the first row routed there.
@@ -132,7 +134,7 @@ pub enum Conflict {
 }
 
 impl WritePlan {
-    pub const SELECT: WritePlan = WritePlan { target_rel: 0, indexes: ArenaVec::new_in(ArenaRef::EMPTY), cmd: Cmd::Select, lock: LockKind::None, wait: WaitPolicy::Block, conflict: Conflict::None, arbiters: ArenaVec::new_in(ArenaRef::EMPTY), route: None, old: false, sys: false, sys_header: false, cte: false, sys_old: false, epq_ir: false, checks_of: 0, defer: false, whole: false };
+    pub const SELECT: WritePlan = WritePlan { target_rel: 0, indexes: ArenaVec::new_in(ArenaRef::EMPTY), cmd: Cmd::Select, lock: LockKind::None, wait: WaitPolicy::Block, conflict: Conflict::None, arbiters: ArenaVec::new_in(ArenaRef::EMPTY), route: None, old: false, sys: false, sys_header: false, cte: false, sys_old: false, epq_ir: false, checks_of: 0, defer: false, whole: false, unrechecked: false };
 
     pub fn write(a: ArenaRef, cmd: Cmd, target_rel: u32, indexes: &[IndexPlan]) -> WritePlan {
         let mut ix = ArenaVec::with_capacity_in(indexes.len(), a);
@@ -143,7 +145,7 @@ impl WritePlan {
     }
 
     pub const fn locking(target_rel: u32, lock: LockKind, wait: WaitPolicy) -> WritePlan {
-        WritePlan { target_rel, indexes: ArenaVec::new_in(ArenaRef::EMPTY), cmd: Cmd::Select, lock, wait, conflict: Conflict::None, arbiters: ArenaVec::new_in(ArenaRef::EMPTY), route: None, old: false, sys: false, sys_header: false, cte: false, sys_old: false, epq_ir: false, checks_of: 0, defer: false, whole: false }
+        WritePlan { target_rel, indexes: ArenaVec::new_in(ArenaRef::EMPTY), cmd: Cmd::Select, lock, wait, conflict: Conflict::None, arbiters: ArenaVec::new_in(ArenaRef::EMPTY), route: None, old: false, sys: false, sys_header: false, cte: false, sys_old: false, epq_ir: false, checks_of: 0, defer: false, whole: false, unrechecked: false }
     }
 
     /// The same plan with an ON CONFLICT action over `arbiters`.
@@ -184,7 +186,7 @@ impl WritePlan {
         for i in self.indexes.iter() {
             ix.push(i.copy_in(a));
         }
-        WritePlan { target_rel: self.target_rel, indexes: ix, cmd: self.cmd, lock: self.lock, wait: self.wait, conflict: self.conflict, arbiters: copy_vec(&self.arbiters, a), route: self.route.as_ref().map(|r| RoutePlan { root: r.root, leaves: copy_vec(&r.leaves, a), moves: copy_vec(&r.moves, a) }), old: self.old, sys: self.sys, sys_header: self.sys_header, cte: self.cte, sys_old: self.sys_old, epq_ir: self.epq_ir, checks_of: self.checks_of, defer: self.defer, whole: self.whole }
+        WritePlan { target_rel: self.target_rel, indexes: ix, cmd: self.cmd, lock: self.lock, wait: self.wait, conflict: self.conflict, arbiters: copy_vec(&self.arbiters, a), route: self.route.as_ref().map(|r| RoutePlan { root: r.root, leaves: copy_vec(&r.leaves, a), moves: copy_vec(&r.moves, a) }), old: self.old, sys: self.sys, sys_header: self.sys_header, cte: self.cte, sys_old: self.sys_old, epq_ir: self.epq_ir, checks_of: self.checks_of, defer: self.defer, whole: self.whole, unrechecked: self.unrechecked }
     }
 
     pub fn arena_bytes(&self) -> usize {

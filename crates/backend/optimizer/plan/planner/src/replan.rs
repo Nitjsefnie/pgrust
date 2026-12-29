@@ -1,8 +1,10 @@
-//! Re-plan and retry: a plan Gravity refuses is planned again under other planner settings, and the cheapest plan it
-//! admits is the statement's. At the planner's one entry, so every road that plans takes it (the simple and extended
-//! protocols, EXECUTE, SPI, EXPLAIN, a cursor, CREATE TABLE AS), a write as well as a read: nothing has run yet, and any
-//! plan of a query is an answer PostgreSQL could give (the order of rows without an ORDER BY is the plan's, there too).
+//! Re-plan and retry: a plan Gravity refuses, or a write's without a recheck (`Fit::Unrechecked`), is planned again
+//! under other planner settings, and the cheapest plan it admits is the statement's. At the planner's one entry, so
+//! every road that plans takes it (the simple and extended protocols, EXECUTE, SPI, EXPLAIN, a cursor, CREATE TABLE
+//! AS), a write as well as a read: nothing has run yet, and any plan of a query is an answer PostgreSQL could give
+//! (the order of rows without an ORDER BY is the plan's, there too).
 
+use gravity_entry_seams::Fit;
 use mcx::Mcx;
 use types_error::PgResult;
 use types_nodes::parsenodes::{Query, RTEKind};
@@ -11,10 +13,9 @@ use types_nodes::{Node, NodeTag};
 use types_portal::ParamListHandle;
 
 /// The settings the other plans are made under: `(defaults, settings)`, `defaults` first turning every plan-method switch
-/// back on that the session turned off (`METHODS`). Each steers the planner away from a node family (or two) whose shapes
-/// the lowering may refuse. `RIGHT_SEMI` is no setting of the server's: the planner proposes no right semi join, whose rows
-/// carry its probe side's columns only in some places (a write's or a row lock's junk among them); the plain semi join of the
-/// same two relations is always proposed beside it.
+/// back on (`METHODS`). Each steers the planner away from a node family whose shapes the lowering may refuse. `RIGHT_SEMI`
+/// is no setting of the server's: the planner proposes no right semi join, whose rows carry its probe side's columns only
+/// in some places (a write's or a row lock's junk among them); the plain semi join is always proposed beside it.
 const SETTINGS: &[(bool, &[(&str, &str)])] = &[
     (false, &[(RIGHT_SEMI, "off")]),
     (false, &[(RIGHT_SEMI, "off"), ("enable_nestloop", "off")]),
@@ -37,6 +38,9 @@ const SETTINGS: &[(bool, &[(&str, &str)])] = &[
 ];
 
 const RIGHT_SEMI: &str = "right semi joins";
+
+/// How many times the cost of a write's plan without a recheck one with it may have.
+const RECHECK_WORTH: f64 = 5.0;
 
 /// Right semi joins proposed again when it drops, an error's way out included.
 struct Proposed;
@@ -78,11 +82,12 @@ fn cost(p: &PlannedStmt<'_>) -> f64 {
 /// The planner's entry (`planner_seams::planner`).
 pub(crate) fn plan<'mcx>(mcx: Mcx<'mcx>, parse: &'mcx mut Query<'mcx>, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
     // the planner scribbles on its Query: the copy other plans are made from is taken first
-    let spare = if gravity_entry_seams::plan_refused::is_installed() && may_differ(parse) { Some(copyfuncs::copy_query(mcx, parse)?) } else { None };
+    let spare = if gravity_entry_seams::plan_fit::is_installed() && may_differ(parse) { Some(copyfuncs::copy_query(mcx, parse)?) } else { None };
     let first = crate::planner(mcx, parse, query_string, cursor_options, bound_params)?;
-    match spare {
-        Some(q) if gravity_entry_seams::plan_refused::call(&first, bound_params)? => again(mcx, &q, first, query_string, cursor_options, bound_params),
-        _ => Ok(first),
+    let Some(q) = spare else { return Ok(first) };
+    match gravity_entry_seams::plan_fit::call(&first, bound_params)? {
+        Fit::Served => Ok(first),
+        fit => again(mcx, &q, first, fit, query_string, cursor_options, bound_params),
     }
 }
 
@@ -111,11 +116,11 @@ fn repeats_volatile(n: Node<'_>, inner: bool) -> PgResult<bool> {
     Ok(false)
 }
 
-/// The cheapest admitted plan of `q` under `SETTINGS`; `first`, the refused plan, when none is admitted, so the statement
-/// ends in its first refusal.
+/// The cheapest admitted plan of `q` under `SETTINGS`, with a recheck if `RECHECK_WORTH` allows it; `first` when none is
+/// better, so a refused statement ends in its first refusal.
 #[cold]
 #[inline(never)]
-fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
+fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, fit: Fit, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
     let mut plans = Vec::new(); // alloc: Cold
     for set in SETTINGS {
         let input = mcx::leak_in(mcx::alloc_in(mcx, copyfuncs::copy_query(mcx, q)?)?);
@@ -138,8 +143,8 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, query_
         plans.push((planned?, set));
     }
     plans.sort_by(|a, b| cost(&a.0).total_cmp(&cost(&b.0)));
-    // a setting that changed nothing gives a refused plan again: the same cost, not asked twice
-    let mut refused = vec![cost(&first)]; // alloc: Cold
+    // a setting that changed nothing gives a plan again: the same cost, not asked twice
+    let mut asked = vec![cost(&first)]; // alloc: Cold
     let repeats = |p: &PlannedStmt<'_>| -> PgResult<bool> {
         for t in p.planTree.into_iter().chain(p.subplans.iter().flatten()) {
             if repeats_volatile(t, false)? {
@@ -149,14 +154,30 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, query_
         Ok(false)
     };
     let repeated = repeats(&first)?;
+    let mut limit = if fit == Fit::Unrechecked { cost(&first) * RECHECK_WORTH } else { f64::INFINITY };
+    let mut best = None;
     for (plan, set) in plans {
-        if refused.contains(&cost(&plan)) || !repeated && repeats(&plan)? {
+        if cost(&plan) > limit {
+            break;
+        }
+        if asked.contains(&cost(&plan)) || !repeated && repeats(&plan)? {
             continue;
         }
-        if gravity_entry_seams::plan_refused::call(&plan, bound_params)? {
-            refused.push(cost(&plan));
-            continue;
+        asked.push(cost(&plan)); // alloc: Cold
+        match gravity_entry_seams::plan_fit::call(&plan, bound_params)? {
+            Fit::Refused => {}
+            Fit::Unrechecked if limit.is_finite() => {}
+            Fit::Unrechecked => {
+                limit = cost(&plan) * RECHECK_WORTH;
+                best = Some((plan, set));
+            }
+            Fit::Served => {
+                best = Some((plan, set));
+                break;
+            }
         }
+    }
+    if let Some((plan, set)) = best {
         let mut named: Vec<String> = set.1.iter().map(|(n, v)| format!("{n}={v}")).collect(); // alloc: Cold
         if set.0 {
             named.insert(0, "plan methods at their defaults".to_string()); // alloc: Cold

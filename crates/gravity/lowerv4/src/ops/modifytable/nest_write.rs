@@ -508,11 +508,9 @@ pub(crate) fn dml_form(gx: &Gx<'_, '_>, k: usize, w: &WriteDesc<'_>) -> Option<u
     let union = gx.pipelines().inner_of(k, j).is_some_and(|ik| union_outer(gx, k, w, ik)) && nests().count() == 1;
     // D3826 (Hibernate's BulkManipulationTest: `delete from MANY_TO_MANY where IN_ID in (select ID from SIMPLE_1 where
     // (select count(*) from SIMPLE_2 where SIMPLE_1.ID = SIMPLE_1_ID) = 0 ..)`, PostgreSQL 18.6's Nested Loop whose outer
-    // scan filters by the correlated SubPlan, its inner the target's bitmap scan keyed by the outer row): or, before the
-    // target's nest, a per-row SubPlan step at the row over its own inner: the recheck runs it again over the outer's
-    // refetched row, its scans unsubstituted under the statement's snapshot (exec rerun/epq.rs `rescans`, D1478), as
-    // EvalPlanQual runs the SubPlan again in its fresh state
-    // or after it, or in the target's own inner (`plain`): it runs again over the target's newest version there
+    // scan filters by the correlated SubPlan): or a per-row SubPlan step at the row over its own inner, on either side of
+    // the target's nest or in the target's own inner (`plain`): the recheck runs it again over the refetched row, its scans
+    // unsubstituted under the statement's snapshot (exec rerun/epq.rs `rescans`, D1478), as EvalPlanQual does
     let sub = |o: &Op<'_>| matches!(o, Op::SubPlan(d) if d.site == gravity_decompose::ops::shared::subplan::SubSite::Row && matches!(d.form, gravity_decompose::ops::shared::subplan::SubForm::Nested { .. }));
     if pre().enumerate().any(|(i, o)| i != j && !matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_)) && !before(i, o) && !after(i, o) && !copy_after(i, o) && !ref_after(i, o) && !below(i, o) && !run(i, o) && !sub(o) && !(union && i == 0)) || !matches!(&p.ops[j], Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, .. })) {
         return None;
