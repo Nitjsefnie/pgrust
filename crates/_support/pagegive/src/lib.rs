@@ -94,6 +94,16 @@ pub unsafe fn give_back(lo: usize, len: usize, mapping: Mapping) -> core::ffi::c
         // SAFETY: the caller's contract; no whole 2 MiB-aligned range, so no table can be reclaimed
         return unsafe { libc::madvise(lo as *mut libc::c_void, len, libc::MADV_DONTNEED) };
     }
+    if let Mapping::Pool { .. } = mapping {
+        // mremap moves one mapping only, and the pool moves superpages: none has a mapping's end inside it
+        let (a, b) = (lo.next_multiple_of(PMD), (lo + len) / PMD * PMD);
+        if (a, b) != (lo, lo + len) {
+            // SAFETY: the caller's contract, over its range's parts; `end` takes less than a superpage
+            let end = |at: usize, len| unsafe { libc::madvise(at as *mut libc::c_void, len, libc::MADV_DONTNEED) };
+            // SAFETY: as above
+            return end(lo, a - lo) | unsafe { give_back(a, b - a, mapping) } | end(b, lo + len - b);
+        }
+    }
     let (extra, huge) = match mapping {
         Mapping::Allocator { huge } => (libc::MAP_NORESERVE, huge),
         Mapping::Accounted { huge } => (0, huge),
@@ -310,6 +320,26 @@ mod tests {
         // a kernel without anonymous VMA names (before 5.17) refuses the name and keeps the mapping
         let names = maps.contains("[anon:");
         assert!(named || !names, "no [anon:pgrust:pool] mapping at {lo:x}");
+        // SAFETY: the test's own mapping
+        unsafe { libc::munmap(base as *mut libc::c_void, len) };
+    }
+
+    #[test]
+    fn a_pool_give_back_leaves_no_mapping_edge_inside_a_superpage() {
+        let len = 5 * PMD;
+        let base = map(len);
+        let at = base.next_multiple_of(PMD) + 4096;
+        // SAFETY: page-aligned, inside the test's own mapping, bytes dead
+        let zero = unsafe {
+            core::ptr::write_bytes(base as *mut u8, 0x3C, len);
+            assert_eq!(give_back(at, 3 * PMD, Mapping::Pool { huge: true }), 0);
+            core::slice::from_raw_parts(at as *const u8, 3 * PMD)
+        };
+        assert!(zero.iter().all(|&b| b == 0));
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let edges = maps.lines().filter_map(|l| usize::from_str_radix(l.split('-').next()?, 16).ok());
+        let inside: Vec<_> = edges.filter(|&e| e > base && e < base + len && e % PMD != 0).collect();
+        assert!(inside.is_empty(), "{inside:x?} in {base:x}");
         // SAFETY: the test's own mapping
         unsafe { libc::munmap(base as *mut libc::c_void, len) };
     }

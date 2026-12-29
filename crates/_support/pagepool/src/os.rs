@@ -325,12 +325,9 @@ pub(crate) unsafe fn release_with(at: usize, len: usize, split: bool) -> c_int {
     }
 }
 
-/// D4760 (`pool_thp_partial` 2): `[at, at + len)` is about to be given back; where it covers a superpage only in part,
-/// a MADV_COLD over the part's first page splits that superpage's THP folio (the kernel splits a large folio a cold or
-/// pageout range covers in part; 7.0, measured: 32 of 32), so the give-back after frees and uncharges its pages instead
-/// of leaving a 2 MiB folio charged until a deferred split. The page is about to go anyway: deactivating it costs
-/// nothing. No call for whole superpages, and none where the call is refused (a kernel before 5.4: the give-back as
-/// before).
+/// D4760 (`pool_thp_partial` 2): `[at, at + len)` is about to be given back; where it covers a superpage only in part, a
+/// MADV_COLD over the part's first page splits that superpage's folio, so the give-back frees and uncharges its pages at
+/// once. A kernel before 5.4 refuses the call: the give-back as before.
 #[cfg(target_os = "linux")]
 pub(crate) fn split_partial(at: usize, len: usize) {
     const MADV_COLD: c_int = 20;
@@ -502,7 +499,7 @@ pub(crate) unsafe fn release_base(at: usize, len: usize) -> c_int {
     }
 }
 
-/// Move `[from, from + len)`'s pages to `to` (mremap). With `keep_from` the source stays mapped, empty.
+/// Move `[from, from + len)`'s pages to `to` (mremap). `keep_from`: the source stays mapped. Refused: `to` is open.
 /// # Safety
 /// Both ranges are the pool's own, page-aligned; the source is one mapping and nothing touches either during the call.
 pub(crate) unsafe fn move_pages(from: usize, to: usize, len: usize, keep_from: bool) -> bool {
@@ -510,13 +507,16 @@ pub(crate) unsafe fn move_pages(from: usize, to: usize, len: usize, keep_from: b
     {
         let flags = libc::MREMAP_MAYMOVE | libc::MREMAP_FIXED | if keep_from { MREMAP_DONTUNMAP } else { 0 };
         // SAFETY: the caller's contract; MREMAP_FIXED replaces only our own target range.
-        let p = unsafe { libc::mremap(from as *mut c_void, len, len, flags, to as *mut c_void) };
+        let moved = unsafe { libc::mremap(from as *mut c_void, len, len, flags, to as *mut c_void) } as usize == to;
         log::note(log::Op::Mremap, from, len, flags);
-        // the emptied source may have been a span's, on huge pages: whoever takes it next may be a block
-        if keep_from && p as usize == to && crate::base_block(from) {
+        if !moved {
+            // SAFETY: as above; the kernel unmaps the target before it looks at the source.
+            unsafe { open(to, len, crate::huge_from(to) <= to, c"pgrust:pool") };
+        } else if keep_from && crate::base_block(from) {
+            // the source may have been a span's, on huge pages: whoever takes it next may be a block
             advise_huge(from, len, false);
         }
-        p as usize == to
+        moved
     }
     #[cfg(not(target_os = "linux"))]
     {
