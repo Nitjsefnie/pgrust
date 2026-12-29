@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 concurrency:
   # one at a time, and the newest commit next: cancelling would leave a busy day without a profile
   group: pgo-profile-${{ github.ref }}

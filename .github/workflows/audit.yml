@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 concurrency:
   group: ${{ github.workflow == 'audit' && format('audit-{0}', github.event_name == 'push' && github.sha || github.ref) || format('audit-called-{0}', github.run_id) }}
   cancel-in-progress: true
