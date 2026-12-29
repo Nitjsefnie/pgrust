@@ -43,11 +43,13 @@ The recorded numbers (`.github/*.json`, `pyright-baseline.json`) move by themsel
 leave them alone in a pull request. `aggregate` is also red when a merge-conflict marker is committed, when `main` has a newer
 commit that defines a check (rebase), and when a commit's scope breaks the rule below.
 
-A direct push to `main` starts its checks only once it has landed. `git config core.hooksPath .githooks` makes git run rustfmt and
-clippy before such a push, on the crates it changes, and the tests that read every source for a site without its row or tag
-(`lint-determinism.sh` and `lint-alloc.sh` of `seams_init`, `gravity_lint`, the thread-local census of `session`), and refuse it
-on a finding; `python3 scripts/ci/rust_changed.py scans` runs those tests alone. Pushes to other branches go through unchecked.
-The hook in git's own folder still runs.
+A direct push to `main` starts its checks only once it has landed. `git config core.hooksPath .githooks` makes git run these before
+such a push, and refuse it on a finding; pushes to other branches go through unchecked. The hook in git's own folder still runs.
+
+- rustfmt and clippy on the crates it changes
+- the size record of each Rust file it changes
+- the tests that read every source for a site without its row or tag: `lint-determinism.sh` and `lint-alloc.sh` of `seams_init`,
+  `gravity_lint`, the thread-local census of `session` (`python3 scripts/ci/rust_changed.py scans` runs these alone)
 
 ### The instruction budget
 
