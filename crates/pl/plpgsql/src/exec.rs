@@ -1,9 +1,8 @@
 // pl_exec.c. Statement set: block (incl. EXCEPTION sections), assign,
 // if, loop/while/fori/fors, exit/continue, return, raise, assert, execsql
 // (incl. INTO [STRICT]), dynexecute, perform, getdiag(row_count).
-// Expressions ride SPI
-// plans (saved; plancache invalidation is loud per repo discipline) with the
-// simple-expression fast path over execexpr.
+// Expressions ride SPI plans (saved) with the simple-expression fast path
+// over execexpr.
 //
 // Documented divergences from C:
 // - Simple-expr ExprStates and cast ExprStates are cached per invocation
@@ -22,9 +21,11 @@
 // Std collections justified as in ast.rs (invocation-lifetime bookkeeping,
 // never per row on a steady path).
 mod context;
+mod extern_params;
 mod leaf;
 mod scratch;
 mod trigger_rows;
+use extern_params::*;
 pub(crate) use trigger_rows::{HeldRows, TriggerRows};
 pub use context::{FrameShared, StmtAt};
 pub(crate) use context::{attach_frame_context_at_catch, attach_frame_context_at_exit, frame_context_line_of};
@@ -1622,58 +1623,6 @@ impl<'mcx> nodes_core::NodeWalker<'mcx> for ExpandedReaderParams<'_> {
     }
 }
 
-// Dnos with a Param in the analyzed tree.
-struct ExternParamDnos(Vec<Dno>);
-
-impl<'mcx> nodes_core::NodeWalker<'mcx> for ExternParamDnos {
-    fn visit(&mut self, node: types_nodes::Node<'mcx>) -> PgResult<bool> {
-        if let Some(p) = node.as_param() {
-            let dno = p.paramid - 1;
-            if p.paramkind == types_nodes::primnodes::ParamKind::PARAM_EXTERN
-                && !self.0.contains(&dno)
-            {
-                self.0.push(dno);
-            }
-            return Ok(false);
-        }
-        if let Some(q) = node.as_query() {
-            return nodes_core::query_tree_walker(q, self, 0);
-        }
-        nodes_core::expression_tree_walker(node, self)
-    }
-
-    fn visit_query_ref(&mut self, q: &'mcx types_nodes::parsenodes::Query<'mcx>) -> PgResult<bool> {
-        nodes_core::query_tree_walker(q, self, 0)
-    }
-}
-
-fn referenced_param_dnos<'mcx>(
-    queries: &[types_nodes::parsenodes::Query<'mcx>],
-) -> PgResult<Vec<Dno>> {
-    let mut w = ExternParamDnos(Vec::new());
-    for q in queries {
-        nodes_core::query_tree_walker(q, &mut w, 0)?;
-    }
-    Ok(w.0)
-}
-
-// transformPLAssignStmt (analyze.c) hook-resolves the assignment target
-// first (so it heads the hook-resolved list) and drops its Param unless
-// indirection reads it. C fetches a paramnos member only when a Param
-// evaluates it (lazy plpgsql_param_fetch; plpgsql_param_compile steps), so
-// `r.f1 := $1` never runs pl_exec.c:6797's check on r.f1 — the RETURN does.
-fn drop_unread_assign_target<'mcx>(
-    paramnos: &mut Vec<Dno>,
-    queries: &[types_nodes::parsenodes::Query<'mcx>],
-) -> PgResult<()> {
-    if let Some(&target) = paramnos.first() {
-        if !referenced_param_dnos(queries)?.contains(&target) {
-            paramnos.retain(|&d| d != target);
-        }
-    }
-    Ok(())
-}
-
 impl<'a> Estate<'a> {
     pub fn new(func: &'a PlFunction, readonly_func: bool, atomic: bool) -> PgResult<Estate<'a>> {
         let mut datums = ::mcx::std_vec_with_capacity("plpgsql", func.datums.len())?;
@@ -2205,7 +2154,7 @@ impl<'a> Estate<'a> {
         if first {
             self.exec_simple_check_plan(expr)?;
         }
-        // C revalidates in place: a statement gets its next generic plan when it runs on one
+        // C revalidates in place: the next generic plan comes with a run
         Ok(())
     }
 
