@@ -9328,8 +9328,8 @@
     1794
   ],
   "crates/gravity/abi/src/breaker.rs": [
-    85908,
-    210869
+    84928,
+    208464
   ],
   "crates/gravity/abi/src/buildrows.rs": [
     2456,
@@ -10756,12 +10756,8 @@
     461
   ],
   "crates/gravity/driver/src/section.rs": [
-    40740,
-    99204
-  ],
-  "crates/gravity/driver/src/section/left.rs": [
-    282,
-    1164
+    40567,
+    98859
   ],
   "crates/gravity/driver/src/section/raw.rs": [
     13481,
@@ -14080,8 +14076,8 @@
     8768
   ],
   "crates/gravity/kernels/src/table/fold_entries.rs": [
-    23522,
-    52319
+    23485,
+    52292
   ],
   "crates/gravity/kernels/src/table/fold_jit.rs": [
     2031,
@@ -17952,12 +17948,12 @@
     13992
   ],
   "crates/gravity/parallel/src/lib.rs": [
-    26546,
-    63659
+    26418,
+    63359
   ],
   "crates/gravity/parallel/src/merge.rs": [
-    18959,
-    53840
+    18780,
+    53727
   ],
   "crates/gravity/parallel/src/section.rs": [
     151,
