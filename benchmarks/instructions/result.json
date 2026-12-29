@@ -1360,679 +1360,679 @@
     }
    }
   },
-  "pgrust v0.4-beta-fork.48 (this repository)": {
-   "image": "ghcr.io/nitjsefnie/pgrust:v0.4-beta-fork.48",
-   "version": "PostgreSQL 18.7 (pgrust 0.4-beta, build 575d5d946a) on x86_64-unknown-linux-gnu, 64-bit",
+  "pgrust v0.4-beta-fork.49 (this repository)": {
+   "image": "ghcr.io/nitjsefnie/pgrust:v0.4-beta-fork.49",
+   "version": "PostgreSQL 18.7 (pgrust 0.4-beta, build e20d2b421c) on x86_64-unknown-linux-gnu, 64-bit",
    "items": {
     "idle": {
      "peak_mib": 25
     },
     "bulk: COPY lineitem": {
-     "instructions": 124.6563,
+     "instructions": 125.3261,
      "peak_mib": 130
     },
     "bulk: build 6 indexes": {
-     "instructions": 62.8369,
+     "instructions": 60.1035,
      "peak_mib": 210
     },
     "bulk: VACUUM ANALYZE": {
-     "instructions": 12.0495,
-     "peak_mib": 160
+     "instructions": 11.6724,
+     "peak_mib": 156
     },
     "first: every query": {
-     "instructions": 963.8208,
-     "peak_mib": 866
+     "instructions": 813.385,
+     "peak_mib": 683
     },
     "Reports over joins: query 1": {
-     "instructions": 5.5003,
-     "peak_mib": 156,
+     "instructions": 5.3828,
+     "peak_mib": 152,
      "answer": "44c351a3d6f7bd597445a9a026e00b54"
     },
     "Reports over joins: query 9": {
-     "instructions": 16.0061,
-     "peak_mib": 189,
+     "instructions": 15.4623,
+     "peak_mib": 183,
      "answer": "74c42b8419c332783e5b3724d94c4d6d"
     },
     "Reports over joins: query 10": {
-     "instructions": 2.4418,
-     "peak_mib": 256,
+     "instructions": 2.2872,
+     "peak_mib": 263,
      "answer": "2245042f3922b427e583d018b4136df4"
     },
     "Reports over joins: query 12": {
-     "instructions": 6.3337,
+     "instructions": 6.2101,
      "peak_mib": 171,
      "answer": "eaee685ce1c5e0d3416a7a4b3347ae33"
     },
     "Reports over joins: query 13": {
-     "instructions": 3.1359,
-     "peak_mib": 216,
+     "instructions": 3.0867,
+     "peak_mib": 226,
      "answer": "95934a586b577a21f237339bcadfd102"
     },
     "Reports against a total: query 2": {
-     "instructions": 1.2258,
-     "peak_mib": 200,
+     "instructions": 1.213,
+     "peak_mib": 215,
      "answer": "5892f95e06e1bc80ff2f449e9ada01be"
     },
     "Reports against a total: query 11": {
-     "instructions": 0.4122,
+     "instructions": 0.404,
      "peak_mib": 178,
      "answer": "feabf6f673a8ffbf667c525da3f84a2f"
     },
     "Reports against a total: query 15": {
-     "instructions": 1.5178,
-     "peak_mib": 183,
+     "instructions": 1.3815,
+     "peak_mib": 191,
      "answer": "262431684a8ef6e7f1ad101f9462ad46"
     },
     "Reports against a total: query 17": {
-     "instructions": 1.7433,
-     "peak_mib": 172,
+     "instructions": 1.6989,
+     "peak_mib": 173,
      "answer": "e0a4d5c4cc422afe275eb40c9054ff75"
     },
     "Reports against a total: query 18": {
-     "instructions": 3.3646,
-     "peak_mib": 308,
+     "instructions": 3.306,
+     "peak_mib": 437,
      "answer": "2020dafc3ce274811768fb5568be7b85"
     },
     "Reports with conditions: query 16": {
-     "instructions": 0.944,
-     "peak_mib": 214,
+     "instructions": 0.9256,
+     "peak_mib": 225,
      "answer": "e1edfb2daec15f8f77d601bfad3d0735"
     },
     "Reports with conditions: query 19": {
-     "instructions": 0.2761,
-     "peak_mib": 176,
+     "instructions": 0.2744,
+     "peak_mib": 175,
      "answer": "9fcfa7dbdc510b6ebe44a4d50fbfb261"
     },
     "Reports with conditions: query 20": {
-     "instructions": 0.8721,
+     "instructions": 0.8357,
      "peak_mib": 174,
      "answer": "80d7ebb2cb43afb393e5493ccfbbb45f"
     },
     "Reports with conditions: query 21": {
-     "instructions": 5.1177,
+     "instructions": 4.9111,
      "peak_mib": 178,
      "answer": "8bb5823bd15571622df2be435d5893b2"
     },
     "Reports with conditions: query 22": {
-     "instructions": 0.4671,
-     "peak_mib": 176,
+     "instructions": 0.4624,
+     "peak_mib": 174,
      "answer": "6dbdeecd5d105f4591d146d978060146"
     },
     "Scans: a range and a list": {
-     "instructions": 4.4417,
+     "instructions": 4.3363,
      "peak_mib": 173,
      "answer": "6d9cde868fcaabdcd0546e79588bcc9a"
     },
     "Scans: a pattern in the middle": {
-     "instructions": 2.2492,
+     "instructions": 2.2307,
      "peak_mib": 173,
      "answer": "7f60ac3696a58867d99fcaa4a493cf0d"
     },
     "Scans: many alternatives": {
-     "instructions": 7.4398,
-     "peak_mib": 173,
+     "instructions": 7.3269,
+     "peak_mib": 174,
      "answer": "82f8b387a81c15660c87a44a89eb0efc"
     },
     "Scans: arithmetic on every row": {
-     "instructions": 27.1377,
-     "peak_mib": 174,
+     "instructions": 27.0057,
+     "peak_mib": 179,
      "answer": "3d7c16bd1e67c6e36ba6a184afe33a00"
     },
     "Scans: whole rows of a slice": {
-     "instructions": 0.2526,
-     "peak_mib": 174,
+     "instructions": 0.229,
+     "peak_mib": 172,
      "answer": "3b7379b2aa50a8a51cb0960b68b171e0"
     },
     "Grouping: few groups, many aggregates": {
-     "instructions": 5.1722,
-     "peak_mib": 174,
+     "instructions": 5.0788,
+     "peak_mib": 185,
      "answer": "bc10156d101a2c9c6ffc393b3ddfee07"
     },
     "Grouping: a group for every order": {
-     "instructions": 4.2564,
-     "peak_mib": 310,
+     "instructions": 3.9993,
+     "peak_mib": 400,
      "answer": "bba8cc388eea54000a0b8e4e40e47c5b"
     },
     "Grouping: text keys": {
-     "instructions": 1.9136,
-     "peak_mib": 294,
+     "instructions": 1.7732,
+     "peak_mib": 314,
      "answer": "e04306ed6592317bd1c29d9f45184a9f"
     },
     "Grouping: distinct values in each group": {
-     "instructions": 13.3519,
-     "peak_mib": 781,
+     "instructions": 10.5367,
+     "peak_mib": 794,
      "answer": "43f110a70ca1a1588a43dea246d90dfe"
     },
     "Grouping: a pivot with FILTER": {
-     "instructions": 0.9571,
+     "instructions": 0.9327,
      "peak_mib": 173,
      "answer": "a53e060d6e751e5c3cc63bf1c0483348"
     },
     "Joins: a large table with a large one": {
-     "instructions": 2.9729,
-     "peak_mib": 330,
+     "instructions": 2.6326,
+     "peak_mib": 331,
      "answer": "993fa1a9c2bc2d1732fd120107ca035d"
     },
     "Joins: LEFT JOIN, unmatched rows kept": {
-     "instructions": 0.6566,
-     "peak_mib": 189,
+     "instructions": 0.631,
+     "peak_mib": 190,
      "answer": "1c773a42566c6f6ad47d6a2e6f7baaa2"
     },
     "Joins: FULL JOIN": {
-     "instructions": 0.6637,
-     "peak_mib": 190,
+     "instructions": 0.6194,
+     "peak_mib": 198,
      "answer": "1d7a1e225308ac6c9f7367b7e1425d6f"
     },
     "Joins: what exists, less what does not": {
-     "instructions": 1.2182,
-     "peak_mib": 189,
+     "instructions": 1.213,
+     "peak_mib": 198,
      "answer": "7a220e121d3c6e2bfe6a913a6e66bd17"
     },
     "Joins: a range as the condition": {
-     "instructions": 86.3035,
-     "peak_mib": 177,
+     "instructions": 86.2206,
+     "peak_mib": 179,
      "answer": "91efd06677fa7d01ec215baf7474f2e4"
     },
     "Sorting: the top of two keys": {
-     "instructions": 0.2372,
-     "peak_mib": 174,
+     "instructions": 0.2267,
+     "peak_mib": 181,
      "answer": "d7f937f3f5dd7f19c93b6761cd3d87b1"
     },
     "Sorting: every row by a number": {
-     "instructions": 13.2269,
-     "peak_mib": 716,
+     "instructions": 5.4024,
+     "peak_mib": 669,
      "answer": "e563bb85ee669668e4c94327c05acfed"
     },
     "Sorting: every row by a text": {
-     "instructions": 18.4127,
-     "peak_mib": 600,
+     "instructions": 17.994,
+     "peak_mib": 513,
      "answer": "b399acdb55a5de064f2793f87fcacd13"
     },
     "Sorting: DISTINCT ON": {
-     "instructions": 10.3419,
-     "peak_mib": 243,
+     "instructions": 1.3081,
+     "peak_mib": 280,
      "answer": "4f25341e7e7c7055345405b291d7b4e0"
     },
     "Sorting: three keys in mixed directions": {
-     "instructions": 1.31,
-     "peak_mib": 476,
+     "instructions": 0.7841,
+     "peak_mib": 264,
      "answer": "4aacd794835e637464e787e1757775d0"
     },
     "Window functions: a rank in each partition": {
-     "instructions": 11.3457,
-     "peak_mib": 338,
+     "instructions": 3.3349,
+     "peak_mib": 330,
      "answer": "86cbba4ccb7a10f29ae755ae2560fa30"
     },
     "Window functions: a running sum": {
-     "instructions": 24.2634,
-     "peak_mib": 790,
+     "instructions": 24.0118,
+     "peak_mib": 540,
      "answer": "1773b70ecd63ea3329b1d812910541f4"
     },
     "Window functions: the row before and after": {
-     "instructions": 11.2195,
-     "peak_mib": 301,
+     "instructions": 3.6533,
+     "peak_mib": 324,
      "answer": "01ac9d51f48648ff561807bf05189c27"
     },
     "Window functions: a moving average": {
-     "instructions": 18.526,
-     "peak_mib": 305,
+     "instructions": 9.9722,
+     "peak_mib": 285,
      "answer": "f476c5f3ca5c03654295189e91232e11"
     },
     "Window functions: a share of the whole": {
-     "instructions": 5.1467,
-     "peak_mib": 311,
+     "instructions": 5.0232,
+     "peak_mib": 265,
      "answer": "01a9c2eb4d9f87283b736b3d8e789e2c"
     },
     "Set operations: UNION": {
-     "instructions": 3.5914,
-     "peak_mib": 221,
+     "instructions": 3.3923,
+     "peak_mib": 244,
      "answer": "bbed188eace9993e6d60d29668824434"
     },
     "Set operations: UNION ALL under an aggregate": {
-     "instructions": 2.8654,
-     "peak_mib": 182,
+     "instructions": 2.7435,
+     "peak_mib": 190,
      "answer": "5aa2a9a2a05e2b9f23f1f2bda90ba733"
     },
     "Set operations: INTERSECT": {
-     "instructions": 0.5869,
-     "peak_mib": 194,
+     "instructions": 0.5663,
+     "peak_mib": 204,
      "answer": "57295a2e756b062bae9f080570e27492"
     },
     "Set operations: EXCEPT": {
-     "instructions": 0.769,
+     "instructions": 0.7525,
      "peak_mib": 224,
      "answer": "d40f98005837159231850cfe839d7d52"
     },
     "Set operations: EXCEPT ALL and INTERSECT ALL": {
-     "instructions": 2.4104,
-     "peak_mib": 251,
+     "instructions": 2.3471,
+     "peak_mib": 292,
      "answer": "e36abe47226ab92a738fee49c514b4b5"
     },
     "WITH: read twice": {
-     "instructions": 1.156,
-     "peak_mib": 221,
+     "instructions": 1.1318,
+     "peak_mib": 260,
      "answer": "0e3056d790fd44a33ca7701ea774ca25"
     },
     "WITH: MATERIALIZED, joined with itself": {
-     "instructions": 3.2968,
-     "peak_mib": 374,
+     "instructions": 3.1207,
+     "peak_mib": 431,
      "answer": "3ba77bcf6f73c930401d9b5f5d6acaca"
     },
     "WITH: three steps in a row": {
-     "instructions": 6.3704,
-     "peak_mib": 547,
+     "instructions": 6.0846,
+     "peak_mib": 599,
      "answer": "fce06bfd50b1e234e9e3a5cbcc0a19d3"
     },
     "WITH: RECURSIVE, a counter": {
-     "instructions": 3.1792,
-     "peak_mib": 179,
+     "instructions": 3.1883,
+     "peak_mib": 181,
      "answer": "df625368f9bb57201dfcf036395bbe11"
     },
     "WITH: RECURSIVE, a tree": {
-     "instructions": 1.2438,
+     "instructions": 1.2302,
      "peak_mib": 186,
      "answer": "6e0cc5d4b3044890bf705ea64f32ffa3"
     },
     "Subqueries: a scalar for each row": {
-     "instructions": 1.0461,
-     "peak_mib": 228,
+     "instructions": 1.009,
+     "peak_mib": 262,
      "answer": "a385dffa59f763cf3c392f658dcfbefb"
     },
     "Subqueries: LATERAL, the last three": {
-     "instructions": 4.4089,
-     "peak_mib": 179,
+     "instructions": 4.4241,
+     "peak_mib": 182,
      "answer": "9f5dad7b8c26fe1f4f7323bc643e7398"
     },
     "Subqueries: EXISTS with an inequality": {
-     "instructions": 1.7466,
-     "peak_mib": 233,
+     "instructions": 1.6644,
+     "peak_mib": 238,
      "answer": "e3cf49ddb5d5429233aa5f5fce16d65b"
     },
     "Subqueries: NOT IN and ALL": {
-     "instructions": 1.9624,
-     "peak_mib": 179,
+     "instructions": 1.8418,
+     "peak_mib": 180,
      "answer": "bb1e5377e8ad449d5944e021957b018e"
     },
     "Subqueries: ARRAY of a subquery": {
-     "instructions": 7.3987,
+     "instructions": 7.5449,
      "peak_mib": 176,
      "answer": "cc6909045ab67e17ddd0d20bdd4c5567"
     },
     "Grouping sets: ROLLUP": {
-     "instructions": 24.4755,
-     "peak_mib": 189,
+     "instructions": 24.1372,
+     "peak_mib": 217,
      "answer": "6c153015d5809b6f796354ae01f98411"
     },
     "Grouping sets: CUBE": {
-     "instructions": 9.5399,
-     "peak_mib": 184,
+     "instructions": 9.4789,
+     "peak_mib": 221,
      "answer": "7d97c0d10048ed6ad0157000c6ea39ac"
     },
     "Grouping sets: GROUPING SETS with DISTINCT": {
-     "instructions": 7.9756,
-     "peak_mib": 355,
+     "instructions": 7.3831,
+     "peak_mib": 388,
      "answer": "0c8cdcf3d29473f4180e5fce3bb37a37"
     },
     "Grouping sets: a ROLLUP over a join": {
-     "instructions": 2.1358,
-     "peak_mib": 215,
+     "instructions": 2.1069,
+     "peak_mib": 222,
      "answer": "e6e04254f0f4c7d86af420c31659d46d"
     },
     "Grouping sets: many groups in two sets": {
-     "instructions": 3.5119,
-     "peak_mib": 324,
+     "instructions": 3.3678,
+     "peak_mib": 366,
      "answer": "6890e6e9845390b94c38615639754637"
     },
     "Statistics: a median in each group": {
-     "instructions": 1.0712,
-     "peak_mib": 205,
+     "instructions": 1.0695,
+     "peak_mib": 224,
      "answer": "49ab19b23e3429a6d295cd7e104d5654"
     },
     "Statistics: medians of many small groups": {
-     "instructions": 9.803,
-     "peak_mib": 184,
+     "instructions": 3.5153,
+     "peak_mib": 282,
      "answer": "174d8ea5d14f1084acbae87917607524"
     },
     "Statistics: several percentiles at once": {
-     "instructions": 10.128,
-     "peak_mib": 563,
+     "instructions": 10.053,
+     "peak_mib": 420,
      "answer": "c912bfbaa75d0d41a15f56611ccd2e3a"
     },
     "Statistics: the most frequent value": {
-     "instructions": 0.9933,
-     "peak_mib": 224,
+     "instructions": 0.9886,
+     "peak_mib": 217,
      "answer": "4228f0aceb9e48ca61a8fd967c3d4cf7"
     },
     "Statistics: deviation and correlation": {
-     "instructions": 25.3742,
-     "peak_mib": 187,
+     "instructions": 25.4456,
+     "peak_mib": 191,
      "answer": "0c6b9e6169ee2a0e6f0f37c6646675c5"
     },
     "JSON: fields of a document": {
-     "instructions": 1.9579,
-     "peak_mib": 192,
+     "instructions": 1.9256,
+     "peak_mib": 191,
      "answer": "5c4cadb8a7183c102b5d5f562043ea41"
     },
     "JSON: containment by an index": {
-     "instructions": 0.3904,
+     "instructions": 0.3864,
      "peak_mib": 200,
      "answer": "c4e57a7662afe98e11d324163a6c54c1"
     },
     "JSON: documents built and gathered": {
-     "instructions": 8.225,
-     "peak_mib": 272,
+     "instructions": 8.122,
+     "peak_mib": 212,
      "answer": "00d54bb0fe96dc8eff33885b9e5027d9"
     },
     "JSON: elements taken apart": {
-     "instructions": 6.7202,
+     "instructions": 6.4924,
      "peak_mib": 181,
      "answer": "a5ae251b9256ce401ab50a68f27dfe01"
     },
     "JSON: JSON_TABLE": {
-     "instructions": 2.8238,
-     "peak_mib": 209,
+     "instructions": 2.8044,
+     "peak_mib": 207,
      "answer": "977e4bbdd12160b97931a69d3efe3958"
     },
     "Text: a key by a regular expression": {
-     "instructions": 6.3899,
-     "peak_mib": 191,
+     "instructions": 6.3542,
+     "peak_mib": 177,
      "answer": "f7d0cb81b5f783006801c22ba759afe2"
     },
     "Text: words split and counted": {
-     "instructions": 5.4607,
+     "instructions": 5.1398,
      "peak_mib": 180,
      "answer": "a5ae251b9256ce401ab50a68f27dfe01"
     },
     "Text: functions of a string": {
-     "instructions": 15.527,
-     "peak_mib": 182,
+     "instructions": 15.609,
+     "peak_mib": 177,
      "answer": "eecdac57ac304255a97dfab7b313c64e"
     },
     "Text: full-text search": {
-     "instructions": 0.9182,
-     "peak_mib": 179,
+     "instructions": 0.8992,
+     "peak_mib": 177,
      "answer": "1faa768c753fd3e1949b3f788e4338eb"
     },
     "Text: a pattern by trigrams": {
-     "instructions": 0.2598,
+     "instructions": 0.2555,
      "peak_mib": 179,
      "answer": "30608929461faf01a42e1690ff3e0775"
     },
     "Arrays and series: UNNEST and count": {
-     "instructions": 2.8603,
-     "peak_mib": 200,
+     "instructions": 2.6556,
+     "peak_mib": 193,
      "answer": "dfdec78163f2bb6bf7e99fb9ee7f871c"
     },
     "Arrays and series: arrays gathered": {
-     "instructions": 57.373,
-     "peak_mib": 248,
+     "instructions": 4.9987,
+     "peak_mib": 383,
      "answer": "6498a370916338a42f095e78df04805c"
     },
     "Arrays and series: overlap by an index": {
-     "instructions": 0.7299,
-     "peak_mib": 179,
+     "instructions": 0.7266,
+     "peak_mib": 180,
      "answer": "34fccea4c1fde76c80d1125b12252b73"
     },
     "Arrays and series: a member of a long list": {
-     "instructions": 1.2216,
-     "peak_mib": 183,
+     "instructions": 1.1677,
+     "peak_mib": 179,
      "answer": "55af543f1c14321cf6edd8efef2c0498"
     },
     "Arrays and series: a series": {
-     "instructions": 0.2856,
-     "peak_mib": 177,
+     "instructions": 0.2855,
+     "peak_mib": 178,
      "answer": "bcb187989d3cc8e2c26531dca17b291c"
     },
     "Dates: by month": {
-     "instructions": 1.2805,
-     "peak_mib": 178,
+     "instructions": 1.2551,
+     "peak_mib": 180,
      "answer": "2b8f11551345359ee3c8781da4d3df1e"
     },
     "Dates: a calendar with its gaps": {
-     "instructions": 0.4503,
-     "peak_mib": 179,
+     "instructions": 0.4261,
+     "peak_mib": 180,
      "answer": "06e170b77bcff8fff3d43f104099323a"
     },
     "Dates: parts of a date": {
-     "instructions": 2.5886,
-     "peak_mib": 178,
+     "instructions": 2.4952,
+     "peak_mib": 179,
      "answer": "2c6b7ea135701a0b63a3fbfecec2db04"
     },
     "Dates: formatted": {
-     "instructions": 6.68,
-     "peak_mib": 197,
+     "instructions": 5.5577,
+     "peak_mib": 188,
      "answer": "5bdb4acc69c7adb6ae6b2ff586aa9f5e"
     },
     "Dates: intervals and ranges": {
-     "instructions": 8.6273,
-     "peak_mib": 178,
+     "instructions": 8.5285,
+     "peak_mib": 179,
      "answer": "5f699293e450adecfe86700aa6f1b702"
     },
     "Partitioned tables: one partition is enough": {
-     "instructions": 0.0561,
-     "peak_mib": 179,
+     "instructions": 0.0546,
+     "peak_mib": 180,
      "answer": "722d70d2d8b1601d0c9cd4197a63980e"
     },
     "Partitioned tables: a group over all of them": {
-     "instructions": 2.1482,
-     "peak_mib": 192,
+     "instructions": 2.1294,
+     "peak_mib": 182,
      "answer": "c5284cd48e770cbb81f61526a3328edb"
     },
     "Partitioned tables: in the order of an index": {
-     "instructions": 0.4177,
-     "peak_mib": 186,
+     "instructions": 0.4765,
+     "peak_mib": 180,
      "answer": "7d8553755461ac30a906b8315a06a55c"
     },
     "Partitioned tables: a join": {
-     "instructions": 2.2277,
-     "peak_mib": 195,
+     "instructions": 2.1092,
+     "peak_mib": 196,
      "answer": "9a374a93faff4e2d56d263f237e2faad"
     },
     "Partitioned tables: a key without the partition's": {
-     "instructions": 0.6154,
-     "peak_mib": 340,
+     "instructions": 0.6168,
+     "peak_mib": 335,
      "answer": "970b0cf56c964f72668abb75fabc5772"
     },
     "Indexes: the index alone": {
-     "instructions": 0.3786,
-     "peak_mib": 180,
+     "instructions": 0.3745,
+     "peak_mib": 181,
      "answer": "6b46a65802bc6e046b086a5c5e288ad8"
     },
     "Indexes: many single rows": {
-     "instructions": 0.6141,
-     "peak_mib": 344,
+     "instructions": 0.4721,
+     "peak_mib": 343,
      "answer": "18d75af809bfcf19516f67f4244cef3a"
     },
     "Indexes: two bitmaps": {
-     "instructions": 1.007,
-     "peak_mib": 181,
+     "instructions": 0.949,
+     "peak_mib": 183,
      "answer": "ae805f071d5de71c403c402a5fa158cd"
     },
     "Indexes: BRIN": {
-     "instructions": 1.5687,
-     "peak_mib": 179,
+     "instructions": 1.6083,
+     "peak_mib": 181,
      "answer": "e8eb939a4db3b0cf72cb62ae227e1f5b"
     },
     "Indexes: GiST, in a box and nearest": {
-     "instructions": 0.9994,
-     "peak_mib": 180,
+     "instructions": 0.9565,
+     "peak_mib": 182,
      "answer": "85b579474777fe04632e6d37b37357d8"
     },
     "Writing: INSERT .. SELECT with two indexes": {
-     "instructions": 2.7842,
-     "peak_mib": 190,
+     "instructions": 2.804,
+     "peak_mib": 191,
      "answer": "7345abfadfec9a482dd1f4ad40135105"
     },
     "Writing: UPDATE from a join": {
-     "instructions": 3.3108,
-     "peak_mib": 201,
+     "instructions": 3.3206,
+     "peak_mib": 210,
      "answer": "913e1fb4aed49d6d648f71f3a276b8b5"
     },
     "Writing: DELETE with USING": {
-     "instructions": 0.6566,
+     "instructions": 0.641,
      "peak_mib": 188,
      "answer": "1cc25744efd4af0769d9bd18c09eaa0e"
     },
     "Writing: ON CONFLICT DO UPDATE": {
-     "instructions": 4.6148,
-     "peak_mib": 194,
+     "instructions": 4.6078,
+     "peak_mib": 197,
      "answer": "26be7416acc80cea038c7587407354b6"
     },
     "Writing: MERGE": {
-     "instructions": 7.2019,
-     "peak_mib": 222,
+     "instructions": 7.2038,
+     "peak_mib": 216,
      "answer": "0de6cd6a8fbe54d7260c0f518ce99f56"
     },
     "Constraints and triggers: a foreign key checked": {
-     "instructions": 8.1266,
-     "peak_mib": 187,
+     "instructions": 7.8709,
+     "peak_mib": 192,
      "answer": "3cffc2c94ee468ba2f66a6aff7624d61"
     },
     "Constraints and triggers: a cascade": {
-     "instructions": 0.9772,
-     "peak_mib": 184,
+     "instructions": 0.9519,
+     "peak_mib": 183,
      "answer": "d7a2c5ae760fa50c3b07d6dd4fa75ed1"
     },
     "Constraints and triggers: a trigger for each row": {
-     "instructions": 6.13,
-     "peak_mib": 184,
+     "instructions": 3.0959,
+     "peak_mib": 183,
      "answer": "3cffc2c94ee468ba2f66a6aff7624d61"
     },
     "Constraints and triggers: checks and a generated column": {
-     "instructions": 12.3784,
-     "peak_mib": 190,
+     "instructions": 12.34,
+     "peak_mib": 183,
      "answer": "1b1cc94c17e7559bab456e6cb54aa838"
     },
     "Constraints and triggers: rows moved by a WITH query": {
-     "instructions": 2.6445,
-     "peak_mib": 189,
+     "instructions": 2.6012,
+     "peak_mib": 188,
      "answer": "04128199eb2e9ce0dc01126d86030d62"
     },
     "Functions: SQL, for each row": {
-     "instructions": 2.7357,
-     "peak_mib": 184,
+     "instructions": 2.6257,
+     "peak_mib": 183,
      "answer": "3c427485f19bd87eb8022c7473b373e9"
     },
     "Functions: PL/pgSQL, for each row": {
-     "instructions": 14.9539,
-     "peak_mib": 192,
+     "instructions": 10.3839,
+     "peak_mib": 191,
      "answer": "911b1e2c0569b0f5b3ffee96d149f824"
     },
     "Functions: loops": {
-     "instructions": 11.5003,
-     "peak_mib": 184,
+     "instructions": 5.8104,
+     "peak_mib": 183,
      "answer": "e418ade785c90ac261743c0ac305e2d7"
     },
     "Functions: a query in a loop": {
-     "instructions": 7.3481,
-     "peak_mib": 185,
+     "instructions": 6.9261,
+     "peak_mib": 191,
      "answer": "ad00ddc41e07f89765be67c1cb5a7f6c"
     },
     "Functions: a cursor and caught errors": {
-     "instructions": 9.9356,
-     "peak_mib": 205,
+     "instructions": 4.4726,
+     "peak_mib": 204,
      "answer": "5e4df6eb14cb5391901cad36b8cb63e9"
     },
     "Column store: two columns of sixteen": {
-     "instructions": 0.2579,
-     "peak_mib": 224,
+     "instructions": 0.2583,
+     "peak_mib": 221,
      "answer": "309ce1656456d5eae2eb2d5a843fe5c9"
     },
     "Column store: a slice by date": {
-     "instructions": 0.0206,
-     "peak_mib": 226,
+     "instructions": 0.019,
+     "peak_mib": 222,
      "answer": "a5c3b5a21ab8a371d33e7e6ed3986aae"
     },
     "Column store: text and distinct values": {
-     "instructions": 3.4734,
-     "peak_mib": 433,
+     "instructions": 3.2491,
+     "peak_mib": 465,
      "answer": "f92a566b86d62ee0f1ae756f1a66128a"
     },
     "Column store: a join with a row table": {
-     "instructions": 1.0707,
-     "peak_mib": 412,
+     "instructions": 0.9175,
+     "peak_mib": 430,
      "answer": "c3a1633fb23683d5bae207b5fae2d1ac"
     },
     "Column store: the top rows": {
-     "instructions": 0.8775,
-     "peak_mib": 753,
+     "instructions": 0.4224,
+     "peak_mib": 333,
      "answer": "eb7807519cb587fe2fc8bd2cdf397123"
     },
     "Little memory: a join that spills": {
-     "instructions": 8.692,
-     "peak_mib": 844,
+     "instructions": 8.3365,
+     "peak_mib": 409,
      "answer": "80adb743552ed8cc698a875c74d82d7f"
     },
     "Little memory: a sort that spills": {
-     "instructions": 17.9696,
-     "peak_mib": 768,
+     "instructions": 17.8007,
+     "peak_mib": 356,
      "answer": "f704470470fbf080b5a7318132e4a4b2"
     },
     "Little memory: groups that spill": {
-     "instructions": 5.469,
-     "peak_mib": 759,
+     "instructions": 5.4387,
+     "peak_mib": 343,
      "answer": "900aa79108a75dcad67d4aa63a92abae"
     },
     "Little memory: distinct values that spill": {
-     "instructions": 36.0345,
-     "peak_mib": 773,
+     "instructions": 35.705,
+     "peak_mib": 359,
      "answer": "3a9cacd5169a873d8cea27515169406c"
     },
     "Little memory: a window that spills": {
-     "instructions": 7.7043,
-     "peak_mib": 789,
+     "instructions": 7.3932,
+     "peak_mib": 375,
      "answer": "dd9dfb201281b9f0a41151f33bc15dad"
     },
     "Definitions: an index on text": {
-     "instructions": 37.238,
-     "peak_mib": 826,
+     "instructions": 36.6941,
+     "peak_mib": 404,
      "answer": "440caa80e085b61a46e61a9b8ce5fb30"
     },
     "Definitions: a partial index on an expression": {
-     "instructions": 78.4392,
-     "peak_mib": 821,
+     "instructions": 77.5802,
+     "peak_mib": 417,
      "answer": "440caa80e085b61a46e61a9b8ce5fb30"
     },
     "Definitions: a table from a query": {
-     "instructions": 7.3638,
-     "peak_mib": 850,
+     "instructions": 7.7297,
+     "peak_mib": 457,
      "answer": "6012db6f5a9fc04aeac1c95a72309930"
     },
     "Definitions: a column of another type": {
-     "instructions": 11.9461,
-     "peak_mib": 819,
+     "instructions": 11.5818,
+     "peak_mib": 404,
      "answer": "9dcb27574e792efbf62d261d251ad817"
     },
     "Definitions: a materialized view refreshed": {
-     "instructions": 15.8276,
-     "peak_mib": 792,
+     "instructions": 15.9343,
+     "peak_mib": 376,
      "answer": "2ccbd1b9bc3926947d0d701910fa9285"
     },
     "bulk: INSERT .. SELECT all orders": {
-     "instructions": 58.8669,
-     "peak_mib": 756
+     "instructions": 57.1071,
+     "peak_mib": 339
     },
     "bulk: UPDATE all orders": {
-     "instructions": 139.2241,
-     "peak_mib": 752
+     "instructions": 135.7208,
+     "peak_mib": 335
     },
     "bulk: DELETE half the orders": {
-     "instructions": 4.4992,
-     "peak_mib": 745
+     "instructions": 4.4125,
+     "peak_mib": 331
     },
     "oltp: point reads": {
-     "instructions": 1.8803,
-     "peak_mib": 751,
+     "instructions": 1.883,
+     "peak_mib": 336,
      "transactions": 20000
     },
     "oltp: read-write": {
-     "instructions": 4.7195,
-     "peak_mib": 755,
+     "instructions": 4.4834,
+     "peak_mib": 340,
      "transactions": 5000
     },
     "oltp: point reads, 50 connections": {
-     "instructions": 4.9609,
-     "peak_mib": 804,
+     "instructions": 4.72,
+     "peak_mib": 390,
      "transactions": 50000
     }
    }
