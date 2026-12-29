@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000000
   GIT_HTTP_LOW_SPEED_TIME: 60
   CARGO_TERM_COLOR: never
   # the commit the change is made on: a pull request is checked out as its merge into main
