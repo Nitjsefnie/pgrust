@@ -139,6 +139,11 @@ fn open_array(b: &mut FunctionBuilder<'_>, env: &Env, cell: Value, (v, null): (V
 }
 
 impl Member {
+    /// `unnest` of one array.
+    pub(crate) fn is_array(&self) -> bool {
+        matches!(self.host, Host::Array { .. })
+    }
+
     /// The open, on this row's arguments: 1 opened, 0 no rows (a strict entry's NULL argument, a NULL array), else the
     /// raise word (PG's error stashed).
     pub(crate) fn open(&self, b: &mut FunctionBuilder<'_>, env: &Env, Words { cells, slots, h: hd }: Words, args: &[(Value, Option<Value>)]) -> Value {

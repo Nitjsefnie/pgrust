@@ -152,8 +152,11 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> PgBox<'g, dyn StepMech +
         let args_act = f.args.iter().any(|a| effects::of_expr(&ecx, a, &effects::PLAIN).acts || acting_subplan(p, a));
         // an iterator is an integer series: its open raises only on a zero step (effects reads the two-argument forms as
         // raise-free, types_core::quiet::int_series; a literal step is a word bound per execution, D691, so every stepped
-        // series counts)
-        let raises = !matches!(how, How::Iter { .. }) || effects::of_call(gx.facts, f.funcid).may_raise;
+        // series counts); an array opens without a check
+        let raises = match &how {
+            How::Iter { .. } => effects::of_call(gx.facts, f.funcid).may_raise,
+            How::Cell { m, .. } => !m.is_array() || f.args.iter().any(|a| !plain(a) && effects::of_expr(&ecx, a, &effects::PLAIN).may_raise),
+        };
         members.push_in(Member { args, raises, after_volatile, args_act, how });
     }
     cells.declare(px, k);
@@ -314,9 +317,11 @@ impl<'g> PSet<'g> {
         let (l_err, l_ok) = (b.create_block(&[]), b.create_block(&[]));
         b.cond_br(raised, (l_err, &[]), (l_ok, &[]));
         b.switch_to(l_err);
-        for ex in vols {
-            let _ = self.xm.emit(b, env, self.node, row, ex);
-        }
+        env.aside(|env| {
+            for ex in vols {
+                let _ = self.xm.emit(b, env, self.node, row, ex);
+            }
+        });
         match env.l_raise_row {
             Some(l) => b.br(l, &[err, row.carry.out, row.next]),
             None => b.br(env.l_raise, &[err]),
@@ -379,10 +384,10 @@ impl<'g> PSet<'g> {
         let (l_all, l_vol, l_join) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[]));
         b.cond_br(none, (l_all, &[]), (l_vol, &[]));
         b.switch_to(l_all);
-        eval(b, env, true);
+        env.aside(|env| eval(b, env, true));
         b.br(l_join, &[]);
         b.switch_to(l_vol);
-        eval(b, env, false);
+        env.aside(|env| eval(b, env, false));
         b.br(l_join, &[]);
         b.switch_to(l_join);
     }

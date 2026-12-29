@@ -126,7 +126,9 @@ pub fn once<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, eval: &mut d
     let (l_new, l_on) = (b.create_block(&[]), b.create_block(&[]));
     b.cond_br(again, (l_on, &[]), (l_new, &[]));
     b.switch_to(l_new);
+    let memo = env.memo.fork();
     eval(b, env);
+    env.memo.restore(memo);
     b.br(l_on, &[]);
     b.switch_to(l_on);
 }
@@ -141,7 +143,10 @@ pub fn held<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, at: &[i32], 
     let (l_old, l_new) = (b.create_block(&[]), b.create_block(&[]));
     b.cond_br(again, (l_old, &[]), (l_new, &[]));
     b.switch_to(l_new);
+    // what the row's columns are read into here serves no read past the join
+    let memo = env.memo.fork();
     let new = eval(b, env);
+    env.memo.restore(memo);
     // without a region (no host site) nothing rewinds
     let byref = byref.zip(env.hir.region());
     let kept = byref.map(|(r, _)| {

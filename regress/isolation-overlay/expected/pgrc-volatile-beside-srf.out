@@ -1,0 +1,165 @@
+Parsed test spec with 1 sessions
+
+starting permutation: one calls two calls raising calls arrays calls lateral calls rows calls set calls setfails calls zero calls zeronone calls
+step one: SELECT count(*), sum(v), sum(u) FROM (SELECT pvs_v(i) v, unnest(a) u FROM pvs) x;
+count|    sum|    sum
+-----+-------+-------
+ 6003|9003000|9006024
+(1 row)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+ 9006
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step two: SELECT count(*), sum(v), sum(u), sum(w), sum(z) FROM (SELECT pvs_v(i) v, unnest(a) u, unnest(a) w, i + 1 z FROM pvs) x;
+count|    sum|    sum|    sum|    sum
+-----+-------+-------+-------+-------
+ 6003|9003000|9006024|9006024|9009003
+(1 row)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+ 9006
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step raising: SELECT count(*), sum(v), sum(d), sum(u) FROM (SELECT pvs_v(i) v, 10 / b d, unnest(a) u FROM pvs WHERE b > 0) x;
+count|    sum|sum|    sum
+-----+-------+---+-------
+ 6000|9003000| 54|9006000
+(1 row)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+ 9001
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step arrays: SELECT count(*), sum(v), sum(u) FROM (SELECT pvs_v(i) v, unnest(ARRAY[i, b]) u FROM pvs) x;
+count|    sum|    sum
+-----+-------+-------
+ 6006|9015006|9009004
+(1 row)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+ 9009
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step lateral: SELECT count(*), sum(v), sum(j), sum(k), sum(u) FROM (SELECT pvs_v(i) v, i j, i + 1 k, a FROM pvs) x, LATERAL unnest(x.a) u;
+count|    sum|    sum|    sum|    sum
+-----+-------+-------+-------+-------
+ 6003|9003000|9003000|9009003|9006024
+(1 row)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+ 3003
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step rows: SELECT pvs_v(i), unnest(a) FROM pvs WHERE i IN (0, 4, 3001, 3002) ORDER BY 2;
+pvs_v|unnest
+-----+------
+    4|     4
+    4|     5
+    0|     7
+    0|     8
+    0|     9
+(5 rows)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+    5
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step set: SELECT count(*), sum(v), sum(u) FROM (SELECT pvs_v(i) v, pvs_set(i) u FROM pvs WHERE i < 70) x;
+count| sum| sum
+-----+----+----
+  140|4830|7245
+(1 row)
+
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+  210
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step setfails: SELECT pvs_v(i), pvs_set(i) FROM pvs WHERE i = 77;
+ERROR:  seventy seven
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+    1
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step zero: SELECT pvs_v(i), 10 / b, unnest(a) FROM pvs WHERE i = 0;
+ERROR:  division by zero
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+    1
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
+step zeronone: SELECT pvs_v(i), 10 / b, unnest(a) FROM pvs WHERE i = 3001;
+ERROR:  division by zero
+step calls: SELECT nextval('pvs_calls') - 1 AS calls; SELECT setval('pvs_calls', 1, false);
+calls
+-----
+    1
+(1 row)
+
+setval
+------
+     1
+(1 row)
+
