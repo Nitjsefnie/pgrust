@@ -15,7 +15,7 @@ types_error = { workspace = true }
 types_storage = { workspace = true }
 crc32c = { workspace = true }
 pglz = { workspace = true }
-lz4_flex = "0.14"
+lz4_flex = "1.0"
 rmgr = { workspace = true }
 xlogreader_seams = { workspace = true }
 xlogutils = { workspace = true }

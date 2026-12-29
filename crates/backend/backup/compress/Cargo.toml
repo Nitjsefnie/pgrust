@@ -22,7 +22,7 @@ miniz_oxide = "0.9"
 # lz4: LZ4 frame format via lz4_flex (pure Rust; already in-tree for pgrcolumnar).
 # NOTE: fast-mode encoder only; levels 1..12 are accepted (C validation) but
 # compress at fast mode. See lz4.rs.
-lz4_flex = "0.14"
+lz4_flex = "1.0"
 
 # zstd links C (zstd-sys); no wasm32 build. The wasm arm keeps C's exact
 # "zstd compression is not supported by this build" refusal.
