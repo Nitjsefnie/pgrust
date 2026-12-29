@@ -13,6 +13,10 @@ on:
 
 permissions: {}
 
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 concurrency:
   # On main one at a time and the newest commit next.
   group: ${{ github.workflow == 'codeql' && format('codeql-{0}', github.ref) || format('codeql-called-{0}', github.run_id) }}

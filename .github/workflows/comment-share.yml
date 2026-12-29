@@ -6,6 +6,10 @@ on:
   workflow_call:
 permissions:
   contents: read
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 concurrency:
   group: ${{ github.workflow == 'comment share' && format('comment-share-{0}', github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref) || format('comment-share-called-{0}', github.run_id) }}
   cancel-in-progress: true
