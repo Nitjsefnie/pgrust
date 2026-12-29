@@ -209,6 +209,8 @@ mod t_window_unread_row;
 mod t_window_stream;
 #[path = "../../lowerv4/tests/never_null.rs"]
 mod t_never_null;
+#[path = "../../lowerv4/tests/window_over_sort.rs"]
+mod t_window_over_sort;
 #[path = "../../lowerv4/tests/window_running.rs"]
 mod t_window_running;
 #[path = "../../lowerv4/tests/wide_numeric_kept.rs"]

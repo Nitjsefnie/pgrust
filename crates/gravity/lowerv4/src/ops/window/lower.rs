@@ -86,8 +86,7 @@ pub(crate) fn handle<'p>(px: &mut Px<'_, 'p>, node: i32, k: usize, d: &WindowDes
     }
     // the exact request (W4): a pulled fill's proto names the fill (exec's pulled set), whichever face declares it
     let pulled = pulled(px, node);
-    // W10: a streaming fill's pulls read ahead with a budget that grows (`grows`); an exact one's read one row each
-    let grow = if pulled && grows(px, node) { gravity_program::protos::WINDOW_AHEAD } else { 0 };
+    let grow = if pulled && grows(px, node) { gravity_program::protos::WINDOW_AHEAD | super::over_sort::producers(px, node) } else { 0 };
     let arg = node as u32 as u64 | if lazy { ARG_LAZY } else { 0 } | if defer { ARG_DEFER } else { 0 } | (n as u64) << ARG_COUNT_SHIFT | if pulled { gravity_program::protos::WINDOW_PULLED } else { 0 } | grow;
     // D3336 (win.partruns): a window read by claims declares its objects' table instead (the road off: never asked, the
     // lowering unchanged)
@@ -205,8 +204,8 @@ pub(crate) fn grows(px: &Px<'_, '_>, node: i32) -> bool {
 }
 
 /// W10: whether WindowAgg `node`'s fill calls nothing VOLATILE, when it streams: a relation scan's rows through filters and
-/// projections, reading no other pipeline (no producer the pulled set would run on the leader alone: a Sort's or a hash
-/// build's input stays eager, at its own width), outside every rerun set (the pulled form opens once). D3377 road (3) (b):
+/// projections, reading no other pipeline (which the pulled set would run on the leader alone) but a full sort that runs
+/// ahead (over_sort.rs), outside every rerun set (the pulled form opens once). D3377 road (3) (b):
 /// or a settled union's emit whose arms it pulls (rerun/union_arms.rs `arms_read`: its feeds, the union's producers, read
 /// nothing), each arm's ops counted too. D3373 (D-a): or a recursive union's store a CteScan reads (`union_store`). `None`:
 /// it does not.
@@ -223,7 +222,8 @@ fn streaming_fill(px: &Px<'_, '_>, node: i32) -> Option<bool> {
     // D3373 (D-a): or the store of a recursive union a CteScan reads (filters and projections over it), which the union's
     // driver fills only as its readers pull it (`union_store`): the window's pulls nest the store's
     let store = matches!(fp.source, Source::Breaker { slot } if fp.desc.nconsumed() == 1 && px.gx.life_of(f, slot).is_some_and(|l| union_store(px.gx, l.0 as usize)));
-    if ((fp.source.relation().is_none() || fp.desc.nconsumed() != 0) && !arms && !store) || fp.union.is_some() || !plain || rerun {
+    let sorted = super::over_sort::producers(px, node) != 0;
+    if ((fp.source.relation().is_none() || fp.desc.nconsumed() != 0) && !arms && !store && !sorted) || fp.union.is_some() || !plain || rerun {
         return None;
     }
     let quiet = |n: Node<'_>| !crate::effects::volatile(px.gx, n);
@@ -233,7 +233,7 @@ fn streaming_fill(px: &Px<'_, '_>, node: i32) -> Option<bool> {
         o => arms && (union(o) || crate::rerun::union_arms::feed_op(o) || crate::frame::iface::limit_bounds(o).is_some()),
     });
     let feeds = if arms { px.gx.union_feeds(f) } else { Vec::new() };
-    Some(calm(&fp.ops) && feeds.iter().all(|&a| calm(&ps[a].ops)))
+    Some(calm(&fp.ops) && feeds.iter().all(|&a| calm(&ps[a].ops))).filter(|&calm| calm || !sorted)
 }
 
 /// D3373 (D-a): pipeline `q` is a recursive union's driver whose rows are a CTE's store (ops/setop/recursive.rs: the store

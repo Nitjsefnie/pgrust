@@ -789,11 +789,11 @@ impl Node {
     /// D1430: a slot `m` consumes that a pipeline outside the set produced and already ran is kept for the statement too: its
     /// last consumer in program order is a member, so `free_after` would free it after the member's first run.
     /// D1431: with `every` (a rerun member), a slot it consumes that is not live yet is kept too (a pulled producer's). A
-    /// pulled set's last member (`skip_pulled`) keeps only the live ones. D3520: a CTE whose producers ran ahead keeps none
-    /// the program holds through its readers (`Pipeline::live_through`).
+    /// pulled set's last member (`skip_pulled`) keeps only the live ones. D3520: one whose producers ran ahead: none so
+    /// held.
     pub(crate) fn defer_rerun(&mut self, m: usize, owners: &[usize], every: bool, share: Share, images: u32) -> Result<()> {
         let consumes: &'static [u8] = self.program.pipelines[m].consumes;
-        let ahead = !every && self.program.v4.as_deref().is_some_and(|d| d.protos.iter().any(|x| x.kind == gravity_program::protos::ProtoKind::Cte && x.pipeline as usize == m && x.arg & gravity_program::protos::CTE_PRODUCERS_AHEAD != 0));
+        let ahead = !every && self.program.v4.as_deref().is_some_and(|d| d.protos.iter().any(|x| x.pipeline as usize == m && gravity_program::protos::producers_ahead(x)));
         for &s in consumes {
             if !every && !self.slot_life.is_live(s) {
                 continue;

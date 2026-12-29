@@ -570,18 +570,17 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
         crate::refuse!(r.node_id, Reason::Shape { why: crate::admit::refusal::ShapeWhy("a rerun set no owner declares (D1262: served once its owner declares it, the NEST inner hook or B2's nested SubPlan, and nest.rerun's runtime R1b lands)") });
     }
     px.protos.iter().filter(|p| p.kind == ProtoKind::Rerun).for_each(|p| deferred[p.pipeline as usize] = true);
-    // D3037 (`CTE_PRODUCERS_AHEAD`): a CTE whose producers run ahead reads their slots at its readers' pulls: each is held
-    // through the CTE's last reader. A slot number another pipeline produces again before that reader (a reader's own
-    // Sort or hashed group reuses the number: `SELECT * FROM w ORDER BY c DESC LIMIT 10`) is renamed to a free number first
+    // D3037 (`producers_ahead`): a CTE whose producers run ahead reads their slots at its readers' pulls: each is held
+    // through the CTE's last reader. A slot number produced again before that reader (its own Sort) is renamed first
     // (`frame::rename_slot`) when the CTE alone reads that production; else (arms, a table another pipeline also touches,
-    // no free number) the CTE's whole plan is pulled, as without the bit.
-    let ahead_bit = gravity_program::protos::CTE_PRODUCERS_AHEAD;
+    // no free number) the CTE's whole plan is pulled, as without the bit (a window's sort keeps its width).
+    let mut held_sorts: PgVec<'_, usize> = PgVec::new_in(plan_mcx);
     // every pulled set's members run at a pull, those of a set below included: `last_pull` asks for the readers' own sets,
     // so the sets are marked first, and a CTE that loses the bit (from the last one: its readers are settled then) at once
     let defer_set = |deferred: &mut [bool], pipelines: &[Pipeline], protos: &[gravity_program::protos::Proto], p: usize| gravity_program::protos::members_in(pipelines, protos, p).members.iter().for_each(|&x| deferred[x as usize] = true);
     px.protos.iter().filter(|p| gravity_program::protos::pulled(p)).for_each(|p| defer_set(&mut deferred, &pipelines, &px.protos, p.pipeline as usize));
-    for i in (0..px.protos.len()).rev().filter(|&i| px.protos[i].kind == ProtoKind::Cte && px.protos[i].arg & ahead_bit != 0).collect_in(plan_mcx) {
-        let p = px.protos[i].pipeline as usize;
+    for i in (0..px.protos.len()).rev().filter(|&i| gravity_program::protos::producers_ahead(&px.protos[i])).collect_in(plan_mcx) {
+        let (p, cte) = (px.protos[i].pipeline as usize, px.protos[i].kind == ProtoKind::Cte);
         let Some(out) = pipelines[p].produces() else { crate::refuse!(node, Reason::Bug { payload: "a CTE whose producers run ahead produces no store slot" }) };
         // D3095: an InitPlan reader (a deferred member) pulls wherever its param is read, which may be a pipeline past the
         // CTE's last reader
@@ -601,10 +600,10 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
             // only a lone production the CTE alone reads: arms, or a table another pipeline before the CTE also touches
             // (a hashed INTERSECT's probe arm reads and writes its build's table), or a production another object names
             // (a SetOp pairing two tables, any peer), keep the number and the pull
-            let plain = px.protos.iter().filter(|x| x.pipeline as usize == a || x.pipeline as usize == p || x.peer as usize == a).all(|x| matches!(x.kind, ProtoKind::Verdicts | ProtoKind::Facts | ProtoKind::Observe | ProtoKind::Width | ProtoKind::Spool | ProtoKind::Cte));
+            let plain = px.protos.iter().filter(|x| x.pipeline as usize == a || x.pipeline as usize == p || x.peer as usize == a).all(|x| matches!(x.kind, ProtoKind::Verdicts | ProtoKind::Facts | ProtoKind::Observe | ProtoKind::Width | ProtoKind::Spool | ProtoKind::Cte | ProtoKind::Window));
             let alone = plain && held.iter().filter(|h| h.1 == slot).count() == 1 && (a + 1..p).all(|j| pipelines[j].produces() != Some(slot) && !pipelines[j].consumes.contains(&slot));
             // the run a streamed sort's producer reads has no other reader: every arm of it is renamed, as `renumber_deferred` does
-            let stream = px.protos[i].arg & crate::ops::sort::inc_stream::SORT_STREAM != 0;
+            let stream = !cte || px.protos[i].arg & crate::ops::sort::inc_stream::SORT_STREAM != 0;
             let used = |t: u8| pipelines.iter().any(|q| q.produces() == Some(t) || q.consumes.contains(&t));
             let Some(to) = (0..=u8::MAX).find(|&t| !used(t)).filter(|_| alone || stream) else {
                 stuck = true;
@@ -619,13 +618,14 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
             // D4203: a CTE whose producers must run before any row (ops/ctescan/lower.rs `licensed_first`) is never pulled
             // after an emitting pipeline in program order (`Late::Ordered`); on a road the lowering cannot time it is
             // pulled as before
-            if mechs.get(p).is_some_and(|m| crate::ops::ctescan::lower::plan_late(px, m.k) == crate::frame::px::Late::Ordered) {
+            if cte && mechs.get(p).is_some_and(|m| crate::ops::ctescan::lower::plan_late(px, m.k) == crate::frame::px::Late::Ordered) {
                 crate::refuse!(node, Reason::Shape { why: crate::admit::refusal::ShapeWhy(crate::ops::ctescan::lower::LICENSED_LATE) });
             }
-            if px.protos[i].arg & crate::ops::sort::inc_stream::SORT_STREAM != 0 {
+            if cte && px.protos[i].arg & crate::ops::sort::inc_stream::SORT_STREAM != 0 {
                 crate::refuse!(node, Reason::Bug { payload: "a streamed sort whose producer's run is filled again under its reader" });
             }
-            px.protos[i].arg &= !ahead_bit;
+            px.protos[i].arg &= if cte { !gravity_program::protos::CTE_PRODUCERS_AHEAD } else { !gravity_program::protos::WINDOW_PRODUCERS_AHEAD };
+            held_sorts.extend_in((!cte).then_some(p));
             defer_set(&mut deferred, &pipelines, &px.protos, p);
             continue;
         }
@@ -646,7 +646,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
         // enough (gravity_parallel `nested_section`, D3137's rule for every nested producer), else on the leader as before
         for &x in m.members.iter() {
             let d = &mut pipelines[x as usize];
-            let producer = cte && x as usize != p && d.lazy_for < 0;
+            let producer = (cte || held_sorts.contains(&p)) && x as usize != p && d.lazy_for < 0;
             if d.is_eligible() && !producer {
                 d.parallel = gravity_program::Parallel::Ineligible { site: d.driving_site, reason: gravity_program::Reason::Host };
             }

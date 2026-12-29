@@ -828,8 +828,8 @@ impl Program {
 /// (`WINDOW_PULLED`: its object pulls it, `m10_win_ask`).
 pub fn producers_in<'a>(pipelines: &'a [crate::Pipeline], protos: &'a [Proto], q: usize) -> impl Iterator<Item = usize> + 'a {
     let follows = protos.iter().filter(move |p| matches!(p.kind, ProtoKind::Follows | ProtoKind::Feeds) && p.pipeline as usize == q).map(|p| p.peer as usize);
-    // D3037: a CTE whose producers run ahead takes none of them into its pulled set
-    let ahead = protos.iter().any(|p| p.kind == ProtoKind::Cte && p.pipeline as usize == q && p.arg & CTE_PRODUCERS_AHEAD != 0);
+    // D3037: a pulled pipeline whose producers run ahead takes none of them into its set
+    let ahead = protos.iter().any(|p| p.pipeline as usize == q && producers_ahead(p));
     pipelines[q].consumes.iter().filter(move |_| !ahead).filter_map(move |&s| (0..q).rev().find(|&p| pipelines[p].produces() == Some(s)).filter(|&p| !protos.iter().any(|x| pulled(x) && x.pipeline as usize == p) && !table_fill(protos, p, q)).map(|p| (p, s))).flat_map(move |(p, s)| arms_of(pipelines, protos, p, s)).chain(follows)
 }
 
@@ -859,10 +859,11 @@ pub const BUILDSIDE_EPQ_WORD_SHIFT: u32 = 48;
 /// a pulled set (deferred) that the window object runs one row per pull from its spool (`m10_win_ask`), never ahead of it.
 pub const WINDOW_PULLED: u64 = 1 << 33;
 
-/// With `WINDOW_PULLED`, the Window proto's `arg` bit of a fill that streams (W10, the budgeted pull): each pull may read
-/// ahead of the spool, its budget doubling from one row (the object's `Rt::more`). Without it every pull takes one row
-/// (the exact request).
+/// With `WINDOW_PULLED`, the Window proto's `arg` bit of a fill that streams (W10): each pull may read ahead of the spool,
+/// its budget doubling from one row (the object's `Rt::more`). Without it every pull takes one row (the exact request).
 pub const WINDOW_AHEAD: u64 = 1 << 34;
+/// As `CTE_PRODUCERS_AHEAD`, for a window's pulled fill over a sort.
+pub const WINDOW_PRODUCERS_AHEAD: u64 = 1 << 38;
 
 /// D3336 (win.partruns): the Window proto's `arg` bit of a window read by claims (its `pipeline` the fill, `peer` the
 /// reader): exec lays several window objects and the handle word holds the address of their table (`WINDOW_PARTS_*`);
@@ -871,22 +872,16 @@ pub const WINDOW_AHEAD: u64 = 1 << 34;
 pub const WINDOW_PARTED: u64 = 1 << 36;
 
 /// D3336 (lowerv4 road win.partfill): with `WINDOW_PARTED`, the Window proto's `arg` bit of a window whose fill runs as
-/// claims too: its source is the drain of a sorted wide emit whose section end cut the merged groups on the window's
-/// PARTITION BY (kernels `agg_merge_runs_part_k`), and the execution answers the fill's claims as the reader's, one
-/// object each: claim `i` reads its share of the parts (`agg_runs_claim`) into object `i`.
+/// claims too, one object each: claim `i` reads its share of the parts (`agg_runs_claim`) into object `i`.
 pub const WINDOW_CUT: u64 = 1 << 37;
 
-/// D3336: a parted window's object table (`WINDOW_PARTED`): word 0 the object count `n`, then each object's handle, then
-/// (word `n + 1`) the index of the object the fill stores into now.
+/// D3336: a parted window's object table: the object count `n`, each object's handle, the index of the one now filled.
 pub const WINDOW_PARTS_COUNT: usize = 0;
 pub const WINDOW_PARTS_AT: usize = 1;
 
-/// D3037: the Cte proto's `arg` bit of a CTE whose producers run ahead, in program order at their own widths, and are no
-/// members of its pulled set (`producers_in` names none for it): only the CTE's own pipeline is pulled, leader-serial.
-/// lowerv4 sets it for a quiet CTE (raise-free, no VOLATILE call, no lock or write) whose every reader pulls it at its
-/// first row; each producer's slot is held through the CTE's last reader (`Pipeline::live_through`). PostgreSQL runs
-/// those producers whole at the first pull (a hashed group, a sort, a hash build reads all its input before its first
-/// row), so only the time changes, never an answer.
+/// D3037: the Cte proto's `arg` bit of a CTE whose producers run ahead at their own widths (`producers_ahead`): only its
+/// own pipeline is pulled, leader-serial. lowerv4 sets it for a quiet CTE (raise-free, no VOLATILE call, no lock or write)
+/// whose every reader pulls it at its first row, where PostgreSQL runs those producers whole.
 pub const CTE_PRODUCERS_AHEAD: u64 = 1 << 34;
 
 /// D3040: the Cte proto's `arg` bit of a CTE filled whole in program order, at its pipeline's width, and never pulled (no
@@ -942,6 +937,11 @@ pub const fn cosplit_window_word(arg: u64) -> usize {
 /// join's pulled inner (`MERGE_PULLED`).
 pub fn pulled(p: &Proto) -> bool {
     p.kind == ProtoKind::Cte && p.arg & CTE_FILL_PARALLEL == 0 || (p.kind == ProtoKind::Window && p.arg & WINDOW_PULLED != 0) || (p.kind == ProtoKind::Markable && p.arg & MERGE_PULLED != 0)
+}
+
+/// A pulled pipeline whose producers run ahead, in program order, and are none of its set.
+pub fn producers_ahead(p: &Proto) -> bool {
+    p.arg & CTE_PRODUCERS_AHEAD != 0 && p.kind == ProtoKind::Cte || p.arg & WINDOW_PRODUCERS_AHEAD != 0 && p.kind == ProtoKind::Window
 }
 
 /// D393 (append.arms): the pipelines whose rows fold into one production of slot `s` with pipeline `x`, in program order:
