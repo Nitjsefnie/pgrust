@@ -1678,7 +1678,8 @@ pub use ::pgrc_am::schema::ColumnsVerdict as PgrcColumnsVerdict;
 /// for a table that is not pgrcolumnar or whose stored columns did not change; metadata-only for added and dropped
 /// columns; the rewrite for a changed one. An unsupported new column type refuses here.
 pub fn pgrc_columns_verdict(rel: &Relation<'_>, old: &types_tuple::tupdesc::TupleDescData<'_>) -> PgResult<PgrcColumnsVerdict> {
-    if am(rel) != TableAm::Pgrcolumnar {
+    // a partitioned table names no access method, or its partitions' without storage of its own
+    if !types_rel::RELKIND_HAS_TABLE_AM(rel.rd_rel.relkind) || am(rel) != TableAm::Pgrcolumnar {
         return Ok(PgrcColumnsVerdict::Same);
     }
     ::pgrc_am::schema::columns_verdict(rel, &old.attrs)
