@@ -5084,11 +5084,10 @@ pub const REDUCE_FLUSH: i64 = 1;
 
 pub const TABLE_SORT: u8 = 3;
 
-/// The sort breaker's run buffer (§2 decision 12, `breakers.md`): rows of `row_bytes` dense at
-/// `0..len` over a share, sorted in place by their first two words and put as a run when full and
-/// at the claim's end; M4's by-reference copies grow down from the region's end to `var_top`, a put of
-/// such rows compacts them into `var_bytes` of self-contained records; both words sit past the rows at `cap × row_bytes`.
-/// The kind byte at 15; zeroed + armed = empty.
+/// The sort breaker's run buffer (§2 decision 12, `breakers.md`): rows of `row_bytes` dense at `0..len` over a share,
+/// sorted in place by their first two words and put as a run when full and at the claim's end; M4's by-reference copies
+/// grow down from the region's end to `var_top`, a put of such rows compacts them into `var_bytes` of self-contained
+/// records; both words sit past the rows at `cap × row_bytes`. The kind byte at 15; zeroed + armed = empty.
 #[repr(C)]
 pub struct SortRun {
     pub cap: u32,
@@ -5110,8 +5109,7 @@ pub const SORTRUN_COPIES_IN_ORDER: u8 = 0x20;
 const SORTRUN_PIECE_COUNT: u32 = 8;
 const SORTRUN_PIECE_FLOOR_BYTES: u32 = 2 << 20;
 
-/// D17: the least rows a sized sort run opens with, as bytes: one 4 KiB page, so a wide
-/// row's run starts no larger than a narrow one's.
+/// D17: the least rows a sized sort run opens with: one page of them, so a wide row's run starts no larger than others.
 pub const SORTRUN_FLOOR_BYTES: u32 = 4096;
 
 impl SortRun {

@@ -150,7 +150,7 @@ fn runs_in_pieces_merge_as_runs() {
         "the rows, and the copies laid in order"
     );
     assert!(
-        given / calls >= GIVE_BYTES as usize,
+        given / calls >= super::super::give::GIVE_BYTES as usize,
         "several parts at once, by whole pages: {given} bytes in {calls} calls"
     );
 }

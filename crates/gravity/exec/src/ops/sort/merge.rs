@@ -22,6 +22,8 @@ use super::super::{Live, Prepare, Protocol};
 use super::bound::{run_bound, WalkBound};
 use super::{cut, raw};
 
+mod give;
+
 pub(crate) struct SortMerge;
 
 impl Protocol for SortMerge {
@@ -89,13 +91,13 @@ fn refused(r: Refused) -> Error {
 /// D3259: `seal_over`'s room for a var run's table copy (a few words a column; the live run counts it with its rows).
 const SEAL_SLACK: u64 = 64 << 10;
 
-/// The bytes `Resident::lay` lays for `rows` rows of `rb` bytes and `var` bytes of copies (a var row's table copy in it).
+/// The bytes `Resident::lay` lays for `rows` rows of `rb` bytes and `var` bytes of copies (a var row's table copy too).
 pub(crate) fn laid_bytes(rows: u64, rb: u32, var: u64) -> u64 {
     let rb = (rb as u64).max(1);
     SORTRUN_HDR as u64 + ((rows * rb + var).div_ceil(rb) + 1) * rb + SORTRUN_VAR_WORDS as u64
 }
 
-/// D3027 (b): the merged run's cap: `RESIDENT_MAX` (a slot region's bytes are a u32), lowered by the witness lever
+/// D3027 (b): the merged run's cap: `RESIDENT_MAX` (a region's bytes are a u32), lowered by a lever
 /// (knobs diag.rs `resident_cap`) so an e2e reaches the put past it without 4 GiB of copies.
 fn resident_cap() -> u64 {
     static CAP: pgsync::OnceLock<u64> = pgsync::OnceLock::new();
@@ -113,13 +115,8 @@ pub(crate) struct Cut {
     pub(crate) runs: Vec<(usize, u32)>,
     pub(crate) out: Vec<u64>,
     var0: usize,
-    /// Per group of `group` parts beside each other: its parts not merged yet (`copied_blocks`).
-    left: Vec<u32>,
-    group: usize,
+    groups: give::Groups,
 }
-
-/// A run's rows given back at once, about: whole pages alone go back, and its slice of one part is a page or two.
-const GIVE_BYTES: u64 = 32 << 10;
 
 /// A worker's run when it holds sealed rows: `(rows base, rows)`; `Err` for rows left unsealed (a bug's wall).
 fn sealed(p: &[u8], var: bool, rb: &mut u32) -> Result<Option<(usize, u32)>> {
@@ -188,7 +185,7 @@ impl Resident {
         Ok((runs, rb, shape, var))
     }
 
-    /// The sealed runs' bases, each run in order whole, and their shape: what a put to the stream takes.
+    /// The sealed runs' bases, each run in order whole, and their shape, for a put to the stream.
     pub(crate) fn whole(&self, partials: impl Iterator<Item = (usize, usize)> + Clone) -> Result<(Vec<usize>, Option<RunShape>)> {
         let (_, mut rb, shape, _) = self.runs(partials.clone())?;
         let mut bases = Vec::new(); // alloc: Exec
@@ -205,10 +202,9 @@ impl Resident {
     /// `var` bytes of copies and a var row's table copy (`src`'s, `take_table`) below its top; the rows' base and the
     /// copies' offset from the leader's base.
     /// D3259: a run past `max` bytes is laid by none (`OutOfMemory`, which `ArmSort` answers by putting the runs).
-    /// C10 (SPILL-DEBT SortResidentMerge paid): nor one past the sort's grant: the leader grows within G only
-    /// (`State::grow_in`, nothing drawn when it refuses), and the caller puts the runs to the slot's stream for the emit's
-    /// k-way merge (`finish`'s `spilled`, `ArmSort`'s put, a declined phase 2), as PostgreSQL's leader merges its workers'
-    /// tapes rather than holding their rows twice.
+    /// C10: nor one past the sort's grant: the leader grows within G only (`State::grow_in`, nothing drawn when it
+    /// refuses), and the caller puts the runs to the slot's stream for the emit's k-way merge, as PostgreSQL's leader
+    /// merges its workers' tapes rather than holding their rows twice.
     pub(crate) fn lay(leader: &mut State<'_>, total: u64, rb: u32, var: u64, src: Option<usize>, max: u64) -> Result<(*mut u8, usize)> {
         let copy = src.map_or(0, raw::copy_bytes) as u64;
         if laid_bytes(total, rb, var + copy) > max {
@@ -232,7 +228,7 @@ impl Live for Resident {
         self.arms.contains(&pipeline).then_some(self as &dyn Merge)
     }
 
-    /// D3027 (b): the sealed runs `finish` left past the cap put to the slot's stream (`put_over`); nothing otherwise.
+    /// D3027 (b): the sealed runs `finish` left past the cap put to the slot's stream (`put_over`).
     fn after_pipeline(&self, pipeline: usize, exec: &mut Exec) -> Option<Result<()>> {
         let slot = self.over.filter(|_| self.arms.contains(&pipeline))?;
         let spilled = core::mem::take(&mut *self.spilled.lock().unwrap_or_else(|e| e.into_inner()));
@@ -252,8 +248,8 @@ impl Merge for Resident {
     }
 
     /// D3259: whether the section's live runs (each worker's run before its section end: its rows and their copies),
-    /// merged, would pass `cap`: then every worker puts its own run at the section end (kernels sort `resident`), at
-    /// once, rather than sealing for a leader that finds the merge past the cap and puts every run alone (`put_over`).
+    /// merged, would pass `cap`: then every worker puts its run at the section end (kernels sort `resident`), at
+    /// once, rather than sealing for a leader that puts every run alone (`put_over`).
     /// `SEAL_SLACK` covers a var run's table copy, which its live run does not count apart.
     fn seal_over(&self, partials: &[Partial<'_>]) -> bool {
         let (mut rows, mut var, mut rb) = (0u64, 0u64, 0u32);
@@ -345,10 +341,8 @@ impl Merge for Resident {
         let out = (0..=parts).map(|p| (0..runs.len()).map(|r| at[r * (parts + 1) + p] as u64).sum()).collect();
         let mut vsum: ChargedVec<u64> = ChargedVec::new(o, Kind::Sort); // alloc: Exec charged o
         vsum.with_vec(|v| v.resize(if var > 0 { runs.len() * parts } else { 0 }, 0)); // alloc: Exec charged o
-        let share = total * rb as u64 / (runs.len() * parts) as u64;
-        let group = GIVE_BYTES.div_ceil(share.max(1)).next_power_of_two().min(parts as u64 / 8).max(1) as usize;
-        let left = vec![group as u32; parts / group]; // alloc: Exec
-        *self.cut.lock().unwrap_or_else(|e| e.into_inner()) = Cut { shape, runs, at, out, vsum, vbase: ChargedVec::default(), var0, left, group }; // alloc: Exec
+        let groups = give::Groups::new(total * rb as u64 / runs.len() as u64, parts);
+        *self.cut.lock().unwrap_or_else(|e| e.into_inner()) = Cut { shape, runs, at, out, vsum, vbase: ChargedVec::default(), var0, groups }; // alloc: Exec
         self.done.store(0, core::sync::atomic::Ordering::Release);
         Ok(())
     }
@@ -405,32 +399,8 @@ impl Merge for Resident {
         Ok(())
     }
 
-    /// The rows `merge_partition` copied for `part` and the parts beside it, once its group is merged, and a var row's
-    /// copies where its run lays them in its rows' order.
     fn copied_blocks(&self, _leader: Region, part: u32, plan: PartitionPlan, partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {
-        let (rb, parts) = (plan.record as usize, 1usize << plan.pbits);
-        let (from, to) = {
-            let mut c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
-            let (g, n) = (part as usize / c.group, c.group);
-            c.left[g] -= 1;
-            if c.left[g] > 0 {
-                return;
-            }
-            (g * n, (g + 1) * n)
-        };
-        let slice = |r: usize| {
-            let c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
-            let copies = c.shape.zip(c.vsum.get(r * parts + from..r * parts + to).map(|v| v.iter().sum::<u64>()));
-            c.runs.get(r).map(|&(base, _)| (base, c.at[r * (parts + 1) + from] as usize, c.at[r * (parts + 1) + to] as usize, copies))
-        };
-        for (base, lo, hi, copies) in (0..).map_while(slice) {
-            if let Some((s, bytes)) = copies.filter(|_| raw::copies_in_order(partials, base)) {
-                if let Some(at) = raw::first_copy(&s, base + lo * rb, (hi - lo) as u32) {
-                    give(at, bytes as usize);
-                }
-            }
-            give((base + lo * rb) as *const u8, (hi - lo) * rb);
-        }
+        self.give_back(part, plan, partials, give)
     }
 
     /// The run sealed: after a whole phase 2 its rows are in place; else the held runs merged here, on the leader.

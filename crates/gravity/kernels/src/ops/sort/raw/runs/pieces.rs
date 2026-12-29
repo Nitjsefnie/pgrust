@@ -25,10 +25,13 @@ pub(super) unsafe fn in_pieces(
 
 /// Each piece is ordered under a header of its own, laid over the bytes before it.
 pub(super) unsafe fn seal_in_pieces(
+    ctx: *mut Ctx,
     run: *mut SortRun,
+    var: Option<VarShape>,
     order: &mut dyn FnMut(*mut SortRun) -> i64,
 ) -> i64 {
     let (len, step) = ((*run).len, (*run).piece());
+    let mut laid = true;
     for at in (0..len).step_by(step as usize) {
         let p = (*run).row(at as usize).sub(SORTRUN_HDR) as *mut SortRun;
         let pad = [0, 0, (*run).pad[2]];
@@ -43,13 +46,14 @@ pub(super) unsafe fn seal_in_pieces(
             kind,
         });
         let st = order(p);
+        laid = st >= 0 && laid && var.is_some_and(|v| lay_copies(ctx, p, v));
         p.write(under);
         if st < 0 {
             return st;
         }
     }
     (*run).pad[0] = SEALED;
-    (*run).pad[2] |= SORTRUN_PIECES;
+    (*run).pad[2] |= SORTRUN_PIECES | if laid { SORTRUN_COPIES_IN_ORDER } else { 0 };
     0
 }
 
@@ -76,9 +80,8 @@ unsafe fn copy_of(slot: *const u8) -> *mut u8 {
     slot.add((slot.add(4) as *const u32).read_unaligned() as usize) as *mut u8
 }
 
-/// The ordered piece's copies laid in its rows' order over the bytes they took, so that a merge reads the copies of any
-/// range of its rows as one block. False, all as it was, where they are not one block or a copy of them has no room.
-pub(super) unsafe fn lay_copies(ctx: *mut Ctx, piece: *mut SortRun, var: VarShape) -> bool {
+/// The ordered piece's copies laid in its rows' order: those of a range of rows are one block. False: not moved.
+unsafe fn lay_copies(ctx: *mut Ctx, piece: *mut SortRun, var: VarShape) -> bool {
     let (row, n, rb) = (
         (*piece).row(0),
         (*piece).len as usize,
