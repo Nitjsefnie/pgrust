@@ -60,7 +60,7 @@ fn granule_section(
         .get(first + FRAMES_PER_GRANULE as usize)
         .map_or(payload.len(), |&f| f as usize);
     let body = payload.get(from..to).ok_or(corrupt("frame table order"))?;
-    let mut table = Vec::with_capacity(frames.len());
+    let mut table = pgrc_format::try_vec(frames.len(), "granule's frames")?;
     for &f in frames {
         let at = (f as usize)
             .checked_sub(from)
@@ -95,7 +95,7 @@ fn assemble(hdr: &[u8], body: &[u8], values: u32, table: &[u32]) -> ReadResult<V
     out[24..28].copy_from_slice(&values.to_le_bytes());
     out.extend_from_slice(body);
     if !table.is_empty() {
-        out.resize(table_off, 0);
+        out.extend_from_slice(&[0; 8][..table_off - out.len()]);
         table
             .iter()
             .for_each(|t| out.extend_from_slice(&t.to_le_bytes()));
