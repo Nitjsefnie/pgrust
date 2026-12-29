@@ -11964,8 +11964,8 @@
     6849
   ],
   "crates/gravity/exec/src/runner/admission.rs": [
-    11233,
-    25560
+    11198,
+    25643
   ],
   "crates/gravity/exec/src/runner/drive.rs": [
     23997,
@@ -16180,8 +16180,8 @@
     14976
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/lazy.rs": [
-    1881,
-    2974
+    1876,
+    2969
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/merge/admit.rs": [
     12353,
@@ -16236,8 +16236,8 @@
     21719
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/nest_write.rs": [
-    31275,
-    60322
+    31227,
+    60267
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/onconflict.rs": [
     6416,
