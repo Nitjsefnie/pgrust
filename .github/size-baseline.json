@@ -1350,7 +1350,7 @@
     "crates/gravity/exec/src/ops/material/raw.rs": 649,
     "crates/gravity/exec/src/ops/mod.rs": 565,
     "crates/gravity/exec/src/ops/scan/sites_heap.rs": 543,
-    "crates/gravity/exec/src/ops/sort/merge.rs": 853,
+    "crates/gravity/exec/src/ops/sort/merge.rs": 704,
     "crates/gravity/exec/src/ops/sort/proto.rs": 611,
     "crates/gravity/exec/src/ops/sort/topn/proto.rs": 903,
     "crates/gravity/exec/src/ops/subplan/hash.rs": 620,
