@@ -792,8 +792,8 @@
     4466
   ],
   "crates/_support/memledger/src/lib.rs": [
-    41880,
-    105007
+    41733,
+    104864
   ],
   "crates/_support/memledger/src/owner_end.rs": [
     4427,
@@ -7204,8 +7204,8 @@
     460
   ],
   "crates/backend/utils/init/init_small/src/oom.rs": [
-    15198,
-    37719
+    14617,
+    37304
   ],
   "crates/backend/utils/init/init_small/src/wretain.rs": [
     3406,
@@ -18324,8 +18324,8 @@
     570
   ],
   "crates/pl/plpgsql/src/ast.rs": [
-    1911,
-    10918
+    1855,
+    10899
   ],
   "crates/pl/plpgsql/src/comp.rs": [
     3990,
@@ -18356,8 +18356,8 @@
     4628
   ],
   "crates/pl/plpgsql/src/handler.rs": [
-    17039,
-    74514
+    16451,
+    72518
   ],
   "crates/pl/plpgsql/src/lib.rs": [
     192,
