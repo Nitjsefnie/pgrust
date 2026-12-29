@@ -6,7 +6,8 @@
                                              MESSAGES is what `cargo clippy --message-format=json` printed, and without it
                                              clippy runs here, over the crates with added lines
     rust_changed.py scans                    the tests that read every source for a site without its row or tag
-    rust_changed.py pre-push                 all three, for what a push adds to main: .githooks/pre-push hands over git's lines
+    rust_changed.py sizes BASE               no file that changed has more lines than its record, or than 500 without one
+    rust_changed.py pre-push                 all of them, for what a push adds to main: .githooks/pre-push hands over git's lines
 
 Vendored sources are left out.
 """
@@ -21,6 +22,7 @@ LINTS = "crates/_support/seams_init/tests/"
 # the two scripts are what seams_init's tests run, without building the workspace that crate links
 SCANS = (["bash", LINTS + "lint-determinism.sh"], ["bash", LINTS + "lint-alloc.sh"],
          ["cargo", "test", "--locked", "-p=gravity_lint"], ["cargo", "test", "--locked", "-p=session", "--lib", "census"])
+RECORDS = ".github/size-baseline.json"
 SOURCES = ("*.rs", ":!third_party", ":!crates/postgres-*-reference/*")
 
 
@@ -150,6 +152,24 @@ def scans(commands=SCANS):
     return bad
 
 
+def grown(lines, records):
+    """The files over their record, or over 500 lines without one, as size-baseline.yml holds a pull request to them.
+
+    >>> grown({"a.rs": 701, "b.rs": 700, "c.rs": 501, "d.rs": 500}, {"a.rs": 700, "b.rs": 700})
+    [('a.rs', 701, 700), ('c.rs', 501, 500)]
+    """
+    return [(path, n, records.get(path, 500)) for path, n in lines.items() if n > records.get(path, 500)]
+
+
+def sizes(base):
+    changed = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", base, "HEAD", "--", *SOURCES).splitlines()
+    lines = {path: (ROOT / path).read_bytes().count(b"\n") for path in changed}
+    over = grown(lines, json.loads((ROOT / RECORDS).read_text(encoding="utf-8"))["baseline"])
+    for path, n, record in over:
+        print(f"{path} has {n} lines, {n - record} over the {record} it may have ({RECORDS}): move code to a file of its own")
+    return int(bool(over))
+
+
 def pre_push():
     """Each of git's lines is `<local ref> <local commit> <remote ref> <remote commit>`."""
     bad = 0
@@ -159,9 +179,9 @@ def pre_push():
         if commit != git("rev-parse", "HEAD").strip() or git("status", "--porcelain", "--untracked-files=no"):
             print("these checks read the work tree: push to main from one that has the pushed commit checked out, unchanged")
             return 1
-        bad |= fmt(base) | clippy(base) | scans()
+        bad |= fmt(base) | sizes(base) | clippy(base) | scans()
     return bad
 
 
 if __name__ == "__main__":
-    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "sizes": sizes, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
