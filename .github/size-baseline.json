@@ -1337,7 +1337,7 @@
     "crates/gravity/driver/tests/spill.rs": 724,
     "crates/gravity/exec/src/admit/entry/current_of.rs": 561,
     "crates/gravity/exec/src/admit/entry/instrument.rs": 994,
-    "crates/gravity/exec/src/admit/entry/mod.rs": 1997,
+    "crates/gravity/exec/src/admit/entry/mod.rs": 1980,
     "crates/gravity/exec/src/admit/entry/run.rs": 1242,
     "crates/gravity/exec/src/admit/mod.rs": 3187,
     "crates/gravity/exec/src/admit/reentry.rs": 619,
