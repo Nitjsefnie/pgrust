@@ -1390,7 +1390,7 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
     // own: the report line's total is the walk, the lookup and the bind)
     // v5 errorhold: the plan-order program (every licence denied, `runner::recheck`) is the statement's own: never looked
     // up, shared or filed (a filed program under its key is the licensed one)
-    let plan_order = gravity_decompose::effects::denying();
+    let plan_order = gravity_decompose::effects::unscaling();
     // D2798: a publishing lowering takes no front variant (a front hit is the plain program's). C3 S4d: the walk runs under
     // no recording of its own (a memo-filed admission's records it, `graph`): a hit, a simple-protocol statement's steady
     // state, records nothing; a miss walks again under `reads` below.

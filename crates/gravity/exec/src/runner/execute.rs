@@ -831,7 +831,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         // v5 errorhold: the statement once more in plan order (every licence denied); its rows or its error are the statement's
         Some(snap) => {
             core::mem::drop(kept);
-            let r = plan_order(|| simple_at(pstmt, dest, Some(snap)));
+            let r = run_again(first.as_ref().is_some_and(|e| off_scale(e)), 0, || simple_at(pstmt, dest, Some(snap)));
             match first.filter(|e| surfaces_over_refusal(e)) {
                 Some(first) => plan_order_or_first(r, first),
                 None => r,

@@ -58,7 +58,7 @@ fn admit(qd: &QueryDesc, eflags: i32) -> PgResult<Option<(Box<crate::Admitted>, 
     let (pstmt, params, cplan) = (qd.plannedstmt(), qd.params, qd.cplan);
     let _explain = ExplainOnly::mark(true);
     let completion = complete::eligible(qd.dest, eflags);
-    let plan_order = crate::runner::in_plan_order();
+    let plan_order = gravity_decompose::effects::unscaling();
     let mut home = 0;
     let admitted = reentry::enter(Some(reentry::built), None, false, |b, depth| -> PgResult<Result<(Box<crate::Admitted>, Option<gravity_program::PlanKey>), String>> {
         home = depth;

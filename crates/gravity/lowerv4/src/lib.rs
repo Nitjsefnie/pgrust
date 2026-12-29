@@ -162,7 +162,7 @@ fn lower_scoped<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<'p>, fa
     r.map(|mut l| {
         crate::effects::end_check::check(&gx, arena); // C1: the three expression readers agree (off unless asked)
         // v5 errorhold: the plan-order program (every licence denied, `effects::deny_all`) is its statement's, never filed
-        let hold = gravity_decompose::effects::denying();
+        let hold = gravity_decompose::effects::unscaling();
         if !l.descs.no_cache && (lists || hold) {
             l.descs.no_cache_why = if hold { "errorhold" } else { "list" };
         }

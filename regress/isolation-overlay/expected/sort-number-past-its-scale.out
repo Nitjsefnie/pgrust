@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: sorted summed arms cursor
+starting permutation: sorted summed arms beside grouped filled cursor
 step sorted: select p, id from spn order by p desc, id offset 30;
       p| id
 -------+---
@@ -36,6 +36,25 @@ p                               | id
 123456789012345678901234567890.5|102
 Infinity                        |104
 (5 rows)
+
+step beside: select avg(id % 5 * interval '1 day' order by id % 5 desc), md5(string_agg(id::text, ',' order by p desc, id)) from spn;
+avg                   |md5                             
+----------------------+--------------------------------
+2 days 01:05:27.272727|8fb3a35d967c1f068429724d7e7ef224
+(1 row)
+
+step grouped: select id % 2 g, avg(id % 5 * interval '1 day' order by id % 5 desc), md5(string_agg(id::text, ',' order by p desc, id)) from spn group by 1 order by 1;
+g|avg                   |md5                             
+-+----------------------+--------------------------------
+0|2 days 02:10:54.545455|3949ba5c6cef11439d51b9844bf6e09e
+1|2 days                |0fbbef697720cbf3d30443d3bee69e0a
+(2 rows)
+
+step filled: create temp table spf as select avg(id % 5 * interval '1 day' order by id % 5 desc) a, md5(string_agg(id::text, ',' order by p desc, id)) m from spn; select * from spf;
+a                     |m                               
+----------------------+--------------------------------
+2 days 01:05:27.272727|8fb3a35d967c1f068429724d7e7ef224
+(1 row)
 
 step cursor: begin; declare c cursor for select p, id from spn order by p, id; fetch 3 from c; fetch last from c; commit;
       p| id

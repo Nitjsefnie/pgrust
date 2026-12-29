@@ -112,6 +112,7 @@ fn serves(gx: &Gx<'_, '_>, k: usize) -> bool {
                     .any(|o| matches!(o, Op::Join(JoinDesc::Merge { .. })))
         })
         && !feeds_user_sort(gx, k)
+        && !gravity_decompose::effects::unscaling()
         && licensed(gx).is_some()
         && gx.ahead_of_rows(k)
         && !acting_user_fn(gx, k)

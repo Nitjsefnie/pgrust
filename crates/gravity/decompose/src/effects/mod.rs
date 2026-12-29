@@ -18,16 +18,16 @@ mod read;
 pub(crate) mod scan;
 pub mod setop;
 mod sort;
+mod scales;
 mod user;
 
 pub use licence::{accepted, deny_all, deny_all_bounded, denying, denying_bounded, exact, exact_first, grants, held_error, licence, licence_unchecked, lowering, quiet_ahead, statement_acts, statement_rechecks, take_acted, unobservable, volatile_free, whole_read, whole_read_local, Denied, Departure, Licence, Proof, ProofKind};
 pub use read::{bit_index_class, body, call_local, CallLocal, divisor_class, each_list_text, unit_class, json_is_quiet, leakproof, numeric_typmod_class, of_call, of_expr, of_list, of_ops, of_plan, of_statement, of_statement_acts, pattern_good, pattern_list, pattern_list_good, pattern_operand, pattern_quiet, plan_word, pool_safe, pure, quiet_args, quiet_call, quiet_pairs, quiet_node, quiet_pattern, quiet_pattern_list, row_compare_quiet, sample_class, text_arg_class, xml_quiet, Cx, Scope, PLAIN};
 pub use fold::{raises_by_order, scan_raises};
+pub use scales::{unscaled, unscaling, OFF_SCALE};
 pub use sort::{reads_raising_sort, sort_raises};
 
-pub use read::agg_quiet;
-pub use read::quiet_collated;
-pub use read::like_image_quiet;
+pub use read::{agg_quiet, like_image_quiet, quiet_collated};
 /// A call's input collation is set (or nothing it reads is collatable): the one collation rule every raise-free reading
 /// asks for a call, a ScalarArrayOpExpr or a GREATEST / LEAST ("could not determine which collation" otherwise).
 pub use read::collation_set;

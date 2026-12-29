@@ -954,7 +954,7 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         // no plan-order form of its shape: the licensed program runs after all, and an error its departure raises, which
         // no second run can answer, is a refusal then (`unrechecked`)
         if r.as_ref().is_err_and(|e| crate::runner::refusal_of(e).is_some()) {
-            r = start_ours(h, eflags);
+            r = gravity_decompose::effects::unscaled(|| start_ours(h, eflags));
         }
     }
     r
@@ -1041,7 +1041,7 @@ fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         // instrument.rs); never a shelved serve's revival
         let analyze = qd.instrument_options != 0;
         // v5 errorhold: the plan-order admission (every licence denied) neither takes nor files a program or a refusal
-        let plan_order = crate::runner::in_plan_order();
+        let plan_order = gravity_decompose::effects::unscaling();
         // D2926: never under `run_counted` (its ExecutorRun is in progress): the shelf holds a nested statement's serve
         // B2-31: `zone_restart`'s start (no constant converted in the session TimeZone): no memo take or filing, as `counting`
         // An identity start is neither (its plan copy is never the plan either restarts)
@@ -1489,8 +1489,8 @@ fn rerun_in_plan_order(h: QueryDescHandle, direction: ScanDirection, count: u64,
     };
     let once = described.is_none();
     let restarts = matches!(dest, DestReceiver::Tuplestore(_) | DestReceiver::DoNothing | DestReceiver::SqlFunction(_) | DestReceiver::CopyOut(_));
-    let mut first = Some(first);
-    let r = crate::runner::plan_order_for(count, || {
+    let (off_scale, mut first) = (crate::runner::off_scale(&first), Some(first));
+    let r = crate::runner::run_again(off_scale, count, || {
         executor_start(h, eflags)?;
         if once && !restarts && with_desc(h, |qd| qd.state != State::Serving) {
             return Err(first.take().expect("the first run's error"));

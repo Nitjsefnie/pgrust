@@ -46,7 +46,7 @@ gravity_kernels::contract::host! {
     #[cold]
     fn fold_error(what: i64) -> i64 {
         let msg = match what {
-            0 => "gravity: a numeric value the mantissa fold cannot read (a toasted or unscaled image)",
+            0 => gravity_decompose::effects::OFF_SCALE[0],
             // NEW-numeric-1: a carried state (num_side.rs); the statement's recheck licence re-runs it in plan order
             2 => "gravity: a numeric value past the min / max order key (16 significant digits, dscale 15)",
             _ => "gravity: a numeric term past 128 bits",

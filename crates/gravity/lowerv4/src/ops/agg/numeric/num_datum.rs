@@ -93,7 +93,7 @@ fn no_widen(gx: &Gx<'_, '_>) -> Option<&'static str> {
 }
 
 pub(crate) const PAST: &str = "gravity: a numeric term past 128 bits";
-pub(crate) const UNSCALED: &str = "gravity: a numeric value the mantissa fold cannot read (an unscaled image)";
+pub(crate) const UNSCALED: &str = gravity_decompose::effects::OFF_SCALE[1];
 
 /// numeric.c's payload (the short or long header, then base-10000 digits): (negative, weight, dscale, the first digit's
 /// 2-byte place), or a special's code.

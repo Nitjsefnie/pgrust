@@ -155,6 +155,21 @@ pub fn plan_order_for<T>(count: u64, f: impl FnOnce() -> T) -> T {
     }
 }
 
+/// `e` is a stored numeric's of another scale than its column declares, met by a run that took the declared one.
+pub fn off_scale(e: &types_error::PgError) -> bool {
+    !gravity_decompose::effects::unscaling()
+        && gravity_decompose::effects::OFF_SCALE.contains(&e.message())
+}
+
+/// The second run `f` of a statement: after an `off_scale` error with its licences kept and no scale taken from a
+/// column (the plan-order form of a statement may be refused where this one answers), else in plan order.
+pub fn run_again<T>(off_scale: bool, count: u64, f: impl FnOnce() -> T) -> T {
+    match off_scale {
+        true => gravity_decompose::effects::unscaled(f),
+        false => plan_order_for(count, f),
+    }
+}
+
 /// Inside the plan-order run.
 pub fn in_plan_order() -> bool {
     gravity_decompose::effects::denying()
@@ -276,6 +291,23 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    /// A value of another scale is answered with the licences kept; that run's own errors go to plan order.
+    #[test]
+    fn a_value_of_another_scale_keeps_the_licences() {
+        use gravity_decompose::effects::{licence, unscaling, Departure, Effects};
+        let e = PgError::error(gravity_decompose::effects::OFF_SCALE[0]);
+        assert!(super::off_scale(&e) && !super::off_scale(&err(b"22012")));
+        let run = |off| {
+            super::run_again(off, 0, || {
+                let kept = licence(Effects::RAISES, Departure::Ahead).is_ok();
+                (unscaling(), kept, super::off_scale(&e))
+            })
+        };
+        assert_eq!(run(true), (true, true, false));
+        assert_eq!(run(false), (true, false, false));
+        assert!(!unscaling(), "restored");
     }
 
     /// The plan-order run is `deny_all`'s scope: inside it no licence is granted and nothing re-runs again.

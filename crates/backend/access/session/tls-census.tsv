@@ -1299,6 +1299,7 @@ gravity/decompose/src/effects/licence.rs	ACTED	non-session
 gravity/decompose/src/effects/licence.rs	DENY	non-session
 gravity/decompose/src/effects/licence.rs	GRANTS	non-session
 gravity/decompose/src/effects/licence.rs	STMT	non-session
+gravity/decompose/src/effects/scales.rs	UNSCALED	non-session
 gravity/decompose/src/facts/order.rs	IN_ORDER	non-session
 gravity/decompose/src/normalize/mod.rs	ZONE_READS	non-session
 gravity/decompose/tests/core_census.rs	CAPTURING	non-session
