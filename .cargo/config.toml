@@ -8,6 +8,6 @@
 OPENSSL_SRC_PERL = { value = "scripts/openssl-src-perl.sh", relative = true }
 
 # A test program gets a temporary folder of its own below the target directory, removed when it ends; what a killed one
-# left goes with the next. Other programs start as before.
+# left goes with the next. Other programs start as before. The path is short: a Unix socket in it has 107 bytes.
 [target.'cfg(unix)']
 runner = "scripts/run-test.sh"
