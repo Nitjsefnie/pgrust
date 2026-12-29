@@ -55,10 +55,9 @@ pub unsafe fn read(ctx: *mut Ctx, handle: usize, buf: &mut [u8]) -> i64 {
     run(ctx, |n| {
         cancelpoll::step("spill v4 read: a reader's chunk").tick()?;
         let Some(Some(r)) = n.readers.get_mut(handle) else {
-            return Err(Error::host(format!(
-                "gravity: a kind-7 spill read of reader {handle}, not open"
-            )));
-        }; // alloc: Cold
+            let what = format!("gravity: a kind-7 spill read of reader {handle}, not open"); // alloc: Cold
+            return Err(Error::host(what));
+        };
         let got = r.read(buf)?;
         if got == 0 {
             n.readers[handle] = None;
