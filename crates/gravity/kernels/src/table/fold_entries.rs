@@ -185,6 +185,7 @@ crate::contract::host! {
         if floor && (*t).flags & gravity_abi::breaker::T1_RESERVED != 0 {
             (*t).flags |= gravity_abi::breaker::T1_FLOOR; // D2894: its pool commits before it compacts
         }
+        T1::hold_pool(t, gravity_abi::breaker::T1_FOLD_FIRST);
         // the hold is the claim's, not the region's: a live table reopened by a pipeline without the hold word (pass 2 over pass 1's slot and layout) drops it
         if observe_only {
             (*t).flags |= T1_HOLD;
@@ -274,6 +275,7 @@ pub(crate) unsafe fn agg_flush(ctx: *mut Ctx, st: *mut AggState) -> Result<(), i
     // D3312: the image dedupe arms on the sparse evictions of one fill (`T1::img_cache`)
     T1::dedupe_flushed((*st).t.ptr());
     if folded_in_memory(ctx, st)? {
+        (*(*st).t.ptr()).refills();
         return Ok(());
     }
     match spill(ctx, SPILL_SCATTER, (*st).pbits as i64) {
@@ -297,27 +299,25 @@ pub(crate) unsafe fn agg_flush(ctx: *mut Ctx, st: *mut AggState) -> Result<(), i
 /// in memory past work_mem; only a spent reservation or a refused draw sets `T1_NOFOLD`. NEW-numeric-1 (P): a buffer's
 /// records of a key are in row order, so `fold(into, from)` folds the newer into the older (`Rec::fold_newer`: an
 /// order-key layout's tie takes the newer member, as PostgreSQL does).
-/// A `T1_FLOOR` table commits its floor before any of this (`floor_grown`), but one of `T1_FOLD_FIRST` bytes folds before
-/// each doubling, and does not double where at most five eighths of its records stay: such a fold frees three eighths of the
-/// pool at least, so a record is read again under three times, and a group's repeated rows do not wait in memory for the
-/// owner phase. (Half was the bar: a grouping of 1.4 million records of 176 bytes kept 58 % at 107 MiB, doubled and ended at
-/// 212 MiB for 167.) Its sample stops it above three quarters only: the first chains can keep
-/// more than five eighths where the pool does not.
+/// A `T1_FLOOR` table commits its floor before any of this (`floor_grown`), one laid whole opens what it holds back
+/// (`T1::hold_pool`), but one of `T1_FOLD_FIRST` bytes folds before each doubling, and does not double where at most five
+/// eighths of its records stay: a record is read again under three times, and a group's repeated rows do not wait in
+/// memory for the owner phase. Its sample stops the fold above three quarters only: the first chains can keep more.
 /// The compact's block map and index (and the image reclaim's lists) are one scratch arena of this call on the table's
 /// own breaker slot owner (`OpArena::own_owner_kind`: the allocator's road, charged to that owner under its kind) when
 /// they may reach `ARENA_SCRATCH_MIN` (LEDGER2 step 5's rule: a smaller cut asks no owner and stays uncharged, where a
-/// `Vec` was); a carve it refuses is the statement's out of memory (`Err` with the error stashed), where the allocator's
-/// `Vec` aborted.
+/// `Vec` was); a carve it refuses is the statement's out of memory (`Err` with the error stashed).
 unsafe fn folded_in_memory(ctx: *mut Ctx, st: *mut AggState) -> Result<bool, i64> {
     use gravity_abi::breaker::{T1_FLOOR, T1_FOLD_FIRST, T1_NOFOLD};
     use gravity_fn::arena::{AVec, Kind, OpArena};
     let (t, layout) = ((*st).t.ptr(), &*(*st).layout.ptr());
-    // a never-compacted table that started small (`T1_GROWS`, pass 1's bare table) still grows its pool in place first
+    // a never-compacted table that started small (`T1_GROWS`) still grows its pool in place first
     let nofold = (*t).flags & (T1_NOFOLD | gravity_abi::breaker::T1_GROWS) == T1_NOFOLD;
     let raises = |k: SlotKind| matches!(k, SlotKind::SumF64 | SlotKind::SumF32 | SlotKind::F64Accum | SlotKind::AggState);
     let folds = (*t).flags & (T1_HOLD | T1_NOFOLD) == 0 && (*t).buffered != 0 && !layout.slot_kinds().iter().any(|&k| raises(k));
-    let floor = (*t).flags & (T1_HOLD | T1_FLOOR) == T1_FLOOR && !nofold && (*t).buffered != 0;
-    let mut first = floor && folds && (*t).pool_growth() != 0 && (*t).nblocks as u64 * (*t).block_bytes as u64 >= T1_FOLD_FIRST;
+    let held = (*t).held_blocks() != 0;
+    let floor = held || (*t).flags & (T1_HOLD | T1_FLOOR) == T1_FLOOR && !nofold && (*t).buffered != 0;
+    let mut first = floor && folds && (held || (*t).pool_growth() != 0) && (*t).nblocks as u64 * (*t).block_bytes as u64 >= T1_FOLD_FIRST;
     if floor && !first && floor_grown(ctx, t) {
         return Ok(true);
     }
@@ -325,9 +325,8 @@ unsafe fn folded_in_memory(ctx: *mut Ctx, st: *mut AggState) -> Result<bool, i64
         return Ok(false);
     }
     let refused = |r: gravity_fn::arena::Refused| crate::ops::agg::trans::entries::failed(crate::ops::agg::trans::entries::out_of_memory(r.bytes as usize));
-    // the slot's own owner and ledger kind (a HashAgg, a Distinct or a set-op side), as the host answers them, when the
-    // lists may reach ARENA_SCRATCH_MIN: the map (4 bytes a block), the index (4 bytes a slot, at most four slots a
-    // record of the longest chain: bounded by the records the pool's blocks can hold) and the reclaim's
+    // the slot's own owner and ledger kind when the lists may reach ARENA_SCRATCH_MIN: the map, the index (at most four
+    // slots a record of the longest chain) and the reclaim's
     let recs = (*t).nblocks as usize * (gravity_abi::breaker::BLOCK_BYTES as usize / (layout.size() as usize).max(1));
     let most = 4 * (*t).nblocks as usize + 16 * recs + crate::table::img_reclaim::scratch_bound(t);
     let owner = match most >= gravity_abi::program::ARENA_SCRATCH_MIN { true => OpArena::own_owner_kind(ctx), false => None };
@@ -399,7 +398,7 @@ unsafe fn floor_grown(ctx: *mut Ctx, t: *mut T1) -> bool {
 unsafe fn pool_grown(ctx: *mut Ctx, t: *mut T1) -> bool {
     let need = (*t).pool_growth();
     if need == 0 || gravity_abi::program::region_commit(ctx, need) != need {
-        return false;
+        return need == 0 && T1::open_held(t);
     }
     let grown = T1::grow_pool(t, need);
     debug_assert!(grown, "a drawn growth fits the reservation the table was laid in");

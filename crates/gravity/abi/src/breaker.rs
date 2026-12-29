@@ -2710,6 +2710,7 @@ unsafe fn sift_rec(base: *mut u8, rec: usize, koff: usize, mut root: usize, end:
     }
 }
 
+mod heldpool;
 pub const TABLE_T1: u8 = 5;
 pub const T1_HDR: usize = size_of::<T1>();
 /// The phase-1 table's default bytes: 512 KiB; a plan may carry another.
@@ -2744,11 +2745,8 @@ pub fn t1_open_max_bytes() -> u32 {
 /// The least slots a keyed fold's phase-1 table opens with (kernels table/fold_entries.rs `t1_bytes`: the planner's groups x
 /// `ADAPT_FACTOR` to a power of two, never below this).
 pub const T1_MIN_SLOTS: u64 = 1024;
-/// D2988: the least slots a grown phase-1 table opens with (kernels table/entries.rs `agg_open_grown`, `grown_first_bytes`).
-/// It reserves the default's slots and doubles in place up to them (`T1::grow`), and every open lays its slots zeroed, so
-/// a rerun fold of a row or two per rescan opened at `T1_MIN_SLOTS` zeroed 1,024 slots on each rescan. A full home pair
-/// under the grow's fill (`can_grow`: the keys the table opened) evicts as at any size; `observe`'s window keeps
-/// `T1_MIN_SLOTS` (`adapt_win`).
+/// The least slots a grown phase-1 table opens with (kernels `grown_first_bytes`): it doubles in place up to the default's
+/// (`T1::grow`), so a rerun fold of a row or two zeroes few slots per rescan.
 pub const T1_GROWN_MIN_SLOTS: u64 = 64;
 /// A phase-1 table's key-image arena (`T1::img_words`, kernels `agg_image_put`; the min / max copies and the group key
 /// copies bump the same arena): its first chunk (a text key's image per new group, so a chunk holds thousands of them)
@@ -2758,23 +2756,17 @@ pub const T1_IMAGE_CHUNK_MAX: usize = 32 << 20;
 /// D3312: a phase-1 table's image dedupe word, the last bytes before its pool: 0, an odd count `2n + 1` of the evictions
 /// from a table under a quarter full since its last flush, or the address of its dedupe cache once armed (`T1::img_cache`).
 pub const T1_DEDUPE_WORD: usize = 8;
-/// D3312: the dedupe cache's entries, a fixed size whatever the table: `[image address, image bytes]` pairs in sets of two,
-/// 32 KiB pinned once per table that arms it. A table under a quarter full that evicts holds few keys whose home pairs
-/// collide, and those few re-open over and over: the cache needs to hold them, not every group.
+/// The dedupe cache's entries: `[image address, image bytes]` pairs in sets of two, 32 KiB pinned once per table that arms
+/// it, for the few keys whose home pairs collide and re-open over and over.
 pub const T1_DEDUPE_ENTRIES: usize = 2048;
-/// D3312: the sparse evictions within one flush's fill that arm the dedupe: an eighth of the default table's slots. A table
-/// whose keys only outrun its slots evicts once it is full and counts none; a refill after a flush counts a few dozen.
+/// The sparse evictions within one flush's fill that arm the dedupe: a table whose keys only outrun its slots counts none.
 pub const T1_DEDUPE_ARM: u64 = 512;
-/// The records a table that bypasses (`T1_BYPASS`) holds before its dedupe arms: it appends a record a row, each with a copy
-/// of its key's text, though the rows of a group repeat it until the owner phase folds them. Fewer copies are not worth
-/// the cache's pages.
+/// The records a table that bypasses (`T1_BYPASS`) holds before its dedupe arms: each comes with a copy of its key's text.
 pub const T1_SHARE_MIN: u64 = 8192;
-/// The copies after which a bypassing table's cache is judged: it goes (`DEDUPE_OFF`) where fewer than one image was
-/// found for eight copied.
+/// The copies after which a bypassing table's cache goes (`DEDUPE_OFF`) if fewer than one in nine was found.
 pub const T1_SHARE_TRIAL: u64 = 8192;
-/// The pool bytes from which a `T1_FLOOR` table folds its records by key before it doubles (kernels `folded_in_memory`):
-/// the doubling takes as much memory again, and a smaller one is not worth reading the pool once more. Every thread has such
-/// a table, and its pool is a little under a power of two.
+/// The pool bytes from which a table folds its records by key before it doubles (kernels `folded_in_memory`); a smaller
+/// pool is not worth reading once more.
 pub const T1_FOLD_FIRST: u64 = 3 << 20;
 /// The dedupe word of a table whose texts do not repeat (odd, as a count is; no address has the top bit).
 const DEDUPE_OFF: u64 = 1 << 63 | 1;
@@ -3213,21 +3205,18 @@ pub const fn open_cap(cap: usize) -> usize {
     if cap / 8 < 2 { 2 } else { cap / 8 }
 }
 /// The append switch's window of inserts and the from-row-0 factor over the slots.
-/// MEASURED-HELDOUT (D09, held-out group corpus, 87 statements, W8): 32K..256K inserts within 0.8% (127.7..128.7 s);
-/// 16K is 8% slower (139.0 s), the floor below; the shipped 64K stays (sweep file shapecheck/sweep-NEW-constants-266.tsv).
+/// Measured (W8): 32K..256K inserts within 0.8 %, 16K 8 % slower.
 pub const ADAPT_WIN: u64 = 1 << 16;
 pub const ADAPT_FACTOR: u64 = 8;
 /// Rows a record from which a phase-1 table is kept although its keys outrun its slots (`T1::folds`): an appended row costs
 /// its record's write and the owner's fold of it, a kept one the probe, and an eviction about two appended rows.
 pub const FOLD_HOLDS: u64 = 2;
-/// D09: the append switch's window, in turns of the table: a window of `ADAPT_TURNS` x its slots, so the share of the
-/// window the table spends filling (no eviction is possible before it is full) is the same at every size. The reference
-/// table (`T1_DEFAULT_BYTES` of 32-byte slots, 16,384) takes `ADAPT_WIN`; the held-out sweep above is flat from 2 to 16
-/// turns and 8 % slower at one.
+/// The append switch's window, in turns of the table, so the share of it the table spends filling is the same at every
+/// size. The reference table (16,384 slots) takes `ADAPT_WIN`; flat from 2 to 16 turns, 8 % slower at one.
 pub const ADAPT_TURNS: u64 = 4;
 const _: () = assert!(ADAPT_TURNS * (T1_DEFAULT_BYTES as u64 / 32) == ADAPT_WIN, "the reference table keeps ADAPT_WIN");
 
-/// D09: the append switch's window for a table of `cap` slots (`ADAPT_TURNS` turns, at least one `T1_MIN_SLOTS` table's).
+/// The append switch's window for `cap` slots.
 #[inline(always)]
 pub const fn adapt_win(cap: u64) -> u64 {
     let c = if cap < T1_MIN_SLOTS { T1_MIN_SLOTS } else { cap };
@@ -4100,7 +4089,7 @@ impl T1 {
     #[inline(always)]
     pub fn observe(&mut self) -> bool {
         let win = adapt_win(self.cap as u64);
-        if self.inserts - self.win_at < win {
+        if self.inserts.saturating_sub(self.win_at) < win {
             return false;
         }
         let hot = (self.evictions - self.win_ev) * 20 > win * 19;

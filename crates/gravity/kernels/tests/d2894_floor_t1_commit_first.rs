@@ -33,11 +33,13 @@ const GROUPS: u64 = 64;
 struct Counts {
     commits: AtomicU64,
     other: AtomicU64,
+    share: u32,
 }
 
-static FLOOR_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0) };
-static LARGE_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0) };
-static SETOP_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0) };
+static FLOOR_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: SHARE };
+static LARGE_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: SHARE };
+static WHOLE_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: LARGE_RESERVE as u32 };
+static SETOP_COUNTS: Counts = Counts { commits: AtomicU64::new(0), other: AtomicU64::new(0), share: SHARE };
 
 /// The driver's region host: the reservation's length (with `RESERVE_FLOOR` for a floor) at ask 0; a commit's bytes granted
 /// (the test owns the reservation's bytes); the compact scratch's owner ask (`SPILL_ARENA_CHUNK` with 0 bytes,
@@ -73,6 +75,14 @@ unsafe extern "C" fn setop_host(_ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
     answer(&SETOP_COUNTS, false, op, arg)
 }
 
+/// No reservation: the table is laid whole in its share.
+unsafe extern "C" fn whole_host(_ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
+    match op {
+        SPILL_REGION_COMMIT => 0,
+        _ => answer(&WHOLE_COUNTS, false, op, arg),
+    }
+}
+
 type Host = unsafe extern "C" fn(*mut Ctx, u32, u64) -> i64;
 
 struct Bound {
@@ -83,9 +93,9 @@ struct Bound {
 }
 
 impl Bound {
-    fn new(spill: unsafe extern "C" fn(*mut Ctx, u32, u64) -> i64, reserve: u64) -> Bound {
+    fn new(spill: unsafe extern "C" fn(*mut Ctx, u32, u64) -> i64, reserve: u64, share: u32) -> Bound {
         let mut own = vec![0u64; reserve as usize / 8];
-        unsafe { HashAgg::arm(own.as_mut_ptr() as *mut u8, SHARE) };
+        unsafe { HashAgg::arm(own.as_mut_ptr() as *mut u8, share) };
         let mut partials = Box::new(Partials::two(own.as_mut_ptr() as *mut u8, [core::ptr::null_mut(); 2]));
         let mut program = Box::new(ProgramBlock::NONE);
         program.partial = &mut *partials;
@@ -114,7 +124,7 @@ fn key(k: u64) -> u64 {
 fn fold_over(counts: &Counts, spill: Host, reserve: u64, sized: bool, nrows: u64, key: impl Fn(u64) -> u64) -> (u8, u64, u64, u64, u64) {
     counts.commits.store(0, Relaxed);
     counts.other.store(0, Relaxed);
-    let mut b = Bound::new(spill, reserve);
+    let mut b = Bound::new(spill, reserve, counts.share);
     let ctx = b.ctx.as_mut_ptr() as *mut Ctx;
     let mut st = vec![0u64; AGG_STATE_BYTES as usize / 8 + 2];
     let sp = st.as_mut_ptr() as *mut u8;
@@ -188,4 +198,19 @@ fn a_large_floor_folds_before_it_doubles_where_keys_repeat() {
     assert_eq!(flags & (T1_FLOOR | T1_NOFOLD), T1_FLOOR, "a floor that never ran out");
     assert_eq!((rows, recs), (nrows, nrows), "every row held, each its own record");
     assert!(pool > 3 * T1_FOLD_FIRST, "keys that do not repeat take the floor: a pool of {pool}");
+}
+
+#[test]
+fn a_table_laid_whole_in_its_share_folds_before_it_takes_more_of_it() {
+    let nrows = 3 * T1_FOLD_FIRST / LAYOUT.size() as u64;
+    let over = |key: &dyn Fn(u64) -> u64| {
+        fold_over(&WHOLE_COUNTS, whole_host, LARGE_RESERVE, false, nrows, key)
+    };
+    let (flags, _, rows, recs, pool) = over(&|x| key(x % (nrows / 24)));
+    assert_eq!((flags & (T1_RESERVED | T1_NOFOLD), rows), (0, nrows));
+    let most = T1_FOLD_FIRST + T1_FOLD_FIRST / 8;
+    assert!(recs < nrows / 2 && pool < most, "{recs} records, a pool of {pool}");
+    let (_, _, rows, recs, pool) = over(&key);
+    assert_eq!((rows, recs), (nrows, nrows), "nothing spilled");
+    assert!(pool > 3 * T1_FOLD_FIRST, "a pool of {pool}");
 }
