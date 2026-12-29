@@ -53,7 +53,7 @@ fn dead_pages() {
     set_pressure(Pressure::Floor);
     purge_now(usize::MAX, None);
     assert_eq!(stats().dead, 0, "every dead run released");
-    assert_eq!(resident(a + 5 * run, 7 * run), 0);
+    assert!(left_process(a + 5 * run, 7 * run));
     assert_eq!(resident(sa + 2 * MIB, 4 * MIB), 0);
     assert_eq!(resident(la + 8 * MIB, 16 * MIB), 0);
     // SAFETY: the ranges given above.

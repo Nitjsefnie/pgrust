@@ -36,7 +36,7 @@ fn all_resident(given: &[usize]) -> bool {
 }
 
 fn none_resident(given: &[usize]) -> bool {
-    given.iter().all(|&a| resident(a, K * RUN) == 0)
+    given.iter().all(|&a| left_process(a, K * RUN))
 }
 
 fn walk_gap() {
@@ -98,7 +98,7 @@ fn peak_levers() {
             walks += 1;
         }
         assert_eq!(stats().dead, d0, "the dead runs went back");
-        assert_eq!(resident(b.as_ptr() as usize + 4 * RUN, 8 * RUN), 0);
+        assert!(left_process(b.as_ptr() as usize + 4 * RUN, 8 * RUN));
         // SAFETY: the range given above, taken back before the block is given.
         assert_eq!(unsafe { take_pages(b, 4 * RUN, 8 * RUN) }, Zeroed::Yes);
         // SAFETY: ours, given once.

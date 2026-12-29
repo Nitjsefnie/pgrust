@@ -44,7 +44,7 @@ fn lazy_free_runs() {
     assert_eq!(lazy_pass_now(), (given.len() - 1) * k * run + tails, "the second mark gives back the runs still free");
     assert!(stats().releases > r0);
     for &a in given.iter().filter(|&&a| a != aa) {
-        assert_eq!(resident(a, k * run), 0);
+        assert!(left_process(a, k * run));
     }
     assert!(resident(aa, k * run) >= k * run, "never a run taken between the marks");
     for b in &kept {
