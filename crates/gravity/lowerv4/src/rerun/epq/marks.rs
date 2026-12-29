@@ -419,11 +419,9 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
     // D3379 SUBSET (`sub_sets`): a lock's correlated SubPlan's rerun set whose step a producer the recheck reruns holds;
     // D3702 MOVESET (`move_sets`): or a moving UPDATE's
     let moving = write && wd.is_some_and(moves);
-    // D3826: or the SubPlan steps before a write's nest (ops/modifytable/nest_write.rs `dml_form`), the outer's filter
+    // D3826: or the SubPlan steps before a write's nest (ops/modifytable/nest_write.rs `dml_form`), or any `runner_write`'s
     let nested = write && !moving && wd.is_some_and(|w| crate::ops::modifytable::nest_write::dml_form(gx, k, w).is_some());
-    // or those of any other UPDATE / DELETE the runner rechecks
-    let joined = write && runner_write(gx, k);
-    let subset = if lock { sub_sets(gx, k, &made[..], &skip[..]) } else if moving || nested || joined { move_sets(gx, k, &made[..], &skip[..]) } else { PgVec::new_in(mcx) };
+    let subset = if lock { sub_sets(gx, k, &made[..], &skip[..]) } else if moving || nested || write && runner_write(gx, k) { move_sets(gx, k, &made[..], &skip[..]) } else { PgVec::new_in(mcx) };
     // D3568 HASHSET (`hashed_sets`): or the set a hashed SubPlan step there probes, rebuilt or probed as built
     // D3778: or a write's, its sets all kept ones (`kept_sets`)
     let hashed = if lock { hashed_sets(gx, k, &made[..], &skip[..]) } else if write { kept_sets(gx, k, &made[..], &skip[..]) } else { PgVec::new_in(mcx) };
