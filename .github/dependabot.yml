@@ -74,6 +74,9 @@ updates:
       # openssl's own version
       - dependency-name: foreign-types
         versions: ['>=0.4']
+      # OpenSSL 4.1.0: 16 holes that 4.0.4 and 4.1.1 do not have
+      - dependency-name: openssl-src
+        versions: ['>=400.1.0, <400.1.1']
     schedule:
       interval: weekly
       day: wednesday
