@@ -22,8 +22,8 @@ fn a_build_buffer_is_the_pools_and_its_kept_runs_go_dead_at_the_idle_release() {
     assert!(pagepool::init(&pagepool::Config::from_policy()), "the pool reserves its zones");
     let bp = Acct::of(Consumer::BuildPool);
     std::thread::spawn(move || {
-        memledger::bind_backend(4801, 9000 + 4801);
-        let a = Acct::backend(4801);
+        memledger::bind_backend(3801, 9000 + 4801);
+        let a = Acct::backend(3801);
         let words = gravity_program::cost::DICT_POOL_MIN_WORDS * 16;
         let (q0, b0) = (pool_bytes(a), pool_bytes(bp));
         let mut b = reuse::take(words);

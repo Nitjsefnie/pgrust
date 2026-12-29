@@ -102,7 +102,7 @@ fn a_warm_parked_set_keeps_its_bind_sized_buffers_on_the_depot_and_off_frees_the
         let mut derive = FakeDerive::ranges(table.clone());
         let flag = AtomicU8::new(0);
         let parked = WIDTH as i64 * HEAP as i64;
-        memledger::bind_backend(4554, 9554);
+        memledger::bind_backend(3554, 9554);
 
         // off (the default): each park frees the set's buffers, each take's bind builds them again
         consts::reset();

@@ -7,6 +7,8 @@ done
 export TMPDIR="$all/$$"
 rm -rf "$TMPDIR"
 mkdir -p "$TMPDIR" || exit
+# one by one: they share the process's statics
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
 "$@"
 status=$?
 rm -rf "$TMPDIR"

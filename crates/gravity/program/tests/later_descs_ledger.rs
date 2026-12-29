@@ -24,7 +24,7 @@ fn program(rel: u32) -> Program {
 #[test]
 fn a_programs_later_descriptors_are_in_its_own_arenas_and_filing_moves_them_too() {
     use gravity_program::program::{LockKind, LockSite, WaitPolicy, WriteAt, END_STATEMENT};
-    let _in = memledger::charge::enter_as(memledger::Owner::Session(memledger::Acct::backend(4087)));
+    let _in = memledger::charge::enter_as(memledger::Owner::Session(memledger::Acct::backend(3087)));
     let plain = Arc::new(program(12));
     plain.file_on_ledger();
     let cells = [(1, 0u8), (1, 1), (2, 0)];

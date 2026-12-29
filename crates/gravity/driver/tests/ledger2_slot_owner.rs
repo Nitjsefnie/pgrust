@@ -17,7 +17,7 @@ use memledger::owner_end::{totals, Source};
 use memledger::{Acct, Owner, OwnerClass};
 
 const NULLS: [u8; 1] = [0];
-const PROCNO: u32 = 4082;
+const PROCNO: u32 = 3082;
 
 /// The owners of account `a` named `name`: (cell, parent cell, label, held).
 fn owners(a: Acct, name: &str) -> Vec<(u32, u32, u32, i64)> {

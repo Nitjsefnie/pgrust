@@ -48,8 +48,8 @@ fn bytes(a: Acct) -> i64 {
 fn a_dropped_relations_and_databases_hints_leave_the_table_and_its_charge() {
     std::thread::spawn(|| {
         memledger::set_floor(true);
-        memledger::bind_backend(4635, 9635);
-        let (me, sb) = (Acct::backend(4635), Acct::of(Consumer::SharedBuffers));
+        memledger::bind_backend(3635, 9635);
+        let (me, sb) = (Acct::backend(3635), Acct::of(Consumer::SharedBuffers));
         let (m0, s0) = (bytes(me), bytes(sb));
         let (f0, _) = memledger::floored();
         let (db, other) = (46_350, 46_351);

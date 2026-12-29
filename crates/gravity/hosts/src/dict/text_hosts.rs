@@ -4072,7 +4072,7 @@ pub(super) mod owner_tests {
     /// keep their capacity past their length, and that capacity stays the cache's, not the building thread's.
     #[test]
     fn a_cached_tables_charge_covers_its_lists_capacity() {
-        in_statement(4529, Kind::HashAgg, |_, slot| {
+        in_statement(3529, Kind::HashAgg, |_, slot| {
             let before = usage(slot).held;
             let mut reps: Vec<u32> = Vec::with_capacity(1 << 16); // alloc: Cold
             reps.extend(0..1000u32);
@@ -4142,7 +4142,7 @@ pub(super) mod owner_tests {
     /// until the cache's insert).
     #[test]
     fn d4536_a_pooled_buffer_taken_under_a_scope_is_the_scopes_from_its_take() {
-        in_statement(4536, Kind::HashAgg, |a, _| {
+        in_statement(3536, Kind::HashAgg, |a, _| {
             // a size the other tests' takes do not fit (a kept buffer serves takes of a quarter of it and up)
             let words = 1_000_003;
             let buf = vec![0u64; words]; // alloc: Exec

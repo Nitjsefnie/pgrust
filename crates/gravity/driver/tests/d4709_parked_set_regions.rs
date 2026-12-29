@@ -106,10 +106,10 @@ fn a_taken_set_settles_no_region_of_the_backend_that_parked_it() {
         let table = RangeTable::new(BLOCKS, PER_BLOCK);
         let mut derive = FakeDerive::ranges(table.clone());
         let flag = AtomicU8::new(0);
-        let (w, a, b) = (Acct::backend(4707), Acct::backend(4708), Acct::backend(4709));
+        let (w, a, b) = (Acct::backend(3707), Acct::backend(3708), Acct::backend(3709));
 
         // warm-up on a third backend: the process-wide tables grow here, then its set is dropped
-        memledger::bind_backend(4707, 94_707);
+        memledger::bind_backend(3707, 94_707);
         statement(&program, &mut derive, &flag);
         DEPOT.clear();
         let _ = whole(w);
@@ -117,7 +117,7 @@ fn a_taken_set_settles_no_region_of_the_backend_that_parked_it() {
         let (d0, p0) = depot_rows();
 
         // backend A: its workers draw share regions, its end settles them and parks the set; A holds nothing after
-        memledger::bind_backend(4708, 94_708);
+        memledger::bind_backend(3708, 94_708);
         let a0 = whole(a);
         statement(&program, &mut derive, &flag);
         assert_eq!(DEPOT.stats().entries, 1, "the set parks");
@@ -127,7 +127,7 @@ fn a_taken_set_settles_no_region_of_the_backend_that_parked_it() {
         memledger::unbind_backend();
 
         // backend B on the same thread takes the set, runs, and parks it again: B holds nothing after, the depot the same
-        memledger::bind_backend(4709, 94_709);
+        memledger::bind_backend(3709, 94_709);
         let b0 = whole(b);
         let takes = DEPOT.stats().takes;
         statement(&program, &mut derive, &flag);

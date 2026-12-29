@@ -114,7 +114,7 @@ fn global_in_range(p: NonNull<u8>) -> bool {
 #[test]
 fn a_refused_take_records_the_global_allocators_block_and_frees_it_there() {
     let _turn = serial();
-    on(4080, || {
+    on(3080, || {
         let big = chunk(256 * KIB);
         for round in 0..20 {
             let mut ctx = MemoryContext::new_wholesale("bit-refused");
@@ -157,7 +157,7 @@ fn a_refused_take_records_the_global_allocators_block_and_frees_it_there() {
 #[test]
 fn a_dedicated_chunk_records_its_server_across_resizes() {
     let _turn = serial();
-    on(4081, || {
+    on(3081, || {
         let ctx = MemoryContext::new("bit-resize");
         let (l32, l128, l256, l512, l40m) = (chunk(32 * KIB), chunk(128 * KIB), chunk(256 * KIB), chunk(512 * KIB), chunk(40 * MIB));
         let p = ctx.mcx().allocate(l128).unwrap().cast::<u8>();
@@ -197,7 +197,7 @@ fn a_dedicated_chunk_records_its_server_across_resizes() {
 #[test]
 fn a_bump_arenas_blocks_and_oversize_chunks_record_their_server() {
     let _turn = serial();
-    on(4082, || {
+    on(3082, || {
         let mut ctx = MemoryContext::new_bump("bit-bump");
         let (l1m, l4m, l8m) = (chunk(MIB), chunk(4 * MIB), chunk(8 * MIB));
         for _ in 0..10 {
@@ -226,7 +226,7 @@ fn a_bump_arenas_blocks_and_oversize_chunks_record_their_server() {
 #[test]
 fn with_the_bit_off_nothing_is_recorded_and_every_block_goes_home() {
     let _turn = serial();
-    on(4083, || {
+    on(3083, || {
         set_pooled_bit(false);
         let big = chunk(256 * KIB);
         let mut ctx = MemoryContext::new_wholesale("bit-off");

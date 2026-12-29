@@ -50,7 +50,7 @@ fn op_in_use() -> usize {
 #[test]
 fn an_operator_arenas_chunks_are_the_pools_on_its_owner_once_each() {
     let _t = serial();
-    in_statement(4801, |a| {
+    in_statement(3801, |a| {
         let (q0, u0) = (pool_bytes(a), op_in_use());
         let mut arena = OpArena::new(core::ptr::null_mut(), Kind::Sort, 1 << 20);
         let o = arena.owner();
@@ -80,7 +80,7 @@ fn an_operator_arenas_chunks_are_the_pools_on_its_owner_once_each() {
 #[test]
 fn an_uncharged_arena_keeps_the_allocators_road() {
     let _t = serial();
-    in_statement(4802, |a| {
+    in_statement(3802, |a| {
         let q0 = pool_bytes(a);
         let arena = OpArena::scratch_of(None, Kind::Region);
         let p = arena.alloc(Layout::from_size_align(4096, 8).unwrap()).unwrap();

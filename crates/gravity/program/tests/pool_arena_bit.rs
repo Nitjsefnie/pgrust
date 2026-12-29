@@ -61,7 +61,7 @@ fn exercise(arena: &Arena, n: usize) {
 #[test]
 fn an_arena_from_the_pool_records_it_in_each_form() {
     let _t = serial();
-    on(4810, || {
+    on(3810, || {
         for (bytes, n) in [(64 * KIB, 32 * KIB), (4 * MIB, 3 * MIB), (KEEP_BYTES + 32 * MIB, KEEP_BYTES + 16 * MIB)] {
             let arena = Arena::new(bytes);
             let a = arena.handle();
@@ -77,7 +77,7 @@ fn an_arena_from_the_pool_records_it_in_each_form() {
 #[test]
 fn a_refused_pool_take_records_the_allocators_block_in_the_pools_range_and_a_mapping() {
     let _t = serial();
-    on(4811, || {
+    on(3811, || {
         let arena = Arena::try_new_off_pool(64 * KIB).expect("the allocator's road");
         let a = arena.handle();
         let p = a.alloc(8);
@@ -96,7 +96,7 @@ fn a_refused_pool_take_records_the_allocators_block_in_the_pools_range_and_a_map
 #[test]
 fn with_the_bit_off_nothing_is_recorded_or_read() {
     let _t = serial();
-    on(4812, || {
+    on(3812, || {
         let made_on = Arena::new(64 * KIB);
         set_pooled_bit(false);
         assert_eq!(made_on.handle().recorded_pool(), None, "a record is not read while off");
