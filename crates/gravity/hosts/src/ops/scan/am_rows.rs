@@ -1,6 +1,6 @@
-//! The rows road's host: a range site whose relation's rows come through its table AM's slot scan, as the row
-//! executor's SeqScan reads them. Serial on the leader: the scan is this backend's. Pushed conjuncts only let an AM that
-//! filters skip rows that cannot pass; the program still evaluates the whole qual on every row it gets.
+//! The rows road's host: a site whose relation's rows come through its table AM's slot scan, as the row
+//! executor's SeqScan reads them. Serial on the leader: this backend's scan. Pushed conjuncts only let an AM that
+//! filters skip rows that cannot pass; the program evaluates the whole qual.
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -463,7 +463,7 @@ impl AmRowsSource {
                     None => tableam::table_beginscan(mcx, heap, snapshot, 0, mcx::PgVec::new_in(mcx))?,
                     Some((strat, sync, page)) => tableam::table_beginscan_sampling(mcx, heap, snapshot, 0, mcx::PgVec::new_in(mcx), strat, sync, page)?,
                 };
-                tableam::table_scan_set_needed_attrs(&mut s, &self.recipe.needed());
+                tableam::table_scan_set_needed_attrs(&mut s, &self.recipe.needed())?;
                 tableam::table_scan_set_tid_need(&mut s, self.recipe.tid);
                 self.scan = Some(s);
             }

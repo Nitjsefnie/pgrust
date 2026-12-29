@@ -13,9 +13,8 @@
 //!   when the part's schema has its attno with the same storage, absent when it has no such attno. A schema the book
 //!   does not know, or a column whose storage differs, is the typed refusal it always was (`OpenMismatch`, XX001).
 //! - [`Fill`]: what a reader stores for an absent column.
-//! - [`Lacking`]: for a reader that decodes stored streams only (Gravity), each part's absent columns as stand-in
-//!   parts: one column of the fill at the part's granule geometry, sealed in memory once per (part, column) and read
-//!   through the same cursors, sections and faces as a stored column.
+//! - [`Lacking`]: for a reader of stored streams only (Gravity), each part's absent columns as stand-in parts: one
+//!   column of the fill at the part's granule geometry, sealed in memory once per (part, column).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -85,8 +84,7 @@ pub fn schema_of(fingerprint: u64) -> Option<Arc<[ColSchema]>> {
     pgsync::lock(&BOOK).schemas.get(&fingerprint).map(|e| Arc::clone(&e.0))
 }
 
-/// Whether a generation of `rel` a snapshot can still read lists parts under an older schema, or is of another schema
-/// than the relation's (a reader of stored streams only, SQE, declines the table: `pgrc_front::served_lock`).
+/// Whether a generation of `rel` a snapshot can still read has parts of another schema than the relation's.
 pub fn lagged(rel: &types_rel::Relation<'_>) -> PgResult<bool> {
     let locator = rel.rd_locator.get();
     let slot: crate::catalog::RelSlot = (locator.spcOid, locator.dbOid, locator.relNumber as u64);
@@ -102,9 +100,8 @@ fn mismatch() -> Box<PgError> {
     crate::read_error(ReadError::OpenMismatch { field: "manifest schema_fingerprint" })
 }
 
-/// Which of a reader's columns (`reader`, fingerprint `reader_fp`) a part of schema `part_fp` holds: `None` = every
-/// one; else one flag per reader column (`true` = present). Refuses a schema the book does not know and a column
-/// whose storage differs.
+/// Which of a reader's columns (`reader`, fingerprint `reader_fp`) a part of schema `part_fp` holds: `None` = every one;
+/// else a flag per column. Refuses a schema the book does not know and a column whose storage differs.
 pub fn presence(reader: &[ColSchema], reader_fp: u64, part_fp: u64) -> PgResult<Option<Arc<[bool]>>> {
     if part_fp == reader_fp {
         return Ok(None);
@@ -157,8 +154,7 @@ impl<'a> Presences<'a> {
     }
 }
 
-/// What a reader stores for a column a part lacks: its `attmissingval` (a by-value word, or a by-reference image
-/// copied out of the relcache, so it outlives a relcache rebuild), NULL without one.
+/// What a reader stores for a column a part lacks: its `attmissingval`, copied out of the relcache, NULL without one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     Null,
@@ -229,7 +225,9 @@ fn fnv(h: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(h, |h, &b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
+mod gone;
 mod missing;
+pub(crate) use gone::gone_columns;
 pub use missing::{fill_of, fills};
 
 /// Stand-in parts' device number (`MemPartIo`): no file system's, so nothing keyed by a part's identity (its uuid:
@@ -245,8 +243,7 @@ pgsync::process_global! {
 pub struct Lacking {
     cols: Vec<ColSchema>,
     fills: Vec<Fill>,
-    /// Per part (list order): the reader columns it lacks (indices into `cols`, ascending), each one's stand-in once
-    /// built.
+    /// Per part (list order): the reader columns it lacks (indices into `cols`), each one's stand-in once built.
     absent: Vec<Box<[(u16, OnceLock<Arc<OpenPart>>)]>>,
     /// Per column: `(atttypid, atttypmod)`.
     types: Vec<(u32, i32)>,
@@ -259,12 +256,13 @@ impl Lacking {
     /// `rel`'s columns (the reader's descriptor) the parts of schemas `part_fps` (list order; `None`: the reader's)
     /// lack, with their fills from `rel`'s `attmissingval`.
     pub fn of(rel: &types_rel::Relation<'_>, part_fps: &[Option<u64>]) -> PgResult<Option<Lacking>> {
-        let cols = crate::schema::col_schemas(rel)?;
+        let mut cols = crate::schema::col_schemas(rel)?;
         let fp = pgrc_format::ident::schema_fingerprint(&cols);
-        if part_fps.iter().all(|f| f.is_none_or(|f| f == fp)) {
+        let gone = gone_columns(&rel.rd_att, |_| true)?;
+        if gone.is_empty() && part_fps.iter().all(|f| f.is_none_or(|f| f == fp)) {
             return Ok(None);
         }
-        let mut absent = crate::alloc::try_vec(part_fps.len(), "fastadd")?; // alloc: Cold
+        let mut absent: Vec<Box<[(u16, OnceLock<Arc<OpenPart>>)]>> = crate::alloc::try_vec(part_fps.len(), "fastadd")?; // alloc: Cold
         {
             let mut pres = Presences::new(&cols, fp);
             for f in part_fps {
@@ -272,25 +270,27 @@ impl Lacking {
                 if let Some(f) = f.filter(|&f| f != fp) {
                     crate::schema::book_dropped_stamp(rel, f)?;
                 }
-                let lacks: Box<[(u16, OnceLock<Arc<OpenPart>>)]> = match f.map(|f| pres.of(f)).transpose()?.flatten() {
-                    None => Box::new([]),
-                    Some(p) => p.iter().enumerate().filter(|(_, &x)| !x).map(|(i, _)| (i as u16, OnceLock::new())).collect(), // alloc: Cold
-                };
-                absent.push(lacks);
+                let p = f.map(|f| pres.of(f)).transpose()?.flatten();
+                let live = p.iter().flat_map(|p| p.iter()).enumerate().filter(|(_, &x)| !x).map(|(i, _)| i as u16);
+                absent.push(live.chain(gone::lacked(&gone, *f, cols.len())).map(|i| (i, OnceLock::new())).collect()); // alloc: Cold
             }
         }
         if absent.iter().all(|a| a.is_empty()) {
             return Ok(None);
         }
-        let fills = fills(&rel.rd_att, &cols)?;
+        let mut fills = fills(&rel.rd_att, &cols)?;
         let digest = fills.iter().fold(fnv(0xcbf2_9ce4_8422_2325, &fp.to_le_bytes()), |h, f| f.digest(h));
+        let digest = gone::digest(&gone, digest);
+        for (c, f) in gone {
+            cols.push(c); // alloc: Cold
+            fills.push(f); // alloc: Cold
+        }
         let types = cols.iter().map(|c| rel.rd_att.attrs.get(c.attno as usize - 1).map_or((0, -1), |a| (a.atttypid, a.atttypmod))).collect(); // alloc: Cold
         let l = rel.rd_locator.get();
         Ok(Some(Lacking { cols, fills, absent, types, cands: crate::ingest::codec_candidates(rel)?, rel: (l.spcOid, l.dbOid, l.relNumber as u64), digest }))
     }
 
-    /// The identity of what the reader reads in place of the absent columns (its schema and their fills): a cache
-    /// keyed by a part's content mixes it in.
+    /// The identity of what the reader reads in place of the absent columns, for a cache keyed by a part's content.
     pub fn digest(&self) -> u64 {
         self.digest
     }

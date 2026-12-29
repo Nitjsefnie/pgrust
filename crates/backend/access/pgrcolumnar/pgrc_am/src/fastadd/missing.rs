@@ -12,11 +12,7 @@ enum Missing<'a> {
 
 fn missing_of<'a>(desc: &'a TupleDescData<'_>, attno: u32) -> Missing<'a> {
     let i = attno as usize - 1;
-    let Some(att) = desc
-        .attrs
-        .get(i)
-        .filter(|a| a.atthasmissing && !a.attisdropped)
-    else {
+    let Some(att) = desc.attrs.get(i).filter(|a| a.atthasmissing) else {
         return Missing::Null;
     };
     let Some(m) = desc

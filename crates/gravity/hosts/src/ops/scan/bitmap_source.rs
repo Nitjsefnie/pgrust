@@ -1,5 +1,5 @@
 //! The bitmap heap scan as a source (P1 item 1): the index AM's `amgetbitmap` builds a `TIDBitmap` from the bound keys at
-//! the seek, the heap walk over its pages hands each visible row to the program as a 1-row window, exactly as
+//! the seek, the heap walk over its pages hands each visible row to the program as a 1-row window, as
 //! `IndexSource` does for a btree probe. The AM's recheck flag (a lossy page, or an AM whose bitmap is never exact:
 //! BRIN, bloom) rechecks the plan's original quals (`BitmapHeapScan.bitmapqualorig`) on the heap tuple, PostgreSQL's
 //! `BitmapHeapNext`. One index probe per bitmap in this landing (`BitmapAnd` / `BitmapOr` trees refuse by name in the lowerer).
@@ -235,7 +235,7 @@ impl BitmapSource {
                     *x = true;
                 }
             }
-            tableam::table_scan_set_needed_attrs(h, &needed);
+            tableam::table_scan_set_needed_attrs(h, &needed)?;
         }
         if let Some(t) = self.tree.as_mut() {
             t.bind(mcx, smcx, heap.rd_id, snapshot)?;

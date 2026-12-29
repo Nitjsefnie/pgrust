@@ -3,6 +3,7 @@
 pub mod build;
 pub mod defaults;
 pub mod deform_jit;
+pub mod dropped;
 pub mod indexlist;
 mod trigdesc;
 pub mod initfile;

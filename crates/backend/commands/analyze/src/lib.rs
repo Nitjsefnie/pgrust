@@ -2124,7 +2124,7 @@ fn pgrc_sample_unfolded<'mcx>(
 // pgrc's acquirefunc: a uniform Vitter reservoir over the live rows in `getnextslot` order. totalrows is exact (part
 // rows less deletions and the snapshot's tombstones, and the live rows of the front's segments; neither carries dead
 // rows). The draws depend on the row count alone, so the kept stream ordinals are drawn first and only those rows are
-// fetched and formed: the sample (and every statistic) is the one a walk of every row keeps.
+// fetched and formed: the sample (and every statistic) is that of a walk of every row.
 fn pgrc_acquire_sample_rows<'mcx>(
     mcx: Mcx<'mcx>,
     onerel: &Relation<'mcx>,
@@ -2137,7 +2137,7 @@ fn pgrc_acquire_sample_rows<'mcx>(
     let tupdesc = onerel.descr();
     let mut scan = tableam::table_beginscan_analyze(mcx, onerel)?;
     if let Some(needed) = needed {
-        tableam::table_scan_set_needed_attrs(&mut scan, needed);
+        tableam::table_scan_set_needed_attrs(&mut scan, needed)?;
     }
     let mut slot = tableam::table_slot_create(mcx, onerel)?;
     *totalrows = tableam::pgrc_analyze_total_rows(mcx, &mut scan, &mut slot)? as f64;

@@ -1,6 +1,6 @@
 // heapam_index_build_range_scan (heapam_handler.c); boundary hoisted above
 // heapam_handler (execindexing already sits above the AM stack — a
-// heapam_handler home would cycle). A parallel index build passes the shared
+// heapam_handler home would cycle). A parallel index build passes the
 // parallel heap scan every participant joins.
 use ::datum::Datum;
 use ::mcx::{Mcx, PgVec};
@@ -704,7 +704,7 @@ where
     let needed = pgrc_build_needed_attrs(heap_relation.rd_att.natts as usize, index_info)?;
     let mut scan = tableam::table_beginscan_index_build(mcx, heap_relation, registered.clone())?;
     if let Some(n) = needed.as_deref() {
-        tableam::table_scan_set_needed_attrs(&mut scan, n);
+        tableam::table_scan_set_needed_attrs(&mut scan, n)?;
     }
     let mut slot = tableam::table_slot_create(mcx, heap_relation)?;
     let mut values = [Datum::null(); INDEX_MAX_KEYS as usize];

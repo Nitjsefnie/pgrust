@@ -8,8 +8,7 @@
 //! point into a compile error — never a fn-pointer table. The shared
 //! vocabulary (tableam.h/relscan.h types + block parallel-scan helpers) lives
 //! in tableam_vocab, below the heap AM crates, and is re-exported here.
-//! `mod heap` binds heapam_handler's read/analyze lanes; DML/sample arms
-//! stay loud until their heapam phases land.
+//! `mod heap` binds heapam_handler's read/analyze lanes.
 
 #![allow(non_snake_case)]
 #![allow(non_camel_case_types)]
@@ -2046,15 +2045,16 @@ pub fn table_scan_nblocks(scan: &TableScanDesc<'_>) -> u32 {
 
 /// Columnar column projection: only these attributes' chunks are decoded.
 /// Heap scans always materialize whole tuples — no-op.
-pub fn table_scan_set_needed_attrs(scan: &mut TableScanDesc<'_>, needed: &[bool]) {
+pub fn table_scan_set_needed_attrs(scan: &mut TableScanDesc<'_>, needed: &[bool]) -> PgResult<()> {
     match scan {
         TableScanDesc::Heap(_) => {}
         // D259: the row scan decodes only the plan's consumed columns (IX1 L4: a bitmap scan's rows too).
         TableScanDesc::Pgrcolumnar(c) => match c.bitmap.as_deref_mut() {
             Some(b) => b.set_needed(needed),
-            None => c.set_needed_attrs(needed),
+            None => return c.set_needed_attrs(needed),
         },
     }
+    Ok(())
 }
 
 /// ROWMAP2 M0: who reads a pgrcolumnar scan's positions (`tts_tid`); a scan whose need is `None` loads no row map and

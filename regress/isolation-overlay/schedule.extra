@@ -598,3 +598,4 @@ test: plpgsql-plan-choice-kept
 test: pgrc-cursor-reads-dropped-column
 test: pgrc-plan-counts-unsealed-rows
 test: pgrc-volatile-beside-srf
+test: pgrc-cursor-reads-dropped-default

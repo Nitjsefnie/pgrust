@@ -14,6 +14,7 @@ types_relscan = { workspace = true }
 types_trigger = { workspace = true }
 mcx = { workspace = true }
 jit_deform = { workspace = true }
+datum = { workspace = true }
 types_core = { workspace = true }
 types_error = { workspace = true }
 types_rel = { workspace = true }
