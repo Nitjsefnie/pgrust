@@ -2284,8 +2284,8 @@
     4792
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/fastadd.rs": [
-    6806,
-    28083
+    6515,
+    27996
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/footer.rs": [
     13534,
@@ -2336,8 +2336,8 @@
     9635
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/rowcache.rs": [
-    6809,
-    22394
+    4760,
+    15781
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/rowid_alloc.rs": [
     15008,
@@ -2352,8 +2352,8 @@
     34095
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/scan.rs": [
-    49633,
-    139353
+    49582,
+    139329
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/scanstats.rs": [
     12518,
@@ -3512,8 +3512,8 @@
     5258
   ],
   "crates/backend/access/table/tableam/src/lib.rs": [
-    30689,
-    110976
+    30637,
+    110950
   ],
   "crates/backend/access/table/tableam/src/write_buffer.rs": [
     2702,
@@ -3940,8 +3940,8 @@
     6019
   ],
   "crates/backend/commands/analyze/src/lib.rs": [
-    19409,
-    108576
+    19404,
+    108572
   ],
   "crates/backend/commands/analyze/src/pgrc_fold.rs": [
     8510,
@@ -4232,8 +4232,8 @@
     67800
   ],
   "crates/backend/executor/execindexing/src/build_scan.rs": [
-    3903,
-    20128
+    3897,
+    20123
   ],
   "crates/backend/executor/execindexing/src/lib.rs": [
     8583,
@@ -13000,8 +13000,8 @@
     13274
   ],
   "crates/gravity/hosts/src/ops/scan/am_rows.rs": [
-    4795,
-    23375
+    4764,
+    23232
   ],
   "crates/gravity/hosts/src/ops/scan/bitmap_array.rs": [
     1656,
@@ -13032,8 +13032,8 @@
     510
   ],
   "crates/gravity/hosts/src/ops/scan/bitmap_source.rs": [
-    8350,
-    24841
+    8343,
+    24835
   ],
   "crates/gravity/hosts/src/ops/scan/bitmap_window.rs": [
     9225,
