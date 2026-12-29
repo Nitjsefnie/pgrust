@@ -313,32 +313,12 @@ pub(super) fn phys_bytes() -> u64 {
     if pages > 0 && page > 0 { pages as u64 * page as u64 } else { 0 }
 }
 
-/// A table buffer's pages advised huge and pre-faulted at the build, so no statement's loop takes the faults (pagepool P3:
-/// a pool buffer's pages pre-faulted, `prefault`; the pool's zone is advised huge already).
+/// A table buffer's pages pre-faulted at the build, huge where they may be, so no statement's loop takes the faults.
 #[cfg(target_os = "linux")]
 pub(super) fn advise_resident(buf: &mut [u64]) {
-    if pagepool::taken(buf.as_ptr() as *const u8) {
-        if let Some(p) = core::ptr::NonNull::new(buf.as_mut_ptr() as *mut u8) {
-            // SAFETY: the buffer's own words, written by no other thread during the build.
-            unsafe { pagepool::prefault(p, buf.len() * 8) };
-        }
-        return;
-    }
-    extern "C" {
-        fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: core::ffi::c_int) -> core::ffi::c_int;
-    }
-    const MADV_HUGEPAGE: core::ffi::c_int = 14;
-    const MADV_POPULATE_WRITE: core::ffi::c_int = 23;
-    const PAGE: usize = 4096;
-    let (start, end) = (buf.as_mut_ptr() as usize, buf.as_mut_ptr() as usize + buf.len() * 8);
-    let (lo, hi) = ((start + PAGE - 1) & !(PAGE - 1), end & !(PAGE - 1));
-    if hi <= lo {
-        return;
-    }
-    // SAFETY: `[lo, hi)` is page-aligned and inside the buffer; the advice never fails the build (a refusal is ignored).
-    unsafe {
-        madvise(lo as *mut core::ffi::c_void, hi - lo, MADV_HUGEPAGE);
-        madvise(lo as *mut core::ffi::c_void, hi - lo, MADV_POPULATE_WRITE);
+    if let Some(p) = core::ptr::NonNull::new(buf.as_mut_ptr() as *mut u8) {
+        // SAFETY: the buffer's own words, written by no other thread during the build.
+        unsafe { pagepool::prefault_any(p, buf.len() * 8) };
     }
 }
 
