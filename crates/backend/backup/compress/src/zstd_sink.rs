@@ -4,13 +4,6 @@
 //! through ZSTD_compressStream2 exactly as C does. Not available on wasm32
 //! (zstd-sys links C); that arm keeps C's "not supported by this build"
 //! refusal, which parse_compress_specification already raises anyway.
-//!
-//! WORKERS NOTE: the vendored libzstd is built without ZSTD_MULTITHREAD (no
-//! `zstd/zstdmt` cargo feature), so COMPRESSION_DETAIL 'workers=N' fails at
-//! ZSTD_CCtx_setParameter with C's exact "could not set compression worker
-//! count" error — the same behavior as a C server linked against a
-//! non-multithreaded libzstd. Enabling the `zstdmt` feature would make
-//! workers functional; flagged in the PR.
 
 #[cfg(not(target_family = "wasm"))]
 pub use imp::bbsink_zstd_new;
@@ -111,8 +104,7 @@ mod imp {
             if (compress.options & PG_COMPRESSION_OPTION_WORKERS) != 0 {
                 // On older versions of libzstd this option does not exist,
                 // and trying to set it will fail; similarly for newer
-                // versions compiled without threading support (which is what
-                // the vendored build is — see the module WORKERS NOTE).
+                // versions compiled without threading support.
                 if let Err(e) =
                     cctx.set_parameter(CParameter::NbWorkers(compress.workers as u32))
                 {
