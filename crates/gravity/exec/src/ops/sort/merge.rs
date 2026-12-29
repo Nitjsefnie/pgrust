@@ -13,12 +13,13 @@ use core::sync::atomic::{AtomicUsize, Ordering::AcqRel};
 use gravity_abi::breaker::{SORTRUN_HDR, SORTRUN_VAR_WORDS, TABLE_SORT};
 use gravity_driver::{Error, Exec, Merge, Partial, PartitionPlan, Region, Result, State};
 use gravity_fn::arena::{AVec, Kind, OpArena, Refused};
-use gravity_kernels::ops::sort::entries::{RunShape, RESIDENT_MAX, RUN_CUT, RUN_SEALED};
+use gravity_kernels::ops::sort::entries::{RunShape, RESIDENT_MAX, RUN_SEALED};
 use gravity_program::protos::{Proto, ProtoKind, NONE};
 use memledger::ChargedVec;
 use types_error::PgResult;
 
 use super::super::{Live, Prepare, Protocol};
+use super::bound::{run_bound, WalkBound};
 use super::{cut, raw};
 
 pub(crate) struct SortMerge;
@@ -112,84 +113,6 @@ pub(crate) struct Cut {
     pub(crate) runs: Vec<(usize, u32)>,
     pub(crate) out: Vec<u64>,
     var0: usize,
-}
-
-/// D508, the row walk's bound: a live run a cut left ordered (`RUN_CUT`) with `n` rows or more holds row `n - 1`'s key-0
-/// pair at its row's start, `[flags, word]` (keylane.rs: flags 1 a value; an ASC integer image `word ^ 1 << 63`, the
-/// value sign-extended; a DESC one reads back as the NOT of the value, which the descending walk's keys are too, PM13); a
-/// NULLS LAST NULL there (flags 2), no cut or fewer rows arm nothing. PL-06: a NULLS FIRST NULL (flags 0) leads the run's
-/// order, so it bounds at `i64::MIN`, the walk key of every granule holding a NULL under a NULLS FIRST walk
-/// (`TopKDesc::nulls_first`; only such a run holds flags 0): the walk reads those granules alone. D538: a run not
-/// cut yet (the cut waits for its soft cap) with `n` rows or more bounds at its `n`-th smallest image, read in place:
-/// this worker alone holds `n` rows at or under it. WC-01: rows stored after the cut (lowerv4 bound_first.rs `rearm`: a
-/// walk's open arms the cut's bound and cuts no more per claim) bound with the cut's first `n`, at the `n`-th smallest
-/// pair of both: row `n - 1` alone went stale. Read by the run's own thread between its claims.
-pub(crate) fn run_bound(p: &[u8], n: usize) -> Option<i64> {
-    if n == 0 || p.len() < SORTRUN_HDR {
-        return None;
-    }
-    let r = raw::run_at(p);
-    let len = r.len as usize;
-    if r.kind != TABLE_SORT || len < n || SORTRUN_HDR + len * r.row_bytes as usize > p.len() || r.row_bytes < 16 {
-        return None;
-    }
-    let pair = |i: usize| raw::row_pair(r, i);
-    // a value's image, a NULLS FIRST NULL's `i64::MIN` (it orders first); a NULLS LAST NULL none
-    let image = |[flags, word]: [u64; 2]| match flags {
-        0 => Some(i64::MIN),
-        1 => Some((word ^ 1 << 63) as i64),
-        _ => None,
-    };
-    if r.pad[2] & RUN_CUT != 0 {
-        let cut = pair(n - 1);
-        // only rows past the cut's ordered first n that lie under its row n - 1 can lower the bound (ties on key 0, as a
-        // NULLS FIRST top's NULLs, cannot): none, and row n - 1 is the bound, with no copy
-        let m = (n..len).filter(|&i| pair(i) < cut).count();
-        if m == 0 {
-            return image(cut);
-        }
-        // the n-th smallest of both is the (m + 1)-th largest of those m and the cut's last m + 1 (a cut row under them
-        // has m + 1 at or over it); O(len - n), under the soft cap
-        let mut c: Vec<[u64; 2]> = (n.saturating_sub(m + 1)..n).map(pair).chain((n..len).map(pair).filter(|p| *p < cut)).collect(); // alloc: Exec
-        let k = c.len() - (m + 1);
-        return image(*c.select_nth_unstable(k).1);
-    }
-    // the n smallest images in a max-heap of n (a DESC image is the NOT of the value: its n largest; NULLS LAST NULLs never bound)
-    let mut top = std::collections::BinaryHeap::with_capacity(n); // alloc: Exec
-    for v in (0..len).filter_map(|i| image(pair(i))) {
-        if top.len() < n {
-            top.push(v);
-        } else if top.peek().is_some_and(|&m| v < m) {
-            top.pop();
-            top.push(v);
-        }
-    }
-    (top.len() == n).then(|| top.peek().copied()).flatten()
-}
-
-/// A walked top at width 1 (D508): the bound alone; the run stays the leader's, as the runner's `ROWS` leaves it.
-struct WalkBound {
-    pipeline: usize,
-    n: usize,
-}
-
-impl Live for WalkBound {
-    fn answers(&self) -> u16 {
-        crate::ops::ask::MERGE
-    }
-
-    fn merge_for(&self, pipeline: usize) -> Option<&dyn Merge> {
-        (pipeline == self.pipeline).then_some(self as &dyn Merge)
-    }
-}
-
-impl Merge for WalkBound {
-    fn merge_into(&self, _leader: &mut State<'_>, _partial: Partial<'_>) -> Result<()> {
-        Ok(())
-    }
-    fn bound(&self, partial: Partial<'_>) -> Option<i64> {
-        run_bound(partial.bytes, self.n)
-    }
 }
 
 /// A worker's run when it holds sealed rows: `(rows base, rows)`; `Err` for rows left unsealed (a bug's wall).
@@ -455,6 +378,18 @@ impl Merge for Resident {
         Ok(())
     }
 
+    /// The rows `merge_partition` copied for `part`; a var row's copies stay, each run's lying in the order they came.
+    fn copied_blocks(&self, _leader: Region, part: u32, plan: PartitionPlan, _partials: &[Partial<'_>], give: &mut dyn FnMut(*const u8, usize)) {
+        let (p, rb, parts) = (part as usize, plan.record as usize, 1usize << plan.pbits);
+        let slice = |r: usize| {
+            let c = self.cut.lock().unwrap_or_else(|e| e.into_inner());
+            c.runs.get(r).map(|&(base, _)| (base, c.at[r * (parts + 1) + p] as usize, c.at[r * (parts + 1) + p + 1] as usize))
+        };
+        for (base, lo, hi) in (0..).map_while(slice) {
+            give((base + lo * rb) as *const u8, (hi - lo) * rb);
+        }
+    }
+
     /// The run sealed: after a whole phase 2 its rows are in place; else the held runs merged here, on the leader.
     fn finish(&self, leader: &mut State<'_>) -> Result<()> {
         let cut = core::mem::take(&mut *self.cut.lock().unwrap_or_else(|e| e.into_inner()));
@@ -604,18 +539,25 @@ pub(crate) mod tests {
     #[test]
     fn phase_2_parts_merge_in_any_order_into_one_sealed_run() {
         for (nruns, dups, pbits) in [(3, 1 << 40, 1), (8, 3, 3), (17, 1 << 40, 5), (16, 1, 2)] {
-            let runs = workload(nruns, dups);
+            let (runs, want) = (workload(nruns, dups), workload(nruns, dups));
             let (m, ps) = (resident(), partials(&runs));
             let mut leader = vec![0u64; 1 << 18]; // alloc: Cold
             let bytes = unsafe { core::slice::from_raw_parts_mut(leader.as_mut_ptr() as *mut u8, leader.len() * 8) };
             let plan = PartitionPlan { pbits, groups: 0, record: RB as u32 };
             m.prepare_partitions_in(&mut State::new(&mut *bytes, SinkRef::of(&mut Discard)), plan, &ps).unwrap();
             let region = Region { ptr: bytes.as_mut_ptr(), len: bytes.len() };
+            // the rows a part says it has copied are overwritten before the next one merges
+            let mut gone = 0;
             for part in (0..1u32 << pbits).rev() {
                 m.merge_partition(region, part, plan, &ps).unwrap();
+                m.copied_blocks(region, part, plan, &ps, &mut |at, n| {
+                    gone += n;
+                    unsafe { core::ptr::write_bytes(at as *mut u8, 0xA5, n) };
+                });
             }
+            assert_eq!(gone, want.iter().map(|v| (v[0] >> 32) as usize * RB).sum::<usize>());
             m.finish(&mut State::new(bytes, SinkRef::of(&mut Discard))).unwrap();
-            check(&leader, &runs);
+            check(&leader, &want);
         }
     }
 
@@ -733,6 +675,7 @@ pub(crate) mod tests {
         let region = Region { ptr: bytes.as_mut_ptr(), len: bytes.len() };
         for part in (0..8).rev() {
             m.merge_partition(region, part, plan, &ps).unwrap();
+            m.copied_blocks(region, part, plan, &ps, &mut |at, n| unsafe { core::ptr::write_bytes(at as *mut u8, 0xA5, n) });
         }
         m.finish(&mut State::new(bytes, SinkRef::of(&mut Discard))).unwrap();
         vcheck(&leader, &ts);
@@ -757,97 +700,5 @@ pub(crate) mod tests {
         assert!(!at(need).seal_over(&ps), "12 rows merged fit a cap of their bytes: seal");
         assert!(at(need - 1).seal_over(&ps), "a byte under them: every worker puts");
         assert!(!at(RESIDENT_MAX).seal_over(&ps[2..]), "an armed share alone: nothing to merge");
-    }
-
-    /// D508: the bound is row n-1's key-0 value of a run a cut marked, only for a value (flags 1) and `n` rows or more.
-    #[test]
-    fn run_bound_reads_row_n_minus_1_of_a_cut_run() {
-        let mut buf = vec![0u64; (SORTRUN_HDR + 8 * 16) / 8]; // alloc: Cold
-        let r = buf.as_mut_ptr() as *mut SortRun;
-        let rows: [[u64; 2]; 4] = [[1, (-7i64 ^ i64::MIN) as u64], [1, (-3i64 ^ i64::MIN) as u64], [2, 0], [1, (40i64 ^ i64::MIN) as u64]];
-        unsafe {
-            *r = SortRun { cap: 8, len: 4, row_bytes: 16, pad: [0; 3], kind: TABLE_SORT };
-            for (i, w) in rows.iter().enumerate() {
-                ((*r).row(i) as *mut [u64; 2]).write_unaligned(*w);
-            }
-        }
-        let bytes = |b: &Vec<u64>| unsafe { core::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) }.to_vec(); // alloc: Cold
-        assert_eq!(run_bound(&bytes(&buf), 2), Some(-3), "no cut (D538): the 2nd smallest value, read in place");
-        unsafe { (*r).pad[2] = RUN_CUT };
-        let b = bytes(&buf);
-        assert_eq!((run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 4)), (Some(-7), Some(-3), Some(40)));
-        assert_eq!((run_bound(&b, 5), run_bound(&b, 0)), (None, None), "fewer rows, no n");
-        assert_eq!(run_bound(&b, 3), Some(40), "WC-01: a NULL row n-1, a value stored after the cut: the 3rd smallest of both");
-        unsafe { (*r).len = 3 };
-        assert_eq!(run_bound(&bytes(&buf), 3), None, "a NULL row n-1, nothing stored after the cut");
-    }
-
-    /// WC-01: a cut run holding rows stored after its cut (the open's re-arm: no cut per claim) bounds at the n-th smallest
-    /// pair of the cut's ordered first n and those rows, in any order: row n-1 alone is stale.
-    #[test]
-    fn a_cut_run_with_rows_stored_after_bounds_at_the_nth_of_both() {
-        let mut buf = vec![0u64; (SORTRUN_HDR + 16 * 16) / 8]; // alloc: Cold
-        let r = buf.as_mut_ptr() as *mut SortRun;
-        let img = |v: i64| (v ^ i64::MIN) as u64;
-        let vals: [i64; 8] = [1, 5, 9, 12, 3, 7, 20, 2];
-        unsafe {
-            *r = SortRun { cap: 16, len: 8, row_bytes: 16, pad: [0, 0, RUN_CUT], kind: TABLE_SORT };
-            for (i, v) in vals.iter().enumerate() {
-                ((*r).row(i) as *mut [u64; 2]).write_unaligned([1, img(*v)]);
-            }
-        }
-        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec(); // alloc: Cold
-        // n = 4: the cut kept 1 5 9 12, then 3 7 20 2 (all eight: 1 2 3 5 7 9 12 20); n = 2: kept 1 5, then 9 12 3 7 20 2
-        assert_eq!((run_bound(&b, 4), run_bound(&b, 2), run_bound(&b, 1)), (Some(5), Some(2), Some(1)));
-        // n = 6, one row after: only the cut's last two can be passed (all seven: 1 4 6 7 8 10 30)
-        let vals: [i64; 7] = [1, 4, 6, 8, 10, 30, 7];
-        unsafe {
-            (*r).len = 7;
-            for (i, v) in vals.iter().enumerate() {
-                ((*r).row(i) as *mut [u64; 2]).write_unaligned([1, img(*v)]);
-            }
-        }
-        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec(); // alloc: Cold
-        assert_eq!(run_bound(&b, 6), Some(10));
-    }
-
-    /// D538: an uncut run bounds at its n-th smallest value, NULL rows skipped, in any row order; under n values nothing.
-    #[test]
-    fn run_bound_selects_the_nth_value_of_an_uncut_run() {
-        let mut buf = vec![0u64; (SORTRUN_HDR + 8 * 16) / 8]; // alloc: Cold
-        let r = buf.as_mut_ptr() as *mut SortRun;
-        let img = |v: i64| (v ^ i64::MIN) as u64;
-        let rows: [[u64; 2]; 5] = [[1, img(40)], [2, 0], [1, img(-7)], [1, img(12)], [1, img(-7)]];
-        unsafe {
-            *r = SortRun { cap: 8, len: 5, row_bytes: 16, pad: [0; 3], kind: TABLE_SORT };
-            for (i, w) in rows.iter().enumerate() {
-                ((*r).row(i) as *mut [u64; 2]).write_unaligned(*w);
-            }
-        }
-        let b = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec(); // alloc: Cold
-        assert_eq!((run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 4)), (Some(-7), Some(-7), Some(12), Some(40)));
-        assert_eq!(run_bound(&b, 5), None, "four values, the fifth row a NULL");
-    }
-
-    /// PL-06: a NULLS FIRST NULL (flags 0) leads the run, so it bounds at `i64::MIN` (the walk key of a granule holding a
-    /// NULL), cut or not; values after the NULLs bound as before.
-    #[test]
-    fn a_nulls_first_null_bounds_at_the_lowest_key() {
-        let mut buf = vec![0u64; (SORTRUN_HDR + 8 * 16) / 8]; // alloc: Cold
-        let r = buf.as_mut_ptr() as *mut SortRun;
-        let img = |v: i64| (v ^ i64::MIN) as u64;
-        let rows: [[u64; 2]; 4] = [[0, 0], [0, 0], [1, img(5)], [1, img(9)]];
-        unsafe {
-            *r = SortRun { cap: 8, len: 4, row_bytes: 16, pad: [0; 3], kind: TABLE_SORT };
-            for (i, w) in rows.iter().enumerate() {
-                ((*r).row(i) as *mut [u64; 2]).write_unaligned(*w);
-            }
-        }
-        let bytes = |b: &Vec<u64>| unsafe { core::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) }.to_vec(); // alloc: Cold
-        let b = bytes(&buf);
-        assert_eq!((run_bound(&b, 1), run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 4)), (Some(i64::MIN), Some(i64::MIN), Some(5), Some(9)), "uncut: the NULLs first");
-        unsafe { (*r).pad[2] = RUN_CUT };
-        let b = bytes(&buf);
-        assert_eq!((run_bound(&b, 2), run_bound(&b, 3), run_bound(&b, 5)), (Some(i64::MIN), Some(5), None), "cut: row n-1, a NULL first then a value");
     }
 }

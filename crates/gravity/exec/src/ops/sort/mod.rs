@@ -1,4 +1,5 @@
 //! `ops::sort` (v5 serial step, landing 5: module lines written by modexit.py).
+pub(crate) mod bound;
 pub(crate) mod cosplit;
 pub(crate) mod cut;
 pub(crate) mod fetch;
