@@ -1,4 +1,4 @@
-//! A superpage of two mappings cannot move.
+//! Linux 6.17 moves a superpage of two mappings.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -11,7 +11,7 @@ fn back(s: Span) {
 }
 
 #[test]
-fn a_refused_move_leaves_its_target_mapped() {
+fn a_superpage_of_two_mappings_leaves_the_move_target_mapped() {
     setup();
     let h = Hint::new(Class::Task, Tag::OTHER);
     let ones: Vec<_> = (0..8)
@@ -31,10 +31,8 @@ fn a_refused_move_leaves_its_target_mapped() {
             kept.push(s);
         }
     }
-    let m0 = moved_in();
     let s = span(4 * SUPER, h).expect("a pool span");
-    assert_eq!(moved_in(), m0, "no superpage of two mappings moves");
-    touch(s.as_ptr() as usize, s.len()); // unmapped: a crash
+    touch(s.as_ptr() as usize, s.len());
     back(s);
     kept.into_iter().for_each(back);
     balanced();

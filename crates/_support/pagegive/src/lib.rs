@@ -95,7 +95,7 @@ pub unsafe fn give_back(lo: usize, len: usize, mapping: Mapping) -> core::ffi::c
         return unsafe { libc::madvise(lo as *mut libc::c_void, len, libc::MADV_DONTNEED) };
     }
     if let Mapping::Pool { .. } = mapping {
-        // mremap moves one mapping only, and the pool moves superpages: none has a mapping's end inside it
+        // before Linux 6.17 mremap moves one mapping only, and the pool moves superpages: none ends in one
         let (a, b) = (lo.next_multiple_of(PMD), (lo + len) / PMD * PMD);
         if (a, b) != (lo, lo + len) {
             // SAFETY: the caller's contract, over its range's parts; `end` takes less than a superpage

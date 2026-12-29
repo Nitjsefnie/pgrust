@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
 #[cfg(target_os = "linux")]
 const MADV_POPULATE_WRITE: c_int = 23;
 #[cfg(target_os = "linux")]
-const MREMAP_DONTUNMAP: c_int = 4;
+pub(crate) const MREMAP_DONTUNMAP: c_int = 4;
 #[cfg(target_os = "linux")]
 const NORESERVE: c_int = libc::MAP_NORESERVE;
 #[cfg(not(target_os = "linux"))]
@@ -284,7 +284,7 @@ pub(crate) unsafe fn populate(at: usize, len: usize) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn errno() -> c_int {
+pub(crate) fn errno() -> c_int {
     // SAFETY: the calling thread's errno.
     unsafe { *libc::__errno_location() }
 }
@@ -501,7 +501,7 @@ pub(crate) unsafe fn release_base(at: usize, len: usize) -> c_int {
 
 /// Move `[from, from + len)`'s pages to `to` (mremap). `keep_from`: the source stays mapped. Refused: `to` is open.
 /// # Safety
-/// Both ranges are the pool's own, page-aligned; the source is one mapping and nothing touches either during the call.
+/// Both ranges are the pool's own, page-aligned, dead bytes in the source (`pages::move_live`); nothing touches either.
 pub(crate) unsafe fn move_pages(from: usize, to: usize, len: usize, keep_from: bool) -> bool {
     #[cfg(target_os = "linux")]
     {
