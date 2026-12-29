@@ -2,7 +2,7 @@
 #![cfg(all(feature = "pool-global", target_os = "linux"))]
 
 use init_small::oom::Rescue;
-use memledger::{account_row, bind_backend, fold, unbind_backend, Acct};
+use memledger::{account_row, bind_backend, fold, round_pending, unbind_backend, Acct};
 use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
 
 #[global_allocator]
@@ -11,12 +11,12 @@ static A: Rescue<pagepool::PoolAlloc> = Rescue(pagepool::PoolAlloc);
 /// Random takes, resizes and frees; the ledger against the layouts of the live blocks.
 fn walk() {
     let me = Acct::backend(3992);
-    let held = || {
+    // this thread's rounding as it folds it: the account is the process's, and libtest's main thread posts to it too
+    let mut rounded = 0;
+    let mut held = || {
+        rounded += round_pending();
         fold();
-        (
-            account_row(me).account_bytes,
-            account_row(Acct::ROUNDING).account_bytes,
-        )
+        (account_row(me).account_bytes, rounded)
     };
     let mut live: [Option<(*mut u8, Layout, u8)>; 64] = [None; 64];
     let full = |p: *mut u8, n: usize, b: u8| (0..n).all(|i| unsafe { *p.add(i) } == b);
