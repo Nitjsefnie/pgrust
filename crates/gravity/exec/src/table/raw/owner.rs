@@ -21,6 +21,7 @@ use gravity_kernels::table::route::owner_share;
 use gravity_program::cost::owner::{dense_pays, ROUND2_T1_MAX, RUNS_FLOOR_MAX};
 use gravity_program::cost::runtime::GRANT_FLOOR;
 use gravity_program::{OwnerDesc, WordsDesc, RUNS_TOP_HEAP, ACC_PAIRS, ACC_SLOT_BASE, CHECK_ADD, CHECK_CAST, CHECK_KEY_NULLABLE, CHECK_NEG, CHECK_NONE, CHECK_RSUB, CHECK_SUB, NULL_ARG_NONE, OBSERVE_KEY_FLAGGED, OBSERVE_NONE, TIE_FLAGS_NONE};
+use super::tags::Tags;
 
 const P_TOPK: usize = 0;
 const P_ORDER: usize = 1;
@@ -68,7 +69,7 @@ const _: () = assert!(P_SLOT_MORE + REP_WORDS - 1 == OWNER_PARAMS);
 /// bound each partition's own (`Best`).
 const P_FLOOR: usize = P_CHECK + 3;
 const _: () = assert!(P_FLOOR > P_FLAG_WORDS && P_FLOOR + 2 < P_SLOT_MORE);
-/// The tagged distinct form's first tag slot + 1 (`OwnerDesc::tags`, 0: not tagged), in the key check's first interval
+/// The tagged distinct form's word (`Tags::word`, 0: not tagged), in the key check's first interval
 /// word (a distinct form has no key check, and keeps its flags words before it).
 const P_TAGS: usize = P_CHECK + 2;
 const _: () = assert!(P_TAGS > P_FLAG_WORDS && P_TAGS < P_FLOOR);
@@ -347,9 +348,7 @@ pub fn distinct_fns_dense(d: &OwnerDesc, spill_bits: u8, dense: Option<(i64, i64
     if d.group_flags {
         p[P_FLAG_WORDS] = d.flag_words.0 as u64 | (d.flag_words.1 as u64) << 8;
     }
-    if d.tags != NULL_ARG_NONE {
-        p[P_TAGS] = d.tags as u64 + 1;
-    }
+    p[P_TAGS] = Tags::word(d);
     // the order word as the count form's; round 2 gates candidates by a count reaching the threshold for the count descending alone
     p[P_CHECK] = (d.order as u64) << ORDER_WORD_SHIFT;
     let order_slot2 = if count && d.order == 0 { d.order_slot } else { ORDER_NONE };
@@ -446,25 +445,15 @@ unsafe fn acc_keys<'a>(p: &Params, q: *const u8, nk: usize, buf: &'a mut [u64; A
 unsafe fn note_pair(p: &Params, a: &Rec<'_>, q: *const u8, ns: usize) -> Result<(), FloatOverflow> {
     let w = *(q as *const u64).add(p.acc.nkeys() - p.flag_words.1);
     if !flagged(q, p.null_arg) {
-        a.add_count(tag_slot(p.tags, w), 1);
+        a.add_count(p.tags.map_or(ACC_PAIRS as usize, |t| t.slot(w)), 1);
         for s in p.arg_fold.into_iter().flatten() {
             fold_arg(a, &p.acc, s, w);
         }
     }
-    if p.tags.is_some() && w != 0 {
+    if p.tags.is_some_and(|t| t.of(w) != 0) {
         return Ok(());
     }
     fold_pair(a, &p.layout, &Rec::at(q as *mut u8, &p.layout), ns)
-}
-
-/// The accumulator slot a new pair counts into: `ACC_PAIRS`, or in the tagged form (`tags`: the first tag slot) the slot of
-/// its tag `w` (the pair's first DISTINCT word: 0 is `ACC_PAIRS`, t > 0 is `tags + t - 1`).
-#[inline(always)]
-fn tag_slot(tags: Option<usize>, w: u64) -> usize {
-    match tags {
-        Some(first) if w != 0 => first + w as usize - 1,
-        _ => ACC_PAIRS as usize,
-    }
 }
 
 /// The pair's riding slots (the implicit count sentinel is not folded: the accumulator counts the pairs).
@@ -568,7 +557,7 @@ struct DenseArea {
     null_arg: Option<(usize, u8)>,
     arg_fold: [Option<usize>; 3],
     /// The tagged form's first tag slot (`Params::tags`).
-    tags: Option<usize>,
+    tags: Option<Tags>,
 }
 
 impl DenseArea {
@@ -630,7 +619,7 @@ impl DenseArea {
         let w = *(q as *const u64).add(self.acc.nkeys());
         if !flagged(q, self.null_arg) {
             match self.tags {
-                Some(_) => *dst.add(self.acc.slot_off(tag_slot(self.tags, w)) as usize / 8) += 1,
+                Some(t) => *dst.add(self.acc.slot_off(t.slot(w)) as usize / 8) += 1,
                 None => *dst.add(self.pairs_word) += 1,
             }
             let a = Rec::at(dst as *mut u8, &self.acc);
@@ -638,7 +627,7 @@ impl DenseArea {
                 fold_arg(&a, &self.acc, s, w);
             }
         }
-        if self.tags.is_some() && w != 0 {
+        if self.tags.is_some_and(|t| t.of(w) != 0) {
             return true;
         }
         let src = q as *const u64;
@@ -1063,7 +1052,7 @@ fn owner_fns_at(d: &OwnerDesc, spill_bits: u8, dense: Option<(i64, i64)>, parall
         // one round where the form is declared (lower.md §15.9): the plain set without riding slots, the pair set partitioned by its group words
         let gw = d.layout.nkeys() - d.pair as usize;
         let declared = if gw == 0 { d.acc.nslots() == ACC_SLOT_BASE as usize } else { d.layout.pkeys as usize == gw && parallel };
-        if declared && !d.group_flags && d.tags == NULL_ARG_NONE && d.order_slot != ORDER_KEY && (d.topk == 0 || d.order_slot == ACC_PAIRS) {
+        if declared && !d.group_flags && d.tags.0 == NULL_ARG_NONE && d.order_slot != ORDER_KEY && (d.topk == 0 || d.order_slot == ACC_PAIRS) {
             return gravity_hosts::ops::group::distinct_fold::distinct_fold_fns_desc(d, spill_bits);
         }
         return distinct_fns_dense(d, spill_bits, dense);
@@ -1115,7 +1104,7 @@ struct Params {
     null_arg: Option<(usize, u8)>,
     arg_fold: [Option<usize>; 3],
     /// The tagged distinct form's first tag slot (`OwnerDesc::tags`, `P_TAGS`).
-    tags: Option<usize>,
+    tags: Option<Tags>,
     group_flags: bool,
     /// The group-flags form's `(the pair's first flags word, the flags words the accumulator carries)`; `(0, 0)` outside it.
     flag_words: (usize, usize),
@@ -1179,7 +1168,7 @@ unsafe fn params_of(p: *const u64) -> Params {
     });
     let group_flags = pair != 0 && w[P_ORDER] >> GROUP_FLAGS_BIT != 0;
     let flag_words = if group_flags { (w[P_FLAG_WORDS] as u8 as usize, (w[P_FLAG_WORDS] >> 8) as u8 as usize) } else { (0, 0) };
-    let tags = (pair != 0 && w[P_TAGS] != 0).then(|| w[P_TAGS] as usize - 1);
+    let tags = if pair != 0 { Tags::read(w[P_TAGS]) } else { None };
     let order_word = w[P_CHECK] >> ORDER_WORD_SHIFT & 0xffff;
     let floor = (pair == 0 && order != ORDER_BY_COUNT && w[P_TOPK] as u32 == 0 && w[P_FLOOR] != 0).then(|| ((w[P_FLOOR] as u32 - 1) as usize, w[P_FLOOR + 1] as i64, w[P_FLOOR + 2] as i64));
     let top = floor.and_then(|_| (w[P_FLOOR] >> 32 & 0x7fff_ffff != 0).then(|| ((w[P_FLOOR] >> 32 & 0x7fff_ffff) as usize, w[P_FLOOR] >> 63 != 0)));

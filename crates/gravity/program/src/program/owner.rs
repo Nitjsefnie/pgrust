@@ -60,10 +60,10 @@ pub struct OwnerDesc {
     /// D3080: the count form's word tie keys (bit `i`: key `i`, below 24) that order by their decimal text under a byte-order
     /// collation, not as signed words: an integer's text keyed by the integer (kernels `reps::int_text_less`); 0: none.
     pub tie_text: u32,
-    /// The tagged distinct form (`tagged`, lowerv4 ops/group/pairs_multi.rs): the pair's first DISTINCT word is a tag (0 ..
-    /// N-1, one per count(DISTINCT) argument); a new pair of tag 0 counts into `ACC_PAIRS`, one of tag t > 0 into
-    /// accumulator slot `tags + t - 1`, and only tag-0 pairs merge their riders. `NULL_ARG_NONE`: not tagged.
-    pub tags: u8,
+    /// The tagged distinct form (`tagged`, lowerv4 ops/group/pairs_multi.rs): the pair's first DISTINCT word from bit `tags.1` up is
+    /// a tag (one per count(DISTINCT) argument), below it the argument; a new pair of tag 0 counts into `ACC_PAIRS`, one of tag t > 0
+    /// into accumulator slot `tags.0 + t - 1`, and only tag-0 pairs merge their riders. `NULL_ARG_NONE`: not tagged.
+    pub tags: (u8, u8),
 }
 
 /// `OwnerDesc::observe_key`: no observation.
@@ -179,27 +179,27 @@ pub const RUNS_TOP_HEAP: u32 = 256;
 
 impl OwnerDesc {
     pub const fn generic(layout: RecordLayout, order_slot: u8, topk: u32) -> OwnerDesc {
-        OwnerDesc { layout, acc: layout, order_slot, topk, floor: 0, ctor: None, ctor_desc: None, bits: None, reps: [(REP_NONE, 0); MAX_REPS], pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: NULL_ARG_NONE }
+        OwnerDesc { layout, acc: layout, order_slot, topk, floor: 0, ctor: None, ctor_desc: None, bits: None, reps: [(REP_NONE, 0); MAX_REPS], pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: (NULL_ARG_NONE, 0) }
     }
 
     /// The count-ordered form (`GROUP BY … ORDER BY count DESC[, keys] LIMIT n`'s owner).
     pub const fn count_topk(layout: RecordLayout, slot: u8, n: u32) -> OwnerDesc {
         assert!(slot < ORDER_KEY && n > 0);
-        OwnerDesc { layout, acc: layout, order_slot: slot, topk: n, floor: 0, ctor: None, ctor_desc: None, bits: None, reps: [(REP_NONE, 0); MAX_REPS], pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: NULL_ARG_NONE }
+        OwnerDesc { layout, acc: layout, order_slot: slot, topk: n, floor: 0, ctor: None, ctor_desc: None, bits: None, reps: [(REP_NONE, 0); MAX_REPS], pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: (NULL_ARG_NONE, 0) }
     }
 
     pub const fn count_topk_text(layout: RecordLayout, slot: u8, n: u32, reps: [(u8, u8); MAX_REPS]) -> OwnerDesc {
         assert!(slot < ORDER_KEY && n > 0);
-        OwnerDesc { layout, acc: layout, order_slot: slot, topk: n, floor: 0, ctor: None, ctor_desc: None, bits: None, reps, pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: NULL_ARG_NONE }
+        OwnerDesc { layout, acc: layout, order_slot: slot, topk: n, floor: 0, ctor: None, ctor_desc: None, bits: None, reps, pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: (NULL_ARG_NONE, 0) }
     }
 
     pub const fn named(layout: RecordLayout, ctor: OwnerCtor, bits: Option<(u8, u8)>) -> OwnerDesc {
-        OwnerDesc { layout, acc: layout, order_slot: ORDER_NONE, topk: 0, floor: 0, ctor: Some(ctor), ctor_desc: None, bits, reps: [(REP_NONE, 0); MAX_REPS], pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: NULL_ARG_NONE }
+        OwnerDesc { layout, acc: layout, order_slot: ORDER_NONE, topk: 0, floor: 0, ctor: Some(ctor), ctor_desc: None, bits, reps: [(REP_NONE, 0); MAX_REPS], pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: (NULL_ARG_NONE, 0) }
     }
 
     /// A declared constructor (`OwnerCtorDesc`): the count-ordered form's `order_slot` / `topk` / `reps` on the descriptor, `bits` the word the runner writes the partition bits into.
     pub const fn declared(layout: RecordLayout, ctor: OwnerCtorDesc, order_slot: u8, topk: u32, reps: [(u8, u8); MAX_REPS], bits: Option<(u8, u8)>) -> OwnerDesc {
-        OwnerDesc { layout, acc: layout, order_slot, topk, floor: 0, ctor: None, ctor_desc: Some(ctor), bits, reps, pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: NULL_ARG_NONE }
+        OwnerDesc { layout, acc: layout, order_slot, topk, floor: 0, ctor: None, ctor_desc: Some(ctor), bits, reps, pair: 0, groups: 0, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: (NULL_ARG_NONE, 0) }
     }
 
     /// The distinct form: `order_slot` / `topk` as `count_topk_text` over the accumulator (`ORDER_NONE` / 0: every group). The distinct form over `layout` (the pair record: the group keys then `pair` DISTINCT-argument key words)
@@ -207,7 +207,7 @@ impl OwnerDesc {
     pub const fn distinct(layout: RecordLayout, acc: RecordLayout, pair: u8, groups: u32, order_slot: u8, topk: u32, reps: [(u8, u8); MAX_REPS]) -> OwnerDesc {
         assert!(pair != 0 && pair as usize <= layout.nkeys() && (order_slot == ORDER_NONE) == (topk == 0));
         assert!(acc.nkeys() == layout.nkeys() - pair as usize, "the accumulator's keys are the group keys");
-        OwnerDesc { layout, acc, order_slot, topk, floor: 0, ctor: None, ctor_desc: None, bits: None, reps, pair, groups, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: NULL_ARG_NONE }
+        OwnerDesc { layout, acc, order_slot, topk, floor: 0, ctor: None, ctor_desc: None, bits: None, reps, pair, groups, dense_attno: 0, tie_fp: 0, null_arg: (NULL_ARG_NONE, 0), arg_fold: [NULL_ARG_NONE; 3], group_flags: false, flag_words: (0, 0), check: KeyCheck::NONE, order: 0, tie_flags: TIE_FLAGS_NONE, observe_key: OBSERVE_NONE, tie_text: 0, tags: (NULL_ARG_NONE, 0) }
     }
 
     /// D3153: `floor` for the generic runs form (lowerv4 twopass_having `owner_floor`): a record whose slot `slot` (a
@@ -301,10 +301,10 @@ impl OwnerDesc {
         d
     }
 
-    /// The tagged distinct form (`OwnerDesc::tags`): tag t > 0 counts into slot `first + t - 1` of the accumulator.
-    pub const fn tagged(mut self, first: u8) -> OwnerDesc {
-        assert!(self.pair > 1 && self.topk == 0 && self.arg_fold[0] == NULL_ARG_NONE && (first as usize) < self.acc.nslots() && first >= ACC_SLOT_BASE, "a tagged distinct form: a tag word and an image, no top, no argument fold, its tag slots in the accumulator");
-        self.tags = first;
+    /// The tagged distinct form (`OwnerDesc::tags`): tag t > 0 counts into slot `first + t - 1`, the tag at bit `shift`.
+    pub const fn tagged(mut self, first: u8, shift: u8) -> OwnerDesc {
+        assert!(self.pair > (shift == 0) as u8 && shift < 64 && self.topk == 0 && self.arg_fold[0] == NULL_ARG_NONE && (first as usize) < self.acc.nslots() && first >= ACC_SLOT_BASE, "a tagged distinct form: a tag and its image, no top, no argument fold, its tag slots in the accumulator");
+        self.tags = (first, shift);
         self
     }
 

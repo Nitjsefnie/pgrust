@@ -8,6 +8,7 @@ use types_nodes::primnodes::{INNER_VAR, OUTER_VAR};
 use types_nodes::Node;
 
 use super::props::*;
+use crate::graph::Gx;
 
 impl<'p> Walk<'_, '_, 'p> {
     /// The key image a column of type `typid` takes (its type facts), when the type is known.
@@ -89,4 +90,14 @@ pub(super) fn through<'p>(e: Node<'p>, input: Option<&'p NodeList<'p>>) -> Node<
 /// The expression of target entry `resno` in `tlist`.
 pub(crate) fn entry<'p>(tlist: &NodeList<'p>, resno: i16) -> Option<Node<'p>> {
     tlist.iter().filter_map(|n| n.as_target_entry()).find(|t| t.resno == resno).map(|t| t.expr)
+}
+
+/// Where group key `e` of scan pipeline `p` names an entry of the pipeline's one projection, that entry: `x % c`
+/// that a Sort's or a hashed Agg's input computed. Only filters and that projection may stand on the pipeline.
+pub(crate) fn projected<'p>(gx: &Gx<'_, 'p>, p: usize, e: Node<'_>) -> Option<Node<'p>> {
+    let pl = &gx.pipelines()[p];
+    let mut lists = pl.ops.iter().filter_map(|op| if let Op::Project(l) = op { Some(*l) } else { None });
+    let (Some(l), None) = (lists.next(), lists.next()) else { return None };
+    let plain = pl.source.relation().is_some() && pl.ops.iter().all(|op| matches!(op, Op::Filter(_) | Op::Project(_)));
+    e.as_var().filter(|v| plain && v.varno == OUTER_VAR && v.varlevelsup == 0).and_then(|v| entry(l, v.varattno))
 }

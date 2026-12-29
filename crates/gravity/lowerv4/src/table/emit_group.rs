@@ -142,11 +142,11 @@ pub(crate) struct RepSrc {
     pub nocode: bool,
 }
 
-/// Whether key `k` can be NULL: only a NOT NULL column of the producer's scanned relation (or dense.range's x % c, x / c, x + c of one) cannot,
-/// read by the producer itself or through the Sort breaker it drains (STEP-19: PostgreSQL's GroupAggregate over a Sort, so every
-/// count(DISTINCT) group, reads its keys as the sort's pass-through columns; a sort moves rows and never changes a value).
+/// Whether key `k` can be NULL: only a NOT NULL column of the producer's scanned relation (or dense.range's x % c, x / c, x + c of one, `projected`) cannot,
+/// read by the producer itself or through the Sort breaker it drains (STEP-19: its pass-through columns; a sort never changes a value).
 pub(crate) fn key_nullable(gx: &Gx<'_, '_>, producer: usize, k: &KeyDecl<'_>) -> bool {
-    let Some(v) = crate::table::face::range_x(gx.catalog, k.expr.node()).unwrap_or(k.expr.node()).as_var() else { return true };
+    let e = crate::props::code::projected(gx, producer, k.expr.node()).unwrap_or(k.expr.node());
+    let Some(v) = crate::table::face::range_x(gx.catalog, e).unwrap_or(e).as_var() else { return true };
     !not_null_col(gx, producer, v)
 }
 

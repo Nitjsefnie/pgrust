@@ -54,6 +54,8 @@ pub(crate) struct Tagged {
     pub tags: usize,
     pub w: usize,
     pub flags: bool,
+    /// Every argument fits 32 bits: one word `tag << 32 | argument` in place of the tag's and the argument's.
+    pub packed: bool,
 }
 
 impl Tagged {
@@ -66,9 +68,10 @@ impl Tagged {
         if gravity_abi::breaker::flag_words(g.keys.len()) > 1 {
             bug(rec.node, "a tagged DISTINCT group past one flags word (decompose multi_grouped keeps 64 keys)");
         }
+        let packed = w == 1 && g.keys[gk..].iter().all(|k| matches!(k.kind, KeyKind::I32 | KeyKind::Date));
         // the pair's key kinds on the stack: the group words', then I64 for the tag, the argument words and the flags word
         // (`blocked` keeps the group record within 255 words, so the pair within 256)
-        let n = gw + 1 + w + flags as usize;
+        let n = gw + if packed { 1 } else { 1 + w } + flags as usize;
         let mut kinds = [KeyKind::I64; 256];
         if n > kinds.len() {
             bug(rec.node, "a tagged DISTINCT pair past 256 words");
@@ -78,18 +81,23 @@ impl Tagged {
         let implicit = l.flags & gravity_abi::breaker::LAYOUT_IMPLICIT_COUNT != 0;
         let slots = &l.slot_kinds()[..l.nslots() - implicit as usize];
         let pair = gravity_program::record_layout_at(arena, &kinds[..n], slots, l.has_validity(), None);
-        Tagged { pair, gk, gw, tags: g.keys.len() - gk, w, flags }
+        Tagged { pair, gk, gw, tags: g.keys.len() - gk, w, flags, packed }
     }
 
     /// The owner's accumulator: the group words (and the flags word), `[sentinel, pairs of tag 0]`, the riders, then one
     /// `Count` slot per further tag; with the first of those.
     pub(crate) fn acc(&self, arena: gravity_program::ArenaRef) -> (RecordLayout, u8) {
-        let (base, _) = OwnerDesc::accumulator_folded(arena, &self.pair, (1 + self.w) as u8, &[], self.flags);
+        let (base, _) = OwnerDesc::accumulator_folded(arena, &self.pair, self.words() as u8, &[], self.flags);
         // on the stack: a record's slots are at most 255 (`nslots` is a byte) and the tags at most 64 (one flags word, `of`)
         let (nb, n) = (base.nslots(), base.nslots() + self.tags - 1);
         let mut slots = [SlotKind::Count; 320];
         slots[..nb].copy_from_slice(base.slot_kinds());
         (gravity_program::record_layout(arena, base.key_kinds(), &slots[..n], base.has_validity()), nb as u8)
+    }
+
+    /// The words of the tag and its argument.
+    fn words(&self) -> usize {
+        if self.packed { 1 } else { 1 + self.w }
     }
 
     /// The accumulator slot tag `t`'s count is in.
@@ -135,7 +143,7 @@ impl<'p> MultiEnd<'_, 'p> {
         let Tagged { gk, gw, w, flags, .. } = self.tagged;
         let (at, n) = self.rec.key_words(gk + t);
         let src = &img.words.words;
-        let tag = [b.iconst(Type::I64, t as i64)];
+        let mut tag = [b.iconst(Type::I64, (t as i64) << if self.tagged.packed { 32 } else { 0 })];
         let pad = [env.zero; 256];
         let fw = flags.then(|| {
             let f = *src.last().unwrap_or_else(|| bug(self.rec.node, "a nullable image without its flags word"));
@@ -146,7 +154,14 @@ impl<'p> MultiEnd<'_, 'p> {
         fn part(words: &[Value]) -> KeyPart<'_> {
             KeyPart { words, null: None }
         }
-        let parts = [part(&src[..gw]), part(&tag), part(&src[at..at + n]), part(&pad[..w - n]), part(fw.as_slice())];
+        let (mut arg, mut rest) = (&src[at..at + n], &pad[..w - n]);
+        if self.tagged.packed {
+            let low = b.const_raw(Type::I64, u64::from(u32::MAX));
+            let low = b.int_bin(IntBinOp::And, src[at], low);
+            tag[0] = b.int_bin(IntBinOp::Or, tag[0], low);
+            (arg, rest) = (&[], &[]);
+        }
+        let parts = [part(&src[..gw]), part(&tag), part(arg), part(rest), part(fw.as_slice())];
         ImageWords::plain(emit_image(b, &parts), img.exact)
     }
 
@@ -250,15 +265,15 @@ impl EndMech for MultiEnd<'_, '_> {
     /// The tagged distinct owner over the pair: the tag and the argument's words its DISTINCT words, the group-flags form
     /// where the flags word is kept (the tag-0 argument's NULL bit `gk`), each further tag counted into its own slot.
     fn pipeline_desc(&self, px: &Px<'_, '_>, _k: usize, d: Pipeline) -> Pipeline {
-        let Tagged { pair, gk, gw, w, flags, .. } = self.tagged;
+        let Tagged { pair, gk, gw, flags, .. } = self.tagged;
         let (acc, first) = self.tagged.acc(px.arena);
         let groups = self.rec.g.groups.min(u32::MAX as u64) as u32;
         let mut o = OwnerDesc::distinct(pair, acc, (pair.nkeys() - acc.nkeys()) as u8, groups, ORDER_NONE, 0, [(REP_NONE, 0); MAX_REPS]);
         if flags {
-            let fw = (gw + 1 + w) as u8;
+            let fw = (gw + self.tagged.words()) as u8;
             o = o.null_arg(fw, gk as u8).group_flag_words(fw, 1);
         }
-        let mut d = crate::table::emit_key::resident(&self.rec, Pipeline { words: None, ..d }).owner(o.tagged(first));
+        let mut d = crate::table::emit_key::resident(&self.rec, Pipeline { words: None, ..d }).owner(o.tagged(first, if self.tagged.packed { 32 } else { 0 }));
         if let Some((attno, base)) = self.dense {
             d.owner = d.owner.map(|o| o.dense_key(attno));
             let none = WordsDesc::NONE;
@@ -291,13 +306,13 @@ mod tests {
     fn the_tagged_pair_keeps_one_accumulator_per_group_with_a_count_per_tag() {
         let arena = gravity_program::Arena::new(1 << 16);
         let pair = gravity_program::record_layout_at(arena.handle(), &[KeyKind::I64; 4], &[SlotKind::SumI64], false, None);
-        let t = super::Tagged { pair, gk: 1, gw: 1, tags: 3, w: 1, flags: true };
+        let t = super::Tagged { pair, gk: 1, gw: 1, tags: 3, w: 1, flags: true, packed: false };
         let (acc, first) = t.acc(arena.handle());
         assert_eq!(acc.key_kinds(), &[KeyKind::I64, KeyKind::I64]);
         assert_eq!(acc.slot_kinds(), &[SlotKind::Count, SlotKind::Count, SlotKind::SumI64, SlotKind::Count, SlotKind::Count]);
         assert_eq!(first, ACC_SLOT_BASE + 1);
         assert_eq!((t.slot(0, first), t.slot(1, first), t.slot(2, first)), (u16::from(ACC_PAIRS), 3, 4));
-        let d = gravity_program::OwnerDesc::distinct(pair, acc, (pair.nkeys() - acc.nkeys()) as u8, 16, gravity_abi::breaker::ORDER_NONE, 0, [(gravity_program::REP_NONE, 0); gravity_program::MAX_REPS]).null_arg(3, 1).group_flag_words(3, 1).tagged(first);
-        assert_eq!((d.pair, d.tags), (2, first));
+        let d = gravity_program::OwnerDesc::distinct(pair, acc, (pair.nkeys() - acc.nkeys()) as u8, 16, gravity_abi::breaker::ORDER_NONE, 0, [(gravity_program::REP_NONE, 0); gravity_program::MAX_REPS]).null_arg(3, 1).group_flag_words(3, 1).tagged(first, 0);
+        assert_eq!((d.pair, d.tags), (2, (first, 0)));
     }
 }
