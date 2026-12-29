@@ -23,7 +23,10 @@ impl Scratch {
             Some((o, ctx)) if o == owner => ctx,
             _ => Ctx::new("PLpgSQL eval scratch"),
         };
-        Scratch { ctx: ManuallyDrop::new(ctx), owner }
+        Scratch {
+            ctx: ManuallyDrop::new(ctx),
+            owner,
+        }
     }
 }
 
@@ -58,7 +61,11 @@ mod tests {
         let first = Scratch::take();
         let at = core::ptr::from_ref(first.mcx().context());
         let nested = Scratch::take();
-        assert_ne!(at, core::ptr::from_ref(nested.mcx().context()), "a nested call has its own");
+        assert_ne!(
+            at,
+            core::ptr::from_ref(nested.mcx().context()),
+            "a nested call has its own"
+        );
         drop(nested);
         core::mem::forget(mcx::slice_in(first.mcx(), &[1u8; 100]).unwrap());
         assert!(first.mcx().context().used() > 0);
