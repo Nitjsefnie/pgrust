@@ -10759,6 +10759,10 @@
     40740,
     99204
   ],
+  "crates/gravity/driver/src/section/left.rs": [
+    282,
+    1164
+  ],
   "crates/gravity/driver/src/section/raw.rs": [
     13481,
     26141
@@ -12256,8 +12260,8 @@
     11290
   ],
   "crates/gravity/exec/tests/table_owner_leader.rs": [
-    5882,
-    28175
+    5705,
+    27835
   ],
   "crates/gravity/exec/tests/table_owner_observe_key.rs": [
     1107,
@@ -14076,8 +14080,8 @@
     8768
   ],
   "crates/gravity/kernels/src/table/fold_entries.rs": [
-    23829,
-    52482
+    23522,
+    52319
   ],
   "crates/gravity/kernels/src/table/fold_jit.rs": [
     2031,
