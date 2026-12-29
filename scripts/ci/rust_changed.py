@@ -5,8 +5,8 @@
     rust_changed.py clippy BASE [MESSAGES]   no finding of clippy or rustc lies on an added line, and there is no error;
                                              MESSAGES is what `cargo clippy --message-format=json` printed, and without it
                                              clippy runs here, over the crates with added lines
-    rust_changed.py scans                    the tests that read every source for a site without its row or tag
-    rust_changed.py sizes BASE               no file that changed has more lines than its record, or than 500 without one
+    rust_changed.py scans                    sites without their row or tag
+    rust_changed.py sizes BASE               no changed file has more lines than its record, or than 500
     rust_changed.py pre-push                 all of them, for what a push adds to main: .githooks/pre-push hands over git's lines
 
 Vendored sources are left out.
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LINTS = "crates/_support/seams_init/tests/"
-# the two scripts are what seams_init's tests run, without building the workspace that crate links
+# seams_init's tests run the two scripts, but build the workspace first
 SCANS = (["bash", LINTS + "lint-determinism.sh"], ["bash", LINTS + "lint-alloc.sh"],
          ["cargo", "test", "--locked", "-p=gravity_lint"], ["cargo", "test", "--locked", "-p=session", "--lib", "census"])
 RECORDS = ".github/size-baseline.json"
@@ -153,7 +153,7 @@ def scans(commands=SCANS):
 
 
 def grown(lines, records):
-    """The files over their record, or over 500 lines without one, as size-baseline.yml holds a pull request to them.
+    """The files over their record, or 500 lines, as in size-baseline.yml.
 
     >>> grown({"a.rs": 701, "b.rs": 700, "c.rs": 501, "d.rs": 500}, {"a.rs": 700, "b.rs": 700})
     [('a.rs', 701, 700), ('c.rs', 501, 500)]
