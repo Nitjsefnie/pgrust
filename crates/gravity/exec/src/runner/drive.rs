@@ -79,7 +79,7 @@ pub fn drive(mcx: Mcx<'static>, entry: &mut gravity_driver::Entry, scratch: &mut
             } else {
                 dctx = gravity_driver::mem::root::Root::new("GravityDestSink");
                 let mcx: Mcx<'static> = super::raw::sink_mcx(&dctx);
-                Receiver::Dest(DestSink::new(mcx, desc_of(mcx, &a), dest))
+                Receiver::Dest(DestSink::new(mcx, desc_of(mcx, a), dest).counted(&entry.sent))
             };
             byref = a.program.out.iter().map(|c| !c.typbyval).collect(); // alloc: Exec
             keys = g.merge().to_vec(); // alloc: Exec
@@ -224,7 +224,7 @@ fn run_parallel(mcx: Mcx<'static>, entry: &mut gravity_driver::Entry, scratch: &
         dctx = gravity_driver::mem::root::Root::new("GravityDestSink");
         let mcx: Mcx<'static> = super::raw::sink_mcx(&dctx);
         let desc = desc_of(mcx, &a);
-        Receiver::Dest(DestSink::new(mcx, desc, dest))
+        Receiver::Dest(DestSink::new(mcx, desc, dest).counted(&entry.sent))
     };
     let natts = a.program.out.len();
     // KEY-PREDICTED-ROWS road (b): this statement's estimates (exec admit `bound_all`), not the ones the program was lowered with
@@ -892,7 +892,7 @@ fn run_once(mcx: Mcx<'static>, entry: &mut gravity_driver::Entry, a: &mut Admitt
         dctx = gravity_driver::mem::root::Root::new("GravityDestSink");
         let mcx: Mcx<'static> = super::raw::sink_mcx(&dctx);
         let desc = desc_of(mcx, &a);
-        Receiver::Dest(DestSink::new(mcx, desc, dest))
+        Receiver::Dest(DestSink::new(mcx, desc, dest).counted(&entry.sent))
     };
     let mut binding = Binding::new(parts, &mut sink);
     crate::phases::mark("sink");

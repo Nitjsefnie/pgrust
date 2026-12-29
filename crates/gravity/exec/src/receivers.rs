@@ -28,6 +28,8 @@ pub struct DestSink {
     nulls: Box<[bool]>,
     /// The state an SPI receiver's run starts with (`push`): the rows before an error held inside a callee are the caller's.
     pl: Option<crate::runner::PlState>,
+    /// Told of the first row (`counted`), whatever ends the run.
+    sent: Option<Rc<std::cell::Cell<u64>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,7 +61,12 @@ impl DestSink {
         let k = if matches!(direct, Direct::Slot | Direct::SqlFnRow) { 0 } else { n };
         let (vals, nulls) = (vec![datum::Datum::null(); k].into_boxed_slice(), vec![false; k].into_boxed_slice()); // alloc: Exec
         let pl = matches!(*dest, DestReceiver::SpiPrintTup).then(crate::runner::PlState::now);
-        DestSink { dest: core::ptr::from_mut(dest).cast(), slot: None, desc, mcx, rows: 0, direct, vals, nulls, pl }
+        DestSink { dest: core::ptr::from_mut(dest).cast(), slot: None, desc, mcx, rows: 0, direct, vals, nulls, pl, sent: None }
+    }
+
+    pub fn counted(mut self, sent: &Option<Rc<std::cell::Cell<u64>>>) -> DestSink {
+        self.sent = sent.clone();
+        self
     }
 }
 
@@ -68,6 +75,9 @@ impl DestSink {
     pub fn send_row(&mut self, values: &[u64], isnull: &[u8]) -> types_error::PgResult<bool> {
         if self.rows == 0 {
             gravity_driver::ahead_trace::sent(); // construct C2 R3
+            if let Some(s) = &self.sent {
+                s.set(s.get() + 1);
+            }
         }
         if self.vals.len() == values.len() {
             match self.direct {

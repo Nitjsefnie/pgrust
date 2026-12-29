@@ -529,8 +529,7 @@ struct PutBack(*const CurrentCell, Option<Current>);
 pub struct Entry {
     park: Park,
     pub(crate) stats: EntryStats,
-    /// D610: the pipeline whose run last stopped on a recheck (`run_pipeline`), the one `recheck` runs on its second node
-    /// (a program of several pipelines: an Append arm's write under run_parallel, the pull adapter's producers).
+    /// D610: the pipeline whose run last stopped on a recheck (`run_pipeline`), the one `recheck` runs on its second node.
     recheck_pipeline: usize,
     /// D1507: the release-log generation this park has applied (`slots::park_released_since`).
     released_seen: u64,
@@ -545,14 +544,15 @@ pub struct Entry {
     /// plain program): `recheck` takes it and adds its recheck node's counts the statement keeps (node `fold_recheck`);
     /// `end` drops it with its node.
     recheck_instr: *mut u64,
-    /// The nested hosted lanes in use on the node whose run last stopped on a recheck (`Node::lane_depth`): the recheck's
-    /// node takes the one below (`Node::recheck_lane`).
+    /// The hosted lanes in use on the node whose run last stopped on a recheck: the recheck's node takes the one below.
     recheck_lane: u16,
     /// D2033 step 3: the running recheck's `seen` (`rerun`): a recheck of the statement set the stopped pipeline's epq
     /// probe record, so PG's join builds first in this one (`rerun_seen`).
     rerun_seen: bool,
     /// EXPLAIN ANALYZE's per-pipeline record of one program's run (record.rs), `None` outside one.
     record: Option<Box<record::Record>>,
+    /// The running statement's sinks that sent a row (exec `DestSink::counted`).
+    pub sent: Option<std::rc::Rc<std::cell::Cell<u64>>>,
 }
 
 /// H16 (d): a tier-0 program's tier for this execution, decided at its start and never changed inside it.
@@ -611,13 +611,13 @@ impl Widths<'_> {
 
 impl Entry {
     pub fn new(park_capacity: usize) -> Entry {
-        Entry { park: Park::new(park_capacity), stats: EntryStats::default(), recheck_pipeline: 0, released_seen: crate::slots::park_released_current(), current: core::ptr::null(), epq_outer: None, recheck_instr: core::ptr::null_mut(), recheck_lane: 0, rerun_seen: false, record: None }
+        Entry { park: Park::new(park_capacity), stats: EntryStats::default(), recheck_pipeline: 0, released_seen: crate::slots::park_released_current(), current: core::ptr::null(), epq_outer: None, recheck_instr: core::ptr::null_mut(), recheck_lane: 0, rerun_seen: false, record: None, sent: None }
     }
 
     /// D3881: this entry as `new` makes it, its park's slots kept (a freed statement level's state, emptied for the next
     /// level built): its parked Nodes drop first.
     pub fn empty(&mut self) {
-        let Entry { park, stats, recheck_pipeline, released_seen, current, epq_outer, recheck_instr, recheck_lane, rerun_seen, record } = self;
+        let Entry { park, stats, recheck_pipeline, released_seen, current, epq_outer, recheck_instr, recheck_lane, rerun_seen, record, sent: _ } = self;
         park.clear();
         *stats = EntryStats::default();
         *recheck_pipeline = 0;
