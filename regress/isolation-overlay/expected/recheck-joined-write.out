@@ -1,0 +1,46 @@
+Parsed test spec with 2 sessions
+
+starting permutation: chg upd c sel
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step upd: UPDATE rjw_a a SET v = a.v + b.w, note = 'b' || b.id FROM rjw_b b WHERE b.a_id = a.id AND b.id BETWEEN 6 AND 10 AND b.w > (SELECT min(x) FROM rjw_c c WHERE c.k = b.a_id) RETURNING a.id, a.v, a.note; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|  v|note
+--+---+----
+ 1| 61|b6  
+ 2|172|b7  
+ 3| 83|b8  
+ 4| 94|b9  
+ 5|105|b10 
+(5 rows)
+
+
+starting permutation: chg del c sel
+step chg: UPDATE rjw_a SET v = v + 100 WHERE id = 2;
+step del: DELETE FROM rjw_a a USING rjw_b b WHERE b.a_id = a.id AND b.id IN (1, 7) AND (SELECT count(*) FROM rjw_c c WHERE c.k = b.a_id AND c.x < b.w) > 0 RETURNING a.id, a.v, b.id; <waiting ...>
+step c: COMMIT;
+step del: <... completed>
+id|  v|id
+--+---+--
+ 1|  1| 1
+ 2|102| 7
+(2 rows)
+
+step sel: SELECT * FROM rjw_a ORDER BY id;
+id|v|note
+--+-+----
+ 3|3|    
+ 4|4|    
+ 5|5|    
+(3 rows)
+
