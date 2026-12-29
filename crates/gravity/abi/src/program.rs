@@ -148,6 +148,8 @@ pub const SPILL_REGION_PLACE: u32 = 26;
 /// D3644 (b): a sort's block of `arg` bytes drawn as `SPILL_MERGE_BIG`'s; 1 under mempolicy `work_floor`; 0 refused.
 pub const SPILL_WORK_TAKE: u32 = 27;
 pub const SPILL_WORK_GIVE: u32 = 28;
+/// `SPILL_WORK_GIVE`'s arg that starts keeping blocks (`work_keep`); 0 ends it.
+pub const WORK_KEEP: u64 = 1;
 /// C10: `SPILL_REGION_GROW` from a spilling breaker's road that names its debt: `arg` = the address of `[need, head, tail,
 /// why]` (`region_grow_debt`, `why` a gravity_program `spill::NoSpill` code); answered as `SPILL_REGION_GROW`, the grow
 /// past the grant counted as that named debt, not as an unnamed one.
@@ -378,6 +380,16 @@ pub unsafe fn work_within(ctx: *mut Ctx, bytes: u64, seal: bool) -> Option<*mut 
 pub unsafe fn work_give(ctx: *mut Ctx, p: *mut u8) {
     if let Some(f) = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill)) {
         f(ctx, SPILL_WORK_GIVE, p as usize as u64);
+    }
+}
+
+/// Until it is turned off, the blocks `work_give` hands back serve the owner's next `work_try` and `work_within`.
+/// # Safety
+/// As `work_take`.
+#[inline(never)]
+pub unsafe fn work_keep(ctx: *mut Ctx, on: bool) {
+    if let Some(f) = ctx.as_ref().and_then(|c| unword(c.program).as_ref()).and_then(|b| unword(b.spill)) {
+        f(ctx, SPILL_WORK_GIVE, if on { WORK_KEEP } else { 0 });
     }
 }
 

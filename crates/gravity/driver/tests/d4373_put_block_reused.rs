@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
-use gravity_abi::program::{work_give, work_within};
+use gravity_abi::program::{work_give, work_keep, work_within};
 use gravity_driver::mem::spill_host::v4;
 use gravity_driver::{footprint, install_spill_factory, Entry, Grant, SpillFactory, SpillSet, TempMap, POOL, POOL_FRACTION_WHOLE, REGIONS};
 
@@ -63,6 +63,22 @@ fn a_put_block_past_the_grant_is_mapped_once_for_the_asks_it_covers() {
     let mut b = binding(&[8], &NULLS, &mut sink, &flag);
     let exec = entry.start(None, &program, &mut derive, &mut b, res.clone()).expect("started");
     let ctx = exec.node().ctx();
+    let left = res.left();
+    let room = || unsafe { work_within(ctx, 9 * MIB - 64, false) }.expect("a block of the grant's road");
+    unsafe {
+        work_give(ctx, room());
+        assert_eq!(res.left(), left, "a given block goes back to the grant");
+        work_keep(ctx, true);
+        let one = room();
+        work_give(ctx, one);
+        assert!(res.left() < left, "a kept one stays drawn");
+        let kept = res.left();
+        let next = work_within(ctx, 9 * MIB - 8, false).expect("a block of the grant's road");
+        assert_eq!((res.left(), next != one), (kept, false), "and serves an ask a few bytes larger");
+        work_give(ctx, next);
+        work_keep(ctx, false);
+        assert_eq!(res.left(), left, "until the keeping ends");
+    }
     // G held whole: every block below is past W and G
     let carved = res.hold(res.left()).expect("G's room held");
     let maps = || v4::SPILL_MAPPED.load(Relaxed);

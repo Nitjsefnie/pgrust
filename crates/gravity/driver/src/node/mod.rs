@@ -149,6 +149,8 @@ pub(crate) struct Inner {
     /// `spills` region, reused by the next merge (a rescanned sort draws none past its first run's), dropped with them.
     /// D3644 (b): also `SPILL_WORK_TAKE`'s blocks, keyed by their own address while in use.
     pub(crate) bigs: Vec<(usize, usize, usize)>,
+    /// A given work block stays, under the key `WORK_KEEP` (`gravity_abi::program::work_keep`).
+    pub(crate) work_keep: bool,
     /// D4373: the bases of the `owner_maps` a sort's `SPILL_WORK_WITHIN` block mapped past W and G: held free at its give
     /// (`work_give`) for the sort's next run, and unmapped when a larger ask of its size class maps anew (`work_within`), so
     /// a put's copies do not pile up as dirty file pages.

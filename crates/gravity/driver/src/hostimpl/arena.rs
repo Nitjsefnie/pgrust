@@ -47,6 +47,7 @@ pub(crate) fn next_spill_epoch() -> u64 {
 pub(crate) fn drop_result_spills(n: &mut crate::node::Inner) {
     n.spill_epoch = next_spill_epoch();
     n.bigs.clear();
+    n.work_keep = false;
     // D491: the serial owners' mapped temp files, read by nothing past the statement
     n.owner_maps.clear();
     n.work_maps.clear();

@@ -6,7 +6,7 @@ use super::SortCopy;
 use crate::host_abi::SEALED;
 use gravity_abi::breaker::{SortRun, SORTRUN_COPIES_IN_ORDER, SORTRUN_HDR, SORTRUN_PIECES};
 use gravity_abi::ctx::Ctx;
-use gravity_abi::program::{work_give, work_try};
+use gravity_abi::program::{work_give, work_keep, work_try};
 
 /// More than a piece, in a total order. A lone worker's run (width 1) has no merge to join it.
 pub(super) unsafe fn in_pieces(
@@ -23,8 +23,21 @@ pub(super) unsafe fn in_pieces(
         && r.pad[2] & (RUN_ORDERED | RUN_HEAP | RUN_CUT) == 0
 }
 
-/// Each piece is ordered under a header of its own, laid over the bytes before it.
+/// The pieces take their scratch blocks one after the other from the same memory.
 pub(super) unsafe fn seal_in_pieces(
+    ctx: *mut Ctx,
+    run: *mut SortRun,
+    var: Option<VarShape>,
+    order: &mut dyn FnMut(*mut SortRun) -> i64,
+) -> i64 {
+    work_keep(ctx, true);
+    let st = seal_each(ctx, run, var, order);
+    work_keep(ctx, false);
+    st
+}
+
+/// Each piece is ordered under a header of its own, laid over the bytes before it.
+unsafe fn seal_each(
     ctx: *mut Ctx,
     run: *mut SortRun,
     var: Option<VarShape>,

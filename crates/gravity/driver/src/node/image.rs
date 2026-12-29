@@ -255,6 +255,7 @@ pub(crate) fn build_image(a: ArenaRef, program: &Program, derive: &mut dyn Deriv
             owner_maps: Vec::new(), // alloc: Node
             pin_map: (0, 0),
             bigs: Vec::new(), // alloc: Node
+            work_keep: false,
             work_maps: Vec::new(), // alloc: Node
             op_owner: None,
             feed_owner: None,

@@ -560,13 +560,18 @@ unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i6
     // a sort's own free mapped block serves an ask of its size class only (at least half of it): a run's order index
     // taking the free put block left the put copy to map a file of the run's bytes again
     let (bigs, work_maps) = (&mut n.bigs, &n.work_maps);
-    if let Some(b) = bigs.iter_mut().filter(|b| b.0 == 0 && b.2 >= bytes && (b.2 / 2 <= bytes || !work_maps.contains(&b.1))).min_by_key(|b| b.2) {
+    if let Some(b) = bigs.iter_mut().filter(|b| b.0 <= KEPT && b.2 >= bytes && (b.2 / 2 <= bytes || !work_maps.contains(&b.1))).min_by_key(|b| b.2) {
         b.0 = b.1;
         let p = b.1;
         own_reused(n, p);
         return p as i64;
     }
-    let want = bytes.next_multiple_of(8);
+    let mut want = bytes.next_multiple_of(8);
+    if n.work_keep {
+        // sizes a few bytes apart share a block, and a kept one that is a little too small goes first
+        want = want.next_multiple_of((want.next_power_of_two() / 16).max(8));
+        give_kept(ctx, want / 2..want);
+    }
     let mut size = want;
     let mut p = crate::hostimpl::arena::spill_region_within(ctx, want, seal);
     // the permutation's copy past W and G: none, the rows are permuted in place (a temp file of the run's bytes would
@@ -611,14 +616,36 @@ unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i6
 /// # Safety — `ctx` is a bound ctx; nothing reads the block at `p` after.
 unsafe fn work_give(ctx: *mut Ctx, p: usize) -> i64 {
     let n = inner_of(ctx);
+    if p <= KEPT {
+        n.work_keep = p == KEPT;
+        if p != KEPT {
+            give_kept(ctx, 0..usize::MAX);
+        }
+        return OK;
+    }
     let Some(i) = n.bigs.iter().position(|b| b.1 == p) else { return OK };
     if n.owner_maps.iter().any(|m| m.as_mut_ptr() as usize == p) {
         n.bigs[i].0 = 0;
+    } else if n.work_keep {
+        n.bigs[i].0 = KEPT;
     } else {
         n.bigs.swap_remove(i);
         v4::give(ctx, p as *mut u8);
     }
     OK
+}
+
+/// The key of a free block in `Inner::bigs` that goes when the owner stops keeping them.
+const KEPT: usize = gravity_abi::program::WORK_KEEP as usize;
+
+/// The kept blocks of these sizes back to the pool.
+/// # Safety
+/// `ctx` is a bound ctx.
+unsafe fn give_kept(ctx: *mut Ctx, sizes: core::ops::Range<usize>) {
+    while let Some(i) = inner_of(ctx).bigs.iter().position(|b| b.0 == KEPT && sizes.contains(&b.2)) {
+        let p = inner_of(ctx).bigs.swap_remove(i).1;
+        v4::give(ctx, p as *mut u8);
+    }
 }
 
 /// M7-SPILL (V4R-359): the host side of a v4 kind-7 build's Grace spill over the S5 streams, called on the calling owner's
