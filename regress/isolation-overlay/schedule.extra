@@ -596,3 +596,4 @@ test: sum-number-past-its-scale
 test: recheck-joined-write
 test: plpgsql-plan-choice-kept
 test: pgrc-cursor-reads-dropped-column
+test: pgrc-plan-counts-unsealed-rows

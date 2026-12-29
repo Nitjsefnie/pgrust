@@ -90,9 +90,9 @@ pub fn get_relation_info<'mcx>(
         let min_attr = run.root.rel(rel).min_attr;
         let empty = PgVec::new_in(mcx);
         let mut widths = core::mem::replace(&mut run.root.rel_mut(rel).attr_widths, empty);
-        let (pages, tuples, allvisfrac) =
-            estimate_rel_size(&relation, Some(&mut widths), min_attr)?;
+        let (pages, tuples, allvisfrac, front_rows) = rel_size(&relation, Some(&mut widths), min_attr)?;
         let r = run.root.rel_mut(rel);
+        r.pgrcolumnar_front_rows = front_rows;
         r.attr_widths = widths;
         r.pages = pages;
         r.tuples = tuples;
@@ -370,15 +370,13 @@ pub fn get_relation_info<'mcx>(
         } else {
             PgVec::new_in(run.mcx)
         };
-        let front_rows = if is_pgrc { pgrc_front_rows(mcx, &relation)? } else { 0.0 };
         if is_pgrc && ::costsize::gucs::pgrc_census_trace() {
-            eprintln!("pgrc front: rel={} front_rows={}", relation.rd_id, front_rows);
+            eprintln!("pgrc front: rel={} front_rows={}", relation.rd_id, run.root.rel(rel).pgrcolumnar_front_rows);
         }
         let r = run.root.rel_mut(rel);
         r.serverid = 0;
         r.fdwroutine = None;
         if is_pgrc {
-            r.pgrcolumnar_front_rows = front_rows;
             // M4-S4 (the origin/lanev3 dc3c67c56214 sibling-bit arm, v4
             // half): mark the lanev4 engine's rels so allpaths suppresses
             // planner partial paths — the sqe engine pool owns parallelism over
@@ -1005,10 +1003,10 @@ pub(crate) fn change_var_nodes(node: types_nodes::Node<'_>, new_varno: i32) -> P
 const HEAP_OVERHEAD_BYTES_PER_TUPLE: usize = 24 + 4;
 const HEAP_USABLE_BYTES_PER_PAGE: usize = 8192 - 24;
 
-// Without estimate_rel_size's never-vacuumed 10-page floor: an empty segment is 0 rows, so a sealed-only table
-// prices no front. No segment row is read.
-fn pgrc_front_rows<'mcx>(mcx: mcx::Mcx<'mcx>, relation: &Relation<'mcx>) -> PgResult<f64> {
-    let mut rows = 0.0;
+// (blocks, rows) of the segments not yet sealed. Without estimate_rel_size's never-vacuumed 10-page floor: an empty
+// segment is 0 rows, so a sealed-only table prices no front. No segment row is read.
+fn pgrc_front_size<'mcx>(mcx: mcx::Mcx<'mcx>, relation: &Relation<'mcx>) -> PgResult<(BlockNumber, f64)> {
+    let (mut pages, mut rows) = (0u64, 0.0);
     let mut width_density: Option<f64> = None;
     for (blocks, relpages, reltuples) in ::tableam::pgrc_front_shapes(mcx, relation)? {
         if blocks == 0 {
@@ -1024,9 +1022,10 @@ fn pgrc_front_rows<'mcx>(mcx: mcx::Mcx<'mcx>, relation: &Relation<'mcx>) -> PgRe
             width_density = Some(d);
             d
         };
+        pages += blocks;
         rows += (density * blocks as f64).round_ties_even();
     }
-    Ok(rows)
+    Ok((pages as BlockNumber, rows))
 }
 
 // estimate_rel_size (plancat.c), table-AM arm -> (pages, tuples, allvisfrac).
@@ -1035,6 +1034,11 @@ pub fn estimate_rel_size(
     attr_widths: Option<&mut [i32]>,
     min_attr: i16,
 ) -> PgResult<(BlockNumber, f64, f64)> {
+    rel_size(rel, attr_widths, min_attr).map(|(pages, tuples, allvisfrac, _)| (pages, tuples, allvisfrac))
+}
+
+// estimate_rel_size and, of its tuples, those in a pgrcolumnar table's unsealed segments.
+fn rel_size(rel: &Relation<'_>, attr_widths: Option<&mut [i32]>, min_attr: i16) -> PgResult<(BlockNumber, f64, f64, f64)> {
     let relkind = rel.rd_rel.relkind;
     if !relkind_has_table_am(relkind) {
         if relkind == types_rel::RELKIND_INDEX {
@@ -1043,7 +1047,7 @@ pub fn estimate_rel_size(
                 types_core::ForkNumber::MAIN_FORKNUM,
             )?;
             if reported_pages == 0 {
-                return Ok((0, 0.0, 0.0));
+                return Ok((0, 0.0, 0.0, 0.0));
             }
             let mut curpages = reported_pages;
             let mut relpages = rel.rd_rel.relpages as BlockNumber;
@@ -1069,7 +1073,7 @@ pub fn estimate_rel_size(
             } else {
                 relallvisible as f64 / curpages as f64
             };
-            return Ok((reported_pages, tuples, allvisfrac));
+            return Ok((reported_pages, tuples, allvisfrac, 0.0));
         }
         if relkind == RELKIND_SEQUENCE
             || relkind == types_rel::RELKIND_FOREIGN_TABLE
@@ -1078,7 +1082,7 @@ pub fn estimate_rel_size(
             // C foreign-table + final else arms: just use whatever's in
             // pg_class (partitioned tables are storageless; reached with
             // ONLY / zero partitions).
-            return Ok((rel.rd_rel.relpages as BlockNumber, rel.rd_rel.reltuples as f64, 0.0));
+            return Ok((rel.rd_rel.relpages as BlockNumber, rel.rd_rel.reltuples as f64, 0.0, 0.0));
         }
         panic!("estimate_rel_size (plancat.c): relkind {relkind}; M2 lane");
     }
@@ -1095,7 +1099,15 @@ pub fn estimate_rel_size(
         &mut tuples,
         &mut allvisfrac,
     )?;
-    Ok((pages, tuples, allvisfrac))
+    let mut front_rows = 0.0;
+    if tableam_vocab::is_pgrcolumnar_am_oid(rel.rd_rel.relam) {
+        let ctx = mcx::MemoryContext::new("pgrc front size");
+        let (front_pages, rows) = pgrc_front_size(ctx.mcx(), rel)?;
+        pages += front_pages;
+        tuples += rows;
+        front_rows = rows;
+    }
+    Ok((pages, tuples, allvisfrac, front_rows))
 }
 
 // get_rel_data_width (plancat.c); attr_widths[attno - min_attr] is the cache.

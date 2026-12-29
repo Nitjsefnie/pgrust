@@ -1,0 +1,103 @@
+Parsed test spec with 1 sessions
+
+starting permutation: fill unknown analyze class scan update index class scan
+step fill: INSERT INTO pcu SELECT i, repeat('y', 300) || i FROM generate_series(1, 30000) i; INSERT INTO pcv SELECT * FROM pcu;
+step unknown: SELECT rows > 10000 AS many FROM pcu_plan('SELECT * FROM pcu');
+many
+----
+t   
+(1 row)
+
+step analyze: ANALYZE pcu; ANALYZE pcv;
+step class: SELECT reltuples, relpages > 1000 AS pages FROM pg_class WHERE relname = 'pcu';
+reltuples|pages
+---------+-----
+    30000|t    
+(1 row)
+
+step scan: SELECT round(rows / 10000) AS tenthousands FROM pcu_plan('SELECT * FROM pcu');
+tenthousands
+------------
+           3
+(1 row)
+
+step update: SELECT node, round(rows / 10000) AS tenthousands FROM pcu_plan('UPDATE pcv SET t = pcu.t FROM pcu WHERE pcu.i = pcv.i');
+node     |tenthousands
+---------+------------
+Hash Join|           3
+(1 row)
+
+step index: CREATE INDEX ON pcu (i);
+step class: SELECT reltuples, relpages > 1000 AS pages FROM pg_class WHERE relname = 'pcu';
+reltuples|pages
+---------+-----
+    30000|t    
+(1 row)
+
+step scan: SELECT round(rows / 10000) AS tenthousands FROM pcu_plan('SELECT * FROM pcu');
+tenthousands
+------------
+           3
+(1 row)
+
+
+starting permutation: begin fill unknown analyze class scan update commit
+step begin: BEGIN;
+step fill: INSERT INTO pcu SELECT i, repeat('y', 300) || i FROM generate_series(1, 30000) i; INSERT INTO pcv SELECT * FROM pcu;
+step unknown: SELECT rows > 10000 AS many FROM pcu_plan('SELECT * FROM pcu');
+many
+----
+t   
+(1 row)
+
+step analyze: ANALYZE pcu; ANALYZE pcv;
+step class: SELECT reltuples, relpages > 1000 AS pages FROM pg_class WHERE relname = 'pcu';
+reltuples|pages
+---------+-----
+    30000|t    
+(1 row)
+
+step scan: SELECT round(rows / 10000) AS tenthousands FROM pcu_plan('SELECT * FROM pcu');
+tenthousands
+------------
+           3
+(1 row)
+
+step update: SELECT node, round(rows / 10000) AS tenthousands FROM pcu_plan('UPDATE pcv SET t = pcu.t FROM pcu WHERE pcu.i = pcv.i');
+node     |tenthousands
+---------+------------
+Hash Join|           3
+(1 row)
+
+step commit: COMMIT;
+
+starting permutation: fill vacuum analyze more scan analyze class scan update
+step fill: INSERT INTO pcu SELECT i, repeat('y', 300) || i FROM generate_series(1, 30000) i; INSERT INTO pcv SELECT * FROM pcu;
+step vacuum: VACUUM pcu;
+step analyze: ANALYZE pcu; ANALYZE pcv;
+step more: INSERT INTO pcu SELECT i, repeat('y', 300) || i FROM generate_series(30001, 60000) i;
+step scan: SELECT round(rows / 10000) AS tenthousands FROM pcu_plan('SELECT * FROM pcu');
+tenthousands
+------------
+           6
+(1 row)
+
+step analyze: ANALYZE pcu; ANALYZE pcv;
+step class: SELECT reltuples, relpages > 1000 AS pages FROM pg_class WHERE relname = 'pcu';
+reltuples|pages
+---------+-----
+    60000|t    
+(1 row)
+
+step scan: SELECT round(rows / 10000) AS tenthousands FROM pcu_plan('SELECT * FROM pcu');
+tenthousands
+------------
+           6
+(1 row)
+
+step update: SELECT node, round(rows / 10000) AS tenthousands FROM pcu_plan('UPDATE pcv SET t = pcu.t FROM pcu WHERE pcu.i = pcv.i');
+node     |tenthousands
+---------+------------
+Hash Join|           3
+(1 row)
+

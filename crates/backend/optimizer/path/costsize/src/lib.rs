@@ -971,7 +971,7 @@ pub fn pgrc_scan_cost_over_granules(
     }
     let (reltablespace, tuples, total) = {
         let r = run.root.rel(rel);
-        (r.reltablespace, r.tuples, r.pgrcolumnar_granules)
+        (r.reltablespace, pgrc_sealed_tuples(r), r.pgrcolumnar_granules)
     };
     let (_, seq_page_cost) = get_tablespace_page_costs(run.mcx, reltablespace)?;
     let granules = granules.clamp(1, total.max(1));
@@ -980,7 +980,12 @@ pub fn pgrc_scan_cost_over_granules(
     Ok(Some(priced))
 }
 
-// Price a pgrcolumnar scan with the columnar model (pgrc_cost).
+// The rows of a pgrcolumnar relation that its parts hold: the columnar model prices these, the front's by the row.
+fn pgrc_sealed_tuples(r: &types_pathnodes::RelOptInfo<'_>) -> f64 {
+    (r.tuples - r.pgrcolumnar_front_rows).max(0.0)
+}
+
+// Price a pgrcolumnar scan of `tuples` sealed rows, `rows` of them kept, with the columnar model (pgrc_cost).
 fn pgrc_scan_cost(
     run: &mut PlannerRun<'_>,
     rel: RelId,
@@ -1052,7 +1057,7 @@ fn pgrc_index_fetch_cost(run: &PlannerRun<'_>, rel: RelId, path_id: types_pathno
     } else {
         all.iter().filter(|&m| m + FirstLowInvalidHeapAttributeNumber > 0).count().max(1) as f64
     };
-    let (front, sealed) = (r.pgrcolumnar_front_rows, r.tuples.max(0.0));
+    let (front, sealed) = (r.pgrcolumnar_front_rows, pgrc_sealed_tuples(r));
     let front_share = if front + sealed > 0.0 { front / (front + sealed) } else { 1.0 };
     let sealed_fetch = gucs::pgrc_fetch_sealed_cost() + gucs::pgrc_fetch_lane_cost() * (lanes - 1.0);
     let per_fetch = front_share * gucs::pgrc_fetch_front_cost() + (1.0 - front_share) * sealed_fetch;
@@ -1131,7 +1136,9 @@ pub fn cost_seqscan(
     // decode and io terms); the heap-shaped arm below is for heap and
     // fact-less pgrcolumnar relations, unchanged.
     let (disk_run_cost, mut cpu_run_cost) = if pgrc_model_applies(run, rel) {
-        let priced = pgrc_scan_cost(run, rel, path_id, rows, tuples, spc_seq_page_cost, None)?;
+        let sealed = pgrc_sealed_tuples(run.root.rel(rel));
+        let sealed_rows = if tuples > 0.0 { rows * (sealed / tuples) } else { rows };
+        let priced = pgrc_scan_cost(run, rel, path_id, sealed_rows, sealed, spc_seq_page_cost, None)?;
         (0.0, priced.run + target_per_tuple * rows)
     } else {
         let disk = spc_seq_page_cost * pages as f64 * pgrcolumnar_scan_col_fraction(run, rel, path_id);
