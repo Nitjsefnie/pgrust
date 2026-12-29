@@ -382,14 +382,12 @@ thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
 }
 
-leader_tls::leader_tls! {
-    thread_local! {
-        static SUPPRESS: Cell<u32> = const { Cell::new(0) };
-        /// The recordings in progress on this thread, innermost last.
-        static STACK: RefCell<Vec<Deps>> = const { RefCell::new(Vec::new()) };
-        /// Inside a catalog-free region (`catalog_free`).
-        static FREE: Cell<u32> = const { Cell::new(0) };
-    }
+thread_local! {
+    static SUPPRESS: Cell<u32> = const { Cell::new(0) };
+    /// The recordings in progress on this thread, innermost last.
+    static STACK: RefCell<Vec<Deps>> = const { RefCell::new(Vec::new()) };
+    /// Inside a catalog-free region (`catalog_free`).
+    static FREE: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Catalog reads inside a catalog-free region, process-wide, and the first one (`encode`): `take_free_read`.
