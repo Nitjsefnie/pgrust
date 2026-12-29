@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 env:
-  # checkout tries a stalled fetch again
-  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  # checkout ends a slow fetch, retries
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000000
   GIT_HTTP_LOW_SPEED_TIME: 60
 
 concurrency:
