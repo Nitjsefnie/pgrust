@@ -1695,7 +1695,7 @@ fn coerce_function_result_tuple(
     use funcapi::TypeFuncClass;
 
     // Source row: a returned record variable, or a composite Datum.
-    let rv: crate::exec::RecValue = match estate.ret_rec.take() {
+    let rv: crate::exec::RecValue = match estate.take_ret_rec() {
         Some(rv) => rv,
         None => {
             let retval = estate.retval;
@@ -1799,27 +1799,11 @@ fn coerce_function_result_tuple(
 
 use crate::exec::attach_frame_context_at_exit as attach_exec_context;
 
-const ATTRIBUTE_GENERATED_STORED: i8 = b's' as i8;
 const TYPALIGN_INT: u8 = b'i';
 
-// The trigger tuple's descriptor as a record shape (pl_exec.c:966-984 via
-// expanded_record_set_tuple): attname kept as stored — NEW."camelCase" is
-// resolved by ER_lookup_fieldnum/namestrcmp case-sensitively
-// (expandedrecord.c:1032), so downcasing here made every quoted mixed-case
-// column of the trigger table unreachable through NEW/OLD.
-fn recdesc_from_tupdesc(td: &types_tuple::TupleDescData<'_>) -> PgResult<(crate::exec::RecDesc, Vec<bool>)> {
-    let d = crate::exec::RecDesc::from_tupdesc(td)?;
-    let mut generated = ::mcx::std_vec_with_capacity("plpgsql", td.attrs.len())?;
-    for a in td.attrs.iter() {
-        generated.push(a.attgenerated == ATTRIBUTE_GENERATED_STORED);
-    }
-    Ok((d, generated))
-}
-
 // name datum (NAMEOID): 64-byte NUL-padded image in `mcx`.
-fn name_datum(mcx: Mcx<'_>, s: &str) -> PgResult<Datum> {
+fn name_datum(mcx: Mcx<'_>, b: &[u8]) -> PgResult<Datum> {
     let mut v: PgVec<'_, u8> = mcx::vec_with_capacity_in(mcx, 64)?;
-    let b = s.as_bytes();
     let n = b.len().min(63);
     mcx::vec_append_bytes(&mut v, &b[..n])?;
     v.resize(64, 0);
@@ -1832,40 +1816,20 @@ fn text_datum(mcx: Mcx<'_>, s: &[u8]) -> PgResult<Datum> {
     Ok(fmgr::varlena_result(varlena::cstring_to_text(mcx, s)?))
 }
 
-// plpgsql_estate_setup's trigger arm: snapshot the trigger facts and leave
-// every TG_* promise unfulfilled. C computes a promise on the variable's
-// first read (exec_eval_datum -> plpgsql_fulfill_promise), so a body that
-// renames its own schema and then reads TG_TABLE_SCHEMA sees the new name;
-// an eager fulfilment at entry read the old one (fp-pl-plpgsql-pl_exec-p1#3).
-fn arm_trigger_promises(
-    estate: &mut Estate<'_>,
-    trigdata: &types_trigger_call::TriggerData<'_, '_>,
-) {
-    let rel = trigdata.tg_relation;
-    let trig = trigdata.tg_trigger;
-    estate.arm_trigger_promises(crate::exec::TriggerPromiseSource {
-        tgname: trig.tgname.as_str().to_string(),
-        event: trigdata.tg_event,
-        relid: rel.rd_id,
-        relnamespace: rel.rd_rel.relnamespace,
-        relname: String::from_utf8_lossy(rel.rd_rel.relname.name_str()).into_owned(),
-        tgnargs: trig.tgnargs,
-        tgargs: trig.tgargs.iter().map(|a| a.as_str().to_string()).collect(),
-    });
-}
-
 // plpgsql_fulfill_promise (pl_exec.c:1384-1512): the value of one TG_*
-// promise, computed at read time from the entry snapshot; TG_TABLE_SCHEMA
-// is the catalog lookup C also runs at read time.
+// promise, computed on the variable's first read, so a body that renames its
+// own schema and then reads TG_TABLE_SCHEMA sees the new name
+// (fp-pl-plpgsql-pl_exec-p1#3).
 pub(crate) fn compute_trigger_promise(
     mcx: Mcx<'_>,
-    src: &crate::exec::TriggerPromiseSource,
+    trigdata: &types_trigger_call::TriggerData<'_, '_>,
     promise: i32,
 ) -> PgResult<(Datum, bool)> {
     use types_trigger::*;
-    let ev = src.event;
+    let ev = trigdata.tg_event;
+    let (rel, trig) = (trigdata.tg_relation, trigdata.tg_trigger);
     Ok(match promise {
-        PROMISE_TG_NAME => (name_datum(mcx, &src.tgname)?, false),
+        PROMISE_TG_NAME => (name_datum(mcx, trig.tgname.as_str().as_bytes())?, false),
         PROMISE_TG_WHEN => {
             let s = if ev & TRIGGER_EVENT_TIMINGMASK == TRIGGER_EVENT_BEFORE {
                 "BEFORE"
@@ -1896,21 +1860,21 @@ pub(crate) fn compute_trigger_promise(
             };
             (text_datum(mcx, s.as_bytes())?, false)
         }
-        PROMISE_TG_RELID => (Datum::from_oid(src.relid), false),
-        PROMISE_TG_TABLE_NAME => (name_datum(mcx, &src.relname)?, false),
+        PROMISE_TG_RELID => (Datum::from_oid(rel.rd_id), false),
+        PROMISE_TG_TABLE_NAME => (name_datum(mcx, rel.rd_rel.relname.name_str())?, false),
         PROMISE_TG_TABLE_SCHEMA => {
-            let nsp = lsyscache::misc::get_namespace_name(mcx, src.relnamespace)?
+            let nsp = lsyscache::misc::get_namespace_name(mcx, rel.rd_rel.relnamespace)?
                 .unwrap_or_else(|| {
-                    panic!("cache lookup failed for namespace {}", src.relnamespace)
+                    panic!("cache lookup failed for namespace {}", rel.rd_rel.relnamespace)
                 });
-            (name_datum(mcx, nsp.as_str())?, false)
+            (name_datum(mcx, nsp.as_str().as_bytes())?, false)
         }
-        PROMISE_TG_NARGS => (Datum::from_i16(src.tgnargs), false),
+        PROMISE_TG_NARGS => (Datum::from_i16(trig.tgnargs), false),
         PROMISE_TG_ARGV => {
-            if src.tgnargs > 0 {
-                let mut elems = ::mcx::std_vec_with_capacity("plpgsql", src.tgargs.len())?;
-                for a in src.tgargs.iter() {
-                    elems.push(text_datum(mcx, a.as_bytes())?);
+            if trig.tgnargs > 0 {
+                let mut elems = ::mcx::std_vec_with_capacity("plpgsql", trig.tgargs.len())?;
+                for a in trig.tgargs.iter() {
+                    elems.push(text_datum(mcx, a.as_str().as_bytes())?);
                 }
                 // tg_argv[] subscripts start at zero, so lbs = [0].
                 let img = arrayfuncs::construct_md_array(
@@ -1937,34 +1901,16 @@ pub(crate) fn compute_trigger_promise(
 }
 
 fn bind_trigger_tuple(
-    estate: &Estate<'_>,
+    rows: &mut crate::exec::TriggerRows,
     rv: &mut crate::exec::RecValue,
     tuple: Option<core::ptr::NonNull<types_tuple::HeapTupleData<'_>>>,
     tupdesc: &types_tuple::TupleDescData<'_>,
-) -> PgResult<()> {
+) {
     let Some(t) = tuple else {
         panic!("plpgsql_exec_trigger: expected trigger tuple is missing");
     };
     // SAFETY: the executor's TriggerData tuples are live for the call.
-    let t = unsafe { t.as_ref() };
-    let natts = rv.desc.types.len();
-    types_tuple::heap_deform_tuple(t, tupdesc, &mut rv.values, &mut rv.nulls);
-    let mut sys = crate::exec::RecSysAttrs::from_tuple(t);
-    sys.trigger_tuple = Some(t as *const _ as usize);
-    rv.sys = Some(Rc::new(sys));
-    rv.fvalue_valid = true;
-    for i in 0..natts {
-        if !rv.desc.dropped[i] {
-            rv.values[i] = estate.copy_to_datum_ctx(
-                rv.values[i],
-                rv.nulls[i],
-                rv.desc.typlens[i],
-                rv.desc.typbyvals[i],
-            )?;
-            rv.owned[i] = !rv.nulls[i] && !rv.desc.typbyvals[i];
-        }
-    }
-    Ok(())
+    rows.bind(rv, unsafe { t.as_ref() }, tupdesc);
 }
 
 // build_attrmap_by_position (attmap.c) over RecDesc shapes, with the map
@@ -2040,46 +1986,29 @@ fn plpgsql_exec_trigger(
         matches!(func.fn_is_trigger, FnTrigger::DmlTrigger),
         "plpgsql_exec_trigger on a non-trigger function"
     );
+    let rel = trigdata.tg_relation;
+    let mut rows = crate::exec::HeldRows::take(&rel.rd_att)?;
     let mut estate = Estate::new(func, func.fn_readonly, true)?;
     crate::exec::pl_frame!(estate);
     estate.frame.text.set(Some("during initialization of execution state"));
 
-    let rel = trigdata.tg_relation;
     let tupdesc = rel.rd_att.clone();
-    let (desc, generated) = recdesc_from_tupdesc(&tupdesc)?;
-    let natts = desc.types.len();
-    let src_desc =
-        Rc::new(tupdesc::CreateTupleDescCopy(estate.datum_mcx(), &tupdesc)?);
     // C makes empty expanded records for BOTH variables (pl_exec.c:966-984):
     // unsupplied tuples read as NULL, whole-record use is SQL NULL.
-    let empty_rv = crate::exec::RecValue {
-        desc: desc.clone(),
-        values: ::mcx::std_vec_from_elem("plpgsql", Datum::null(), natts)?,
-        nulls: ::mcx::std_vec_from_elem("plpgsql", true, natts)?,
-        src_desc: Some(src_desc),
-        empty: true,
-        sys: None,
-        fvalue_valid: false,
-        owned: ::mcx::std_vec_from_elem("plpgsql", false, natts)?,
-    };
-    let mut new_rv = empty_rv.try_clone()?;
-    let mut old_rv = empty_rv;
+    let (mut new_rv, mut old_rv) = (rows.row()?, rows.row()?);
 
     let ev = trigdata.tg_event;
     if !TRIGGER_FIRED_FOR_ROW(ev) {
         // Per-statement triggers don't use OLD/NEW variables.
     } else if TRIGGER_FIRED_BY_INSERT(ev) {
-        bind_trigger_tuple(&estate, &mut new_rv, trigdata.tg_trigtuple, &tupdesc)?;
-        new_rv.empty = false;
+        bind_trigger_tuple(&mut rows, &mut new_rv, trigdata.tg_trigtuple, &tupdesc);
     } else if TRIGGER_FIRED_BY_UPDATE(ev) {
-        bind_trigger_tuple(&estate, &mut new_rv, trigdata.tg_newtuple, &tupdesc)?;
-        bind_trigger_tuple(&estate, &mut old_rv, trigdata.tg_trigtuple, &tupdesc)?;
-        new_rv.empty = false;
-        old_rv.empty = false;
+        bind_trigger_tuple(&mut rows, &mut new_rv, trigdata.tg_newtuple, &tupdesc);
+        bind_trigger_tuple(&mut rows, &mut old_rv, trigdata.tg_trigtuple, &tupdesc);
         // BEFORE UPDATE: stored generated columns are not computed yet, so
         // NEW carries them as NULL (pl_exec.c:1005-1023), outdating its tuple.
         if ev & TRIGGER_EVENT_TIMINGMASK == TRIGGER_EVENT_BEFORE {
-            for (i, g) in generated.iter().enumerate() {
+            for (i, g) in rows.generated.iter().enumerate() {
                 if *g {
                     new_rv.values[i] = Datum::null();
                     new_rv.nulls[i] = true;
@@ -2088,8 +2017,7 @@ fn plpgsql_exec_trigger(
             }
         }
     } else if TRIGGER_FIRED_BY_DELETE(ev) {
-        bind_trigger_tuple(&estate, &mut old_rv, trigdata.tg_trigtuple, &tupdesc)?;
-        old_rv.empty = false;
+        bind_trigger_tuple(&mut rows, &mut old_rv, trigdata.tg_trigtuple, &tupdesc);
     } else {
         panic!("unrecognized trigger action: not INSERT, DELETE, or UPDATE");
     }
@@ -2101,7 +2029,7 @@ fn plpgsql_exec_trigger(
         assert_eq!(rc, spi::SPI_OK_TD_REGISTER, "SPI_register_trigger_data failed");
     }
 
-    arm_trigger_promises(&mut estate, trigdata);
+    estate.arm_trigger_promises(trigdata);
 
     estate.frame.text.set(Some("during function entry"));
     estate.set_var(func.found_varno, Datum::from_bool(false), false, false);
@@ -2134,9 +2062,10 @@ fn plpgsql_exec_trigger(
     }
     fcinfo.isnull = false;
     if estate.retisnull || !TRIGGER_FIRED_FOR_ROW(ev) {
+        rows.keep_of(&mut estate, None);
         return Ok(Datum::null());
     }
-    let rv = match estate.ret_rec.take() {
+    let rv = match estate.take_ret_rec() {
         Some(rv) => rv,
         None => {
             // Composite Datum returned by expression: deconstruct it.
@@ -2164,23 +2093,31 @@ fn plpgsql_exec_trigger(
             .flatten()
             .any(|input| input.as_ptr() as usize == tuple)
         {
+            rows.keep_of(&mut estate, Some(rv));
             return Ok(Datum::from_usize(tuple));
         }
     }
     // build_attrmap_by_position + execute_attr_map_tuple: map the returned
     // row onto the relation rowtype (typmod-aware position walk).
-    let (values, nulls) = match map_returned_row(&rv, &desc) {
-        Ok(vn) => vn,
-        Err(e) => return Err(attach_exec_context(e, &estate)),
+    let mapped;
+    let (values, nulls) = if rows.is_whole(&rv) {
+        (&rv.values, &rv.nulls)
+    } else {
+        mapped = match map_returned_row(&rv, &rows.desc) {
+            Ok(vn) => vn,
+            Err(e) => return Err(attach_exec_context(e, &estate)),
+        };
+        (&mapped.0, &mapped.1)
     };
 
     // expanded_record_get_tuple (expandedrecord.c:884) forms the tuple as
     // is: unchanged out-of-line fields keep their TOAST pointers, which
     // heap_update then reuses.
     let out_mcx = fcinfo.result_mcx();
-    let tup = heaptuple::heap_form_tuple(out_mcx, &tupdesc, &values, &nulls)?;
+    let tup = heaptuple::heap_form_tuple(out_mcx, &tupdesc, values, nulls)?;
     let (img, t_len) = (tup.header_ptr(), tup.t_len);
     core::mem::forget(tup);
+    rows.keep_of(&mut estate, Some(rv));
     // SAFETY: img is a live heap-tuple image of t_len bytes in out_mcx,
     // leaked into the arena above.
     let htd = unsafe {
@@ -2350,7 +2287,7 @@ mod tests {
         let run = |expected: &types_tuple::TupleDescData<'static>| -> PgResult<Datum> {
             let mut estate = Estate::new(&func, false, true)?;
             let returned = int4_row(estate.datum_mcx(), 2);
-            estate.ret_rec = Some(crate::exec::RecValue {
+            estate.ret_rec = Some(crate::exec::RetRec::Row(crate::exec::RecValue {
                 desc: crate::exec::RecDesc::from_tupdesc(&returned)?,
                 values: vec![Datum::from_i32(42), Datum::from_i32(43)],
                 nulls: vec![false, false],
@@ -2359,7 +2296,7 @@ mod tests {
                 empty: false,
                 sys: None,
                 fvalue_valid: false,
-            });
+            }));
             estate.rsi = Some(crate::exec::RsiSnapshot {
                 allowed_modes: 0,
                 expected_desc: Some(core::ptr::NonNull::from(expected).cast()),

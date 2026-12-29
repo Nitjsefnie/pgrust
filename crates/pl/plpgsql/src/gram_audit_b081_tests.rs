@@ -225,15 +225,15 @@ fn recfield_index_cache_follows_the_record_shape() {
     let d1 = crate::exec::RecDesc::from_tupdesc(&ab).unwrap();
     let d2 = crate::exec::RecDesc::from_tupdesc(&ba).unwrap();
     assert_ne!(d1.id, d2.id);
-    let mut cache = Vec::new();
-    let idx = |cache: &mut Vec<(u64, u32)>, d: &crate::exec::RecDesc| {
-        match crate::exec::rec_lookup_field_cached(cache, 3, d, "b") {
+    let f = crate::ast::PlRecField { dno: 3, recparentno: 0, fieldname: "b".into(), found: Default::default() };
+    let idx = |d: &crate::exec::RecDesc| {
+        match crate::exec::rec_lookup_field_cached(&f, d) {
             Some(crate::exec::RecFieldRef::User(i)) => i,
             _ => panic!("field b"),
         }
     };
-    assert_eq!(idx(&mut cache, &d1), 1);
-    assert_eq!(idx(&mut cache, &d1.clone()), 1);
-    assert_eq!(idx(&mut cache, &d2), 0);
-    assert_eq!(idx(&mut cache, &d1), 1);
+    assert_eq!(idx(&d1), 1);
+    assert_eq!(idx(&d1.clone()), 1);
+    assert_eq!(idx(&d2), 0);
+    assert_eq!(idx(&d1), 1);
 }

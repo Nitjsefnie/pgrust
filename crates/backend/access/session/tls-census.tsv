@@ -1557,6 +1557,8 @@ pl/plpgsql/src/exec.rs	SESSION_CAST_CALLBACKS	non-session
 pl/plpgsql/src/exec.rs	SESSION_CAST_GEN	non-session
 pl/plpgsql/src/exec.rs	SIMPLE_CARRY	non-session
 pl/plpgsql/src/exec/scratch.rs	SPARE	non-session	a call's scratch context, for the statement's next call
+pl/plpgsql/src/exec/scratch.rs	VALUES	non-session	a call's context for its variables' values, for the statement's next call
+pl/plpgsql/src/exec/trigger_rows.rs	SPARE	non-session	the buffers of a trigger's OLD and NEW, for the statement's next call
 pl/plpgsql/src/handler.rs	CHECKED	non-session
 pl/plpgsql/src/handler.rs	FUNC_CACHE	non-session
 pl/plpgsql/src/handler.rs	FUNC_CACHE_EPOCH	non-session
