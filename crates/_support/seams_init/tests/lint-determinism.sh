@@ -160,7 +160,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 # --- production file list (census methodology) ------------------------------
 find "$TREE/crates" -type f -name '*.rs' \
     ! -path '*/tests/*' ! -path '*/test/*' ! -path '*/benches/*' \
-    ! -path '*/examples/*' ! -path '*/target/*' \
+    ! -path '*/examples/*' ! -path "$TREE/crates/*/target/*" \
     ! -name 'tests.rs' ! -name 'test.rs' ! -name '*_test.rs' ! -name '*_tests.rs' \
     ! -name 'build.rs' \
     | LC_ALL=C sort > "$TMP/files" || exit 2

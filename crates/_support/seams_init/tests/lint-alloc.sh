@@ -131,7 +131,7 @@ for sub in backend pl contrib; do
     [ -d "$TREE/crates/$sub" ] || continue
     find "$TREE/crates/$sub" -type f -name '*.rs' \
         ! -path '*/tests/*' ! -path '*/test/*' ! -path '*/benches/*' \
-        ! -path '*/examples/*' ! -path '*/target/*' \
+        ! -path '*/examples/*' ! -path "$TREE/crates/*/target/*" \
         ! -name 'tests.rs' ! -name 'test.rs' ! -name '*_test.rs' ! -name '*_tests.rs' \
         ! -name 'build.rs' >> "$TMP/files" || exit 2
 done
