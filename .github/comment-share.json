@@ -9360,8 +9360,8 @@
     10296
   ],
   "crates/gravity/abi/src/program.rs": [
-    18316,
-    27737
+    18103,
+    27429
   ],
   "crates/gravity/abi/src/site.rs": [
     4079,
@@ -10696,8 +10696,8 @@
     2017
   ],
   "crates/gravity/driver/src/mem/spill_host.rs": [
-    13675,
-    31875
+    13106,
+    30816
   ],
   "crates/gravity/driver/src/node/ends.rs": [
     2511,
@@ -10712,8 +10712,8 @@
     1600
   ],
   "crates/gravity/driver/src/node/mod.rs": [
-    46361,
-    98345
+    46346,
+    98355
   ],
   "crates/gravity/driver/src/node/ownspill.rs": [
     4143,
@@ -11086,10 +11086,6 @@
   "crates/gravity/driver/tests/d4353_protected_floor.rs": [
     394,
     1531
-  ],
-  "crates/gravity/driver/tests/d4373_put_block_reused.rs": [
-    641,
-    4217
   ],
   "crates/gravity/driver/tests/d4373_worker_grown_charged.rs": [
     631,
