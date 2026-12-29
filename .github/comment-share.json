@@ -10712,8 +10712,8 @@
     1600
   ],
   "crates/gravity/driver/src/node/mod.rs": [
-    46418,
-    98461
+    46361,
+    98345
   ],
   "crates/gravity/driver/src/node/ownspill.rs": [
     4143,
@@ -15164,8 +15164,8 @@
     3187
   ],
   "crates/gravity/lowerv4/src/frame/program.rs": [
-    22105,
-    64576
+    21160,
+    61943
   ],
   "crates/gravity/lowerv4/src/frame/publish.rs": [
     1388,
@@ -16868,8 +16868,8 @@
     539
   ],
   "crates/gravity/lowerv4/src/ops/window/lower.rs": [
-    14152,
-    36589
+    14043,
+    36605
   ],
   "crates/gravity/lowerv4/src/ops/window/mod.rs": [
     71,
@@ -18224,8 +18224,8 @@
     5206
   ],
   "crates/gravity/program/src/protos.rs": [
-    35277,
-    59799
+    34902,
+    59581
   ],
   "crates/gravity/program/src/rep.rs": [
     1892,
