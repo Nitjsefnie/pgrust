@@ -956,8 +956,8 @@
     35044
   ],
   "crates/_support/pagepool/src/os.rs": [
-    6963,
-    18243
+    6797,
+    18146
   ],
   "crates/_support/pagepool/src/os_miri.rs": [
     670,
