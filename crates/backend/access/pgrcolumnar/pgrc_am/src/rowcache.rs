@@ -296,16 +296,16 @@ impl ColCache {
     /// A miss: column `c` (of `schemas`) of `granule` of `part` decoded whole into a new entry of `key`, its `rows`
     /// checked, room made under `cap`; the entry's index.
     #[allow(clippy::too_many_arguments)]
-    fn decode(&mut self, part: &Arc<OpenPart>, schemas: &[ColSchema], c: usize, granule: u32, rows: u32, key: ColKey, cap: usize) -> PgResult<usize> {
+    fn decode(&mut self, part: &Arc<OpenPart>, (ncols, c, schema): (usize, usize, &ColSchema), granule: u32, rows: u32, key: ColKey, cap: usize) -> PgResult<usize> {
         let mut buf = self.spare.pop().unwrap_or_else(ColBuf::new);
         if !self.cursors.as_ref().is_some_and(|pc| pc.reads(part, Residency::Cached)) {
             self.cursors = Some(PartCursors::new(part, Residency::Cached));
         }
         let pc = self.cursors.as_mut().expect("just set");
-        let got = crate::scan::decode_one_column(pc, codec_binding(), schemas.len(), c, &schemas[c], granule, &mut buf)?;
+        let got = crate::scan::decode_one_column(pc, codec_binding(), ncols, c, schema, granule, &mut buf)?;
         if got != rows {
             return Err(Box::new(
-                PgError::error(format!("pgrcolumnar: column {} of granule {granule} holds {got} rows, the part {rows}", schemas[c].attno))
+                PgError::error(format!("pgrcolumnar: column {} of granule {granule} holds {got} rows, the part {rows}", schema.attno))
                     .with_sqlstate(types_error::ERRCODE_DATA_CORRUPTED),
             ));
         }
@@ -395,6 +395,8 @@ pub fn fetch_cols<'mcx>(
         crate::schema::book_dropped_stamp_of(None, &desc.attrs, part_fp)?;
     }
     let present = crate::fastadd::presence(schemas, fp, part_fp)?;
+    let gone = if part_fp != fp { crate::schema::dropped_columns(&desc.attrs, needed.unwrap_or(&[]), part_fp) } else { Vec::new() };
+    let ncols = schemas.len() + gone.len();
     let uuid = part.part.uuid();
     exectuples::exec_clear_tuple(slot, mcx);
     let natts = slot.base().tts_values.len();
@@ -411,13 +413,13 @@ pub fn fetch_cols<'mcx>(
         let cc = &mut *cc;
         cc.tick += 1;
         cc.stats.fetches += 1;
-        for (c, schema) in schemas.iter().enumerate() {
+        for (c, schema) in schemas.iter().chain(&gone).enumerate() {
             let a = schema.attno as usize - 1;
             if a >= natts || needed.is_some_and(|n| !n.get(a).copied().unwrap_or(true)) {
                 continue;
             }
             let base = slot.base_mut();
-            if present.as_deref().is_some_and(|p| !p[c]) {
+            if present.as_deref().is_some_and(|p| p.get(c) == Some(&false)) {
                 let fill = crate::fastadd::fills(desc, std::slice::from_ref(schema))?;
                 if let Some(w) = fill[0].word() {
                     base.tts_isnull[a] = false;
@@ -432,14 +434,14 @@ pub fn fetch_cols<'mcx>(
                 if !cc.cursors.as_ref().is_some_and(|pc| pc.reads(&part.part, Residency::Cached)) {
                     cc.cursors = Some(PartCursors::new(&part.part, Residency::Cached));
                 }
-                if cc.slices.len() < schemas.len() {
-                    let more = schemas.len() - cc.slices.len();
+                if cc.slices.len() < ncols {
+                    let more = ncols - cc.slices.len();
                     cc.slices.try_reserve(more).map_err(|_| ::mcx::oom_named("pgrc row cache", more * core::mem::size_of::<SliceBuf>()))?;
-                    cc.slices.resize_with(schemas.len(), SliceBuf::new);
+                    cc.slices.resize_with(ncols, SliceBuf::new);
                 }
                 let at = if injection_point::is_attached(SLICE_SKEW_POINT) { (row + 1).min(rows - 1) } else { row };
                 let pc = cc.cursors.as_mut().expect("just set");
-                let got = crate::scan::decode_one_row(pc, codec_binding(), schemas.len(), c, schema, granule, at, &mut cc.slices[c])?;
+                let got = crate::scan::decode_one_row(pc, codec_binding(), ncols, c, schema, granule, at, &mut cc.slices[c])?;
                 cc.stats.sliced += 1;
                 if let Some(w) = got {
                     base.tts_isnull[a] = false;
@@ -452,7 +454,7 @@ pub fn fetch_cols<'mcx>(
                     cc.stats.hits += 1;
                     i
                 }
-                None => cc.decode(&part.part, schemas, c, granule, rows, key, cap)?,
+                None => cc.decode(&part.part, (ncols, c, schema), granule, rows, key, cap)?,
             };
             let e = &mut cc.entries[at];
             e.used = cc.tick;

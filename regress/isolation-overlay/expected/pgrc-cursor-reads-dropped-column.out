@@ -1,0 +1,50 @@
+Parsed test spec with 1 sessions
+
+starting permutation: declare drop fetch after
+step declare: DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcd WHERE b > 19970;
+s1: NOTICE:  drop cascades to 2 other objects
+DETAIL:  drop cascades to column c of table pcd
+drop cascades to column b of table pcd
+step drop: DROP DOMAIN pcd_i, pcd_t CASCADE;
+step fetch: FETCH ALL FROM c;
+   a|    b|c    
+----+-----+-----
+1998|19980|v1998
+1999|19990|v1999
+2000|20000|v2000
+(3 rows)
+
+step after: SELECT * FROM pcd WHERE a < 3;
+a
+-
+1
+2
+(2 rows)
+
+
+starting permutation: byindex drop fetch
+step byindex: SET LOCAL enable_seqscan = off; DECLARE c CURSOR FOR SELECT a, b + 0 AS b, c || '' AS c FROM pcd WHERE a BETWEEN 7 AND 9 AND b > 70;
+s1: NOTICE:  drop cascades to 2 other objects
+DETAIL:  drop cascades to column c of table pcd
+drop cascades to column b of table pcd
+step drop: DROP DOMAIN pcd_i, pcd_t CASCADE;
+step fetch: FETCH ALL FROM c;
+a| b|c 
+-+--+--
+8|80|v8
+9|90|v9
+(2 rows)
+
+
+starting permutation: total drop fetch
+step total: DECLARE c CURSOR FOR SELECT count(*), sum(b), max(c) FROM pcd;
+s1: NOTICE:  drop cascades to 2 other objects
+DETAIL:  drop cascades to column c of table pcd
+drop cascades to column b of table pcd
+step drop: DROP DOMAIN pcd_i, pcd_t CASCADE;
+step fetch: FETCH ALL FROM c;
+count|     sum|max 
+-----+--------+----
+ 2000|20010000|v999
+(1 row)
+

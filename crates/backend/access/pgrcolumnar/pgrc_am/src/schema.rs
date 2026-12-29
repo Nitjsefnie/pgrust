@@ -451,6 +451,17 @@ pub fn book_dropped_stamp_of(relname: Option<&str>, atts: &[FormData_pg_attribut
     }
 }
 
+/// The columns `needed` asks for that `atts` has dropped, as the parts under the booked schema `stored_fp` hold them: a
+/// cursor's plan still reads a column whose type its own transaction dropped, and PostgreSQL reads its stored value.
+pub fn dropped_columns(atts: &[FormData_pg_attribute], needed: &[bool], stored_fp: u64) -> Vec<ColSchema> {
+    let asked = |i: usize| needed.get(i) == Some(&true) && atts.get(i).is_some_and(|a| a.attisdropped);
+    if !(0..needed.len()).any(asked) {
+        return Vec::new();
+    }
+    let stored = crate::fastadd::schema_of(stored_fp);
+    stored.iter().flat_map(|s| s.iter()).filter(|c| asked(c.attno as usize - 1)).copied().collect() // alloc: Cold
+}
+
 /// The columns [`stamped_of`] absorbs, at most (under a second). A dropped column has at most 4 candidates (absent, or one
 /// of at most three by-value classes; absent, or a varlena under one of the three collation classes when collatable), so
 /// twelve that all went after the parts fit. Those with the fewest dropped columns present are tried first: most were gone
