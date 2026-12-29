@@ -136,7 +136,7 @@ jobs:
       # nothing is compiled again; the arguments left out are the defaults, the only ones a build with the store has.
       - name: Take the store out
         id: out
-        if: env.STORE == '1' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/26-image-store') && steps.store.outputs.cache-hit != 'true'
+        if: env.STORE == '1' && github.ref == 'refs/heads/main' && steps.store.outputs.cache-hit != 'true'
         env:
           STORED: ${{ steps.store.outputs.cache-matched-key && format('--build-context=stored={0}/crate-store', runner.temp) || '' }}
         run: |
