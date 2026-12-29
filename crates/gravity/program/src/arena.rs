@@ -15,10 +15,8 @@ pub type ArenaBox<T> = allocator_api2::boxed::Box<T, ArenaRef>;
 const HDR: usize = 4;
 
 /// A mapped block's ledger state, boxed behind header word 3. D4733: the charged prefix is on the residency registry
-/// (`memledger::resident`, as a Gravity region is, D3872), so the pass reads which of its pages are in memory: the bump
-/// charges a step as it passes it, and much of what a kept program's image lays out there (output and scratch space, a
-/// source's room) is never written, so its pages stay the kernel's zero page. Without the entry the account counted them
-/// as resident (`not_resident_mapped` 0) though the cgroup never held them.
+/// (`memledger::resident`), so the pass reads which of its pages are in memory: the bump charges a step as it passes it,
+/// and much of what a kept program's image lays out there (output and scratch space) is never written.
 struct MappedLedger {
     charge: memledger::Charge,
     res: u32,
