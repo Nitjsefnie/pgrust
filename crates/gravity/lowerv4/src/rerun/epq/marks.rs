@@ -642,7 +642,9 @@ fn sub_sets<'g>(gx: &Gx<'g, '_>, k: usize, made: &[usize], skip: &[usize]) -> Pg
     let mut runs: PgVec<'_, usize> = made.iter().copied().filter(|q| !skip.contains(q)).chain([k]).collect_in(gx.mcx);
     let mut out: PgVec<'_, usize> = PgVec::new_in(gx.mcx);
     loop {
-        let plans: PgVec<'_, i32> = runs.iter().flat_map(|&q| ps[q].ops.iter()).filter_map(|o| if let Op::SubPlan(d) = o { Some(d.plan_id) } else { None }).collect_in(gx.mcx);
+        let inner = ps.inners();
+        let inner = inner.iter().filter(|x| runs.contains(&x.0 .0)).flat_map(|x| x.1.ops.iter());
+        let plans: PgVec<'_, i32> = runs.iter().flat_map(|&q| ps[q].ops.iter()).chain(inner).filter_map(|o| if let Op::SubPlan(d) = o { Some(d.plan_id) } else { None }).collect_in(gx.mcx);
         let mut more: PgVec<'_, usize> = gx.graph.reruns.iter().filter(|r| r.plan_id != 0 && plans.contains(&r.plan_id)).flat_map(|r| r.pipelines.iter().map(|&m| usize::from(m))).filter(|m| *m != k && !out.contains(m)).collect_in(gx.mcx);
         more.sort_unstable();
         more.dedup();

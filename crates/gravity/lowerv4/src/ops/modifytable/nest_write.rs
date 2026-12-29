@@ -512,8 +512,9 @@ pub(crate) fn dml_form(gx: &Gx<'_, '_>, k: usize, w: &WriteDesc<'_>) -> Option<u
     // target's nest, a per-row SubPlan step at the row over its own inner: the recheck runs it again over the outer's
     // refetched row, its scans unsubstituted under the statement's snapshot (exec rerun/epq.rs `rescans`, D1478), as
     // EvalPlanQual runs the SubPlan again in its fresh state
-    let sub = |i: usize, o: &Op<'_>| i < j && matches!(o, Op::SubPlan(d) if d.site == gravity_decompose::ops::shared::subplan::SubSite::Row && matches!(d.form, gravity_decompose::ops::shared::subplan::SubForm::Nested { .. }));
-    if pre().enumerate().any(|(i, o)| i != j && !matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_)) && !before(i, o) && !after(i, o) && !copy_after(i, o) && !ref_after(i, o) && !below(i, o) && !run(i, o) && !sub(i, o) && !(union && i == 0)) || !matches!(&p.ops[j], Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, .. })) {
+    // or after it, or in the target's own inner (`plain`): it runs again over the target's newest version there
+    let sub = |o: &Op<'_>| matches!(o, Op::SubPlan(d) if d.site == gravity_decompose::ops::shared::subplan::SubSite::Row && matches!(d.form, gravity_decompose::ops::shared::subplan::SubForm::Nested { .. }));
+    if pre().enumerate().any(|(i, o)| i != j && !matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_)) && !before(i, o) && !after(i, o) && !copy_after(i, o) && !ref_after(i, o) && !below(i, o) && !run(i, o) && !sub(o) && !(union && i == 0)) || !matches!(&p.ops[j], Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, .. })) {
         return None;
     }
     let ik = gx.pipelines().inner_of(k, j)?;
@@ -533,7 +534,7 @@ pub(crate) fn dml_form(gx: &Gx<'_, '_>, k: usize, w: &WriteDesc<'_>) -> Option<u
     // EvalPlanQual runs the Hash Join over the two rows
     let inner_probe = |o: &Op<'_>| crate::rerun::epq::marks::joins(o) && super::nest_ref::built(gx, ik, o).is_some();
     let probed_inner = ip.ops[..ji].iter().any(inner_probe);
-    let plain = ip.ops[..ji].iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_)) || inner_probe(o));
+    let plain = ip.ops[..ji].iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_)) || inner_probe(o) || sub(o));
     if !plain && crate::ops::modifytable::rowop_epq::inner_sets(gx, k, ik, w).is_none() || !crate::rerun::epq::ref_nest::memo_tail(ip) {
         return None;
     }

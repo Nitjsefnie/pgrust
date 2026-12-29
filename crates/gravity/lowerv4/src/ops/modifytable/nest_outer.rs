@@ -58,6 +58,7 @@ use gravity_decompose::ops::modifytable::trig_facts::cmd_bits;
 use gravity_decompose::ops::shared::append::AppendDesc;
 use gravity_decompose::ops::shared::modifytable::{Member, WriteDesc};
 use gravity_decompose::ops::shared::srf::SrfPlace;
+use gravity_decompose::ops::shared::subplan::SubForm;
 use gravity_decompose::{Am, Op, Source};
 use gravity_program::Cmd;
 use mcx::{CollectIn, GrowIn, PgVec};
@@ -342,8 +343,19 @@ pub(crate) fn admits(gx: &Gx<'_, '_>, k: usize, w: &WriteDesc<'_>) -> bool {
                 // D3619: a Result's set-returning target list (ProjectSet: `id IN (SELECT unnest($2::uuid[]))`) under the
                 // Const source of D3503's COPY-marked subquery below
                 let srf = |o: &Op<'_>| matches!(o, Op::Srf(d) if d.place == SrfPlace::TargetList) && matches!(ps[q].source, Source::Const);
-                if !ps[q].ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_) | Op::Join(JoinDesc::Spool)) || nested(o) || srf(o)) {
+                // or a SubPlan step that does not act: EvalPlanQual runs it again over the row the Material held, under the
+                // same snapshot, and gets the answer that let the row in; its own pipelines are `member`s or a set's build
+                let step = |o: &Op<'_>| matches!(o, Op::SubPlan(d) if !d.effects().acts);
+                if !ps[q].ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_) | Op::Join(JoinDesc::Spool)) || nested(o) || srf(o) || step(o)) {
                     return false;
+                }
+                for o in ps[q].ops.iter() {
+                    let Op::SubPlan(d) = o else { continue };
+                    subs.push_in(d.plan_id);
+                    if let SubForm::Hashed { slot } = d.form {
+                        let Some(set) = producer(gx, q, slot) else { return false };
+                        builds.extend_in(gx.with_producers([set]));
+                    }
                 }
                 // VQ-WRITE: or a VALUES list's rows (material V-QUIET's eager fill: no executor parameter, D449's quiet
                 // expressions): EvalPlanQual hands the Values Scan its stored COPY row, the row the Material held and

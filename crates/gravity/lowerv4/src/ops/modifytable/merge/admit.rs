@@ -249,7 +249,7 @@ pub(crate) fn built_target(gx: &Gx<'_, '_>, k: usize, w: &WriteDesc<'_>) -> Opti
     let mut target = (0..ps.len()).filter(|&q| q != k && ps[q].desc.produces().is_some() && heap(&ps[q].source).is_some_and(|(rti, relid)| rti == w.rti && relid == w.plan.target_rel));
     // one producer scans the target (its build); none or several: `unbuilt`, by name
     let q = target.next()?;
-    let sorted = |f: usize| ps[f].ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_) | Op::Sort(_))) && (f == q || reference(f));
+    let sorted = |f: usize| ps[f].ops.iter().all(|o| matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_) | Op::SubPlan(_) | Op::Sort(_))) && (f == q || reference(f));
     let fed = match ps[k].source { Source::Breaker { slot } => (0..k).rev().find(|&f| ps[f].desc.produces() == Some(slot)).is_some_and(sorted), _ => false };
     let merged = ps[k].ops.iter().any(|o| matches!(o, Op::Join(JoinDesc::Merge { .. })));
     // D3689: or the emit reads the keyed groups of an aggregate over a REFERENCE-marked relation's scan (a semi join made
