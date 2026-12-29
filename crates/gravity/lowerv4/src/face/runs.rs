@@ -11,7 +11,7 @@ use mcx::{CollectIn, GrowIn, Mcx, PgBox, PgVec};
 use types_nodes::list::NodeList;
 
 use crate::face::end::EndMech;
-use crate::face::run_row::{places, Slot};
+use crate::face::run_row::{pack, places, Slot};
 use crate::face::source::SourceMech;
 use crate::frame::env::Env;
 use crate::frame::open::OpenWords;
@@ -272,6 +272,9 @@ pub(crate) struct Shape {
     pub(crate) cols: Vec<Col>,
     pub(crate) slots: Vec<Slot>,
     pub(crate) words: u32,
+    /// No column with a word may be NULL and none is an image: the row has no null bytes.
+    pub(crate) bare: bool,
+    /// One a `[flags, word]` pair; the pair of several keys (run_row.rs `pack`) has the first's.
     pub(crate) keys: Vec<Key>,
     pub(crate) row_bytes: u32,
     pub(crate) spec: u64,
@@ -300,26 +303,34 @@ impl Shape {
 
     /// `plan` with each varlena column `c` that `code(c)` names held as its code word (`Form::Code`; runs/topk_rows.rs); `mark`: one int8 column more (V4R-310, runs/heads.rs).
     pub(crate) fn plan_coded(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, code: &dyn Fn(usize) -> Option<(DictRef, u16)>, mark: bool) -> Shape {
-        let mut s = Shape::plan_with(px, node, keys, tlist, cols, code, mark, false);
+        let mut s = Shape::plan_with(px, node, keys, tlist, cols, code, mark, false, 0);
         s.keys.iter_mut().for_each(|k| k.apart = false);
         s
     }
 
     /// `plan` for a run whose one reader takes the rows alone in their partition as they come (ops/sort/exact_feed.rs
     /// `lone_reader`): the only one that keeps `Key::apart`.
-    pub(crate) fn plan_apart(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>) -> Shape {
-        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false)
+    pub(crate) fn plan_apart(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, never: u64) -> Shape {
+        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false, never)
+    }
+
+    /// `plan` for a run of one reader that takes its columns alone (ops/sort/exact_feed.rs `alone`): the `never` NULL ones
+    /// share pairs and need no null bytes.
+    pub(crate) fn plan_alone(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, never: u64) -> Shape {
+        let mut s = Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, false, never);
+        s.keys.iter_mut().for_each(|k| k.apart = false);
+        s
     }
 
     /// `plan` for a run PostgreSQL's qsort orders in arrival order (ops/sort/exact_feed.rs): every key compares
     /// through its comparator on its datum tail (`rep::keylane::exact_proc`, KFLAG_USER), so the run is a var run whatever
     /// its columns (V4R-386's record word last).
     pub(crate) fn plan_exact(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>) -> Shape {
-        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, true)
+        Shape::plan_with(px, node, keys, tlist, cols, &|_| None, false, true, 0)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn plan_with(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, code: &dyn Fn(usize) -> Option<(DictRef, u16)>, mark: bool, exact: bool) -> Shape {
+    fn plan_with(px: &Px<'_, '_>, node: i32, keys: &[SortKey], tlist: Option<&NodeList<'_>>, cols: &NodeList<'_>, code: &dyn Fn(usize) -> Option<(DictRef, u16)>, mark: bool, exact: bool, never: u64) -> Shape {
         let mut tfs: PgVec<'_, TypeFacts> = cols.iter().enumerate().map(|(i, n)| {
             let te = n.as_target_entry().filter(|te| te.resno as usize == i + 1).unwrap_or_else(|| shape(node, "a sort over a projection out of resno order"));
             let typ = gravity_decompose::catalog::expr_type::type_of(te.expr).unwrap_or_else(|| gravity_decompose::catalog::expr_type::result_type(te.expr));
@@ -330,7 +341,6 @@ impl Shape {
         let konst = |k: &&SortKey| tlist.is_some_and(|l| l.iter().filter_map(|n| n.as_target_entry()).any(|te| te.resno == k.resno && te.expr.as_const().is_some()));
         let keys: PgVec<'_, SortKey> = keys.iter().filter(|k| !konst(k)).copied().collect_in(px.mcx());
         let keys = &keys[..];
-        let nk = keys.len() as u32;
         // a cstring column that is a NULL constant and orders nothing (an untyped NULL of INSERT .. SELECT .. ORDER BY, typed
         // `unknown` until the coercion above the Sort): its word is never read, only its null byte
         let null_const = |c: usize| !keys.iter().any(|k| crate::rep::keylane::key_col(k, tlist, tfs.len()) == Some(c as u16)) && cols.iter().nth(c).and_then(|n| n.as_target_entry()).is_some_and(|te| te.expr.as_const().is_some_and(|k| k.constisnull));
@@ -355,8 +365,11 @@ impl Shape {
         if exact {
             keys.iter().filter_map(|k| crate::rep::keylane::key_col(k, tlist, out.len())).for_each(|c| by_cmp[c as usize] = true);
         }
-        let (slots, words) = places(&out, keys, tlist, &by_cmp);
-        let mut rec_off = 16 * nk + 8 * words + words.next_multiple_of(8);
+        let (keys, parts) = pack(&out, keys, tlist, &by_cmp, never);
+        let (keys, nk) = (&keys[..], keys.len() as u32);
+        let (slots, words) = places(&out, keys, tlist, &by_cmp, &parts);
+        let bare = never != 0 && out.iter().zip(&slots).enumerate().all(|(c, (x, s))| !matches!(x.form, Form::Image { .. }) && (!matches!(s, Slot::Word(_)) || c < 64 && never >> c & 1 != 0));
+        let mut rec_off = 16 * nk + 8 * words + if bare { 0 } else { words.next_multiple_of(8) };
         let mut at = rec_off + 8 * var as u32;
         // the images (8-rounded each), then the var slots
         out.iter_mut().for_each(|c| if let Form::Image { off } = &mut c.form { (*off, at) = (at, at + (c.tf.typlen as u32).next_multiple_of(8) + 16 * ivl(&c.tf) as u32) });
@@ -367,7 +380,7 @@ impl Shape {
         // V4R-386 / V4R-548: a hosted key (an enum word, a collated name), or a tail from key 4, makes a var run of no var column (its entry rides the table): its record word last
         (rec_off, at) = if !var && keys.iter().enumerate().any(|(i, x)| crate::rep::keylane::var_key(i, x.tail, x.proc)) { (at, at + 8) } else { (rec_off, at) };
         // a row of no key and no column still takes its place: a run's capacity is its room by the row's width
-        Shape { cols: out, slots, words, keys, row_bytes: at.max(8), spec, rec_off }
+        Shape { cols: out, slots, words, bare, keys, row_bytes: at.max(8), spec, rec_off }
     }
 
     /// The emit table on the stack (`table`).

@@ -356,7 +356,8 @@ impl RunEnd {
             let kept = crate::rep::retain(&mut cx, cr, &col.tf, Until::Statement, crate::rep::RetainHome::Run(LifeId(producer)));
             (kept.val, kept.null.unwrap_or_else(|| cx.b.bconst(false)))
         }).collect_in(env.mcx);
-        let pairs = crate::rep::keylane::pairs(&mut cx, self.node, row, &s.keys, &tfs[..], mcx);
+        let mut pairs = crate::rep::keylane::pairs(&mut cx, self.node, row, &s.keys, &tfs[..], mcx);
+        s.share(cx.b, &vals, &mut pairs);
         let ivt: PgVec<'_, Option<[Value; 2]>> = s.cols.iter().enumerate().map(|(c, col)| ivl(&col.tf).then(|| ivl_tail(&mut cx, self.node, row, c, &col.tf))).collect_in(env.mcx);
         env.memo = cx.memo;
         let rb = b.iconst(Type::I64, s.row_bytes as i64);
@@ -392,8 +393,7 @@ impl RunEnd {
         }
         for (c, col) in s.cols.iter().enumerate() {
             let (Some((datum, nullb)), (v, null)) = (s.word_at(c), vals[c]) else { continue };
-            let nb = b.conv(ConvOp::Zext, Type::I8, null);
-            b.store(at, nullb, nb);
+            crate::face::run_row::null_byte(b, at, nullb, null);
             let word = if matches!(col.form, Form::Word | Form::Code { .. }) { b.select(null, env.zero, v) } else { env.zero };
             if !held.iter().any(|h| h.col == c) {
                 b.store(at, datum, word);

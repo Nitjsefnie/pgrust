@@ -93,7 +93,7 @@ pub(crate) fn narrow<'g>(full: &Shape, node: i32, mcx: Mcx<'g>) -> (Shape, PgVec
     let (nk, n) = (keys.len() as u32, cols.len() as u32);
     let rec_off = 16 * nk + 8 * n + n.next_multiple_of(8);
     let slots = (0..n as u16).map(Slot::Word).collect(); // alloc: Program
-    (Shape { cols, slots, words: n, keys, row_bytes: rec_off, spec: 0, rec_off }, keycols)
+    (Shape { cols, slots, words: n, bare: false, keys, row_bytes: rec_off, spec: 0, rec_off }, keycols)
 }
 
 /// The producer's row for the run: its key columns (`keycols`, by the full row's column; a packed numeric's as its order

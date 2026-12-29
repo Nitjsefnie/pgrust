@@ -8,7 +8,7 @@ use crate::ops::sort::polled::{sort_by, Poll, Stopped, SORT_RUN};
 use crate::ops::sort::rowsort::ROWCMP_KEYS;
 use crate::host_abi::RowCmp;
 
-/// The bits a row's index takes at the low end of its word, and the key bits left above them (a key's pair takes 66 at most).
+/// The bits a row's index takes at the low end of its word, and the key bits left above them (a word takes 64 at most).
 const INDEX: u32 = 32;
 const KEY: u32 = 128 - INDEX;
 /// From this many rows on a radix may order the words, through a second array; and a group of so few rows is compared outright.
@@ -63,17 +63,17 @@ unsafe fn pack_from(rc: &RowCmp, base: *const u8, rb: usize, k0: usize, a: &mut 
         }
     }
     let (mut takes, mut n, mut bits, mut next) = ([Take::default(); 2 * ROWCMP_KEYS], 0, 0, None);
-    for j in 0..words {
-        let v = and[j] ^ or[j];
-        if v == 0 {
-            continue;
+    'words: for j in 0..words {
+        let mut v = and[j] ^ or[j];
+        while v != 0 {
+            let part = lead_part(v);
+            let t = Take { at: from + j, lo: part.trailing_zeros(), bits: 64 - part.leading_zeros() - part.trailing_zeros() };
+            if bits + t.bits > KEY || n == takes.len() {
+                next = Some(k0 + j / 2);
+                break 'words;
+            }
+            (takes[n], n, bits, v) = (t, n + 1, bits + t.bits, v ^ part);
         }
-        let t = Take { at: from + j, lo: v.trailing_zeros(), bits: 64 - v.leading_zeros() - v.trailing_zeros() };
-        if bits + t.bits > KEY {
-            next = Some(k0 + j / 2);
-            break;
-        }
-        (takes[n], n, bits) = (t, n + 1, bits + t.bits);
     }
     if n != 0 {
         for (i, x) in a.iter_mut().enumerate() {
@@ -101,6 +101,16 @@ unsafe fn pack_from(rc: &RowCmp, base: *const u8, rb: usize, k0: usize, a: &mut 
         }
     }
     Ok(())
+}
+
+/// The bits of `v` (not 0) above its first gap of 8 bits or more: a word that several keys share has one below each.
+fn lead_part(v: u64) -> u64 {
+    let near = v | v >> 1;
+    let near = near | near >> 2;
+    let near = near | near >> 4;
+    let top = v.leading_zeros();
+    let run = (near << top).leading_ones();
+    v & (u64::MAX << (64 - run)) >> top
 }
 
 /// The bytes of a text one `pack_text` pass orders, and the passes after which rows that still tie are compared.
@@ -288,6 +298,25 @@ mod tests {
     use super::*;
     use crate::ops::sort::rowsort::SortSpec;
 
+    #[test]
+    fn a_shared_word_is_taken_in_its_parts() {
+        for (v, parts) in [
+            (1u64, &[1u64][..]),
+            (u64::MAX, &[u64::MAX]),
+            (1 << 63 | 1, &[1 << 63, 1]),
+            (0x0001_ffff_0000_0fff, &[0x0001_ffff_0000_0000, 0xfff]),
+            (0x8080, &[0x8080]),
+            (0x1_0080, &[0x1_0000, 0x80]),
+        ] {
+            let (mut left, mut got) = (v, Vec::new()); // alloc: Cold
+            while left != 0 {
+                got.push(lead_part(left)); // alloc: Cold
+                left ^= lead_part(left);
+            }
+            assert_eq!(got, parts, "{v:#x}");
+        }
+    }
+
     /// Rows of five keys (key 2 with a 4-byte image, once ascending and once descending) whose words differ in few bits,
     /// in all 64, or only through NULLs: the packed order is the row compare's with the arrival order last, at every size's
     /// road (compared outright, on the stack, by std's sort, by the radix, packed again past 96 bits).
@@ -313,7 +342,9 @@ mod tests {
                     for k in 0..5 {
                         let null = rnd() % 11 == 0;
                         let w = rnd() % kinds[k].0;
-                        (r[2 * k], r[2 * k + 1]) = if null { (2, 0) } else { (1, if wide { w.wrapping_mul(0x9e37_79b9_7f4a_7c15) } else { w << kinds[k].1 }) };
+                        (r[2 * k], r[2 * k + 1]) = if round % 5 == 4 && k == 0 {
+                            (w << 40 | rnd() % 3000, (rnd() % 7) << 32 | rnd() % 90) // a pair of four keys
+                        } else if null { (2, 0) } else { (1, if wide { w.wrapping_mul(0x9e37_79b9_7f4a_7c15) } else { w << kinds[k].1 }) };
                     }
                     r[10] = rnd() % 3;
                     r

@@ -1,20 +1,149 @@
-//! Where a run's row holds each column (face/runs.rs `Shape`): in a datum word of its own, or in a sort key's word.
+//! Where a run's row holds each column (face/runs.rs `Shape`): in a word or a sort key's. Never NULL integer
+//! keys share a pair: it compares as two words whatever they hold.
 use gravity_decompose::catalog::typefacts::TypeFacts;
 use gravity_decompose::ops::shared::sort::SortKey;
 use gravity_ir::builder::FunctionBuilder;
-use gravity_ir::{IntBinOp, IntCond, Type, Value};
+use gravity_ir::{ConvOp, IntBinOp, IntCond, Type, Value};
 use types_nodes::list::NodeList;
 
 use crate::face::runs::{Col, Form, Shape};
 
-/// A column's datum word by number, or the key whose word gives its value back (`turn`: the bits to flip).
+/// A datum word by number, or the key whose word gives the value back (`turn`: bits to flip).
 #[derive(Clone, Copy)]
 pub(crate) enum Slot {
     Word(u16),
     Key { key: u16, turn: u64 },
+    Part(Part),
 }
 
-/// Whether the type's order word (`rep::word::order::int_order`) is the datum itself, widened to 64 bits.
+/// An integer's low `bits` in its order, from bit `shift` of row word `at` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    at: u16,
+    shift: u32,
+    bits: u32,
+    signed: bool,
+    turn: u64,
+}
+
+impl Part {
+    fn new(tf: &TypeFacts, desc: bool, at: u16, shift: u32) -> Part {
+        let (bits, signed) = (8 * tf.typlen as u32, tf.image.int_signed() == Some(true));
+        let turn = if signed { !0 << (bits - 1) } else { 0 };
+        let turn = turn ^ if desc { !0 } else { 0 };
+        let turn = if signed {
+            turn
+        } else {
+            turn & u64::MAX >> (64 - bits)
+        };
+        Part {
+            at,
+            shift,
+            bits,
+            signed,
+            turn,
+        }
+    }
+
+    fn ty(&self) -> Type {
+        match self.bits {
+            8 => Type::I8,
+            16 => Type::I16,
+            32 => Type::I32,
+            _ => Type::I64,
+        }
+    }
+
+    fn put(&self, b: &mut FunctionBuilder<'_>, v: Value) -> Value {
+        let turn = b.const_raw(Type::I64, self.turn);
+        let w = b.int_bin(IntBinOp::Xor, v, turn);
+        if self.bits == 64 {
+            return w;
+        }
+        let (mask, shift) = (
+            b.const_raw(Type::I64, u64::MAX >> (64 - self.bits)),
+            b.iconst(Type::I64, self.shift as i64),
+        );
+        let w = b.int_bin(IntBinOp::And, w, mask);
+        b.int_bin(IntBinOp::Shl, w, shift)
+    }
+
+    fn get(&self, b: &mut FunctionBuilder<'_>, p: Value) -> Value {
+        let mut w = b.load(self.ty(), p, 8 * self.at as i32 + self.shift as i32 / 8);
+        if self.bits < 64 {
+            w = b.conv(
+                if self.signed {
+                    ConvOp::Sext
+                } else {
+                    ConvOp::Zext
+                },
+                Type::I64,
+                w,
+            );
+        }
+        let turn = b.const_raw(Type::I64, self.turn);
+        b.int_bin(IntBinOp::Xor, w, turn)
+    }
+}
+
+/// The first key of each pair, and where the columns of shared pairs lie. `never`: the columns never NULL (exact_feed.rs `alone`).
+pub(crate) fn pack(
+    cols: &[Col],
+    keys: &[SortKey],
+    tlist: Option<&NodeList<'_>>,
+    by_cmp: &[bool],
+    never: u64,
+) -> (Vec<SortKey>, Vec<Option<Part>>) {
+    let mut parts = vec![None; cols.len()]; // alloc: Program
+    let mut pairs: Vec<(SortKey, usize, u32)> = Vec::with_capacity(keys.len()); // alloc: Program
+    for (i, k) in keys.iter().enumerate() {
+        let col = |k: &SortKey| crate::rep::keylane::key_col(k, tlist, cols.len()).map(usize::from);
+        let fits = |c: &usize| {
+            *c < 64
+                && never >> c & 1 != 0
+                && cols[*c].form == Form::Word
+                && !by_cmp[*c]
+                && !k.hashed
+                && is_datum(&cols[*c].tf)
+        };
+        let c = col(k).filter(fits).filter(|c| {
+            keys.iter()
+                .enumerate()
+                .all(|(j, x)| j == i || col(x) != Some(*c))
+        });
+        let Some(c) = c else {
+            pairs.push((*k, usize::MAX, 0)); // alloc: Program
+            continue;
+        };
+        let bits = 8 * cols[c].tf.typlen as u32;
+        let open = pairs
+            .last()
+            .filter(|p| p.1 != usize::MAX && p.0.apart == k.apart)
+            .map(|p| p.2.next_multiple_of(bits));
+        let from = open.filter(|at| at + bits <= 128);
+        let (pair, from) = match from {
+            Some(at) => (pairs.len() - 1, at),
+            None => (pairs.len(), 0),
+        };
+        parts[c] = Some(Part::new(
+            &cols[c].tf,
+            k.desc,
+            2 * pair as u16 + (from / 64) as u16,
+            64 - from % 64 - bits,
+        ));
+        match pairs.get_mut(pair) {
+            Some(p) => (p.1, p.2) = (cols.len(), from + bits),
+            None => pairs.push((*k, c, bits)), // alloc: Program
+        }
+    }
+    pairs
+        .iter()
+        .filter(|p| p.1 < cols.len())
+        .for_each(|p| parts[p.1] = None);
+    (pairs.iter().map(|p| p.0).collect(), parts) // alloc: Program
+}
+
+/// Whether the type's order word (`int_order`) is the datum itself, widened to 64 bits.
 fn is_datum(tf: &TypeFacts) -> bool {
     let wide = |signed| match tf.typlen {
         1 => tf.base == types_core::catalog::BOOLOID,
@@ -24,15 +153,19 @@ fn is_datum(tf: &TypeFacts) -> bool {
     tf.byval && tf.image.int_signed().is_some_and(wide)
 }
 
-/// Each column's place and the count of datum words. `by_cmp`: the columns a comparator reads as datums.
+/// Each column's place and the datum words' count. `by_cmp`: the columns a comparator reads.
 pub(crate) fn places(
     cols: &[Col],
     keys: &[SortKey],
     tlist: Option<&NodeList<'_>>,
     by_cmp: &[bool],
+    parts: &[Option<Part>],
 ) -> (Vec<Slot>, u32) {
     let mut words = 0;
     let place = |(c, col): (usize, &Col)| {
+        if let Some(p) = parts[c] {
+            return Slot::Part(p);
+        }
         let own =
             |k: &SortKey| crate::rep::keylane::key_col(k, tlist, cols.len()) == Some(c as u16);
         let key = keys
@@ -52,16 +185,54 @@ pub(crate) fn places(
     (slots, words)
 }
 
+pub(crate) fn null_byte(b: &mut FunctionBuilder<'_>, row: Value, at: Option<i32>, null: Value) {
+    if let Some(at) = at {
+        let nb = b.conv(ConvOp::Zext, Type::I8, null);
+        b.store(row, at, nb);
+    }
+}
+
 impl Shape {
-    /// The offsets of column `c`'s datum word and null byte; none for a column read from its key.
-    pub(crate) fn word_at(&self, c: usize) -> Option<(i32, i32)> {
+    /// The offsets of column `c`'s datum word and null byte (none: `bare`); none for a column read from its key.
+    pub(crate) fn word_at(&self, c: usize) -> Option<(i32, Option<i32>)> {
         let datums = 16 * self.keys.len() as i32;
         match self.slots[c] {
             Slot::Word(w) => Some((
                 datums + 8 * w as i32,
-                datums + 8 * self.words as i32 + w as i32,
+                (!self.bare).then_some(datums + 8 * self.words as i32 + w as i32),
             )),
-            Slot::Key { .. } => None,
+            Slot::Key { .. } | Slot::Part(_) => None,
+        }
+    }
+
+    /// `pairs` with the shared ones laid from the columns' datum words `vals`.
+    pub(crate) fn share(
+        &self,
+        b: &mut FunctionBuilder<'_>,
+        vals: &[(Value, Value)],
+        pairs: &mut [[Value; 2]],
+    ) {
+        for (i, pair) in pairs.iter_mut().enumerate() {
+            let parts = || {
+                self.slots.iter().zip(vals).filter_map(|(s, v)| {
+                    if let Slot::Part(p) = s {
+                        (p.at as usize / 2 == i).then_some((p, v.0))
+                    } else {
+                        None
+                    }
+                })
+            };
+            if parts().next().is_none() {
+                continue;
+            }
+            for (j, w) in pair.iter_mut().enumerate() {
+                let mut of_word = None;
+                for (p, v) in parts().filter(|(p, _)| p.at as usize % 2 == j) {
+                    let x = p.put(b, v);
+                    of_word = Some(of_word.map_or(x, |w| b.int_bin(IntBinOp::Or, w, x)));
+                }
+                *w = of_word.unwrap_or_else(|| b.iconst(Type::I64, 0));
+            }
         }
     }
 
@@ -69,7 +240,7 @@ impl Shape {
     pub(crate) fn word_of(&self, c: usize) -> u32 {
         match self.slots[c] {
             Slot::Word(w) => w as u32,
-            Slot::Key { .. } => unreachable!("only an integer lies in its key"),
+            Slot::Key { .. } | Slot::Part(_) => unreachable!("only an integer lies in its key"),
         }
     }
 
@@ -81,14 +252,18 @@ impl Shape {
         c: usize,
         never: bool,
     ) -> (Value, Option<Value>) {
-        let Slot::Key { key, turn } = self.slots[c] else {
-            let (datum, null) = self.word_at(c).expect("a column of its own word");
-            let v = b.load(Type::I64, p, datum);
-            let null = (!never).then(|| {
-                let (nb, zero) = (b.load_zext(Type::I8, p, null), b.iconst(Type::I64, 0));
-                b.icmp(IntCond::Ne, nb, zero)
-            });
-            return (v, null);
+        let (key, turn) = match self.slots[c] {
+            Slot::Key { key, turn } => (key, turn),
+            Slot::Part(part) => return (part.get(b, p), None),
+            Slot::Word(_) => {
+                let (datum, null) = self.word_at(c).expect("a column of its own word");
+                let v = b.load(Type::I64, p, datum);
+                let null = null.filter(|_| !never).map(|null| {
+                    let (nb, zero) = (b.load_zext(Type::I8, p, null), b.iconst(Type::I64, 0));
+                    b.icmp(IntCond::Ne, nb, zero)
+                });
+                return (v, null);
+            }
         };
         let at = 16 * key as i32;
         let (w, turn) = (b.load(Type::I64, p, at + 8), b.const_raw(Type::I64, turn));
@@ -107,129 +282,4 @@ impl Shape {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::rep::word::order::{fold, int_order, Folded};
-    use gravity_abi::breaker::KeyKind;
-    use gravity_decompose::catalog::typefacts::{row_of, KeyColl};
-    use gravity_decompose::ops::shared::sort::KeyImage;
-    use gravity_interp::Interp;
-    use gravity_ir::builder::ProgramBuilder;
-
-    fn key(resno: i16, desc: bool, nulls_first: bool) -> SortKey {
-        let (kind, image, coll) = (KeyKind::I64, KeyImage::Raw, KeyColl::NONE);
-        SortKey {
-            resno,
-            opno: 0,
-            desc,
-            nulls_first,
-            kind,
-            image,
-            scale: 0,
-            coll,
-            own_family: false,
-            no_proc: None,
-            eq_tie: false,
-            hashed: false,
-            apart: false,
-            per_row: false,
-        }
-    }
-
-    fn col(typid: u32) -> Col {
-        Col {
-            tf: *row_of(typid).expect("type facts"),
-            form: Form::Word,
-        }
-    }
-
-    /// The datum `v` of type `typid` (NULL when `null`) through its key pair and back.
-    fn back(typid: u32, v: i64, null: bool, desc: bool, nulls_first: bool) -> (i64, bool) {
-        let (cols, sk) = (vec![col(typid)], key(1, desc, nulls_first));
-        let (slots, words) = places(&cols, &[sk], None, &[false]);
-        assert_eq!(words, 0, "type {typid} lies in its key");
-        let k = crate::rep::keylane::keys(0, &[sk], None, &[None], &|_, _| (0, false, false)).0;
-        let s = Shape {
-            cols,
-            slots,
-            words,
-            keys: k,
-            row_bytes: 16,
-            spec: 0,
-            rec_off: 16,
-        };
-        let tf = s.cols[0].tf;
-        let mut pb = ProgramBuilder::new();
-        let f = pb.declare_func("back", &[Type::I64, Type::I64], &[Type::I64, Type::I64]);
-        let mut b = pb.define(f);
-        let (v_in, n_in, zero) = (b.params()[0], b.params()[1], b.iconst(Type::I64, 0));
-        let null_in = b.icmp(IntCond::Ne, n_in, zero);
-        let w = int_order(
-            &mut b,
-            v_in,
-            tf.typlen,
-            tf.image.int_signed().expect("an integer"),
-        );
-        let Folded::Pair(pair) = fold(&mut b, w, Some(null_in), false, desc, nulls_first) else {
-            panic!("a run's key is a pair")
-        };
-        let slot = b.declare_stack_slot(16, 8);
-        let row = b.stack_addr(slot);
-        b.store(row, 0, pair[0]);
-        b.store(row, 8, pair[1]);
-        let (got, n) = s.load(&mut b, row, 0, false);
-        let one = b.iconst(Type::I64, 1);
-        let n = b.select(n.expect("may be NULL"), one, zero);
-        b.ret(&[got, n]);
-        let out = Interp::new(&pb.finish())
-            .run(f, &[v as u64, null as u64])
-            .expect("runs");
-        (out[0] as i64, out[1] != 0)
-    }
-
-    #[test]
-    fn a_key_gives_its_column_back() {
-        let (i2, i4) = (i16::MIN as i64, i32::MIN as i64);
-        let types: [(u32, &[i64]); 8] = [
-            (16, &[0, 1]),
-            (21, &[i2, -1, 0, 7, !i2]),
-            (23, &[i4, -1, 0, 7, !i4]),
-            (1082, &[i4, -3, 9, !i4]),
-            (26, &[0, 7, u32::MAX as i64]),
-            (20, &[i64::MIN, -1, 0, i64::MAX]),
-            (790, &[i64::MIN, 5, i64::MAX]),
-            (1184, &[i64::MIN, 5, i64::MAX]),
-        ];
-        for (typid, vals) in types {
-            for (desc, first) in [(false, false), (false, true), (true, false), (true, true)] {
-                for &v in vals {
-                    assert_eq!(
-                        back(typid, v, false, desc, first),
-                        (v, false),
-                        "type {typid} desc {desc} first {first}"
-                    );
-                }
-                assert_eq!(
-                    back(typid, 0, true, desc, first),
-                    (0, true),
-                    "a NULL of type {typid}"
-                );
-            }
-        }
-    }
-
-    /// A float (-0 and 0 are one key), a "char", an unsigned 8-byte word and a column a comparator reads keep a word.
-    #[test]
-    fn other_columns_keep_their_word() {
-        let cols: Vec<Col> = [701, 23, 18, 5069, 20, 23].map(col).to_vec();
-        let keys: Vec<SortKey> = (1..=5).map(|i| key(i, false, false)).collect();
-        let (slots, words) = places(
-            &cols,
-            &keys,
-            None,
-            &[false, false, false, false, true, false],
-        );
-        let own: Vec<bool> = slots.iter().map(|s| matches!(s, Slot::Word(_))).collect();
-        assert_eq!((own, words), (vec![true, false, true, true, true, true], 5));
-    }
-}
+mod tests;

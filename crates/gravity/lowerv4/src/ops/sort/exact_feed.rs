@@ -5,6 +5,7 @@
 //! order, a key tie left as the qsort leaves it). The feeding sort's run here orders by the same qsort in arrival order
 //! (the KFLAG_USER run, kernels rowsort.rs `sort_exact`), serially, so the consumer's comparator meets PostgreSQL's pairs.
 use gravity_decompose::catalog::Am;
+use gravity_decompose::join::JoinDesc;
 use gravity_decompose::ops::shared::sort::{SortForm, SortKey};
 use gravity_decompose::{Op, Source};
 use types_nodes::list::NodeList;
@@ -19,12 +20,29 @@ pub(crate) fn shape(px: &Px<'_, '_>, k: usize, keys: &[SortKey], tlist: Option<&
     let node = px.gx.pipelines()[k].node_id;
     // D1596 (D3375): or the Sort PG put under a plain group whose presorted DISTINCT reads PG's comparator calls and tie order
     let exact = tlist.is_some() && (crate::effects::visible::sort::feeds_user_sort(px.gx, k) || crate::frame::iface::presorted_exact(px.gx, px.arena, k));
+    let never = if !exact && tlist.is_some() && alone(px, k) { px.gx.never_null(k, cols) } else { 0 };
     let shape = match exact {
         true => Shape::plan_exact(px, node, keys, tlist, cols),
-        false if keys.first().is_some_and(|x| x.apart) && lone_reader(px.gx, k) => Shape::plan_apart(px, node, keys, tlist, cols),
-        false => Shape::plan(px, node, keys, tlist, cols),
+        false if keys.first().is_some_and(|x| x.apart) && lone_reader(px.gx, k) => Shape::plan_apart(px, node, keys, tlist, cols, never),
+        false => Shape::plan_alone(px, node, keys, tlist, cols, never),
     };
     (shape, exact)
+}
+
+/// Sort pipeline `k`'s run is a full sort's of one reader, which takes the rows' columns and never looks into their key
+/// pairs: no merge join (its clauses, the cut of a co-split one), no parted window's cut on its leading keys, no presorted
+/// prefix, no union's arms (the reader plans by the last arm's row).
+fn alone(px: &Px<'_, '_>, k: usize) -> bool {
+    let ps = px.gx.pipelines();
+    let Some(Op::Sort(d)) = ps[k].ops.last() else { return false };
+    matches!(d.form, SortForm::Runs)
+        && d.presorted == 0
+        && super::lower::union_arm(&ps[k]).is_none()
+        && !crate::face::partfill::road_on(px)
+        && one_reader(px.gx, k).is_some_and(|r| {
+            !ps[r].ops.iter().any(|o| matches!(o, Op::Join(JoinDesc::Merge { .. })))
+                && [k, r].iter().all(|&p| !crate::rerun::sets::in_owner_set(px.gx, p) && !crate::rerun::sets::in_term_set(px.gx, p))
+        })
 }
 
 /// Sort pipeline `k`'s run has one reader, a window step that takes its rows one by one as they come (`Op::Running`): the
