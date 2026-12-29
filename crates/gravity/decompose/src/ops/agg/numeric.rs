@@ -122,7 +122,7 @@ pub(super) fn form_at<'p>(b: &Builder<'p, '_>, child: At<'_, 'p>, e: Node<'p>, a
                     let put = |f: Option<(u32, u32)>| form.set(Some(if form.get().is_none_or(|x| x == f) { f } else { None }));
                     let mut tree = true;
                     let seen = origin(b, child.pipe, child.proj, e, 8, &mut |relid, attno| {
-                        put(b.facts.att(relid, attno).and_then(|a| {
+                        put(b.facts.att(relid, attno).filter(|_| !crate::effects::denying()).and_then(|a| {
                             let f = a.num_facts();
                             let s = u32::try_from(f.scale().filter(|&s| s >= 0)?).ok()?;
                             Some((s, (f.precision as u32).saturating_sub(s)))
