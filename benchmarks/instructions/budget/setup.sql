@@ -5,4 +5,6 @@ insert into entry select g, 1 + (g * 7919) % 20000, (g::bigint * 104729 % 200003
 create index on entry (account);
 create access method pgrcolumnar type table handler heap_tableam_handler;
 create table entry_columns using pgrcolumnar as select * from entry;
+-- 300 rows a point: the sample is every row of the largest table, so each run gets the same statistics and plans
+set default_statistics_target = 200;
 vacuum analyze;
