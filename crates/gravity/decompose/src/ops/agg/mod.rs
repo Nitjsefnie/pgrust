@@ -1372,23 +1372,35 @@ fn has_aggref(n: Node<'_>) -> bool {
     found
 }
 
+/// Whether a counted argument of type `t` is a text; `None`: nor an integer word.
+pub fn counted_text(t: u32) -> Option<bool> {
+    use types_core::{DATEOID, INT2OID, INT4OID, INT8OID, OIDOID, TEXTOID, TIMESTAMPOID, TIMESTAMPTZOID, VARCHAROID};
+    let int = matches!(t, INT2OID | INT4OID | INT8OID | DATEOID | TIMESTAMPOID | TIMESTAMPTZOID | OIDOID);
+    (int || matches!(t, TEXTOID | VARCHAROID)).then_some(!int)
+}
+
+fn typed(s: Stripped<'_>) -> Option<bool> {
+    let text = crate::catalog::expr_type::type_of(s.node).and_then(counted_text)?;
+    (!s.bpchar && s.retype.is_none_or(|t| counted_text(t) == Some(text))).then_some(text)
+}
+
+fn word(kind: KeyKind, words: u8, scale: i16, text: bool) -> bool {
+    (matches!(kind, KeyKind::I32 | KeyKind::I64 | KeyKind::Date | KeyKind::Timestamp) && words == 1 && scale == NO_SCALE) || (kind == KeyKind::Fp128 && words == 2 && text)
+}
+
 /// PSP2-34 (group; lowerv4 ops/group/distinct_multi.rs): a plain node whose every call is `count(DISTINCT x)` (one
 /// argument, no FILTER, no ORDER BY, not split) over two or more arguments, each one integer word under its type's own
-/// `=` (`key_kind`'s I32 / I64 / Date / Timestamp; the pair key's own-family rule) or (PS1-32) a text / varchar under a
+/// `=` (`word`; the pair key's own-family rule) or (PS1-32) a text / varchar under a
 /// collation whose `=` is byte equality (`KeyImage::Text`: its Fp128 image, two words) over an input PS1-19's entries
 /// form cannot take (a filtered or non-pgrcolumnar scan), keys every argument: `cell` made the first the pair key
 /// and left the others host-sorted (D1210: `FinalForm::Distinct`, no slot); each becomes a resno-0 key of its own and
 /// each call a `PairCount` naming its argument's key in `count_slot` (the first key's calls too), so one keyed end
 /// counts every argument's distinct values in one pass. Any other node is left as `cell` made it. The argument's own
-/// type must be an integer-word or a text one: a narrow numeric keys as one scaled I64 word here, but lowerv4's record
-/// keeps it as two words (keyimg `record_words`), so the word kind alone does not decide.
+/// type decides too (`typed`): a narrow numeric keys as one scaled I64 word here, but as two in lowerv4's record.
 fn multi_counts<'p>(b: &Builder<'p, '_>, child: &Open<'p>, sh: &mut Shape<'p>, first: u16, k: Kind, id: i32) -> Result<(), Refusal> {
-    use types_core::{DATEOID, INT2OID, INT4OID, INT8OID, OIDOID, TEXTOID, TIMESTAMPOID, TIMESTAMPTZOID, VARCHAROID};
-    let int_type = |t: u32| matches!(t, INT2OID | INT4OID | INT8OID | DATEOID | TIMESTAMPOID | TIMESTAMPTZOID | OIDOID);
     // PS1-19 (lowerv4 dict_entries.rs `every`) folds an unfiltered pgrcolumnar scan's text columns from their dictionary
     // entries, a node with no key: a text argument keys here only where that form cannot take the node
     let entries = matches!(child.source, Source::Range { am: crate::catalog::Am::Pgrcolumnar, .. }) && !child.ops.iter().any(|o| matches!(o, Op::Filter(_)));
-    let text_type = |t: u32| !entries && matches!(t, TEXTOID | VARCHAROID);
     // a text argument keys here only over a scan column whose distinct values the planner counts at most a fitted share of
     // its relation's rows (`Facts::att_ndistinct`): the one-pass table holds an entry per value, and near-unique text (about
     // an entry a row) folds faster host-sorted
@@ -1396,13 +1408,7 @@ fn multi_counts<'p>(b: &Builder<'p, '_>, child: &Open<'p>, sh: &mut Shape<'p>, f
         let col = crate::facts::pinned::scan_column(b, child, s.node);
         col.and_then(|(relid, a)| b.facts.att_ndistinct(relid, a)).is_some_and(|(n, rows)| n as f64 <= gravity_program::cost::owner::TEXT_COUNTS_DISTINCT_SHARE * rows as f64)
     };
-    let typed = |s: Stripped<'p>| {
-        let t = crate::catalog::expr_type::type_of(s.node);
-        !s.bpchar && ((t.is_some_and(int_type) && s.retype.is_none_or(int_type)) || (t.is_some_and(text_type) && s.retype.is_none_or(text_type) && few(s)))
-    };
-    let word = |kind: KeyKind, words: u8, scale: i16, text: bool| {
-        (matches!(kind, KeyKind::I32 | KeyKind::I64 | KeyKind::Date | KeyKind::Timestamp) && words == 1 && scale == NO_SCALE) || (kind == KeyKind::Fp128 && words == 2 && text)
-    };
+    let typed = |s: Stripped<'p>| typed(s).is_some_and(|text| !text || (!entries && few(s)));
     let call = |d: &AggDecl<'p>| d.class == Class::CountAny && d.mods.distinct == 1 && d.mods.order == 0 && d.mods.direct == 0 && d.filter.is_none() && d.mods.split == Split::Simple && matches!(d.final_, FinalForm::PairCount | FinalForm::Distinct);
     let k0 = &sh.keys[first as usize];
     if sh.keys.len() != 1 || !word(k0.kind, k0.words, k0.scale, k0.image.is_text()) || !typed(k0.expr) || !sh.aggs.iter().all(call) || !sh.aggs.iter().any(|d| d.final_ == FinalForm::Distinct) {
@@ -1447,16 +1453,7 @@ fn multi_counts<'p>(b: &Builder<'p, '_>, child: &Open<'p>, sh: &mut Shape<'p>, f
 /// keeps the pair calls under the first one's; the same argument under two FILTERs is two keys). The riders keep their
 /// slots. Any other node is left as `cell` made it.
 fn multi_grouped<'p>(b: &Builder<'p, '_>, child: &Open<'p>, sh: &mut Shape<'p>, first: u16, k: Kind, id: i32) -> Result<(), Refusal> {
-    use types_core::{DATEOID, INT2OID, INT4OID, INT8OID, OIDOID, TEXTOID, TIMESTAMPOID, TIMESTAMPTZOID, VARCHAROID};
-    let int_type = |t: u32| matches!(t, INT2OID | INT4OID | INT8OID | DATEOID | TIMESTAMPOID | TIMESTAMPTZOID | OIDOID);
-    let text_type = |t: u32| matches!(t, TEXTOID | VARCHAROID);
-    let typed = |s: Stripped<'p>| {
-        let t = crate::catalog::expr_type::type_of(s.node);
-        !s.bpchar && ((t.is_some_and(int_type) && s.retype.is_none_or(int_type)) || (t.is_some_and(text_type) && s.retype.is_none_or(text_type)))
-    };
-    let word = |kind: KeyKind, words: u8, scale: i16, text: bool| {
-        (matches!(kind, KeyKind::I32 | KeyKind::I64 | KeyKind::Date | KeyKind::Timestamp) && words == 1 && scale == NO_SCALE) || (kind == KeyKind::Fp128 && words == 2 && text)
-    };
+    let typed = |s: Stripped<'p>| typed(s).is_some();
     let call = |d: &AggDecl<'p>| d.class == Class::CountAny && d.mods.distinct == 1 && d.mods.order == 0 && d.mods.direct == 0 && d.mods.split == Split::Simple && matches!(d.final_, FinalForm::PairCount | FinalForm::Distinct);
     // two calls share a key only under the same FILTER: none, or the one node
     let same = |f: Option<Node<'p>>, g: Option<Node<'p>>| match (f, g) {

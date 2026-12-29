@@ -23,16 +23,16 @@ fn sorts(name: &str) -> usize {
 
 #[test]
 fn a_presort_no_call_reads_is_absorbed() {
-    for name in ["count", "riders", "text_key"] {
+    for name in ["count", "riders", "text_key", "counts", "counts_text"] {
         assert_eq!(sorts(name), 1, "{name}");
     }
 }
 
 /// A key whose equal values print apart, a call that shows its rows' order, a call PostgreSQL runs in the Sort's order, and
-/// DISTINCT calls one pair set does not hold (two arguments, a text extremum: folded host-sorted at the group's end).
+/// DISTINCT calls one pair set does not hold.
 #[test]
 fn a_presort_whose_order_shows_stays() {
-    for name in ["numeric_key", "collected", "ordered_beside", "volatile", "two_arguments", "host_sorted"] {
+    for name in ["numeric_key", "collected", "ordered_beside", "volatile", "two_arguments", "host_sorted", "counts_beside_state", "counts_retyped"] {
         assert_eq!(sorts(name), 2, "{name}");
     }
 }

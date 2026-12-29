@@ -30,6 +30,7 @@ use types_nodes::Node;
 
 use crate::catalog::word_order;
 use crate::facts::order::{call_order_free, distinct_order_free};
+use crate::ops::shared::agg_class::Class;
 use crate::ops::shared::agg::KeyDecl;
 use crate::facts::hints::Hint;
 use crate::catalog::typefacts;
@@ -81,7 +82,7 @@ fn sort_dirs<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &
 /// The full Sort under a sorted aggregate `a` by its keys `cols` (in collations `colls`) and then its DISTINCT calls'
 /// argument, which PostgreSQL adds so that equal arguments meet: absorbed where every call folds to one result in any row
 /// order (`distinct_free`) and the DISTINCT ones share one pair set (agg `cell`'s rule: one argument, by its type's own
-/// equality, in a class the set folds), for the grouped distinct form hashes each group's set whether its rows come sorted
+/// equality, in a class the set folds; or `tagged`), for the grouped distinct form hashes each group's set whether its rows come sorted
 /// or not, and `agg::map_agg` orders the groups after it. A call left host-sorted would fold after its group's per-row
 /// work, which a keyed group refuses where both may raise (lowerv4 regroup.rs). An Incremental Sort stays: its groups come
 /// one by one.
@@ -90,21 +91,44 @@ pub fn distinct_key_sort<'p>(b: &Builder<'p, '_>, a: &'p Agg<'p>, cols: &[i16], 
     if a.aggstrategy != AGG_SORTED || cols.is_empty() || a.aggsplit != 0 || !distinct_free(b, a) {
         return None;
     }
-    let (mut own, mut first) = (true, None::<(Node<'p>, u32)>);
+    let (mut own, mut one, mut tags, mut n, mut first) = (true, true, true, cols.len(), None::<(Node<'p>, u32)>);
     let mut judge = |r: &Aggref<'p>| {
+        let class = crate::ops::agg::trans::table::row(r.aggfnoid).map(|row| row.class);
+        let folds = class.is_some_and(Class::pair_fold);
         if r.aggdistinct.is_nil() {
+            tags &= folds || class == Some(Class::CountStar);
             return;
         }
         let arg = r.args.nth(0);
         let (x, coll) = *first.get_or_insert((arg, r.inputcollid));
-        own &= r.args.len() == 1 && coll == r.inputcollid && types_nodes::equal(x, arg);
-        own &= crate::ops::agg::trans::table::row(r.aggfnoid).is_some_and(|row| row.class.pair_fold());
+        n += 1;
+        own &= r.args.len() == 1 && folds;
+        one &= coll == r.inputcollid && types_nodes::equal(x, arg);
+        tags &= class == Some(Class::CountAny) && tagged(b, a.plan.lefttree, arg.as_target_entry().map_or(arg, |t| t.expr), r.inputcollid);
         own &= r.aggdistinct.iter().all(|n| n.as_sort_group_clause().and_then(|c| b.facts.key(crate::catalog::KeyReq::sort(c.sortop))).is_some_and(|o| o.default_family));
     };
     let seen = [&a.plan.targetlist, &a.plan.qual].iter().all(|l| l.iter().all(|n| aggrefs_in(n, &mut judge)));
-    let sort = (seen && own).then(|| dirs_of(b, &a.plan, cols, colls, true, true, true)).flatten()?;
+    let sort = (seen && own && (one || (tags && n <= TAGGED_MAX))).then(|| dirs_of(b, &a.plan, cols, colls, true, true, true)).flatten()?;
     fires::fire("group.distinct_presort"); // shapecheck fire signal: a DISTINCT group's presort absorbed
     Some(sort)
+}
+
+/// The most group keys and DISTINCT calls `tagged` calls absorb a presort at: half of what the pair's flags word holds
+/// (agg `multi_grouped`), which also has the keys a target list adds.
+const TAGGED_MAX: usize = 32;
+
+/// Whether `count(DISTINCT e)` over the rows of `input` in collation `coll` is one the tagged pair set of several arguments takes
+/// (agg `multi_grouped`), told before the group's input is mapped: an integer word or a text equal by its bytes, whatever a relabel
+/// on the way to it says.
+fn tagged<'p>(b: &Builder<'p, '_>, input: Option<Node<'p>>, e: Node<'p>, coll: u32) -> bool {
+    crate::walk::stack_check(); // D3748
+    let kind = |e: Node<'p>| crate::catalog::expr_type::type_of(e).and_then(crate::ops::agg::counted_text);
+    let base = crate::facts::pinned::relabels(e);
+    let Some(text) = kind(e).filter(|&t| kind(base) == Some(t) && (!t || (coll != 0 && b.facts.coll(coll).bytes_eq))) else { return false };
+    let below = input.and_then(|n| n.as_plan()).zip(base.as_var().filter(|v| v.varno == OUTER_VAR && v.varlevelsup == 0 && v.varattno > 0));
+    let Some((p, v)) = below else { return true };
+    let entry = p.targetlist.iter().nth(v.varattno as usize - 1).and_then(|n| n.as_target_entry());
+    entry.is_some_and(|t| kind(t.expr) == Some(text) && tagged(b, p.lefttree, t.expr, coll))
 }
 
 /// `sort_dirs` with its tests apart: `same` asks every key to be one value when equal (`same_when_equal`), `longer` lets the
@@ -381,8 +405,8 @@ fn one_word(b: &Builder<'_, '_>, typid: u32) -> bool {
 }
 
 /// NEW-41: a numeric sum / avg / min / max, whose packed register reads its argument's column form (`num_scale`).
-fn numeric_rider(c: crate::ops::shared::agg_class::Class) -> bool {
-    use crate::ops::shared::agg_class::{Class, Ext};
+fn numeric_rider(c: Class) -> bool {
+    use crate::ops::shared::agg_class::Ext;
     matches!(c, Class::SumNum | Class::AvgNum | Class::Min(Ext::Num) | Class::Max(Ext::Num))
 }
 
