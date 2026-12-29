@@ -12956,8 +12956,8 @@
     18513
   ],
   "crates/gravity/hosts/src/ops/modifytable/write.rs": [
-    24978,
-    75410
+    24504,
+    74846
   ],
   "crates/gravity/hosts/src/ops/modifytable/write_check.rs": [
     8619,
