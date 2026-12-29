@@ -30,13 +30,14 @@ use crate::admit::refusal::Reason;
 /// How deep a build may itself probe (a three-way partitionwise join's child is two).
 const DEPTH: u8 = 4;
 
-/// The feeds of the settled union whose emit is pipeline `emit` (its Union op reads `slot`), in arm order: the pipelines
-/// feeding `slot` after the slot's previous emit (a slot is reused after its life).
+/// The feeds of the settled union whose emit is pipeline `emit` (its Union op reads `slot`), in arm order: `arms_upto` the
+/// last of them (a MergeAppend's reader ends a slot's life too).
 pub(crate) fn feeds(gx: &Gx<'_, '_>, emit: usize, slot: u8) -> Vec<usize> {
     let ps = gx.pipelines();
     let reads = |q: usize| crate::rerun::union_arms::union_of(&ps[q]).is_some_and(|u| u.0 == slot);
     let from = (0..emit).rev().find(|&q| reads(q)).map_or(0, |q| q + 1);
-    (from..emit).filter(|&q| crate::rerun::union_arms::feed_of(&ps[q]) == Some(slot)).collect() // alloc: Program
+    let last = (from..emit).rev().find(|&q| crate::rerun::union_arms::feed_of(&ps[q]) == Some(slot));
+    last.map_or_else(Vec::new, |q| arms_upto(gx, q, slot).iter().copied().filter(|&f| f >= from).collect()) // alloc: Program
 }
 
 /// D3897 (build_class.rs `feed`, D3893's `arms_at`): every feed of the settled union whose last arm is pipeline `last`

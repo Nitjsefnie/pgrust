@@ -1,0 +1,56 @@
+Parsed test spec with 1 sessions
+
+starting permutation: plan two turned last four rows
+step plan: explain (costs off) select max(v), min(id) from aam;
+QUERY PLAN                                                                    
+------------------------------------------------------------------------------
+Result                                                                        
+  InitPlan 1                                                                  
+    ->  Limit                                                                 
+          ->  Merge Append                                                    
+                Sort Key: aam.v DESC                                          
+                ->  Index Only Scan Backward using aam1_v_id_idx on aam1 aam_1
+                      Index Cond: (v IS NOT NULL)                             
+                ->  Index Only Scan Backward using aam2_v_id_idx on aam2 aam_2
+                      Index Cond: (v IS NOT NULL)                             
+  InitPlan 2                                                                  
+    ->  Limit                                                                 
+          ->  Append                                                          
+                ->  Index Only Scan using aam1_id_idx on aam1 aam_4           
+                      Index Cond: (id IS NOT NULL)                            
+                ->  Index Only Scan using aam2_id_idx on aam2 aam_5           
+                      Index Cond: (id IS NOT NULL)                            
+(16 rows)
+
+step two: select max(v), min(id) from aam;
+max|min
+---+---
+999|  1
+(1 row)
+
+step turned: select min(id), max(v) from aam;
+min|max
+---+---
+  1|999
+(1 row)
+
+step last: select min(v), max(id) from aam where id > 700;
+min| max
+---+----
+  0|3000
+(1 row)
+
+step four: select max(v), min(id), min(v), max(id) from aam;
+max|min|min| max
+---+---+---+----
+999|  1|  0|3000
+(1 row)
+
+step rows: select (select max(v) + min(id) from aam where id > g * 400) from generate_series(1, 3) g;
+?column?
+--------
+    1400
+    1800
+    2200
+(3 rows)
+

@@ -581,6 +581,7 @@ test: spi-error-per-row
 test: lock-subquery-inner
 test: pgrc-column-name-type-again
 test: pgrc-ssi-sealed-twice
+test: append-after-merge-append
 test: top-by-enum-late-text
 test: plpgsql-expression-fails-again
 test: partitioned-add-index
