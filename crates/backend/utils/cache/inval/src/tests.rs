@@ -36,6 +36,7 @@ fn sent() -> Vec<Vec<SharedInvalidationMessage>> {
 
 const INIT_FILE_REL: Oid = 4242;
 const SHARED_REL: Oid = 1262;
+const DROPPED_REL: Oid = 399;
 
 fn install() {
     static ONCE: Once = Once::new();
@@ -52,7 +53,7 @@ fn install() {
             Ok(())
         });
         syscache_seams::lookup_pg_class_by_relid::set(|relid| {
-            Ok(Some(PgClassShape {
+            Ok((relid != DROPPED_REL).then_some(PgClassShape {
                 oid: relid,
                 relnamespace: 0,
                 relfilenode: relid,
@@ -534,8 +535,7 @@ fn pending_touch_names_what_the_transaction_registered() {
 fn family_relids<'mcx>(mcx: mcx::Mcx<'mcx>, families: &[Oid]) -> types_error::PgResult<mcx::PgVec<'mcx, Oid>> {
     let mut v = mcx::PgVec::new_in(mcx);
     if families == [77] {
-        v.push(300);
-        v.push(301);
+        [300, DROPPED_REL, 301].into_iter().for_each(|r| v.push(r));
     }
     Ok(v)
 }
@@ -543,7 +543,7 @@ fn family_relids<'mcx>(mcx: mcx::Mcx<'mcx>, families: &[Oid]) -> types_error::Pg
 #[test]
 fn pre_commit_names_the_relations_built_from_a_changed_family() {
     // D3888: a family a support catalog row named (invalidate.rs `support_family`) sends, before the commit, the relcache
-    // messages of the indexes and partitioned tables built from it; a transaction that named none sends nothing more
+    // messages of the indexes and partitioned tables built from it, past one dropped since; a transaction that named none sends nothing more
     install();
     relcache_seams::support_family_relids::set(family_relids);
     PreCommit_Inval().unwrap();

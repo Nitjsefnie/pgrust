@@ -214,7 +214,7 @@ pub fn PreCommit_Inval() -> PgResult<()> {
         crate::invalidate::CacheInvalidateRelcacheAll()?;
     } else {
         for &relid in relcache_seams::support_family_relids::call(cx.mcx(), &families)?.iter() {
-            crate::invalidate::CacheInvalidateRelcacheByRelid(relid)?;
+            if syscache_seams::lookup_pg_class_by_relid::call(relid)?.is_some() { crate::invalidate::CacheInvalidateRelcacheByRelid(relid)?; }
         }
     }
     with_state(|state| state.support_families.clear());
