@@ -1,31 +1,46 @@
-//! A call's evaluation scratch, kept for the next call of the same statement.
+//! A call's evaluation scratch and values' context, kept for the next call of the same statement.
 use core::cell::Cell;
 use core::mem::ManuallyDrop;
+use std::thread::LocalKey;
 
 use memledger::charge::{context, Owner};
 
 use super::Ctx;
 
+type Spare = Cell<Option<(Owner, Ctx)>>;
+
 thread_local! {
-    static SPARE: Cell<Option<(Owner, Ctx)>> = const { Cell::new(None) };
+    static SPARE: Spare = const { Cell::new(None) };
+    static VALUES: Spare = const { Cell::new(None) };
 }
 
 pub(super) struct Scratch {
     ctx: ManuallyDrop<Ctx>,
     // The ledger's owner it was made under: another statement makes its own.
     owner: Owner,
+    home: &'static LocalKey<Spare>,
 }
 
 impl Scratch {
     pub fn take() -> Scratch {
+        Scratch::from(&SPARE, || Ctx::new("PLpgSQL eval scratch"))
+    }
+
+    /// Made at its first use: a call whose variables are all by-value needs none.
+    pub fn values() -> Scratch {
+        Scratch::from(&VALUES, || Ctx::lazy_aset("PLpgSQL per-invocation values"))
+    }
+
+    fn from(home: &'static LocalKey<Spare>, make: fn() -> Ctx) -> Scratch {
         let owner = context().0;
-        let ctx = match SPARE.take() {
+        let ctx = match home.take() {
             Some((o, ctx)) if o == owner => ctx,
-            _ => Ctx::new("PLpgSQL eval scratch"),
+            _ => make(),
         };
         Scratch {
             ctx: ManuallyDrop::new(ctx),
             owner,
+            home,
         }
     }
 }
@@ -43,12 +58,13 @@ impl Drop for Scratch {
         // SAFETY: taken once, here.
         let ctx = unsafe { ManuallyDrop::take(&mut self.ctx) };
         ctx.reset();
-        let _ = SPARE.try_with(|s| s.set(Some((self.owner, ctx))));
+        let _ = self.home.try_with(|s| s.set(Some((self.owner, ctx))));
     }
 }
 
 pub(super) fn release() {
     SPARE.take();
+    VALUES.take();
 }
 
 #[cfg(test)]

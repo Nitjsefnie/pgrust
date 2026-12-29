@@ -48,7 +48,7 @@ fn free_runs_inside_used_superpages_go_back_under_pressure() {
     assert!(gone >= want, "the freed runs are gone: {gone} < {want}");
     assert!(before.claimed - after.claimed >= want, "claimed fell by the gone runs: {before:?} -> {after:?}");
     for &p in &freed {
-        assert_eq!(resident(p, BLOCK), 0, "a gone run's pages left the process");
+        assert!(left_process(p, BLOCK), "a gone run's pages left the process");
     }
     let (mut inside, mut bytes, mut whole) = (0, 0, 0);
     let complete = hooks::each(|op, at, len, _| {

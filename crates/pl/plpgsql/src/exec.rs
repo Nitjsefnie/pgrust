@@ -24,6 +24,8 @@
 mod context;
 mod leaf;
 mod scratch;
+mod trigger_rows;
+pub(crate) use trigger_rows::{HeldRows, TriggerRows};
 pub use context::{FrameShared, StmtAt};
 pub(crate) use context::{attach_frame_context_at_catch, attach_frame_context_at_exit, frame_context_line_of};
 use context::{outer_context_at_catch, set_raise_fields};
@@ -42,6 +44,7 @@ use spi::{
 use types_core::{Oid, OidIsValid};
 use types_error::{PgError, PgResult, SqlState, ERROR};
 use types_portal::params::{ParamExternData, PARAM_FLAG_CONST};
+use types_trigger_call::TriggerData;
 
 use crate::ast::*;
 use crate::errcodes::EXCEPTION_LABEL_MAP;
@@ -99,16 +102,15 @@ impl Ctx {
     }
     // C's datum_context (plpgsql_estate_setup, pl_exec.c:4027: the SPI
     // procedure context, an AllocSet): values are pfree'd one at a time on
-    // reassignment, so the backend must give chunks back. Never reset(),
-    // which asserts that nothing is still charged; dropped with the estate.
-    // Made for the first value copied into it (D3885).
+    // reassignment, so the backend must give chunks back. Made for the first
+    // value copied into it (D3885).
     pub fn lazy_aset(name: &'static str) -> Ctx {
         Ctx { ptr: core::cell::Cell::new(core::ptr::null_mut()), name }
     }
     pub fn mcx(&self) -> Mcx<'static> {
         let mut p = self.ptr.get();
         if p.is_null() {
-            p = Box::into_raw(Box::new(MemoryContext::new(self.name)));
+            p = Box::into_raw(Box::new(MemoryContext::new_wholesale(self.name)));
             self.ptr.set(p);
         }
         // SAFETY: reclaimed only in Drop; handles do not outlive the estate.
@@ -245,26 +247,14 @@ static NEXT_REC_DESC_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::Ato
 
 // A field read or write costs one comparison, not a scan of the names
 // (expanded_record_lookup_field runs only when the record's shape changed).
-pub(crate) fn rec_lookup_field_cached(
-    cache: &mut Vec<(u64, u32)>,
-    dno: Dno,
-    desc: &RecDesc,
-    fieldname: &str,
-) -> Option<RecFieldRef> {
-    if let Some(&(id, i)) = cache.get(dno as usize) {
-        if id == desc.id {
-            return Some(RecFieldRef::User(i as usize));
-        }
+pub(crate) fn rec_lookup_field_cached(f: &PlRecField, desc: &RecDesc) -> Option<RecFieldRef> {
+    let (id, i) = f.found.get();
+    if id == desc.id {
+        return Some(RecFieldRef::User(i as usize));
     }
-    let r = rec_lookup_field(desc, fieldname);
+    let r = rec_lookup_field(desc, &f.fieldname);
     if let Some(RecFieldRef::User(i)) = r {
-        let want = dno as usize + 1;
-        if cache.len() < want && cache.try_reserve(want - cache.len()).is_ok() {
-            cache.resize(want, (0, 0));
-        }
-        if let Some(slot) = cache.get_mut(dno as usize) {
-            *slot = (desc.id, i as u32);
-        }
+        f.found.set((desc.id, i as u32));
     }
     r
 }
@@ -372,20 +362,6 @@ struct RecOrigin {
     recno: Dno,
     sys: Option<std::rc::Rc<RecSysAttrs>>,
     fvalue_valid: bool,
-}
-
-/// plpgsql_fulfill_promise's inputs (pl_exec.c:1384): the trigger facts a
-/// TG_* variable is computed from, snapshotted at trigger entry (the
-/// TriggerData borrow does not outlive the call) and consumed on the
-/// variable's FIRST READ, as in C.
-pub(crate) struct TriggerPromiseSource {
-    pub tgname: String,
-    pub event: u32,
-    pub relid: types_core::Oid,
-    pub relnamespace: types_core::Oid,
-    pub relname: String,
-    pub tgnargs: i16,
-    pub tgargs: Vec<String>,
 }
 
 pub enum DatumVal {
@@ -931,6 +907,7 @@ fn release_plpgsql_state_at_exit(_code: i32, _arg: usize) {
     drop(casts);
     SESSION_CASTS_RESET.set(false);
     scratch::release();
+    trigger_rows::release();
     EXIT_RELEASE_REGISTERED.with(|c| c.set(false));
 }
 
@@ -962,7 +939,7 @@ unsafe fn simple_param_eval(arg: *mut (), paramid: i32, paramtype: Oid) -> PgRes
     // paramid's are 1-based, dnos 0-based (pl_exec.c:6579). A plain variable
     // is read unchecked (plpgsql_param_eval_var).
     if let (true, DatumVal::Var { value, isnull, exp: None, .. }) =
-        (estate.promise_pending.is_empty(), &estate.datums[(paramid - 1) as usize])
+        (estate.promises == 0, &estate.datums[(paramid - 1) as usize])
     {
         return Ok(NullableDatum { value: *value, isnull: *isnull });
     }
@@ -1006,7 +983,7 @@ unsafe fn simple_param_eval_ro(arg: *mut (), paramid: i32, paramtype: Oid) -> Pg
     // SAFETY: as simple_param_eval.
     let estate = unsafe { &mut *arg.cast::<Estate<'_>>() };
     let dno = paramid - 1;
-    if !estate.promise_pending.is_empty() {
+    if estate.promises != 0 {
         estate.fulfill_promise(dno)?;
     }
     if estate.var_type(dno).typoid == paramtype {
@@ -1382,6 +1359,13 @@ struct CastEntry {
     lxid: u32,
 }
 
+/// A returned record: the variable that holds it, which nothing writes once
+/// RETURN ran, or a row's fields.
+pub enum RetRec {
+    Var(Dno),
+    Row(RecValue),
+}
+
 #[derive(Clone, Copy)]
 pub struct RsiSnapshot {
     pub allowed_modes: u32,
@@ -1399,7 +1383,7 @@ pub struct Estate<'a> {
     pub retisnull: bool,
     pub rettype: Oid,
     /// RETURN of a record variable (trigger tuple return protocol).
-    pub ret_rec: Option<RecValue>,
+    pub ret_rec: Option<RetRec>,
     pub rsi: Option<RsiSnapshot>,
     pub tuple_store: Option<tuplestore::Tuplestore>,
     tuple_store_desc: Option<types_tuple::TupleDescData<'static>>,
@@ -1415,10 +1399,8 @@ pub struct Estate<'a> {
     pub readonly_func: bool,
     pub atomic: bool,
     cast_cache: FxHashMap<(Oid, i32, Oid, i32), CastEntry>,
-    // RECFIELD dno -> (RecDesc id, field index).
-    recfield_idx: Vec<(u64, u32)>,
     // Invocation-lifetime var values (C's "procedure" context).
-    datum_ctx: Ctx,
+    datum_ctx: scratch::Scratch,
     // Per-evaluation scratch (C's eval_mcontext); reset by exec_eval_cleanup.
     eval_ctx: scratch::Scratch,
     // Execution-copy datatype changes (C mutates its per-estate datum copies;
@@ -1434,9 +1416,10 @@ pub struct Estate<'a> {
     // Trigger promises (pl_exec.c plpgsql_fulfill_promise): the TG_* values
     // are computed on first read, not at entry, so a body that changes what
     // they describe (renames its own schema) reads the state at read time.
-    trigger_promises: Option<TriggerPromiseSource>,
-    // dnos whose promise is still unfulfilled (C: var->promise != NONE).
-    promise_pending: Vec<Dno>,
+    trigger: *const TriggerData<'static, 'static>,
+    // A bit for each variable whose promise is unfulfilled (C: var->promise
+    // != NONE); two of them can be of one kind.
+    promises: u64,
 }
 
 pub struct FrameGuard(u64);
@@ -1724,16 +1707,15 @@ impl<'a> Estate<'a> {
             readonly_func,
             atomic,
             cast_cache: FxHashMap::default(),
-            recfield_idx: Vec::new(),
-            datum_ctx: Ctx::lazy_aset("PLpgSQL per-invocation values"),
+            datum_ctx: scratch::Scratch::values(),
             eval_ctx: scratch::Scratch::take(),
             var_type_overrides: FxHashMap::default(),
             rec_type_overrides: FxHashMap::default(),
             rec_origins: Vec::new(),
             bare_rec_wanted: false,
             bare_rec_hit: None,
-            trigger_promises: None,
-            promise_pending: Vec::new(),
+            trigger: core::ptr::null(),
+            promises: 0,
             frame: std::rc::Rc::new(FrameShared {
                 sig: func.fn_signature.clone(),
                 stmt: core::cell::Cell::new(StmtAt::None),
@@ -1761,9 +1743,7 @@ impl<'a> Estate<'a> {
     pub fn set_var(&mut self, dno: Dno, value: Datum, isnull: bool, freeable: bool) {
         // assign_simple_var's `var->promise = PLPGSQL_PROMISE_NONE`
         // (pl_exec.c:8838): an assigned TG_* variable is never fulfilled.
-        if let Some(pos) = self.promise_pending.iter().position(|&d| d == dno) {
-            self.promise_pending.swap_remove(pos);
-        }
+        self.promises &= !self.promise_of(dno);
         let typlen = self.var_type(dno).typlen;
         match &mut self.datums[dno as usize] {
             DatumVal::Var { value: v, isnull: n, freeval, exp } => {
@@ -1840,7 +1820,7 @@ impl<'a> Estate<'a> {
     pub fn get_var(&mut self, dno: Dno) -> PgResult<(Datum, bool)> {
         // exec_eval_datum (pl_exec.c:5301) / plpgsql_param_fetch: a promise
         // is fulfilled on the variable's first read.
-        if !self.promise_pending.is_empty() {
+        if self.promises != 0 {
             self.fulfill_promise(dno)?;
         }
         match &mut self.datums[dno as usize] {
@@ -1855,7 +1835,7 @@ impl<'a> Estate<'a> {
     // expanding a flat value on first use (C expands on every assignment,
     // exec_assign_value:5108).
     fn get_var_rw(&mut self, dno: Dno) -> PgResult<(Datum, bool)> {
-        if !self.promise_pending.is_empty() {
+        if self.promises != 0 {
             self.fulfill_promise(dno)?;
         }
         let mcx = self.datum_ctx.mcx();
@@ -1917,39 +1897,33 @@ impl<'a> Estate<'a> {
     }
 
     // plpgsql_estate_setup's trigger arm: every promise variable starts
-    // unfulfilled (C copies the compiled datums, promise flags included).
-    pub(crate) fn arm_trigger_promises(&mut self, src: TriggerPromiseSource) {
-        self.promise_pending = self
-            .func
-            .datums
-            .iter()
-            .filter_map(|d| match d {
-                PlDatum::Var(v) if v.promise != PROMISE_NONE => Some(v.dno),
-                _ => None,
-            })
-            .collect();
-        self.trigger_promises = Some(src);
+    // unfulfilled. `trigger` outlives the estate.
+    pub(crate) fn arm_trigger_promises(&mut self, trigger: &TriggerData<'_, '_>) {
+        self.trigger = core::ptr::from_ref(trigger).cast();
+        self.promises = !0;
+    }
+
+    // A TG_* variable's bit in `promises`, else none: the compiler makes these
+    // variables before a function's own.
+    fn promise_of(&self, dno: Dno) -> u64 {
+        match &self.func.datums[dno as usize] {
+            PlDatum::Var(v) if v.promise != PROMISE_NONE => 1 << dno,
+            _ => 0,
+        }
     }
 
     // plpgsql_fulfill_promise (pl_exec.c:1384-1512): compute the TG_* value
     // now and clear the promise (var->promise = PLpgSQL_PROMISE_NONE), so it
     // is computed at most once per call.
     fn fulfill_promise(&mut self, dno: Dno) -> PgResult<()> {
-        let Some(pos) = self.promise_pending.iter().position(|&d| d == dno) else {
-            return Ok(());
-        };
         let promise = match &self.func.datums[dno as usize] {
-            PlDatum::Var(v) => v.promise,
+            PlDatum::Var(v) if self.promises & self.promise_of(dno) != 0 => v.promise,
             _ => return Ok(()),
         };
-        let (value, isnull) = {
-            let src = self
-                .trigger_promises
-                .as_ref()
-                .expect("plpgsql: promise pending without trigger data");
-            crate::handler::compute_trigger_promise(self.datum_mcx(), src, promise)?
-        };
-        self.promise_pending.swap_remove(pos);
+        // SAFETY: a promise is pending, so arm_trigger_promises set it from
+        // the call's TriggerData.
+        let trigger = unsafe { &*self.trigger };
+        let (value, isnull) = crate::handler::compute_trigger_promise(self.datum_mcx(), trigger, promise)?;
         // Promise images are built in the datum context by their own
         // constructors (not the datumCopy layout the per-value free expects)
         // and are released with it at exit.
@@ -2811,13 +2785,7 @@ impl<'a> Estate<'a> {
                 if speculative {
                     match &self.datums[f.recparentno as usize] {
                         DatumVal::Rec(Some(rv))
-                            if rec_lookup_field_cached(
-                                &mut self.recfield_idx,
-                                f.dno,
-                                &rv.desc,
-                                &f.fieldname,
-                            )
-                            .is_some() => {}
+                            if rec_lookup_field_cached(f, &rv.desc).is_some() => {}
                         _ => return Ok(None),
                     }
                 }
@@ -2839,7 +2807,7 @@ impl<'a> Estate<'a> {
                             .into_error(),
                     ));
                 };
-                match rec_lookup_field_cached(&mut self.recfield_idx, f.dno, &rv.desc, &f.fieldname) {
+                match rec_lookup_field_cached(f, &rv.desc) {
                     Some(RecFieldRef::User(i)) => (rv.values[i], rv.nulls[i], rv.desc.types[i]),
                     Some(RecFieldRef::Sys(a)) => match &rv.sys {
                         Some(s) => (s.get(a.attnum), false, a.atttypid),
@@ -4759,9 +4727,7 @@ impl<'a> Estate<'a> {
                     if valtype == reqtype && (valtypmod == reqtypmod || reqtypmod == -1) {
                         // Changed in place; the assignment itself is a no-op
                         // (pl_exec.c:5127-5131) apart from disarming a promise.
-                        if let Some(pos) = self.promise_pending.iter().position(|&d| d == target) {
-                            self.promise_pending.swap_remove(pos);
-                        }
+                        self.promises &= !self.promise_of(target);
                         return Ok(());
                     }
                     // A cast reads the value like any other consumer.
@@ -4791,9 +4757,10 @@ impl<'a> Estate<'a> {
             }
             PlDatum::RecField(f) => {
                 let recno = f.recparentno;
-                let recname = match &self.func.datums[recno as usize] {
-                    PlDatum::Rec(r) => r.refname.clone(),
-                    _ => String::new(),
+                let func = self.func;
+                let recname = || match &func.datums[recno as usize] {
+                    PlDatum::Rec(r) => r.refname.as_str(),
+                    _ => "",
                 };
                 // pl_exec.c:5215-5226: a NULL record with a named composite
                 // type is instantiated empty before field assignment; only a
@@ -4802,14 +4769,9 @@ impl<'a> Estate<'a> {
                     self.instantiate_empty_rec(recno)?;
                 }
                 let DatumVal::Rec(Some(rv)) = &self.datums[recno as usize] else {
-                    panic!("plpgsql exec_assign_value: rec \"{recname}\" valueless after instantiate");
+                    panic!("plpgsql exec_assign_value: rec \"{}\" valueless after instantiate", recname());
                 };
-                let i = match rec_lookup_field_cached(
-                    &mut self.recfield_idx,
-                    f.dno,
-                    &rv.desc,
-                    &f.fieldname,
-                ) {
+                let i = match rec_lookup_field_cached(f, &rv.desc) {
                     Some(RecFieldRef::User(i)) => i,
                     Some(RecFieldRef::Sys(_)) => {
                         return Err(exec_err(
@@ -4820,7 +4782,7 @@ impl<'a> Estate<'a> {
                     None => {
                         return Err(exec_err(
                             types_error::ERRCODE_UNDEFINED_COLUMN,
-                            format!("record \"{recname}\" has no field \"{}\"", f.fieldname),
+                            format!("record \"{}\" has no field \"{}\"", recname(), f.fieldname),
                         ));
                     }
                 };
@@ -5712,10 +5674,25 @@ impl<'a> Estate<'a> {
         Ok((desc, std::rc::Rc::new(tupdesc), values, nulls, sys))
     }
 
+    pub(crate) fn take_ret_rec(&mut self) -> Option<RecValue> {
+        match self.ret_rec.take()? {
+            RetRec::Row(rv) => Some(rv),
+            RetRec::Var(dno) => self.take_rec(dno),
+        }
+    }
+
+    pub(crate) fn take_rec(&mut self, dno: Dno) -> Option<RecValue> {
+        match &mut self.datums[dno as usize] {
+            DatumVal::Rec(rv) => rv.take(),
+            _ => None,
+        }
+    }
+
     fn exec_stmt_return(&mut self, expr: Option<&PlExpr>, retvarno: Dno) -> PgResult<()> {
         if self.func.fn_retset {
             return Ok(());
         }
+        self.ret_rec = None;
         if retvarno >= 0 {
             match &self.func.datums[retvarno as usize] {
                 PlDatum::Var(v) => {
@@ -5758,7 +5735,6 @@ impl<'a> Estate<'a> {
                         // reports the held value's rowtype (erh->er_typeid),
                         // so the exit cast can find a cast from it.
                         let (rettype, _) = self.rec_param_type_mod(retvarno)?;
-                        self.ret_rec = None;
                         self.retval = d;
                         self.retisnull = isnull;
                         self.rettype = rettype;
@@ -5766,13 +5742,12 @@ impl<'a> Estate<'a> {
                     }
                     match &self.datums[retvarno as usize] {
                         DatumVal::Rec(Some(rv)) if !rv.empty => {
-                            self.ret_rec = Some(rv.try_clone()?);
+                            self.ret_rec = Some(RetRec::Var(retvarno));
                             self.retisnull = false;
                             self.rettype =
                                 if rectypeid != RECORDOID { rectypeid } else { RECORDOID };
                         }
                         _ => {
-                            self.ret_rec = None;
                             self.retisnull = true;
                             self.rettype = rectypeid;
                         }
@@ -5787,7 +5762,7 @@ impl<'a> Estate<'a> {
                             "row not compatible with its own tupdesc".to_string(),
                         )
                     })?;
-                    self.ret_rec = Some(rv);
+                    self.ret_rec = Some(RetRec::Row(rv));
                     self.retisnull = false;
                     self.rettype = RECORDOID;
                 }
@@ -7716,6 +7691,7 @@ pub(crate) mod cfi_tests {
                 dno,
                 recparentno: 0,
                 fieldname: name.into(),
+                found: Default::default(),
             }));
         }
         let mut estate = Estate::new(&func, false, true).unwrap();
@@ -7774,7 +7750,7 @@ pub(crate) mod cfi_tests {
             notnull: false,
             default_val: None,
         }));
-        func.datums.push(PlDatum::RecField(PlRecField { dno: 1, recparentno: 0, fieldname: "f".into() }));
+        func.datums.push(PlDatum::RecField(PlRecField { dno: 1, recparentno: 0, fieldname: "f".into(), found: Default::default() }));
         let mut estate = Estate::new(&func, false, true).unwrap();
         let mcx = estate.datum_mcx();
         let mut td = tupdesc::CreateTemplateTupleDesc(mcx, 1).unwrap();
@@ -7822,7 +7798,7 @@ pub(crate) mod cfi_tests {
         }
         let fields = [(2, 1, "ctid"), (3, 1, "tableoid"), (4, 0, "f1"), (5, 0, "ctid")];
         for (dno, recparentno, name) in fields {
-            func.datums.push(PlDatum::RecField(PlRecField { dno, recparentno, fieldname: name.into() }));
+            func.datums.push(PlDatum::RecField(PlRecField { dno, recparentno, fieldname: name.into(), found: Default::default() }));
         }
         let mut estate = Estate::new(&func, false, true).unwrap();
         let mcx = estate.datum_mcx();
@@ -8239,14 +8215,15 @@ mod var_assign_tests {
     #[test]
     fn assignment_disarms_a_pending_promise() {
         let mut func = super::cfi_tests::tiny_function();
-        func.datums = vec![var(0, "tg_nargs", scalar_type(23, 4, true))];
-        if let PlDatum::Var(v) = &mut func.datums[0] {
+        func.datums = vec![0, 1].into_iter().map(|d| var(d, "tg_nargs", scalar_type(23, 4, true))).collect();
+        for d in &mut func.datums {
+            let PlDatum::Var(v) = d else { unreachable!() };
             v.promise = PROMISE_TG_NARGS;
         }
         let mut estate = Estate::new(&func, false, true).unwrap();
-        estate.promise_pending = vec![0];
+        estate.promises = !0;
         estate.set_var(0, Datum::from_i32(42), false, false);
-        assert!(estate.promise_pending.is_empty());
+        assert_eq!(estate.promises & 3, 2, "the other variable of the kind keeps its own");
         let (v, isnull) = estate.get_var(0).unwrap();
         assert!(!isnull);
         assert_eq!(v.as_i32(), 42);
@@ -8350,7 +8327,7 @@ mod param_fetch_tests {
                 notnull: false,
                 default_val: None,
             }),
-            PlDatum::RecField(PlRecField { dno: 1, recparentno: 0, fieldname: "a".into() }),
+            PlDatum::RecField(PlRecField { dno: 1, recparentno: 0, fieldname: "a".into(), found: Default::default() }),
         ];
         let mut estate = Estate::new(&func, false, true).unwrap();
         let expr = PlExpr {

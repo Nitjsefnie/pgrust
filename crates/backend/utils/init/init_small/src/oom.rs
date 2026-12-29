@@ -24,6 +24,9 @@ static RESCUES: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "pool-global")]
 static RESERVE_ALLOWED: AtomicBool = AtomicBool::new(false);
 
+#[cfg_attr(any(not(feature = "pool-global"), target_family = "wasm"), path = "oom/plain.rs")]
+mod quick;
+
 thread_local! {
     // the size of the allocation the reserve rescued on this thread, 0 = none pending (const: no destructor, so
     // the allocator may read it at any point of a thread's life)
@@ -40,8 +43,7 @@ fn layout() -> Layout {
 
 /// Take the reserve from the system allocator (glibc: a mapping of its own, unmapped again at release) and touch
 /// every page, so that releasing it returns real memory. Cheap when armed. False when the system has no room.
-/// P6 (`pool-global`): no reserve is held unless `allow_reserve` ran: PoolAlloc's own claims pass the pool's cap
-/// (D4718), so its failure is the address space's, which no lift frees.
+/// P6 (`pool-global`): none is held unless `allow_reserve` ran: PoolAlloc's failure is the address space's.
 pub fn arm_reserve() -> bool {
     #[cfg(feature = "pool-global")]
     if !RESERVE_ALLOWED.load(Ordering::Relaxed) {
@@ -64,8 +66,7 @@ pub fn arm_reserve() -> bool {
     true
 }
 
-/// pphatch (`pool-global`): mimalloc serves the global allocator (the hatch): `arm_reserve` holds the
-/// reserve as it does without the feature. Before the first `arm_reserve`.
+/// pphatch (`pool-global`): mimalloc serves: `arm_reserve`, called after this, holds the reserve.
 #[cfg(feature = "pool-global")]
 pub fn allow_reserve() {
     RESERVE_ALLOWED.store(true, Ordering::Relaxed);
@@ -186,6 +187,7 @@ static NEXT_SHARD: AtomicUsize = AtomicUsize::new(0);
 pub fn count_allocations(on: bool, usable: Option<fn(*mut u8) -> usize>) {
     USABLE.store(usable.map_or(std::ptr::null_mut(), |f| f as *mut ()), Ordering::Relaxed);
     COUNT_ON.store(on, Ordering::Relaxed);
+    quick::settle();
 }
 
 /// The bytes in live blocks of the global allocator, `None` when the count is off. Every block the
@@ -237,6 +239,7 @@ static USABLE_LAYOUT: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub fn charge_usable_layout(on: bool, usable: fn(usize, usize) -> usize) {
     USABLE_LAYOUT.store(usable as *mut (), Ordering::Relaxed);
     CHARGE_USABLE.store(on, Ordering::Relaxed);
+    quick::settle();
 }
 
 /// A live block's rounding (its usable size less the layout's where `charge_usable` armed it, else 0) and the size the
@@ -348,6 +351,7 @@ static CACHE_TEST: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 #[cfg(feature = "pool-global")]
 pub fn set_cache_test(f: fn(*const u8, usize, usize) -> bool) {
     CACHE_TEST.store(f as *mut (), Ordering::Release);
+    quick::settle();
 }
 
 /// P6 (`pool-global`), CACHE-CHARGE: whether a live block is the cache road's (the cache class's test once set, else the
@@ -408,11 +412,9 @@ fn cache_realloc(p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
     f(p, l.align(), new_size)
 }
 
-/// The global allocator wrapper (main_main's `#[global_allocator]` sits over mimalloc through it): when the inner
-/// allocator fails, the reserve goes back to the system and the allocation is retried once; a retry that succeeds is
-/// noted on the allocating thread ([`note_rescued`]). Nothing on that path allocates. G1-A: every block's layout size is
-/// door 1 of the memory ledger (`memledger::door_heap`: a thread-local count, folded onto the thread's account). D3143 P2: a block of
-/// [`huge_advise_min`] bytes or more is advised huge at its allocation and back to base pages at its free.
+/// The global allocator wrapper: when the inner allocator fails, the reserve goes back to the system and the allocation is
+/// retried once; a retry that succeeds is noted on the allocating thread ([`note_rescued`]). Nothing on that path
+/// allocates. Every block's layout size is door 1 of the memory ledger (`memledger::door_heap`).
 pub struct Rescue<A>(pub A);
 
 #[cold]
@@ -428,11 +430,11 @@ fn rescued(retry: impl FnOnce() -> *mut u8, size: usize) -> *mut u8 {
     p
 }
 
-// SAFETY: every method forwards to the inner allocator under the caller's contract; a failed alloc / realloc
-// leaves the caller's state as it was, so the one retry is a fresh call under the same contract.
-unsafe impl<A: Inner> GlobalAlloc for Rescue<A> {
-    #[inline]
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+/// The roads that serve every block (`quick` tries the pool's small ones first), each under `GlobalAlloc`'s contract; a
+/// failed one leaves the caller's state as it was, so the one retry is a fresh call.
+impl<A: Inner> Rescue<A> {
+    #[inline(never)]
+    unsafe fn alloc_any(&self, l: Layout) -> *mut u8 {
         // D4321 step 1: inside a cache scope the block comes from the cache arena's heap (else, or when it cannot, as before)
         let mut p = if memledger::arena::in_cache_scope() { cache_alloc(l, false) } else { std::ptr::null_mut() };
         // CACHE-CHARGE: a block of the cache road, taken inside the scope (its holder's, when the scope names one)
@@ -479,8 +481,8 @@ unsafe impl<A: Inner> GlobalAlloc for Rescue<A> {
         }
         p
     }
-    #[inline]
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+    #[inline(never)]
+    unsafe fn alloc_zeroed_any(&self, l: Layout) -> *mut u8 {
         let mut p = if memledger::arena::in_cache_scope() { cache_alloc(l, true) } else { std::ptr::null_mut() };
         // CACHE-CHARGE: a block of the cache road, taken inside the scope (its holder's, when the scope names one)
         let cached = !p.is_null();
@@ -526,8 +528,8 @@ unsafe impl<A: Inner> GlobalAlloc for Rescue<A> {
         }
         p
     }
-    #[inline]
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+    #[inline(never)]
+    unsafe fn dealloc_any(&self, p: *mut u8, l: Layout) {
         // LADDER-DESIGN 6a: a cache image's own run (no mimalloc block: no usable-size read, no huge advice)
         if own(p) {
             memledger::door_heap(-(l.size() as isize));
@@ -576,8 +578,8 @@ unsafe impl<A: Inner> GlobalAlloc for Rescue<A> {
         // SAFETY: forwarded under the caller's contract.
         unsafe { self.0.dealloc(p, l) }
     }
-    #[inline]
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
+    #[inline(never)]
+    unsafe fn realloc_any(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
         if own(p) {
             // SAFETY: the caller's contract, forwarded.
             return unsafe { self.own_realloc(p, l, new_size) };
@@ -720,8 +722,7 @@ fn took(p: *mut u8, l: Layout, cached: bool) {
     }
 }
 
-/// pphatch (pool-global): what a resize read off the old block while it was live (its rounding and counted size, whether
-/// a cache scope asked, whether it was the cache road's).
+/// What a resize read off the old block while it was live.
 #[cfg(feature = "pool-global")]
 #[derive(Clone, Copy)]
 struct Was {
@@ -799,15 +800,14 @@ impl<A: GlobalAlloc> Rescue<A> {
 pub use std::alloc::GlobalAlloc as Inner;
 
 /// The allocator `Rescue` wraps (pool-global): any `GlobalAlloc` (`'static`, so `as_pool` can tell the page pool's).
-/// A blanket impl, so a test that wraps mimalloc builds with this feature on too (main_main's default `pagepool-global`
-/// turns it on in every cargo build that includes main_main).
+/// A blanket impl, so a test that wraps mimalloc builds with this feature on too.
 #[cfg(feature = "pool-global")]
 pub trait Inner: GlobalAlloc + 'static {}
 
 #[cfg(feature = "pool-global")]
 impl<A: GlobalAlloc + 'static> Inner for A {}
 
-/// pphatch: the wrapped allocator as the page pool's, when it is (a type test on constants: it folds away).
+/// The wrapped allocator as the page pool's, when it is.
 #[cfg(all(feature = "pool-global", not(target_family = "wasm")))]
 #[inline(always)]
 fn as_pool<A: Inner>(a: &A) -> Option<&pagepool::PoolAlloc> {

@@ -78,7 +78,7 @@ fn peak_release() {
     assert!(p.run_resident >= ((given.len() - 1) * k * run) as u64, "the given stretches' pages: {p:?}");
     assert_eq!((p.dead_bytes, p.dead_resident), (0, 0), "no dead runs here: {p:?}");
     for &a in given.iter().filter(|&&a| a != aa) {
-        assert_eq!(resident(a, k * run), 0);
+        assert!(left_process(a, k * run));
     }
     assert!(resident(aa, k * run) >= k * run, "never a run taken between the passes");
     for b in &kept {

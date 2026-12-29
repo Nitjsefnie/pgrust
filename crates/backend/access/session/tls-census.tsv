@@ -1008,6 +1008,7 @@ backend/utils/cache/partcache/src/lib.rs	STATE	session
 backend/utils/cache/plancache/src/lib.rs	CACHE	session
 backend/utils/cache/plancache/src/lib.rs	INVAL_COUNTER	session
 backend/utils/cache/plancache/src/lib.rs	PLAN_CACHE_MODE	session
+backend/utils/cache/plancache/src/stamp.rs	VALIDITY_EPOCH	session	moved by every change CachedPlanIsSimplyValid reads; drained with the plans, never rewound
 backend/utils/cache/plancache/src/tests.rs	DEFAULT_ANALYZE_CALLS	non-session
 backend/utils/cache/plancache/src/tests.rs	LOCKS_TAKEN	non-session
 backend/utils/cache/plancache/src/tests.rs	PLANNER_CALLS	non-session
@@ -1555,6 +1556,9 @@ pl/plpgsql/src/exec.rs	SESSION_CASTS_RESET	non-session
 pl/plpgsql/src/exec.rs	SESSION_CAST_CALLBACKS	non-session
 pl/plpgsql/src/exec.rs	SESSION_CAST_GEN	non-session
 pl/plpgsql/src/exec.rs	SIMPLE_CARRY	non-session
+pl/plpgsql/src/exec/scratch.rs	SPARE	non-session	a call's scratch context, for the statement's next call
+pl/plpgsql/src/exec/scratch.rs	VALUES	non-session	a call's context for its variables' values, for the statement's next call
+pl/plpgsql/src/exec/trigger_rows.rs	SPARE	non-session	the buffers of a trigger's OLD and NEW, for the statement's next call
 pl/plpgsql/src/handler.rs	CHECKED	non-session
 pl/plpgsql/src/handler.rs	FUNC_CACHE	non-session
 pl/plpgsql/src/handler.rs	FUNC_CACHE_EPOCH	non-session

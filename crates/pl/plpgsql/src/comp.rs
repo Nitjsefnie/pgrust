@@ -420,7 +420,7 @@ impl CompState {
         self.datums.push(PlDatum::RecField(PlRecField {
             dno,
             recparentno: recno,
-            fieldname: fieldname.to_string(),
+            fieldname: fieldname.to_string(), found: Default::default(),
         }));
         dno
     }

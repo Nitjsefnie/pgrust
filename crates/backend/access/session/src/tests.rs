@@ -1,5 +1,4 @@
-use std::collections::HashSet;
-use std::sync::Once;
+use std::{collections::HashSet, sync::Once};
 
 use types_core::{InvalidOid, BOOTSTRAP_SUPERUSERID};
 use types_error::{PgError, ERRCODE_QUERY_CANCELED, ERROR};
@@ -324,6 +323,7 @@ fn tls_source_census_and_session_surface_are_pinned() {
         "backend/utils/cache/relcache/src/lib.rs",
         "backend/utils/cache/typcache/src/lib.rs",
         "backend/utils/cache/plancache/src/lib.rs",
+        "backend/utils/cache/plancache/src/stamp.rs",
         "backend/utils/cache/inval/src/lib.rs",
         "backend/utils/cache/cache_syscache/src/lib.rs",
         "backend/utils/cache/relmapper/src/lib.rs",
