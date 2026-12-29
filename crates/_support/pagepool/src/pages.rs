@@ -1,8 +1,27 @@
+#[cfg(target_os = "linux")]
+use core::ptr::NonNull;
+
 #[cfg(all(target_os = "linux", not(miri)))]
 use {crate::superpage::SUPER, core::ffi::c_void};
 
 #[cfg(target_os = "linux")]
 use crate::os;
+
+/// `prefault`, huge outside the pool: advice splits its superpages' mappings.
+/// # Safety
+/// As `prefault`.
+#[cfg(target_os = "linux")]
+pub unsafe fn prefault_any(p: NonNull<u8>, len: usize) {
+    if !crate::owns(p.as_ptr()) {
+        let (page, a) = (os::page_size(), p.as_ptr() as usize);
+        let (lo, hi) = (a.next_multiple_of(page), (a + len) & !(page - 1));
+        if hi > lo {
+            os::advise_huge(lo, hi - lo, true);
+        }
+    }
+    // SAFETY: as above.
+    unsafe { crate::prefault(p, len) }
+}
 
 /// False: all is at `from`.
 /// # Safety
