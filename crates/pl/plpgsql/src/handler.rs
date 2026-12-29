@@ -17,6 +17,8 @@ use crate::exec::{Estate, RC_OK, RC_RETURN};
 use crate::gram::Parser;
 use crate::scanner::PlScanner;
 
+mod unwound;
+
 const ANUM_PG_PROC_PRONAME: i32 = 2;
 const ANUM_PG_PROC_PROKIND: i32 = 10;
 const ANUM_PG_PROC_PRORETSET: i32 = 14;
@@ -1226,8 +1228,8 @@ fn plpgsql_call_handler(
                 entry
             }
         };
-        entry.use_count.set(entry.use_count.get() + 1);
-        let r = match (entry.func.fn_is_trigger, trigdata, evtrigdata) {
+        let _in_flight = unwound::InFlight::of(&entry.use_count);
+        match (entry.func.fn_is_trigger, trigdata, evtrigdata) {
             (FnTrigger::DmlTrigger, Some(td), None) => {
                 plpgsql_exec_trigger(&entry.func, td, fcinfo)
             }
@@ -1244,9 +1246,7 @@ fn plpgsql_call_handler(
                 "plpgsql_call_handler: call context does not match the compiled \
                  trigger-ness (function {fn_oid})"
             ),
-        };
-        entry.use_count.set(entry.use_count.get() - 1);
-        r
+        }
     })();
 
     let result = outcome?;
@@ -1269,9 +1269,7 @@ fn plpgsql_inline_handler(
 
     let func = compile_inline(cb.source_text)?;
     let mut fake = fmgr::LocalFcinfo::<0>::fresh(types_core::InvalidOid);
-    let result = plpgsql_exec_function(&func, None, &mut fake, cb.atomic);
-    crate::exec::free_function_plans(&func.expr_ids);
-    result?;
+    unwound::exec_inline(&func, &mut fake, cb.atomic)?;
 
     let rc = spi::SPI_finish()?;
     assert_eq!(rc, spi::SPI_OK_FINISH, "SPI_finish failed");
