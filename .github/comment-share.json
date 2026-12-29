@@ -3832,8 +3832,8 @@
     6756
   ],
   "crates/backend/backup/compress/src/zstd_sink.rs": [
-    2080,
-    8150
+    1663,
+    7733
   ],
   "crates/backend/backup/sink/src/lib.rs": [
     2135,
@@ -17276,8 +17276,8 @@
     2887
   ],
   "crates/gravity/lowerv4/src/rerun/union_join_arms.rs": [
-    5368,
-    12794
+    5354,
+    12879
   ],
   "crates/gravity/lowerv4/src/rerun/union_reads.rs": [
     13913,
