@@ -1,0 +1,57 @@
+Parsed test spec with 1 sessions
+
+starting permutation: early
+step early: SELECT runs(ARRAY['', 'set local role ppk_role', '', '']);
+runs                
+--------------------
+1 2 refused refused 
+(1 row)
+
+
+starting permutation: kept
+step kept: SELECT runs(ARRAY['', '', '', '', '', 'set local role ppk_role', '', '']);
+runs            
+----------------
+1 2 3 4 5 6 7 8 
+(1 row)
+
+
+starting permutation: revoked
+step revoked: SELECT runs(ARRAY['', '', '', '', 'revoke execute on function f(int) from public', '', 'set local role ppk_role', '', '']);
+runs              
+------------------
+1 2 3 4 5 6 7 8 9 
+(1 row)
+
+
+starting permutation: changed
+step changed: SELECT runs(ARRAY['', '', '', '', '', 'alter function f(int) cost 3', '', 'set local role ppk_role', '', '']);
+runs                 
+---------------------
+1 2 3 4 5 6 7 8 9 10 
+(1 row)
+
+
+starting permutation: table
+step table: SELECT runs(ARRAY['', '', '', 'create temp table ppk_t (a int)', '', '', 'set local role ppk_role', '', '']);
+runs              
+------------------
+1 2 3 4 5 6 7 8 9 
+(1 row)
+
+
+starting permutation: made
+step made: SELECT runs(ARRAY['', '', '', '', '', 'alter function f(int) cost 3', 'set local role ppk_role', '', '']);
+runs              
+------------------
+1 2 3 4 5 6 7 8 9 
+(1 row)
+
+
+starting permutation: later
+step later: SELECT runs(ARRAY['', '', 'create temp table ppk_t (a int)', '', 'set local role ppk_role', '', '']);
+runs                      
+--------------------------
+1 2 3 4 5 refused refused 
+(1 row)
+

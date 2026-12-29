@@ -593,3 +593,4 @@ test: sum-orders-by-a-number
 test: groups-order-unsigned
 test: sum-number-past-its-scale
 test: recheck-joined-write
+test: plpgsql-plan-choice-kept
