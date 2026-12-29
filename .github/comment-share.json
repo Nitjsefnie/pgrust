@@ -11824,8 +11824,8 @@
     3166
   ],
   "crates/gravity/exec/src/ops/sort/merge.rs": [
-    8464,
-    31977
+    8205,
+    31012
   ],
   "crates/gravity/exec/src/ops/sort/mod.rs": [
     69,
@@ -13952,8 +13952,8 @@
     18777
   ],
   "crates/gravity/kernels/src/ops/sort/raw/runs.rs": [
-    13113,
-    41866
+    13012,
+    41546
   ],
   "crates/gravity/kernels/src/ops/sort/raw/topk.rs": [
     6041,
