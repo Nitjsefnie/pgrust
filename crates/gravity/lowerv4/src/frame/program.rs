@@ -428,7 +428,7 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
         let held_at = px.held_at.contains(&q); // D2316's held incremental sort
         let (pg_gate, pg_regions, quiet, gate_tags) = gate_stamp(px, (&regions, &results), q);
         let holds = m.end.holds().or(m.desc.holds); // C10: an end settled as its code was made
-        pipelines.push(Pipeline { recheck_skip: crate::rerun::epq::copy_row::skipped(gx, &copies, q) || crate::rerun::epq::marks::wco_skipped(gx, q) || drained.contains(&q), first_call, recheck_hold, recheck_hold_epq, held_sort, held_at, pg_gate, pg_regions, quiet, licence: licence_stamp(px, q), gate_tags, holds, ..m.desc }); // D732-rest; W6-D11
+        pipelines.push(Pipeline { recheck_skip: crate::rerun::epq::copy_row::skipped(gx, &copies, q) || crate::rerun::epq::marks::wco_skipped(gx, q) || drained.contains(&q), first_call, recheck_hold, recheck_hold_epq, held_sort, held_at, pg_gate, pg_regions, quiet, licence: licence_stamp(px, q), gate_tags, holds, scaled: q == px.gx.graph.root as usize && crate::ops::agg::numeric::scaled(px.gx), ..m.desc }); // D732-rest; W6-D11
     }
     // C10: every breaker's spill answer agrees with its descriptor (`spill::agrees`): an end settled without `spill::plan`
     // is named here, in debug builds
@@ -469,9 +469,6 @@ pub fn emit<'g>(px: &mut Px<'g, '_>, mut mechs: Vec<Mechs<'g>>) -> Lowered {
         if let Some(i) = mechs.iter().position(|m| m.k == k) {
             pipelines[i].recheck = true;
         }
-    }
-    if let Some(i) = mechs.iter().position(|m| m.k == px.gx.graph.root as usize) {
-        pipelines[i].scaled = crate::ops::agg::numeric::scaled(px.gx);
     }
     // D3788: a pipeline a declared lazy group waits past only because it raises and acts nowhere (build_class
     // `raise_only`, `Px::lazy_raises`) runs ahead of PostgreSQL's order unchecked: tagged as `Px::ahead_unchecked` tags,
