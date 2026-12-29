@@ -6,6 +6,7 @@
 //! M3-TOPS.
 use gravity_abi::ctx::lane;
 use gravity_abi::site::MAX_FETCH_ROWS;
+use gravity_decompose::catalog::typefacts::facts_of;
 use gravity_decompose::ops::shared::sort::{SortDesc, SortForm};
 use gravity_decompose::{Am, Bound, Op, PipelineNode, Source};
 use gravity_program::cost::anchor::{self, Anchor, Ratios};
@@ -125,11 +126,12 @@ pub(crate) fn topk_wide(gx: &Gx<'_, '_>, k: usize, p: &PipelineNode<'_>, d: &Sor
     }
     // each key's entry (the Sort's OUTER_VAR target) a by-value word
     let key_entry = |resno: i16| d.tlist.iter().filter_map(|n| n.as_target_entry()).find(|te| te.resno == resno).and_then(|te| te.expr.as_var()).and_then(|v| (v.varattno as usize).checked_sub(1)).filter(|&e| e < lanes.len());
+    let by_word = |e: usize| l.iter().filter_map(|n| n.as_target_entry()).nth(e).and_then(|te| te.expr.as_var()).and_then(|v| facts_of(gx.facts, v.vartype)).is_some_and(|t| !crate::rep::keylane::hosted(&t));
     let mut keyed = mcx::pg_vec![in mcx; false; lanes.len()];
     for key in d.keys.iter() {
         match key_entry(key.resno) {
-            // USEROP: a CompareFn key compares through its comparator's tail, which the narrow row does not carry
-            Some(e) if (lanes[e].kind == lane::KIND_BYVAL || packed_key(&lanes[e].rep)) && !key.compare_fn() => keyed[e] = true,
+            // USEROP: a key ordered by a comparator (a user's family, an enum) has a tail the narrow row does not carry
+            Some(e) if (lanes[e].kind == lane::KIND_BYVAL && by_word(e) || packed_key(&lanes[e].rep)) && !key.compare_fn() => keyed[e] = true,
             _ => return false,
         }
     }

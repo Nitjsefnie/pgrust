@@ -1,0 +1,25 @@
+Parsed test spec with 1 sessions
+
+starting permutation: up down first
+step up: select * from tel order by c, id limit 2;
+id|c    |a                               |b|d|f|g|h|j|k|l
+--+-----+--------------------------------+-+-+-+-+-+-+-+-
+ 1|amber|c4ca4238a0b923820dcc509a6f75849b|1|1|1|1|1|1|1|1
+ 5|amber|e4da3b7fbbce2345d7772b0674a318d5|5|5|5|5|5|5|5|5
+(2 rows)
+
+step down: select id, c, a from tel order by c desc, id desc limit 2 offset 1;
+  id|c   |a                               
+----+----+--------------------------------
+4995|blue|6dbbe6abe5f14af882ff977fc3f35501
+4991|blue|d4b5b5c16df28e61124e13181db7774c
+(2 rows)
+
+step first: select id, a, c from (select * from tel order by c nulls first, id limit 3) x;
+id|a                               |c    
+--+--------------------------------+-----
+ 1|c4ca4238a0b923820dcc509a6f75849b|amber
+ 5|e4da3b7fbbce2345d7772b0674a318d5|amber
+ 9|45c48cce2e2d7fbdea1afc51c7c6ad26|amber
+(3 rows)
+
