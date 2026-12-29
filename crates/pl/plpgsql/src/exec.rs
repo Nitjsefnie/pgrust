@@ -2058,6 +2058,7 @@ impl<'a> Estate<'a> {
             Some(Some(psrc)) => Some(plancache::CachedPlanSourceRequiresReanalysis(psrc)?),
         };
         let mut relex = None;
+        let mut past = None;
         match stale {
             Some(false) => return Ok(()),
             // C's RevalidateCachedQuery re-analyzes in place; this port
@@ -2078,6 +2079,7 @@ impl<'a> Estate<'a> {
                 {
                     let PlanEntry { plan, simple, lex, .. } = e;
                     relex = Some(lex);
+                    past = cached.flatten().map(plancache::CachedPlanHistory);
                     let carry = match simple {
                         SimpleState::Unknown | SimpleState::Ready(_) => SimpleCarry::Redetermine,
                         SimpleState::NotSimple => SimpleCarry::NotSimple,
@@ -2091,7 +2093,7 @@ impl<'a> Estate<'a> {
             }
             None => {}
         }
-        let r = self.prepare_entry(expr, cursor_options, relex);
+        let r = self.prepare_entry(expr, cursor_options, relex, past);
         if r.is_err() {
             SIMPLE_CARRY.with(|t| {
                 if let Some(c @ SimpleCarry::Redetermine) = t.borrow_mut().get_mut(&expr.expr_id) {
@@ -2107,7 +2109,9 @@ impl<'a> Estate<'a> {
         expr: &PlExpr,
         cursor_options: i32,
         relex: Option<LexSettings>,
+        past: Option<plancache::PlanHistory>,
     ) -> PgResult<()> {
+        let first = relex.is_none();
         let lex = relex.unwrap_or_else(LexSettings::current);
         let (hooks_names, params_by_dno, recs, valueless, recfields) = self
             .build_hook_tables(expr)
@@ -2155,6 +2159,9 @@ impl<'a> Estate<'a> {
         }
         if let Some((psrc, _)) = spi::SPI_plan_single_source(plan) {
             plancache::SetCachedPlanReanalyze(psrc, reanalyze_plpgsql_expr, expr.expr_id as i32);
+            if let Some(past) = past {
+                plancache::SetCachedPlanHistory(psrc, past);
+            }
         }
         let mut paramnos = used.into_inner();
         if is_assign_mode(expr.parse_mode) {
@@ -2195,7 +2202,11 @@ impl<'a> Estate<'a> {
         });
         debug_assert!(old.is_none(), "ensure_plan: stale path removed the old entry");
         drop(old);
-        self.exec_simple_check_plan(expr)
+        if first {
+            self.exec_simple_check_plan(expr)?;
+        }
+        // C revalidates in place: a statement gets its next generic plan when it runs on one
+        Ok(())
     }
 
     // exec_prepare_plan's exec_simple_check_plan call (pl_exec.c:4196): a

@@ -301,7 +301,7 @@ fn d4674_an_entry_answers_only_for_the_part_that_decoded_it() {
         attno: 1,
     };
     let i = cc
-        .decode(&a, &schemas, 0, 0, 1, key, COL_CAP)
+        .decode(&a, (schemas.len(), 0, &schemas[0]), 0, 1, key, COL_CAP)
         .expect("decode a");
     assert_eq!(cc.entries[i].buf.datums[0] as i64, 11);
     assert_eq!(
@@ -327,7 +327,7 @@ fn d4674_an_entry_answers_only_for_the_part_that_decoded_it() {
         "the other part's entry went"
     );
     let j = cc
-        .decode(&b, &schemas, 0, 0, 1, key, COL_CAP)
+        .decode(&b, (schemas.len(), 0, &schemas[0]), 0, 1, key, COL_CAP)
         .expect("decode b");
     assert_eq!(cc.entries[j].buf.datums[0] as i64, 22, "b's own column");
     assert_eq!(cc.held(&key, &b), Some(j));

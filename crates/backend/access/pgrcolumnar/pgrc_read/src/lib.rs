@@ -109,6 +109,7 @@ use pgrc_format::FormatError;
 pub mod cursor;
 pub mod dicthandle;
 pub mod fdpool;
+pub mod idle;
 pub mod io;
 pub mod manifest_walk;
 pub mod mem;

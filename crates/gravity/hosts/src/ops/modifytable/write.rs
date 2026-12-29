@@ -790,12 +790,6 @@ impl WriteHost {
     fn insert_via_am(&mut self, mcx: Mcx<'static>, heap: &Relation<'static>, n: usize) -> PgResult<ItemPointerData> {
         let slot = self.slot.as_mut().expect("gravity: write before bind (the leaf's slot)");
         exectuples::exec_clear_tuple(slot, mcx);
-        // The leaf's slot is virtual (table_slot_callbacks) and lives in `node`, but `mcx` is the per-row exec context
-        // (row_op resets it after each row). A virtual slot keeps its materialize buffer across clears (clear_virtual),
-        // so the one an earlier row's table_tuple_insert allocated here now points into bytes the reset handed back out:
-        // reused, the next materialize copies the row into memory heap_form_tuple then allocates over, and the stored
-        // tuple is corrupt (isowrite-am-routed-leaf). Drop it, so this row's materialize allocates in the live `mcx`.
-        exectuples::exec_drop_slot_scratch(slot, mcx);
         {
             let base = slot.base_mut();
             base.tts_values[..n].copy_from_slice(&self.values[..n]);
@@ -815,7 +809,6 @@ impl WriteHost {
         let mcx = self.scratch.exec_mcx();
         let slot = self.slot.as_mut().expect("gravity: write before bind (the target's slot)");
         exectuples::exec_clear_tuple(slot, mcx);
-        exectuples::exec_drop_slot_scratch(slot, mcx);
         {
             let base = slot.base_mut();
             base.tts_values[..n].copy_from_slice(&self.values[..n]);

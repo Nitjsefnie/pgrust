@@ -66,6 +66,24 @@ fn cut_caches() -> mcx::CacheCut {
     mcx::CacheCut { freed: part_freed + cond_freed + fp_freed, held: part_held + cond_held + fp_held }
 }
 
+/// The idle loop's look at the column parts no statement uses (`PartIdleS`), once in `PART_IDLE_STEP_S`.
+pub(crate) fn release_idle_parts() {
+    static SEEN: pgsync::Mutex<(u32, pgrc_read::idle::Seen)> = pgsync::Mutex::new((0, pgrc_read::idle::Seen::new()));
+    const PART_IDLE_STEP_S: u32 = 15;
+    let idle = mempolicy::consts::get(mempolicy::consts::K::PartIdleS) as u32;
+    if idle == 0 || pgrc_read::partcache::bytes() == 0 {
+        return;
+    }
+    let (now, mut seen) = ((pg_clock::mono_ns() / 1_000_000_000) as u32, pgsync::lock(&SEEN));
+    if now.saturating_sub(seen.0) < PART_IDLE_STEP_S {
+        return;
+    }
+    seen.0 = now;
+    if pgrc_am::inval::registry().trim_idle(&mut seen.1, now, idle) > 0 {
+        mcx::give_back_caches();
+    }
+}
+
 /// C3: one cache's cut as the purger tracks it: the cap at its last look, and whether a lowered cap is still to be met.
 struct Cut {
     last: core::sync::atomic::AtomicU64,

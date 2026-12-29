@@ -576,7 +576,7 @@ impl PartRegistry {
     /// cache is at most `target` (`have` the bytes left; the counts of `trim_contents`). Returns the bytes of images a holder
     /// still shares (`OpenPart::evict_contents`).
     #[allow(clippy::too_many_arguments)]
-    fn evict_unused(step: &mut cancelpoll::Step, parts: &[(u64, PartKey, Arc<OpenPart>)], target: u64, parked: bool, have: &mut u64, n: &mut u64, freed: &mut u64, dict: &mut u64) -> u64 {
+    pub(crate) fn evict_unused(step: &mut cancelpoll::Step, parts: &[(u64, PartKey, Arc<OpenPart>)], target: u64, parked: bool, have: &mut u64, n: &mut u64, freed: &mut u64, dict: &mut u64) -> u64 {
         let mut shared = 0u64;
         let poison = parked && crate::partcache::park_poison();
         for (_, _, p) in parts {
@@ -945,7 +945,7 @@ fn left(have: &mut u64) -> u64 {
 
 /// D3994 (B.1 W): whether a content trim may evict `p` now: no use, or (`parked`, the memory policy's gate) uses only
 /// parked executors hold, whose kept cursors hold none of its images and read nothing until a statement binds them again.
-fn evictable(p: &OpenPart, parked: bool) -> bool {
+pub(crate) fn evictable(p: &OpenPart, parked: bool) -> bool {
     p.users() == 0 || (parked && p.live_users() == 0)
 }
 

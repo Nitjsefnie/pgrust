@@ -31,6 +31,7 @@ mod coldio;
 mod decode_props;
 mod dict;
 mod evict_order;
+mod idle;
 mod manifest;
 mod mem;
 mod oom;

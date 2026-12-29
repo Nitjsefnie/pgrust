@@ -86,7 +86,7 @@ fn rising<'p>(b: &Builder<'p, '_>, open: &Open<'p>, want: &[OrderKey]) -> Option
     if d.win.partition.len() + 1 != want.len() || !after.iter().all(|o| matches!(o, Op::Project(_) | Op::Filter(_))) {
         return None;
     }
-    (0..d.win.functions.len()).filter(|&i| d.win.functions[i].kind == WinFnKind::Aggregate).find_map(|i| {
+    (0..d.win.functions.len()).filter(|&i| d.win.functions[i].kind == WinFnKind::Aggregate && d.folds[i].is_none()).find_map(|i| {
         let key = OrderKey { col: Col::outer((d.win.natts as usize + i + 1) as i16), ..*last };
         let mut o = Order::NONE;
         o.push(key);

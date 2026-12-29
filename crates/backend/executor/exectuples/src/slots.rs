@@ -255,16 +255,6 @@ pub fn exec_clear_tuple<'mcx>(slot: &mut SlotData<'mcx>, _mcx: Mcx<'mcx>) {
     }
 }
 
-/// Executor-skeleton park: drop a virtual slot's retained materialize
-pub fn exec_drop_slot_scratch<'mcx>(slot: &mut SlotData<'mcx>, mcx: Mcx<'mcx>) {
-    if let SlotData::Virtual(v) = slot {
-        if v.data.capacity() != 0 {
-            debug_assert!(!v.base.should_free());
-            v.data = PgVec::new_in(mcx);
-        }
-    }
-}
-
 #[inline]
 pub fn exec_store_virtual_tuple(slot: &mut SlotData<'_>) {
     let base = slot.base_mut();
@@ -626,6 +616,8 @@ fn virtual_materialize<'mcx>(
     // Headroom so the copy base is MAXALIGN'd (C's palloc guarantees it).
     let need = sz + MAXIMUM_ALIGNOF;
     if data.len() < need {
+        // the slot's context may free nothing before it ends
+        let need = need.max(2 * data.len());
         let mut buf = vec_with_capacity_in::<u8>(own, need)?;
         buf.resize(need, 0);
         *data = buf;

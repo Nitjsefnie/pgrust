@@ -1,0 +1,129 @@
+Parsed test spec with 1 sessions
+
+starting permutation: sums ends equals joined scale wide begin two rest back write
+step sums: select id, sum(n) over w, avg(n) over w, sum(v) over w, avg(v) over w, count(v) over w from wsf window w as (partition by g order by id) order by id;
+id|  sum|                   avg|sum|                   avg|count
+--+-----+----------------------+---+----------------------+-----
+ 1| 1.25|1.25000000000000000000|  2|    2.0000000000000000|    1
+ 2| 2.50|    2.5000000000000000| -2|   -2.0000000000000000|    1
+ 3| 3.75|    3.7500000000000000|  5|    5.0000000000000000|    1
+ 4| 6.25|    3.1250000000000000|  3|    1.5000000000000000|    2
+ 5| 8.75|    4.3750000000000000| -5|   -2.5000000000000000|    2
+ 6|11.25|    5.6250000000000000|  9|    4.5000000000000000|    2
+ 7| 6.25|    3.1250000000000000|  3|1.00000000000000000000|    3
+ 8|18.75|    6.2500000000000000| -9|   -3.0000000000000000|    3
+ 9|22.50|    7.5000000000000000| 12|    4.0000000000000000|    3
+10|18.75|    6.2500000000000000|  3|1.00000000000000000000|    3
+11|32.50|    8.1250000000000000|-14|   -3.5000000000000000|    4
+12|37.50|    9.3750000000000000| 14|    3.5000000000000000|    4
+(12 rows)
+
+step ends: select id, min(n) over w, max(v) over w, sum(b) over w, sum(v) filter (where v > 0) over w, bit_or(v) over w from wsf window w as (partition by g order by id) order by id;
+id| min|max|                 sum|sum|bit_or
+--+----+---+--------------------+---+------
+ 1|1.25|  2|  700000000000000000|  2|     2
+ 2|2.50| -2| 1400000000000000000|   |    -2
+ 3|3.75|  5| 2100000000000000000|  5|     5
+ 4|1.25|  2| 3500000000000000000|  3|     3
+ 5|2.50| -2| 4900000000000000000|   |    -1
+ 6|3.75|  5| 6300000000000000000|  9|     5
+ 7|1.25|  2| 8400000000000000000|  3|     3
+ 8|2.50| -2|10500000000000000000|   |    -1
+ 9|3.75|  5|12600000000000000000| 12|     7
+10|1.25|  2|15400000000000000000|  3|     3
+11|2.50| -2|18200000000000000000|   |    -1
+12|3.75|  5|21000000000000000000| 14|     7
+(12 rows)
+
+step equals: select id, sum(n) over (order by h), sum(v) over (partition by g order by h), sum(n) over (order by h, id rows unbounded preceding) from wsf order by id;
+id|  sum|sum|  sum
+--+-----+---+-----
+ 1| 3.75|  2| 1.25
+ 2| 3.75| -2| 3.75
+ 3|18.75|  5| 7.50
+ 4|18.75|  3|12.50
+ 5|18.75| -5|18.75
+ 6|36.25|  9|26.25
+ 7|36.25|  3|26.25
+ 8|36.25| -9|36.25
+ 9|73.75| 12|47.50
+10|73.75|  3|60.00
+11|73.75|-14|73.75
+12|88.75| 14|88.75
+(12 rows)
+
+step joined: select f.id, x.id, sum(f.n) over (order by f.id) from wsf f join wsx x on x.id <= f.id and f.id < 4 order by 1, 2;
+id|id|  sum
+--+--+-----
+ 1| 1| 1.25
+ 2| 1| 6.25
+ 2| 2| 6.25
+ 3| 1|17.50
+ 3| 2|17.50
+ 3| 3|17.50
+(6 rows)
+
+step scale: select id, sum(p) over (order by id), max(p) over (order by id) from wsx order by id;
+id|    sum|    max
+--+-------+-------
+ 1|   0.25|   0.25
+ 2|   0.75|   0.50
+ 3|   1.50|   0.75
+ 4|   2.50|   1.00
+ 5|3.73456|1.23456
+ 6|5.73456|   2.00
+(6 rows)
+
+step wide: select sum(p) over (order by id) + 1 from wsx;
+?column?
+--------
+    1.25
+    1.75
+    2.50
+    3.50
+ 4.73456
+ 6.73456
+(6 rows)
+
+step begin: begin; declare c scroll cursor for select id, sum(n) over (partition by g order by id) from wsf;
+step two: fetch 2 from c;
+id|  sum
+--+-----
+ 3| 3.75
+ 6|11.25
+(2 rows)
+
+step rest: fetch all from c;
+id|  sum
+--+-----
+ 9|22.50
+12|37.50
+ 1| 1.25
+ 4| 6.25
+ 7| 6.25
+10|18.75
+ 2| 2.50
+ 5| 8.75
+ 8|18.75
+11|32.50
+(10 rows)
+
+step back: fetch backward 3 from c; commit;
+id|  sum
+--+-----
+11|32.50
+ 8|18.75
+ 5| 8.75
+(3 rows)
+
+step write: insert into wsx select 10 + id, sum(p) over (order by id) from wsx returning *;
+id|   p
+--+----
+11|0.25
+12|0.75
+13|1.50
+14|2.50
+15|3.73
+16|5.73
+(6 rows)
+

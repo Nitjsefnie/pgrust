@@ -12768,8 +12768,8 @@
     94
   ],
   "crates/gravity/hosts/src/dict/text_hosts.rs": [
-    66626,
-    169895
+    66617,
+    169942
   ],
   "crates/gravity/hosts/src/dict/text_hosts/rank.rs": [
     1254,
@@ -12956,8 +12956,8 @@
     18513
   ],
   "crates/gravity/hosts/src/ops/modifytable/write.rs": [
-    24978,
-    75410
+    24504,
+    74846
   ],
   "crates/gravity/hosts/src/ops/modifytable/write_check.rs": [
     8619,

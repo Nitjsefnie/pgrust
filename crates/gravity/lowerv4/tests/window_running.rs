@@ -13,6 +13,18 @@ fn a_window_over_the_last_row_calls_no_buffer() {
     }
 }
 
+/// A sum, a filtered average and a minimum over the rows so far (tests/window/running_sum.plan) keep their states alone.
+#[test]
+fn a_window_of_sums_so_far_calls_no_buffer() {
+    let p = common::manifest_dir().join("tests/window/running_sum.plan");
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let l = common::lower_fixture(&text)
+        .expect("the fixture decomposes")
+        .unwrap_or_else(|e| panic!("refused: {e:?}"));
+    assert!(!common::pin_ir(&l).contains("m10_win"));
+    assert!(l.descs.pipelines.iter().any(|p| p.scaled));
+}
+
 /// A CTE over such a window and an index scan is pulled many rows at a time, though its lag's argument may overflow.
 #[test]
 fn a_cte_over_a_running_window_is_not_pulled_by_the_row() {

@@ -176,3 +176,32 @@ fn f5_reads_a_key_probe_subplan_raise_free() {
     assert_eq!(raise_free(sql, true), vec![true], "{sql}: keyed");
     assert_eq!(raise_free(sql, false), vec![false], "{sql}: deferrable");
 }
+
+/// Whether the window of tests/running/`name`.plan keeps no partition, where the table's key is (`keyed`) a proof.
+fn running(name: &str, keyed: Option<bool>) -> bool {
+    let root = std::env::var_os("CARGO_MANIFEST_DIR").expect("run under cargo test");
+    let path = PathBuf::from(root).join(format!("tests/running/{name}.plan"));
+    let text = fs::read_to_string(path).unwrap();
+    let ctx = MemoryContext::new("facts_rows");
+    let fx = corpus::load(ctx.mcx(), &text).unwrap();
+    let k = Keyed {
+        inner: &fx.facts,
+        immediate: keyed == Some(true),
+    };
+    let facts: &dyn Facts = if keyed.is_some() { &k } else { &fx.facts };
+    let arena = Arena::new(1 << 20);
+    let g = decompose_in(arena.handle(), fx.stmt, facts, fx.mcx).expect("decomposes");
+    g.pipelines
+        .iter()
+        .any(|p| p.ops.iter().any(|o| matches!(o, Op::Running(_))))
+}
+
+/// A sum over the frame's default end takes in the row's equals: it goes on row by row only where a key of the table
+/// leaves a row none.
+#[test]
+fn a_windows_running_sum_wants_rows_without_equals() {
+    assert!(running("unique", Some(true)));
+    assert!(!running("unique", Some(false)) && !running("unique", None));
+    assert!(!running("tied", Some(true)));
+    assert!(!running("joined", Some(true)));
+}
