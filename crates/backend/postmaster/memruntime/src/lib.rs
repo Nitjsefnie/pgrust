@@ -4191,29 +4191,25 @@ mod tests {
         const G: u64 = 1 << 30;
         let limit0 = LIMIT_BYTES.swap(400 * G, Ordering::Relaxed);
         let stat = |clean: u64| format!("file {clean}\nactive_file {clean}\ninactive_file 0\nfile_dirty 0\nfile_writeback 0\n");
-        let root = fake_tree("quiet", &[("u/memory.current", &format!("{}\n", 100 * G)), ("u/memory.stat", &stat(G)), ("u/memory.events", "max 0\n")]);
+        let root = fake_tree("quiet", &[("u/memory.current", &format!("{}\n", 100 * G)), ("u/memory.stat", &stat(G)), ("u/memory.events", "max 0\n"), ("status", "RssAnon: 64 kB\nRssShmem: 0 kB\n")]);
         let dir = root.join("u");
         let mut files = Box::new(SampleFiles::new());
+        // the process's own memory moves under the tests beside this one
+        files.status = SampleFile::open(root.join("status")).ok();
         let mut buf: Box<SampleBuf> = Box::new([0; SAMPLE_BUF]);
         files.open(Some(&dir));
         assert_eq!(files.resident(&mut buf), Some(99 * G));
         // rewritten in place: the sample holds the files open
         std::fs::write(dir.join("memory.stat"), stat(3 * G)).unwrap();
-        // the process's own anon may move past STAT_MOVED under a parallel test run, so the held reading is set to it
-        let hold = |files: &mut SampleFiles, buf: &mut SampleBuf| {
-            let text = std::fs::read("/proc/self/status").unwrap();
-            files.last.as_mut().unwrap().own = (field(&text, b"RssAnon:") + field(&text, b"RssShmem:")) * 1024;
-            files.resident(buf)
-        };
-        assert_eq!(hold(&mut files, &mut buf), Some(99 * G), "steady: the last reading");
+        assert_eq!(files.resident(&mut buf), Some(99 * G), "steady: the last reading");
         files.last.as_mut().unwrap().served = STAT_SAMPLES - 1;
-        assert_eq!(hold(&mut files, &mut buf), Some(97 * G), "a second old: read again");
+        assert_eq!(files.resident(&mut buf), Some(97 * G), "a second old: read again");
         std::fs::write(dir.join("memory.stat"), stat(5 * G)).unwrap();
         std::fs::write(dir.join("memory.current"), format!("{}\n", 100 * G + STAT_MOVED)).unwrap();
-        assert_eq!(hold(&mut files, &mut buf), Some(95 * G + STAT_MOVED), "memory.current moved: read again");
+        assert_eq!(files.resident(&mut buf), Some(95 * G + STAT_MOVED), "memory.current moved: read again");
         std::fs::write(dir.join("memory.stat"), stat(7 * G)).unwrap();
         LIMIT_BYTES.store(150 * G, Ordering::Relaxed);
-        assert_eq!(hold(&mut files, &mut buf), Some(93 * G + STAT_MOVED), "past half the limit: read every sample");
+        assert_eq!(files.resident(&mut buf), Some(93 * G + STAT_MOVED), "past half the limit: read every sample");
         LIMIT_BYTES.store(limit0, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(&root);
     }
