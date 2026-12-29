@@ -1,7 +1,6 @@
 use super::*;
 
-/// Whether an aggregate of `a` reads a column at a scale its values may not have: such a value would end the statement,
-/// and one that writes, or has sent rows, cannot run again (`recheck`). It starts without the columns' scales.
+/// `a` would end at a value of another scale than its column's, and may not run again.
 pub fn off_scales(a: &Admitted) -> PgResult<bool> {
     let scaled = |p: &Program| p.pipelines.iter().any(|x| x.scaled);
     let reads = scaled(&a.program)

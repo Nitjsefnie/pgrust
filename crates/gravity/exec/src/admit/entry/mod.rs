@@ -8,6 +8,8 @@ pub mod keyed;
 mod raw;
 pub mod run;
 mod shelf;
+mod start;
+use start::*;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -961,33 +963,6 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     r
 }
 
-/// v5 errorhold: a receiver whose startup may run again once no row reached it (`recheck` restarts the statement into it).
-fn restartable(dest: CommandDest) -> bool {
-    matches!(dest, CommandDest::Remote | CommandDest::RemoteExecute | CommandDest::RemoteSimple | CommandDest::Spi | CommandDest::Tuplestore | CommandDest::None | CommandDest::SqlFunction | CommandDest::CopyOut)
-}
-
-/// v5 errorhold: a served program holding a recheck licence whose receiver cannot start again (a table fill's) would
-/// have no plan-order run if its licensed departure raised: its serve is released, the desc goes back to Created, and
-/// the caller starts the statement again in plan order (PostgreSQL's forms, never filed), or as it was where that is
-/// refused. `true` when it must.
-fn unserve_unrestartable(qd: &mut QueryDesc) -> bool {
-    if crate::runner::in_plan_order() || qd.state != State::Serving || restartable(qd.dest) {
-        return false;
-    }
-    if !qd.serve.as_ref().is_some_and(|s| crate::runner::rechecks(&s.a, qd.plannedstmt())) {
-        return false;
-    }
-    if run::close(qd, false).is_err() {
-        return false;
-    }
-    if let Some(serve) = qd.serve.take() {
-        let (home, key) = (serve.home, serve.key);
-        keyed::release(home, key, qd.cplan, qd.plannedstmt(), serve.a);
-    }
-    qd.state = State::Created;
-    true
-}
-
 /// D421 / D2281: the identity copy of `pstmt` (its root emitting the capturable scan's row identity), in the desc's
 /// identity root. D2710: the plan-order start of a re-run (`recheck`) copies into the root the first start made, so that
 /// start's copy stays valid until free. D3865 L5: the root an identity admission shares (`Admitted::ident`: filed back in
@@ -1006,35 +981,6 @@ fn identity_copy(qd: &mut QueryDesc, pstmt: &'static PlannedStmt<'static>) -> Pg
     let copy = current_of::identity_plan(raw::identity_mcx(&ctx), pstmt)?;
     qd.ident = Some(ctx);
     copy.ok_or_else(|| removed(Road::Cursor, current_of::WHY))
-}
-
-fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
-    let r = start_once(h, eflags);
-    if r.is_err() || !with_desc(h, |qd| qd.scales == Scales::Leave) {
-        return r;
-    }
-    let r = gravity_decompose::effects::unscaled(|| start_once(h, eflags));
-    // refused without the scales: it runs with them, and only a value of another scale ends it
-    let kept = r.as_ref().is_err_and(|e| crate::runner::refusal_of(e).is_some());
-    with_desc(h, |qd| qd.scales = if kept { Scales::Keep } else { Scales::Ask });
-    if kept { start_once(h, eflags) } else { r }
-}
-
-/// Whether a start takes its columns' scales (`runner::off_scales`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scales {
-    Ask,
-    /// The admission would read values at a scale they may not have: nothing started, and `start_ours` starts without.
-    Leave,
-    Keep,
-}
-
-fn leaves_scales(qd: &mut QueryDesc, a: &crate::Admitted) -> PgResult<bool> {
-    let off = qd.scales == Scales::Ask && crate::runner::off_scales(a)?;
-    if off {
-        qd.scales = Scales::Leave;
-    }
-    Ok(off)
 }
 
 fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {

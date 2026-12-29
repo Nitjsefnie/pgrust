@@ -11,7 +11,6 @@ pub(crate) mod num_word;
 pub(crate) mod raw;
 pub mod strategies;
 
-/// Whether an aggregate reads a column's values at the column's scale (`num_word::raise`).
 pub(crate) fn scaled(gx: &crate::graph::Gx<'_, '_>) -> bool {
     let groups = gx.graph.groups.iter().chain(gx.graph.streams.iter());
     groups

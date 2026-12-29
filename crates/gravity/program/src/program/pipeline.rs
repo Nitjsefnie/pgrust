@@ -157,12 +157,10 @@ pub struct Pipeline {
     /// stored when it raised (exec ops/sort/held.rs `stamp_at`): its reader reads those PostgreSQL's presorted batches
     /// handed on before the raising row and raises the held error past them (lowerv4 ops/sort/inc_held.rs).
     pub held_at: bool,
-    /// v5 errorhold (interfaces §2.3, `Batch::Statement`): this pipeline runs a departure under a recheck licence
-    /// (`effects::Licence::recheck`): an error the statement raises before any row left it is checked by running the
-    /// statement again in plan order, every licence denied (exec `runner::recheck`). Not EvalPlanQual's recheck.
+    /// v5 errorhold (`Batch::Statement`): it runs a departure under a recheck licence (`effects::Licence::recheck`): an error
+    /// before any row left is checked by a run in plan order (exec `runner::recheck`). Not EvalPlanQual's recheck.
     pub recheck: bool,
-    /// An aggregate of the statement's reads a `numeric(p, s)` column at the column's scale (the root pipeline's).
-    pub scaled: bool,
+    pub scaled: bool, // the root's: an aggregate reads a column at its scale
     /// D1922 (the portal-kind fact): this pipeline departs from PostgreSQL's order in a way only a reader that takes every
     /// row cannot see (a drain into the statement's sink runs its probe whole before the first row, where PostgreSQL hands
     /// rows on at their first match). The entry delegates the statement when its reader may stop early (exec admit/entry

@@ -380,12 +380,8 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
         // program served only to a reader that takes every row (`whole_read`, D2678): an Execute's max_rows may stop the
         // portal early, and the entry refuses a named portal, or a run started under a count (PortalKind, WHOLE_READ). So is
         // an admission holding a timestamptz constant converted in the session TimeZone (B2-31: the entry starts a run under
-        // max_rows, or in another zone, again with nothing converted: `zone_restart`)
-        if b.plans[plan_idx].as_ref().is_some_and(|s| s.served.is_parallel() || once_store(&s.served) || whole_read(&s.served) || s.served.timezone.is_some()) {
-            return Ok(false);
-        }
-        // its start takes no scale from a column
-        if b.plans[plan_idx].as_ref().map_or(Ok(false), |s| super::off_scales(&s.served))? {
+        // max_rows, or in another zone, again with nothing converted: `zone_restart`), or `off_scales`
+        if b.plans[plan_idx].as_ref().is_some_and(|s| s.served.is_parallel() || once_store(&s.served) || whole_read(&s.served) || s.served.timezone.is_some()) || b.plans[plan_idx].as_ref().map_or(Ok(false), |s| super::off_scales(&s.served))? {
             return Ok(false);
         }
         grant_start();
