@@ -217,13 +217,13 @@ impl Program {
             let (a, b) = (bound(a), bound(b));
             let Pipeline { driving_site, ends_in, parallel, predicted_rows, consumes, consumes_from, claims, owner, admit, words, topk, finish,
                 store_row_bytes, build_rows, recheck_skip, lazy_for, recheck_hold, recheck_hold_epq, held_sort, held_at, recheck, whole_read,
-                ahead, live_through, rows_of, build_of, source_of, row_width, post, first_call, end_rate, end_rows, end_of, top_rows, pg_gate, pg_regions, quiet, pass_of, licence, gate_tags, holds, refills, cascade } = b;
+                ahead, live_through, rows_of, build_of, source_of, row_width, post, first_call, end_rate, end_rows, end_of, top_rows, pg_gate, pg_regions, quiet, pass_of, licence, gate_tags, holds, refills, cascade, scaled } = b;
             macro_rules! field {
                 ($($f:ident),*) => { $( if a.$f != $f { return format!("pipeline {i}'s {} ({:?} / {:?})", stringify!($f), a.$f, $f); } )* }; // alloc: Cold
             }
             field!(driving_site, ends_in, parallel, predicted_rows, consumes, consumes_from, claims, owner, admit, words, topk, finish, store_row_bytes,
                 build_rows, recheck_skip, lazy_for, recheck_hold, recheck_hold_epq, held_sort, held_at, recheck, whole_read, ahead, live_through, rows_of,
-                build_of, source_of, row_width, post, first_call, end_rate, end_rows, end_of, top_rows, pg_gate, pg_regions, quiet, pass_of, licence, gate_tags, holds, refills, cascade);
+                build_of, source_of, row_width, post, first_call, end_rate, end_rows, end_of, top_rows, pg_gate, pg_regions, quiet, pass_of, licence, gate_tags, holds, refills, cascade, scaled);
             if self.codes[i].identity() != o.codes[i].identity() {
                 return format!("pipeline {i}'s code ({:?} / {:?})", self.codes[i].identity(), o.codes[i].identity()); // alloc: Cold
             }

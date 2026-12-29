@@ -55,6 +55,7 @@ tcop_dest = { workspace = true }
 tuplestore = { workspace = true }
 portalmem = { workspace = true }
 lsyscache = { workspace = true }
+pg_cast = { workspace = true }
 # GENP-1 (D3004): the one read-only planner seam, scan_restriction_rows
 planner_seams = { workspace = true }
 exectuples = { workspace = true }

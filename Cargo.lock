@@ -8085,6 +8085,7 @@ dependencies = [
  "miscinit_seams",
  "nodes_core",
  "numutils",
+ "pg_cast",
  "pg_clock",
  "pgrc_front",
  "pgrc_read",
@@ -13820,8 +13821,12 @@ dependencies = [
  "catalog",
  "catalog_indexing",
  "datum",
+ "fmgr_seams",
  "format_type",
+ "genam",
  "heaptuple",
+ "inval",
+ "lsyscache",
  "mcx",
  "objectaccess",
  "pg_depend",
@@ -13829,6 +13834,8 @@ dependencies = [
  "types_core",
  "types_error",
  "types_rel",
+ "types_scan",
+ "types_tuple",
 ]
 
 [[package]]

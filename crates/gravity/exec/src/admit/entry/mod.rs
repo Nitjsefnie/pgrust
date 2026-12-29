@@ -260,6 +260,7 @@ pub struct QueryDesc {
     totaltime: Option<Box<types_core::instrument::Instrumentation>>,
     /// D3198: C's es_total_processed: the rows of every served run of this execution.
     total_processed: u64,
+    scales: Scales,
     /// B2-31: `zone_restart` started this desc again with no constant converted in the session TimeZone (once).
     zoned: bool,
     /// C5b: a named portal with row marks over a plan that prunes at start: PG's es_unpruned_relids under this execution's
@@ -415,7 +416,7 @@ fn create_query_desc(
         hooked: false,
         totaltime: None,
         total_processed: 0,
-        zoned: false,
+        zoned: false, scales: Scales::Ask,
         unpruned: None,
     })
 }
@@ -1008,6 +1009,35 @@ fn identity_copy(qd: &mut QueryDesc, pstmt: &'static PlannedStmt<'static>) -> Pg
 }
 
 fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
+    let r = start_once(h, eflags);
+    if r.is_err() || !with_desc(h, |qd| qd.scales == Scales::Leave) {
+        return r;
+    }
+    let r = gravity_decompose::effects::unscaled(|| start_once(h, eflags));
+    // refused without the scales: it runs with them, and only a value of another scale ends it
+    let kept = r.as_ref().is_err_and(|e| crate::runner::refusal_of(e).is_some());
+    with_desc(h, |qd| qd.scales = if kept { Scales::Keep } else { Scales::Ask });
+    if kept { start_once(h, eflags) } else { r }
+}
+
+/// Whether a start takes its columns' scales (`runner::off_scales`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scales {
+    Ask,
+    /// The admission would read values at a scale they may not have: nothing started, and `start_ours` starts without.
+    Leave,
+    Keep,
+}
+
+fn leaves_scales(qd: &mut QueryDesc, a: &crate::Admitted) -> PgResult<bool> {
+    let off = qd.scales == Scales::Ask && crate::runner::off_scales(a)?;
+    if off {
+        qd.scales = Scales::Leave;
+    }
+    Ok(off)
+}
+
+fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     // D3360: ExecInitNode's check: each statement nested in a served one's call takes a level and a stack frame chain, so
     // a recursion ends in PostgreSQL's 54001 here, at any depth
     stack_depth_core::check_stack_depth()?;
@@ -1107,6 +1137,9 @@ fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                 let got = got?;
                 drop(got.stale);
                 if let Some(serve) = got.hit {
+                    if leaves_scales(qd, &serve.a)? {
+                        return Ok(());
+                    }
                     if identity {
                         qd.ident = serve.a.ident.clone();
                     }
@@ -1228,6 +1261,10 @@ fn start_ours(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         // release below gives it back under the desc's own plan (`orig`), whose key it was filed under
         if identity && a.ident.is_none() {
             a.ident = qd.ident.clone();
+        }
+        if leaves_scales(qd, &a)? {
+            keyed::release(home, key, cplan, orig, a);
+            return Ok(());
         }
         // D2926: a partial reader's start (`run_counted`) whose program would not serve the count: today's start instead
         if counted_declines(pstmt, Some(&a)) {

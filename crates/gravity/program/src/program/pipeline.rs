@@ -161,6 +161,8 @@ pub struct Pipeline {
     /// (`effects::Licence::recheck`): an error the statement raises before any row left it is checked by running the
     /// statement again in plan order, every licence denied (exec `runner::recheck`). Not EvalPlanQual's recheck.
     pub recheck: bool,
+    /// An aggregate of the statement's reads a `numeric(p, s)` column at the column's scale (the root pipeline's).
+    pub scaled: bool,
     /// D1922 (the portal-kind fact): this pipeline departs from PostgreSQL's order in a way only a reader that takes every
     /// row cannot see (a drain into the statement's sink runs its probe whole before the first row, where PostgreSQL hands
     /// rows on at their first match). The entry delegates the statement when its reader may stop early (exec admit/entry
@@ -394,11 +396,11 @@ pub(crate) static SLOT_TABLE: [u8; 256] = {
 
 impl Pipeline {
     pub const fn serial(driving_site: i16, ends_in: End, reason: Reason) -> Pipeline {
-        Pipeline { driving_site, ends_in, parallel: Parallel::Ineligible { site: driving_site, reason }, predicted_rows: 0, consumes: &[], consumes_from: &[], claims: ClaimKind::Source, owner: None, admit: None, words: None, topk: None, finish: false, store_row_bytes: 0, build_rows: 0, recheck_skip: false, lazy_for: -1, recheck_hold: false, recheck_hold_epq: false, held_sort: false, held_at: false, recheck: false, whole_read: false, ahead: None, pg_gate: -1, pg_regions: [-1; 4], quiet: false, licence: LicenceStamp::None, gate_tags: None, live_through: -1, rows_of: u16::MAX, build_of: u16::MAX, source_of: u16::MAX, pass_of: u16::MAX, row_width: 0, post: false, first_call: false, end_rate: END_RATE_NONE, end_rows: 0, end_of: u16::MAX, top_rows: 0, holds: None, refills: false, cascade: false }
+        Pipeline { driving_site, ends_in, parallel: Parallel::Ineligible { site: driving_site, reason }, predicted_rows: 0, consumes: &[], consumes_from: &[], claims: ClaimKind::Source, owner: None, admit: None, words: None, topk: None, finish: false, store_row_bytes: 0, build_rows: 0, recheck_skip: false, lazy_for: -1, recheck_hold: false, recheck_hold_epq: false, held_sort: false, held_at: false, recheck: false, scaled: false, whole_read: false, ahead: None, pg_gate: -1, pg_regions: [-1; 4], quiet: false, licence: LicenceStamp::None, gate_tags: None, live_through: -1, rows_of: u16::MAX, build_of: u16::MAX, source_of: u16::MAX, pass_of: u16::MAX, row_width: 0, post: false, first_call: false, end_rate: END_RATE_NONE, end_rows: 0, end_of: u16::MAX, top_rows: 0, holds: None, refills: false, cascade: false }
     }
 
     pub const fn eligible(driving_site: i16, ends_in: End, predicted_rows: u64) -> Pipeline {  
-        Pipeline { driving_site, ends_in, parallel: Parallel::Eligible, predicted_rows, consumes: &[], consumes_from: &[], claims: ClaimKind::Source, owner: None, admit: None, words: None, topk: None, finish: false, store_row_bytes: 0, build_rows: 0, recheck_skip: false, lazy_for: -1, recheck_hold: false, recheck_hold_epq: false, held_sort: false, held_at: false, recheck: false, whole_read: false, ahead: None, pg_gate: -1, pg_regions: [-1; 4], quiet: false, licence: LicenceStamp::None, gate_tags: None, live_through: -1, rows_of: u16::MAX, build_of: u16::MAX, source_of: u16::MAX, pass_of: u16::MAX, row_width: 0, post: false, first_call: false, end_rate: END_RATE_NONE, end_rows: 0, end_of: u16::MAX, top_rows: 0, holds: None, refills: false, cascade: false }
+        Pipeline { driving_site, ends_in, parallel: Parallel::Eligible, predicted_rows, consumes: &[], consumes_from: &[], claims: ClaimKind::Source, owner: None, admit: None, words: None, topk: None, finish: false, store_row_bytes: 0, build_rows: 0, recheck_skip: false, lazy_for: -1, recheck_hold: false, recheck_hold_epq: false, held_sort: false, held_at: false, recheck: false, scaled: false, whole_read: false, ahead: None, pg_gate: -1, pg_regions: [-1; 4], quiet: false, licence: LicenceStamp::None, gate_tags: None, live_through: -1, rows_of: u16::MAX, build_of: u16::MAX, source_of: u16::MAX, pass_of: u16::MAX, row_width: 0, post: false, first_call: false, end_rate: END_RATE_NONE, end_rows: 0, end_of: u16::MAX, top_rows: 0, holds: None, refills: false, cascade: false }
     }
 
     /// KEY-PREDICTED-ROWS road (b): its estimates as the lowering statement's planner gave them.

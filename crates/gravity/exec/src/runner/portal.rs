@@ -384,6 +384,10 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
         if b.plans[plan_idx].as_ref().is_some_and(|s| s.served.is_parallel() || once_store(&s.served) || whole_read(&s.served) || s.served.timezone.is_some()) {
             return Ok(false);
         }
+        // its start takes no scale from a column
+        if b.plans[plan_idx].as_ref().map_or(Ok(false), |s| super::off_scales(&s.served))? {
+            return Ok(false);
+        }
         grant_start();
         let amcx = b.admit_mcx();
         let Backend { execs, plans, next_gen, named_home, .. } = b;
