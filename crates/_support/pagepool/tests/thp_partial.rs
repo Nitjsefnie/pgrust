@@ -142,7 +142,7 @@ fn thp_partial_modes() {
     let got = purge_now(usize::MAX, None);
     assert!(got >= want2, "mode 2: released {got} < the freed runs' {want2}");
     for &p in &freed2 {
-        assert_eq!(resident(p, BLOCK), 0, "mode 2: a free run's pages left the process");
+        assert!(left_process(p, BLOCK), "mode 2: a free run's pages left the process");
     }
     let mut cold = 0;
     assert!(hooks::each(|op, _, _, arg| cold += (op == Op::Madvise && arg == MADV_COLD) as usize), "the syscall log overflowed");
@@ -163,7 +163,7 @@ fn thp_partial_modes() {
         assert_eq!(give_back_any(sa + RUN, RUN, true), -1, "mode 3: part of a superpage in use is kept");
         assert_eq!(give_back_dead(sa + RUN, RUN), 0);
     }
-    assert_eq!((resident(sa + RUN, RUN), resident(sa + 2 * RUN, RUN)), (0, RUN), "the dead part alone left the process");
+    assert!(left_process(sa + RUN, RUN) && resident(sa + 2 * RUN, RUN) == RUN, "the dead part alone left the process");
     assert!(all(sa, RUN, 0xcd) && all(sa + RUN, RUN, 0) && all(sa + 2 * RUN, 8 * MIB - 2 * RUN, 0xcd));
 
     set_thp_partial(0);

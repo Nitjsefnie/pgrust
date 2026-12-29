@@ -77,7 +77,7 @@ fn grow(on: bool, room: usize) {
             assert_eq!(g1.bins.iter().sum::<u64>(), g1.releases, "every release in one bin");
             assert!(g1.max_ns >= g1.ns - g0.ns || g0.releases > 0);
             for &p in &freed {
-                assert_eq!(resident(p, BLOCK), 0, "the free runs' pages left the process");
+                assert!(left_process(p, BLOCK), "the free runs' pages left the process");
             }
         }
     } else {

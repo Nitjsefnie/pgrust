@@ -70,6 +70,13 @@ pub fn resident(p: usize, len: usize) -> usize {
     v.iter().filter(|b| **b & 1 != 0).count() * page
 }
 
+/// Whether `[p, p + len)`, every page of it written before, left the process: khugepaged may since have made one huge page
+/// of a superpage given back in part, whose given-back pages are resident again as zeros.
+pub fn left_process(p: usize, len: usize) -> bool {
+    // SAFETY: the pool's own mapped range, free or dead: nothing writes it.
+    resident(p, len) == 0 || unsafe { core::slice::from_raw_parts(p as *const u8, len) }.iter().all(|&b| b == 0)
+}
+
 /// Write one byte per page.
 pub fn touch(p: usize, len: usize) {
     let page = pagepool::hooks::page_size();
