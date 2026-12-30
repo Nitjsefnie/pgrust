@@ -1409,7 +1409,8 @@
       ],
       "crates/backend/postmaster/launch_backend/Cargo.toml": [
         1.45,
-        5.72
+        5.72,
+        5.84
       ],
       "crates/backend/postmaster/memruntime/Cargo.toml": [
         13.11
@@ -1948,7 +1949,8 @@
       "crates/backend/utils/adt/geo/Cargo.toml": [
         4.45,
         7.14,
-        9.5
+        9.5,
+        5.16
       ],
       "crates/backend/utils/adt/hbafuncs/Cargo.toml": [
         0.14
@@ -2009,7 +2011,8 @@
       ],
       "crates/backend/utils/adt/numeric/Cargo.toml": [
         18.33,
-        12.61
+        12.61,
+        10.28
       ],
       "crates/backend/utils/adt/numutils/Cargo.toml": [
         0.21
@@ -2117,7 +2120,8 @@
         18.48,
         29.37,
         30.59,
-        39.77
+        39.77,
+        39.76
       ],
       "crates/backend/utils/adt/tsquery_rewrite/Cargo.toml": [
         0.24
@@ -2714,7 +2718,8 @@
       "crates/gravity/abi/Cargo.toml": [
         6.23,
         4.38,
-        7.31
+        7.31,
+        7.91
       ],
       "crates/gravity/backend/Cargo.toml": [
         6.19
@@ -2736,7 +2741,8 @@
         38.08,
         61.56,
         67.1,
-        83.9
+        83.9,
+        83.06
       ],
       "crates/gravity/deps/Cargo.toml": [
         0.49
@@ -2758,19 +2764,22 @@
         63.9,
         108.74,
         170.43,
-        172.24
+        172.24,
+        168.08
       ],
       "crates/gravity/expr/Cargo.toml": [
         20.88,
         15.3,
         13.19,
         22.17,
-        27.87
+        27.87,
+        29.54
       ],
       "crates/gravity/fn/Cargo.toml": [
         33.1,
         24.56,
-        36.44
+        36.44,
+        24.79
       ],
       "crates/gravity/hosts/Cargo.toml": [
         53.64,
@@ -2807,7 +2816,8 @@
       ],
       "crates/gravity/lowerv4_it/Cargo.toml": [
         56.75,
-        73.11
+        73.11,
+        104.28
       ],
       "crates/gravity/parallel/Cargo.toml": [
         13.64,
@@ -2887,7 +2897,8 @@
         3.25,
         4.39,
         5.4,
-        3.29
+        3.29,
+        5.47
       ],
       "crates/tpde/elf-mapper/Cargo.toml": [
         1.89
