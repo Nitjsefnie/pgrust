@@ -35,8 +35,7 @@ fn run_rooms(program: &Program, p: usize, grant: Grant, width: u16) -> (u64, u64
         .iter()
         .any(|q| q.kind == ProtoKind::SortMerge && q.pipeline as usize == p && q.peer != NONE);
     let bytes = input_rows(pipe, true).saturating_mul(record(pipe));
-    let bytes = if fixed { bytes } else { 0 };
-    mempolicy::grow::run_rooms(c, width, bytes)
+    mempolicy::grow::run_rooms(c, width, bytes, fixed)
 }
 
 /// `s` with a worker's share at most `ceil` (0: none).

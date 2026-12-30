@@ -58,19 +58,19 @@ pub fn run_ceiling(c: u64, width: u16) -> u64 {
     (c / (width as u64).max(1)).max(c.min(RUN_MIN))
 }
 
-/// The most `RUN_MIN` runs a sort is cut in by plan: more take more passes to merge.
-const SMALL_RUNS: u64 = 64;
+/// The runs a sort is cut in by plan: more take more passes to merge.
+const RUNS: u64 = 64;
 
-/// `run_ceiling`, and what the runs put may hold in memory: a sort of some `bytes` (0: not known, or none that pack) puts
-/// small runs, which lie packed in the rest of `c`.
+/// A worker's part, and what the runs put may hold in memory, for a sort of some `bytes` (0: not known). Rows that pack
+/// (`packs`) lie so in the rest of `c`; others that do not fit `c` go to files whatever a run's size, so they go early.
 #[inline]
-pub fn run_rooms(c: u64, width: u16, bytes: u64) -> (u64, u64) {
-    let rest = c.saturating_sub(RUN_MIN * width as u64);
-    if width < 2 || rest == 0 || bytes == 0 || bytes > SMALL_RUNS * RUN_MIN {
-        (run_ceiling(c, width), 0)
-    } else {
-        (RUN_MIN, rest)
+pub fn run_rooms(c: u64, width: u16, bytes: u64, packs: bool) -> (u64, u64) {
+    let most = run_ceiling(c, width);
+    if width < 2 || bytes == 0 || (bytes <= c && !packs) {
+        return (most, 0);
     }
+    let run = (bytes / RUNS).max(RUN_MIN).min(most);
+    (run, if packs { c.saturating_sub(run * width as u64) } else { 0 })
 }
 
 /// As PostgreSQL budgets the node: one final table (`one_table`) is one budget `c`; a parallel hash build's shared
@@ -103,9 +103,10 @@ mod tests {
         assert_eq!(leader_ceiling(8 * MIB, 8, true, u64::MAX), 8 * MIB);
         assert_eq!(leader_ceiling(8 * MIB, 1, false, u64::MAX), 8 * MIB);
         assert_eq!(leader_ceiling(8 * MIB, 8, false, 16 * MIB), 16 * MIB);
-        let rooms = |c: u64, w, b: u64| { let r = run_rooms(c * MIB, w, b * MIB); (r.0 / MIB, r.1 / MIB) };
-        assert_eq!([rooms(64, 4, 48), rooms(64, 4, 256), rooms(20, 4, 48)], [(4, 48), (4, 48), (4, 4)]);
-        assert_eq!([rooms(64, 4, 257), rooms(64, 4, 0), rooms(64, 1, 48), rooms(16, 4, 48)], [(16, 0), (16, 0), (64, 0), (4, 0)]);
+        let rooms = |c: u64, w, b: u64, packs| { let r = run_rooms(c * MIB, w, b * MIB, packs); (r.0 / MIB, r.1 / MIB) };
+        assert_eq!([(64, 48), (64, 256), (20, 48), (64, 512), (64, 4096)].map(|(c, b)| rooms(c, 4, b, true)), [(4, 48), (4, 48), (4, 4), (8, 32), (16, 0)]);
+        assert_eq!([rooms(64, 4, 0, true), rooms(64, 1, 48, true), rooms(16, 4, 48, true)], [(16, 0), (64, 0), (4, 0)]);
+        assert_eq!([64, 65, 512, 4096].map(|b| rooms(64, 4, b, false)), [(16, 0), (4, 0), (8, 0), (16, 0)]);
         assert_eq!([(64, 4), (64, 1), (64, 32), (8, 4), (2, 4)].map(|(c, w)| run_ceiling(c * MIB, w) / MIB), [16, 64, 4, 4, 2]);
     }
 

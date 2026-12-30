@@ -194,9 +194,10 @@ fn a_sort_of_few_fixed_rows_holds_its_put_runs() {
     let few = sort(1_500_000, vec![merge(2)]);
     assert_eq!([4, 8, 1].map(|w| at(&few, grant, w)), [(4, 48), (4, 32), (64, 0)]);
     assert_eq!(at(&few, Grant { one_sort: false, ..grant }, 4), (64, 0), "a temp_file_limit");
-    assert_eq!(at(&sort(9_000_000, vec![merge(2)]), grant, 4), (16, 0), "many rows");
+    assert_eq!(at(&sort(40_000_000, vec![merge(2)]), grant, 4), (16, 0), "many rows");
     assert_eq!(at(&sort(0, vec![merge(2)]), grant, 4), (16, 0), "no estimate");
-    assert_eq!(at(&sort(1_500_000, vec![merge(gravity_program::protos::NONE)]), grant, 4), (16, 0), "rows with text");
+    let text = |rows| at(&sort(rows, vec![merge(gravity_program::protos::NONE)]), grant, 4);
+    assert_eq!([1_500_000, 4_000_000].map(text), [(16, 0), (4, 0)], "rows with text: in memory, or early to their files");
     let inner = Proto::new(ProtoKind::CoSplit, 1).slot(3).arg(cosplit_arg(0, 1));
     assert_eq!(at(&sort(1_500_000, vec![merge(2), inner]), grant, 4), (64, 0), "a merge join's inner");
 }
