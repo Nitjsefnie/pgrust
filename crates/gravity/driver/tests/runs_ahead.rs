@@ -166,3 +166,37 @@ fn few_rows_and_one_workers_runs_are_read_one_by_one() {
     assert!(open(&table(&[vec![1; 100], vec![1; 100]], 2), merge).is_none());
     assert!(open(&table(&runs(1000), 1), merge).is_none(), "one worker");
 }
+
+/// A worker holds the rows of its own part alone, not those up to the fences around it in every run.
+#[test]
+fn a_part_takes_no_room_for_its_neighbours_rows() {
+    const PROC: u32 = 4072;
+    let held = std::thread::spawn(|| {
+        memledger::bind_backend(PROC, 9000 + PROC);
+        memledger::statement_begin();
+        let stmt = memledger::charge::context().0;
+        let o = memledger::charge::op_begin(stmt, memledger::Kind::Sort as u32, 0);
+        // 70 runs of 64 KiB
+        let runs: Vec<Vec<u64>> = (0..70u64)
+            .map(|r| (0..4096).map(|i| i * 70 + r).collect())
+            .collect();
+        let mut t = table(&runs, 3);
+        t.set_owner(0, Some(o));
+        let before = memledger::charge::usage(o).held;
+        let mut r = open(&t, merge).expect("parts");
+        let mut buf = [0u8; 4096];
+        r.read(&mut buf).unwrap();
+        let held = memledger::charge::usage(o).held - before;
+        drop(r);
+        drop(t);
+        memledger::charge::op_end(o);
+        let _ = memledger::statement_end();
+        memledger::unbind_backend();
+        held
+    })
+    .join()
+    .unwrap();
+    // three workers, each a part and its merged copy
+    let most = 3 * (2 << 20) * 5 / 4;
+    assert!(held > 3 << 20 && held <= most, "{held} of {most}");
+}

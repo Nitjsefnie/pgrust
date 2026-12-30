@@ -18,6 +18,9 @@ const PART: u64 = 1 << 20;
 const MAX_RUNS: u32 = 128;
 const MAX_FENCES: usize = 1 << 18;
 
+/// A worker's room for a part's rows before it merges them: the part and an eighth, since the parts are cut at fences.
+const ROOM: usize = (PART + PART / 8) as usize / 8;
+
 struct Part {
     src: ChargedVec<u64>,
     out: ChargedVec<u64>,
@@ -210,7 +213,15 @@ impl Plan {
             let short = || Error::host("gravity: spill: a run ahead ends before its fences' rows");
             let recs = self.table().run_records(self.slot, run, Some(lo))?;
             let at = src.len();
-            src.with_vec(|v| recs.ok_or_else(short)?.append(f.raw_at(hi) - base, v))?; // alloc: Exec charged s.owner
+            let bytes = f.raw_at(hi) - base;
+            src.with_vec(|v| {
+                let need = v.len() + bytes / 8;
+                if need > v.capacity() {
+                    let room = need.max(ROOM).next_multiple_of(ROOM / 9);
+                    v.reserve_exact(room - v.len()); // alloc: Exec charged s.owner
+                }
+                recs.ok_or_else(short)?.append(bytes, v)
+            })?;
             let words = &src[at..];
             // SAFETY: the words as bytes.
             let raw = unsafe {
@@ -233,8 +244,13 @@ impl Plan {
             };
             let from = first.map_or(Ok(0), |cut| place(lo, cut))?;
             let to = past.map_or(Ok(raw.len()), |cut| place(hi - 1, cut))?;
+            // the rows of other parts between the cuts and their fences do not stay: with many runs they are a part's worth
+            src.with_vec(|v| {
+                v.truncate(at + to.max(from) / 8);
+                v.drain(at..at + from / 8);
+            });
             if to > from {
-                of.push((at + from / 8, at + to / 8)); // alloc: Exec
+                of.push((at, src.len())); // alloc: Exec
             }
         }
         let base = src.as_ptr();
