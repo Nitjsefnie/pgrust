@@ -1,0 +1,42 @@
+Parsed test spec with 2 sessions
+
+starting permutation: array write
+step array: create cast (wng_text as numeric[]) with function wng_arr(wng_text, int4, bool); create table wnga(a numeric(5,2)[]); insert into wnga select row('1.23456')::wng_text::numeric(5,2)[]; insert into wng select a[1] from wnga; drop table wnga;
+step write: insert into wngr select sum(p) from wng returning s;
+        s
+---------
+103.83456
+(1 row)
+
+
+starting permutation: held other again
+step held: begin; execute w;
+     s
+------
+102.60
+(1 row)
+
+step other: create cast (wng_text as numeric) with function wng_num(wng_text, int4, bool) as assignment; insert into wng select row('1.23456')::wng_text::numeric(5,2);
+step again: execute w; commit;
+        s
+---------
+103.83456
+(1 row)
+
+
+starting permutation: cast store uncast read write
+step cast: create cast (wng_text as numeric) with function wng_num(wng_text, int4, bool) as assignment;
+step store: insert into wng select row('1.23456')::wng_text::numeric(5,2);
+step uncast: drop cast (wng_text as numeric);
+step read: select sum(p) from wng;
+      sum
+---------
+103.83456
+(1 row)
+
+step write: insert into wngr select sum(p) from wng returning s;
+        s
+---------
+103.83456
+(1 row)
+

@@ -165,7 +165,10 @@ pub fn off_scale(e: &types_error::PgError) -> bool {
 /// column (the plan-order form of a statement may be refused where this one answers), else in plan order.
 pub fn run_again<T>(off_scale: bool, count: u64, f: impl FnOnce() -> T) -> T {
     match off_scale {
-        true => gravity_decompose::effects::unscaled(f),
+        true => {
+            super::off_scale_met();
+            gravity_decompose::effects::unscaled(f)
+        }
         false => plan_order_for(count, f),
     }
 }

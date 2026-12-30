@@ -3,9 +3,10 @@ use std::cell::Cell;
 use cache_syscache::cacheinfo::CASTSOURCETARGET;
 use types_core::catalog::NUMERICOID;
 use types_rel::AccessShareLock;
-use types_scan::scankey::{BTEqualStrategyNumber, ScanKeyData};
 
 use super::*;
+
+const NUMERICARRAYOID: types_core::Oid = 1231;
 
 thread_local! {
     static KNOWN: Cell<Option<bool>> = const { Cell::new(None) };
@@ -20,26 +21,26 @@ fn forget_here() {
 }
 
 /// Whether a `numeric(p, s)` column may hold a value of another scale: only a user's cast function that takes the typmod
-/// is trusted to apply it (parse_coerce.c).
+/// is trusted to apply it (parse_coerce.c), to an array's elements too.
 pub fn other_scales(mcx: Mcx<'_>) -> PgResult<bool> {
+    // a statement whose locks its transaction holds accepts none, and its snapshot may see what a new cast has stored
+    inval::local::AcceptInvalidationMessages()?;
     if let Some(known) = KNOWN.get() {
         return Ok(known);
     }
     mcx::register_thread_reuse_hook(forget_here);
     inval::invalidate::CacheRegisterSyscacheCallback(CASTSOURCETARGET, forget, Datum::null())?;
     let rel = table::table_open(mcx, CastRelationId, AccessShareLock)?;
-    let mut key = ScanKeyData::empty();
-    key.sk_attno = 3; // casttarget
-    key.sk_strategy = BTEqualStrategyNumber;
-    key.sk_func = fmgr_seams::fmgr_info::call(types_core::fmgr::F_OIDEQ)?;
-    key.sk_argument = Datum::from_oid(NUMERICOID);
     let mut found = false;
-    let mut scan = genam::systable_beginscan(mcx, &rel, 0, false, None, &[key])?;
+    let mut scan = genam::systable_beginscan(mcx, &rel, 0, false, None, &[])?;
     while let Some(tup) = genam::systable_getnext(mcx, &mut scan)? {
         let mut null = false;
-        // SAFETY: castfunc is a fixed NOT NULL column of pg_cast.
-        let f = unsafe { types_tuple::heap_getattr(tup, 4, rel.descr(), &mut null) }.as_oid();
-        found |= f >= types_core::catalog::FirstNormalObjectId && lsyscache::get_func_nargs(f)? > 1;
+        // SAFETY: casttarget and castfunc are fixed NOT NULL columns of pg_cast.
+        let [to, f] = [3, 4]
+            .map(|a| unsafe { types_tuple::heap_getattr(tup, a, rel.descr(), &mut null) }.as_oid());
+        let trusted = f >= types_core::catalog::FirstNormalObjectId
+            && [NUMERICOID, NUMERICARRAYOID].contains(&to);
+        found |= trusted && lsyscache::get_func_nargs(f)? > 1;
     }
     genam::systable_endscan(mcx, scan)?;
     rel.close(AccessShareLock)?;

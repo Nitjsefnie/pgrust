@@ -21,8 +21,6 @@ table = { workspace = true }
 genam = { workspace = true }
 inval = { workspace = true }
 lsyscache = { workspace = true }
-fmgr_seams = { workspace = true }
-types_scan = { workspace = true }
 types_tuple = { workspace = true }
 catalog = { workspace = true }
 catalog_indexing = { workspace = true }

@@ -13821,7 +13821,6 @@ dependencies = [
  "catalog",
  "catalog_indexing",
  "datum",
- "fmgr_seams",
  "format_type",
  "genam",
  "heaptuple",
@@ -13834,7 +13833,6 @@ dependencies = [
  "types_core",
  "types_error",
  "types_rel",
- "types_scan",
  "types_tuple",
 ]
 

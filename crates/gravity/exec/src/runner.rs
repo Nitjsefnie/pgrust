@@ -66,5 +66,5 @@ use self::plan::*;
 use self::twopass::*;
 pub use self::producers::*;
 pub use self::keys::*;
-pub use self::scales::off_scales;
+pub use self::scales::{off_scale_met, off_scales};
 pub use self::recheck::{ahead_tagged, in_plan_order, note_recheck, note_tag_refused, off_scale, plan_order, plan_order_for, recheck_line, rechecked, rechecks, reruns, run_again, surfaces_over_refusal, tag_refusal_of, tag_refused, tag_stands, take_key_ties, PlState};

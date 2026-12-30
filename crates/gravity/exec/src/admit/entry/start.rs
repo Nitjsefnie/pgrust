@@ -93,3 +93,27 @@ pub(super) fn start_unlicensed(h: QueryDescHandle, eflags: i32) -> PgResult<()> 
         r
     }
 }
+
+/// v5 errorhold: a licensed program's error before any row that `recheck` could not re-run in plan order is a refusal
+/// (`RECHECK`), never an error PostgreSQL's order may not raise; a resource error is the statement's
+/// (`runner::surfaces_over_refusal`). Any other error is the statement's as it is.
+/// D3620: out of line, so `run_entry`'s frame (on every nested statement's stack path) does not hold its locals.
+#[inline(never)]
+pub(super) fn unrechecked(
+    qd: &QueryDesc,
+    e: Box<types_error::PgError>,
+) -> Box<types_error::PgError> {
+    if crate::runner::off_scale(&e) {
+        crate::runner::off_scale_met();
+    }
+    const RECHECK: &str = "recheck: a licensed departure raised before any row and its plan-order run cannot start here";
+    let licensed = crate::runner::reruns(&e)
+        && qd
+            .serve
+            .as_ref()
+            .is_some_and(|s| s.sent == 0 && crate::runner::rechecks(&s.a, qd.plannedstmt()));
+    if licensed && !crate::runner::surfaces_over_refusal(&e) {
+        return crate::runner::refused(RECHECK);
+    }
+    e
+}
