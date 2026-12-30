@@ -412,8 +412,10 @@ extern "C" fn tune_allocator() {
         !v.is_null() && core::ffi::CStr::from_ptr(v).to_bytes() == b"1"
     };
     // ALLOC-LADDER (c) / D4321 step 1: pgrust's own arenas (general + the cache arena) with the counting commit
-    // callback, before mimalloc's first arena (PGRUST_ALLOC_ARENAS=0 keeps mimalloc's own)
-    let _ = allocarena::install();
+    // callback, before mimalloc's first arena (PGRUST_ALLOC_ARENAS=0 keeps mimalloc's own). Only while mimalloc serves, not
+    // the page pool: an arena's tables take 340 KiB before its first block
+    let pool = main_main::pool_allocates();
+    let _ = !pool && allocarena::install();
     // REUSE BEFORE RELEASE (default off): general heaps take the cache arena's committed free slices
     // before fresh ones of their own arenas
     if is_1(c"PGRUST_REUSE_BEFORE_RELEASE") {
@@ -445,8 +447,6 @@ extern "C" fn tune_allocator() {
     // D3243 diagnostic (PGRUST_ALLOC_COUNT=1): the global allocator counts its live blocks at mimalloc's usable size from
     // its first block on, for the census / watchdog split of RSS into live blocks and the rest. A relaxed load per call
     // when off; on, an atomic add on the thread's counter shard and an mi_usable_size per block.
-    // pphatch: PoolAlloc's arms only while it serves (under the hatch, mimalloc's, as without the feature)
-    let pool = main_main::pool_allocates();
     if is_1(c"PGRUST_ALLOC_COUNT") {
         #[cfg(feature = "pagepool-global")]
         if pool {
