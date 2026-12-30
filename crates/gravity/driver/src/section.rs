@@ -1552,8 +1552,7 @@ impl Entry {
         // option c': a set operation side's worker regions bind inside a reservation of its rows bound (0 = none)
         // D2894: or of the breaker's PostgreSQL floor where it passes the worker's modeled share (`grow::floor_reserve`)
         let (mut reserve, mut floor) = crate::mem::grow::share_reserve(&p, stmt.map(|s| s.grant), split.worker.bytes as u64, width, false);
-        // each worker's own ceiling (`grant::ceiling_of`): its partial's grows' bound, as each PostgreSQL worker's work_mem
-        let worker_ceil = stmt.map_or(0, |s| crate::mem::grant::ceiling_of(s.grant, &p));
+        let worker_ceil = stmt.map_or(0, |s| crate::mem::grant::worker_ceiling(&program, pipeline, s.grant, width));
         let worker_fault = crate::mem::grow::Fault::every(stmt.map_or(0, |s| s.grant.spill_every)).with_revoke_every(stmt.map_or(0, |s| s.grant.revoke_every)).with_refuse_debt(stmt.is_some_and(|s| s.grant.refuse_debt));
         // C10 / NR-1: `WorkerSlot::share_spills`, `share_debt`
         let worker_holds = if program.lowered() { p.holds() } else { None };
@@ -1567,6 +1566,7 @@ impl Entry {
         } else {
             split.worker.bytes
         };
+        reserve = crate::mem::grow::in_place_cap(reserve, worker_ceil); // a run grown in place reads its reservation alone
         // the ordinals past this width hold no partial (a section's partials merge or spill at its close): a share-budgeted
         // section gives their share regions back first, so its own workers' shares (the breaker cut `width` ways) fit G as the
         // footprint counts them, not beside an earlier wider section's regions (a union's arms at widths 3 then 2 drew a

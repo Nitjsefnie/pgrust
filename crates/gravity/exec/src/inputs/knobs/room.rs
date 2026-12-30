@@ -20,16 +20,18 @@ pub static KNOBS: &[Knob] = &[
 pub(crate) fn granted_memory(width: u16) -> Grant {
     let work_mem = (guc_tables::vars::work_mem.read() as i64).max(64) as u64;
     let per = Grant::of(crate::inputs::hash_mem::hash_memory_limit());
-    // each breaker's ceiling, whatever the grant: PostgreSQL's own budget for its node (a Sort work_mem, a hash node
+    // each breaker's ceiling, whatever the grant: PostgreSQL's budget for its node (a Sort work_mem, a hash node
     // hash_mem) per participant, past which it spills (`gravity_driver::ceiling_of`)
     let knobs = super::grant::grant_knobs();
+    let one_sort = !gravity_hosts::worker_arm::temp_file_limited();
+    let faults = |g: Grant| Grant { one_sort, ..g.with_spill_every(knobs.spill_every).with_revoke_every(knobs.revoke_every).with_refuse_debt(knobs.refuse_debt) };
     if let Some(mb) = knobs.grant_mb {
-        return Grant::of(mb << 20).with_ceilings(work_mem << 10, per.bytes).with_spill_every(knobs.spill_every).with_revoke_every(knobs.revoke_every).with_refuse_debt(knobs.refuse_debt);
+        return faults(Grant::of(mb << 20).with_ceilings(work_mem << 10, per.bytes));
     }
     let w = width.max(1) as u64;
     // D2587: each participant's share at least PostgreSQL's own budget for its node (a Sort work_mem, a hash node hash_mem):
     // one node's, not the width's (`Grant::split_at_least` floors the leader's share and each worker's own share at it)
-    Grant::of(per.bytes.saturating_mul(w)).with_floors(work_mem << 10, per.bytes).with_ceilings(work_mem << 10, per.bytes).with_spill_every(knobs.spill_every).with_revoke_every(knobs.revoke_every).with_refuse_debt(knobs.refuse_debt)
+    faults(Grant::of(per.bytes.saturating_mul(w)).with_floors(work_mem << 10, per.bytes).with_ceilings(work_mem << 10, per.bytes))
 }
 
 /// Grow mode (`pgrust.gravity_grow`): whether work_mem was set, its source past the boot default (a SET, postgresql.conf,
@@ -86,5 +88,24 @@ mod width_tests {
         assert_eq!(bound_width(300, 400, 255), (255, Some("the driver's partial slots")));
         assert_eq!(bound_width(8, 16, 255), (8, None));
         assert_eq!(bound_width(0, 16, 255), (0, None));
+    }
+}
+
+#[cfg(test)]
+mod grant_tests {
+    use guc_tables::{vars, GucVarAccessors};
+    use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+    #[test]
+    fn a_temp_file_limit_keeps_each_sort_worker_its_work_mem() {
+        static LIMIT: AtomicI32 = AtomicI32::new(-1);
+        vars::work_mem.install_if_absent(GucVarAccessors { get: || 65536, set: |_| {} });
+        vars::hash_mem_multiplier.install_if_absent(GucVarAccessors { get: || 2.0, set: |_| {} });
+        vars::temp_file_limit.install_if_absent(GucVarAccessors { get: || LIMIT.load(Relaxed), set: |v| LIMIT.store(v, Relaxed) });
+        let one_sort = |kb| {
+            vars::temp_file_limit.write(kb);
+            super::granted_memory(4).one_sort
+        };
+        assert_eq!([-1, 0, 1024, -1].map(one_sort), [true, false, false, true]);
     }
 }

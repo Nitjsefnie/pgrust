@@ -1,6 +1,8 @@
 /// CHOSEN, not tuned: growth doubles from it in place (2 MiB to 2 GiB in ten commits).
 pub const START_BYTES: u64 = 2 << 20;
 
+const RUN_MIN: u64 = 4 << 20;
+
 /// A T1's table, side words and chain words must fit the start past its header, so the start holds four `t1_bytes`.
 #[inline]
 pub fn start_bytes(share: u32, t1_bytes: u64) -> u32 {
@@ -50,6 +52,12 @@ pub fn ceiling(budget: u64, share_cap: u64, max: u64) -> u64 {
     }
 }
 
+/// A worker's part of the budget `c` a parallel sort holds.
+#[inline]
+pub fn run_ceiling(c: u64, width: u16) -> u64 {
+    (c / (width as u64).max(1)).max(c.min(RUN_MIN))
+}
+
 /// As PostgreSQL budgets the node: one final table (`one_table`) is one budget `c`; a parallel hash build's shared
 /// table or a merge of the participants' runs is (width + 1) x `c` at width >= 2, at most `max`. Serially `c`.
 #[inline]
@@ -63,7 +71,7 @@ pub fn leader_ceiling(c: u64, width: u16, one_table: bool, max: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{ceiling, grow_to, leader_ceiling, spills_at_ceiling, start_bytes, work_from_grant, START_BYTES};
+    use super::{ceiling, grow_to, leader_ceiling, run_ceiling, spills_at_ceiling, start_bytes, work_from_grant, START_BYTES};
 
     const MIB: u64 = 1 << 20;
 
@@ -80,6 +88,7 @@ mod tests {
         assert_eq!(leader_ceiling(8 * MIB, 8, true, u64::MAX), 8 * MIB);
         assert_eq!(leader_ceiling(8 * MIB, 1, false, u64::MAX), 8 * MIB);
         assert_eq!(leader_ceiling(8 * MIB, 8, false, 16 * MIB), 16 * MIB);
+        assert_eq!([(64, 4), (64, 1), (64, 32), (8, 4), (2, 4)].map(|(c, w)| run_ceiling(c * MIB, w) / MIB), [16, 64, 4, 4, 2]);
     }
 
     /// Grow mode: the start is the estimate (no 64 MiB grant floor), at least one region start, at most the GUCs' grant;

@@ -1,4 +1,6 @@
 #![allow(unsafe_code)]
+mod one_sort;
+pub use one_sort::*;
 use core::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,8 +50,9 @@ pub struct Grant {
     /// cap on a road a SPILL-DEBT row names is refused (`grow::Fault`), as the pool refuses one; false = off (`of`). A
     /// test lever, never product surface. A trim keeps it.
     pub refuse_debt: bool,
-    /// D4043: the pool's trim (`trimmed`) with no floors given back (`with_floors` clears it): its breakers' shares are its
-    /// own bytes' split, no learned start raises them (`share_of`). false: `of`, and an estimate's grant with its floors.
+    pub one_sort: bool, // a parallel sort's workers hold one work_mem together, not one each; a trim keeps it
+    /// D4043: the pool's trim with no floors given back (`with_floors` clears it): its breakers' shares are its own bytes'
+    /// split, no learned start raises them (`share_of`).
     pub trimmed: bool,
     /// Grow mode (`pgrust.gravity_grow`, read once at the admission): the grant is the statement's estimate
     /// start (`mempolicy::grow::grow_want`: no grant floor), every hash breaker starts small
@@ -102,7 +105,7 @@ pub fn image_cut(share: u32) -> u32 {
 
 impl Grant {
     pub const fn of(bytes: u64) -> Grant {
-        Grant { bytes, sort_floor: 0, hash_floor: 0, sort_ceil: 0, hash_ceil: 0, exact: 0, start: StartSize::Small, spill_every: 0, revoke_every: 0, owner_wall: 0, refuse_debt: false, trimmed: false, grow: false }
+        Grant { bytes, sort_floor: 0, hash_floor: 0, sort_ceil: 0, hash_ceil: 0, exact: 0, start: StartSize::Small, spill_every: 0, revoke_every: 0, owner_wall: 0, refuse_debt: false, one_sort: false, trimmed: false, grow: false }
     }
 
     /// `self` in grow mode (`grow`) or not.
@@ -154,7 +157,7 @@ impl Grant {
     /// The pool's trim of `self` to `bytes`: no floors (as `of`), its ceilings, exact sizing, start, owner wall, test
     /// fault and grow mode kept; marked `trimmed` (D4043: its shares are its own bytes' split).
     pub const fn trimmed(self, bytes: u64) -> Grant {
-        Grant { exact: self.exact, sort_ceil: self.sort_ceil, hash_ceil: self.hash_ceil, start: self.start, spill_every: self.spill_every, revoke_every: self.revoke_every, owner_wall: self.owner_wall, refuse_debt: self.refuse_debt, trimmed: true, grow: self.grow, ..Grant::of(bytes) }
+        Grant { exact: self.exact, sort_ceil: self.sort_ceil, hash_ceil: self.hash_ceil, start: self.start, spill_every: self.spill_every, revoke_every: self.revoke_every, owner_wall: self.owner_wall, refuse_debt: self.refuse_debt, one_sort: self.one_sort, trimmed: true, grow: self.grow, ..Grant::of(bytes) }
     }
 
     /// exactsize B1 (`EXACT_BUILD`).
@@ -1846,14 +1849,12 @@ pub struct PoolStats {
 }
 
 /// The one divisor (S2): pipeline `pipeline`'s shares at `grant` over `width`; every reservation and opened limit reads it.
-/// D2587: a breaker's part is at least its kind's PostgreSQL budget (`Grant::floor_of`) up to its modeled need (D2894,
-/// `charged_floor`), so the reservation covers the floors too.
+/// D2587: a breaker's part is at least its kind's PostgreSQL budget up to its modeled need (D2894, `charged_floor`).
 pub fn share(program: &gravity_program::Program, pipeline: usize, grant: Grant, width: u16) -> Split {
     share_with(program, pipeline, grant, width, crate::node::program_images(program))
 }
 
-/// `share` with the program's `node::program_images` already read (it walks every pipeline): a Node's `lives::Schedule`
-/// holds it, `footprint` and exec's run-time bits bind (runner/plan.rs `Bound`) read it once per program.
+/// `share` with the program's `node::program_images` already read (it walks every pipeline).
 pub fn share_with(program: &gravity_program::Program, pipeline: usize, grant: Grant, width: u16, images: bool) -> Split {
     share_of(program, pipeline, &program.pipelines[pipeline], grant, width, images)
 }
@@ -1868,7 +1869,7 @@ pub(crate) fn share_of(program: &gravity_program::Program, p: usize, pipe: &grav
         return grant.split_capped(live, width.max(1), false, 0, 0, floor, floor);
     }
     if grant.grow {
-        return grow_share(program, pipe, grant, width, images);
+        return held_to(grow_share(program, pipe, grant, width, images), worker_ceiling(program, p, grant, width));
     }
     let budget = floor_for(grant, pipe);
     let floor = pipe.breaker().map_or(0, |b| charged_floor(budget, b.kind, pipe, grant));
@@ -1894,7 +1895,7 @@ pub(crate) fn share_of(program: &gravity_program::Program, p: usize, pipe: &grav
     };
     let (live, width) = (program.slots.share_live(pipe.produces()), width.max(1));
     match (ceiling_of(grant, pipe), pipe.breaker()) {
-        (c, Some(b)) if c != 0 => grant.split_capped(live, width, images, floor, wf, c, leader_ceiling(c, width, b.kind)),
+        (c, Some(b)) if c != 0 => held_to(grant.split_capped(live, width, images, floor, wf, c, leader_ceiling(c, width, b.kind)), worker_ceiling(program, p, grant, width)),
         _ => grant.split_within(live, width, images, floor, wf, top_share_cap(pipe)),
     }
 }
@@ -1953,7 +1954,6 @@ pub fn leader_ceiling(c: u64, width: u16, kind: gravity_abi::breaker::BreakerKin
     mempolicy::grow::leader_ceiling(c, width, matches!(kind, HashAgg | Distinct), crate::mem::grow::MAX_REGION)
 }
 
-/// The first bytes a breaker region that starts small commits: the memory policy's (`mempolicy::grow::START_BYTES`).
 pub use mempolicy::grow::START_BYTES;
 
 /// `PGRUST_GRAVITY_START` (developer, read once per process), the A/B override of `decide_start`: `share` = every

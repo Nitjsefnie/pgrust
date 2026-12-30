@@ -143,3 +143,88 @@ fn the_forced_spill_fault_refuses_every_nth_room_ask() {
     assert!(f2 > 0 && r2 >= f2, "forced refusals spilled: {f2} forced, {r2} refused");
     assert!(second > every, "kept more than at every ask: {second} vs {every}");
 }
+
+/// A parallel sort's workers hold one work_mem together, each run at least 4 MiB; serial, or under a `temp_file_limit`
+/// (`one_sort` off), each its own.
+#[test]
+fn a_parallel_sorts_workers_share_one_work_mem() {
+    use gravity_driver::mem::grant::{share, worker_ceiling};
+    use gravity_abi::breaker::{BreakerKind, Spill};
+    use gravity_program::protos::{cosplit_arg, cosplit_window_arg, Proto, ProtoKind, V4Descs};
+    let mut p = p_grow_in(4);
+    let gravity_program::End::Breaker(b) = &mut p.pipelines[0].ends_in else { panic!("a breaker") };
+    (b.kind, b.spill) = (BreakerKind::Sort, Spill::Runs);
+    let each = Grant::of(1024 * MIB).with_floors(64 * MIB, 64 * MIB).with_ceilings(64 * MIB, 64 * MIB);
+    let one = Grant { one_sort: true, ..each };
+    let at = |p: &gravity_program::Program, g: Grant, w: u16| (worker_ceiling(p, 0, g, w) / MIB, share(p, 0, g, w).worker.bytes as u64 / MIB);
+    assert_eq!(at(&p, each, 4), (64, 64));
+    assert_eq!([4, 8, 32].map(|w| at(&p, one, w)), [(16, 16), (8, 8), (4, 4)]);
+    assert_eq!(at(&p, one, 1).0, 64);
+    assert_eq!(at(&p, one.trimmed(1024 * MIB), 4).0, 16);
+    assert_eq!(share(&p, 0, one, 4).breaker, share(&p, 0, each, 4).breaker);
+    let merge = |arg| V4Descs::new(vec![Proto::new(ProtoKind::CoSplit, 1).slot(3).arg(arg)]);
+    p.set_v4(&merge(cosplit_arg(0, 1)));
+    assert_eq!(at(&p, one, 4), at(&p, each, 4), "a merge join's inner is cut only in memory");
+    for other in [cosplit_arg(3, 1), cosplit_window_arg(0, 1)] {
+        p.set_v4(&merge(other));
+        assert_eq!(at(&p, one, 4), (16, 16));
+    }
+    assert_eq!(at(&p, one.with_grow(true), 4), (16, 16));
+    p.pipelines[0].top_rows = 1 << 19;
+    assert!(at(&p, one, 4).0 > 16 && at(&p, one, 4) == at(&p, each, 4), "a top's rows are bounded already");
+}
+
+static RUN_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A sort run grown in place (`region_grow_place`) until it is refused, as kernels sort `sort_grow` asks.
+unsafe extern "C-unwind" fn k_place(ctx: *mut gravity_abi::Ctx) -> i64 {
+    let mut len = 0;
+    loop {
+        match gravity_abi::program::region_grow_place(ctx, 8, len) {
+            0 => break,
+            n => len = n,
+        }
+    }
+    RUN_BYTES.fetch_max(len, Ordering::Relaxed);
+    gravity_abi::status::DONE
+}
+
+struct NoMerge;
+impl gravity_driver::Merge for NoMerge {
+    fn merge_into(&self, _: &mut gravity_driver::State<'_>, _: gravity_driver::Partial<'_>) -> gravity_driver::Result<()> {
+        Ok(())
+    }
+}
+
+/// The run a parallel sort's worker grows ends at its part of work_mem, in a parked region of a whole one too.
+#[test]
+fn a_workers_run_grows_to_its_part_of_work_mem() {
+    use gravity_abi::breaker::{BreakerKind, Spill};
+    use gravity_program::{Code, End, Layout, OutCol, Pipeline, Program, Reason, SiteDesc, WritePlan};
+    let _l = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    REGIONS.trim();
+    let st = gravity_program::Arena::new(1 << 12);
+    let out = [OutCol::new("n", 20, -1, 8, true)];
+    let layout = Layout { nsites: 1, out_natts: 1, out_rows: 4, scratch_bytes: 0, exec_bytes: 0 };
+    let End::Breaker(mut b) = p_grow_in(4).pipelines[0].ends_in else { panic!("a breaker") };
+    (b.kind, b.spill) = (BreakerKind::Sort, Spill::Runs);
+    let code = Code::mapped(k_place, 0, Box::new(()));
+    let pipes = [(Pipeline::eligible(0, End::Breaker(b), 1000), code), (Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite), Code::hand(k_emit_grow))];
+    let program = Arc::new(Program::with_pipelines(layout, &[SiteDesc::range_source(st.handle(), 2001, &[1, 2])], &out, WritePlan::SELECT, pipes));
+    let each = Grant::of(1024 * MIB).with_floors(64 * MIB, 64 * MIB).with_ceilings(64 * MIB, 64 * MIB);
+    let one = Grant { one_sort: true, ..each };
+    let grown = |grant| {
+        let (mut derive, mut entry, flag, mut sink) = (FakeDerive::ranges(RangeTable::new(BLOCKS, PER_BLOCK)), Entry::new(4), AtomicU8::new(0), LegSink::new());
+        let mut b = binding(&[0], &NULLS, &mut sink, &flag);
+        let mut exec = entry.start(None, &program, &mut derive, &mut b, lease(grant)).unwrap();
+        let open = entry.open_section(&mut exec, &b, &mut derive, 0, 4).unwrap();
+        RUN_BYTES.store(0, Ordering::Relaxed);
+        for o in 0..4 {
+            open.run_claim(o, gravity_abi::MorselRange::new(o as u64, o as u64 + 1)).unwrap();
+        }
+        entry.close_section(open, &mut b, &NoMerge, true).unwrap();
+        entry.end(exec, true);
+        RUN_BYTES.load(Ordering::Relaxed) / MIB
+    };
+    assert_eq!([one, each, one].map(grown), [16, 64, 16]);
+}
