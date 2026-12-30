@@ -780,8 +780,8 @@
     17781
   ],
   "crates/_support/memledger/src/charge.rs": [
-    35688,
-    105510
+    35590,
+    105351
   ],
   "crates/_support/memledger/src/charged_vec.rs": [
     3401,
@@ -984,8 +984,8 @@
     5346
   ],
   "crates/_support/pagepool/src/small.rs": [
-    10320,
-    36905
+    10135,
+    36254
   ],
   "crates/_support/pagepool/src/span.rs": [
     14383,
