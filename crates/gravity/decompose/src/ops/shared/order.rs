@@ -459,7 +459,7 @@ pub fn is_const(proj: Option<&NodeList<'_>>, c: Col) -> bool {
 
 /// Whether `p`'s rows lead with `want` (a column, direction and null placement each): a wanted key that is a
 /// constant of the projection, repeats an earlier wanted key or equals an order key already passed needs no key of
-/// its own; the rest consume the order's keys in sequence.
+/// its own, unless the order names it next (one column under two collations); the rest consume the order's keys in sequence.
 pub fn leads_with(o: &Order, proj: Option<&NodeList<'_>>, want: &[OrderKey], dirs: bool) -> bool {
     leads_with_fams(o, proj, want, &[], dirs)
 }
@@ -473,13 +473,13 @@ pub fn leads_with_fams(o: &Order, proj: Option<&NodeList<'_>>, want: &[OrderKey]
     let same = |f: u32, a: Col, b: Col| if f == 0 { o.same(a, b) } else { a == b };
     let mut j = 0;
     for (i, w) in want.iter().enumerate() {
-        let passed = o.keys()[..j].iter().enumerate().any(|(m, x)| o.fams[m] == fam(i) && same(fam(i), x.col, w.col));
-        if is_const(proj, w.col) || want[..i].iter().enumerate().any(|(m, x)| fam(m) == fam(i) && same(fam(i), x.col, w.col)) || passed {
+        if o.keys().get(j).is_some_and(|x| o.fams[j] == fam(i) && same(fam(i), x.col, w.col) && (!dirs || (x.desc == w.desc && x.nulls_first == w.nulls_first))) {
+            j += 1;
             continue;
         }
-        match o.keys().get(j) {
-            Some(x) if o.fams[j] == fam(i) && same(fam(i), x.col, w.col) && (!dirs || (x.desc == w.desc && x.nulls_first == w.nulls_first)) => j += 1,
-            _ => return false,
+        let passed = o.keys()[..j].iter().enumerate().any(|(m, x)| o.fams[m] == fam(i) && same(fam(i), x.col, w.col));
+        if !(is_const(proj, w.col) || want[..i].iter().enumerate().any(|(m, x)| fam(m) == fam(i) && same(fam(i), x.col, w.col)) || passed) {
+            return false;
         }
     }
     true

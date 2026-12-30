@@ -64,3 +64,19 @@ fn a_record_image_order_is_matched_only_under_its_family() {
     sorted.dump(&mut s).unwrap();
     assert_eq!(s, "1+,2+@3194");
 }
+
+/// `ORDER BY t COLLATE "C", d, t DESC, id`: the two columns of `t` are equal in every row, and the sort names both.
+#[test]
+fn a_column_sorted_under_two_collations_is_consumed_twice() {
+    // a projection finds both keys in the first column
+    for second in [1, 3] {
+        let mut sorted = Order::NONE;
+        for c in [1, 2, second, 4] {
+            sorted.push(key(c));
+        }
+        sorted.push_eq(Col::outer(1), Col::outer(3));
+        assert!(leads_with(&sorted, None, &[key(1), key(2), key(3), key(4)], true));
+        assert!(leads_with(&sorted, None, &[key(1), key(3), key(2)], true), "a repeated key the sort does not name next needs none");
+        assert!(!leads_with(&sorted, None, &[key(1), key(2), key(4)], true));
+    }
+}
