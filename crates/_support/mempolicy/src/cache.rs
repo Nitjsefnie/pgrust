@@ -20,6 +20,12 @@ pub fn part_cache_sizer(broker: bool, ladder: bool) -> Sizer {
     }
 }
 
+/// The cache's own size where no setting names one: the machine's share `cap`, at most a quarter of shared_buffers (0 =
+/// unknown), so that a server's caches stay in proportion to the one memory setting its owner knows.
+pub fn part_cache_derived(cap: u64, shared: u64) -> u64 {
+    if shared == 0 { cap } else { cap.min(shared / 4) }
+}
+
 /// A server setting is the cache's minimum: the broker's target never takes it under.
 pub fn part_cache_budget(server: Option<u64>, target: Option<u64>, derived: impl FnOnce() -> u64) -> u64 {
     match target {

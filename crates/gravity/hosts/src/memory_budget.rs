@@ -351,11 +351,10 @@ fn part_cache_floor() -> u64 {
     crate::ops::scan::pgrc::residency::part_cache_server_bytes().map_or(in_use, |b| in_use.max(b))
 }
 
-/// Today's budget as `residency::arm_part_cache` last set it; before any statement armed it, the auto cap it would set
-/// (`cost::part_cache_cap` over RAM and the pool as armed now).
+/// Today's budget as `residency::arm_part_cache` last set it; before any statement armed it, the auto cap it would set.
 fn part_cache_cap() -> u64 {
     match pgrc_read::partcache::budget() {
-        u64::MAX => crate::dict::text_hosts::reuse::store_bytes(gravity_program::cost::part_cache_cap) as u64,
+        u64::MAX => crate::ops::scan::pgrc::residency::part_cache_auto(),
         b => b,
     }
 }

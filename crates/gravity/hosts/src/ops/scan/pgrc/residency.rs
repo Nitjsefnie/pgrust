@@ -395,7 +395,7 @@ impl Removed {
     }
 }
 
-/// D3003: the pgrc part cache's budget option (MB; -1 = auto, `cost::part_cache_cap`; 0 = nothing kept across statements
+/// D3003: the pgrc part cache's budget option (MB; -1 = auto, `part_cache_auto`; 0 = nothing kept across statements
 /// past the parts in use). D3675: a server-level setting (PGC_SIGHUP, `inputs::part_cache_server_mb`): one budget for
 /// every session.
 pub const PART_CACHE_GUC: &str = "pgrust.pgrc_part_cache_mb";
@@ -404,13 +404,8 @@ pub const PART_CACHE_GUC: &str = "pgrust.pgrc_part_cache_mb";
 /// part cache's floor under the memory broker (`memory_budget`'s floor hook, which reads no GUC).
 static SERVER_BYTES: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// The server's explicit part cache budget in bytes (`SERVER_BYTES`), None when derived.
-pub fn part_cache_server_bytes() -> Option<u64> {
-    match SERVER_BYTES.load(Ordering::Relaxed) {
-        u64::MAX => None,
-        b => Some(b),
-    }
-}
+mod size;
+pub use size::{part_cache_auto, part_cache_server_bytes};
 
 /// Memory step 7: whether the memory broker sizes the part cache now (on, with the `part_cache` actuator). Two relaxed
 /// loads: a statement start reads it.
@@ -726,16 +721,15 @@ fn budget_now() -> (u64, bool) {
     // bound its raises; a server setting stays its minimum, and its own trim stops `cache_trim_step_mb` under the budget
     let sizer = sizer_now();
     let (follows, ladder) = (sizer == Sizer::Broker, sizer == Sizer::Ladder);
-    let derived = || crate::dict::text_hosts::reuse::store_bytes(gravity_program::cost::part_cache_cap) as u64;
     let target = if follows {
         gravity_driver::mem::budget::target(gravity_driver::mem::budget::Consumer::PartCache)
     } else if ladder {
-        Some(mcx::ladder::sized_budget(mcx::ladder::SIZED_PART, server.unwrap_or_else(derived)))
+        Some(mcx::ladder::sized_budget(mcx::ladder::SIZED_PART, server.unwrap_or_else(part_cache_auto)))
     } else {
         None
     };
     pgrc_read::partcache::set_trim_step(if ladder { mempolicy::consts::get(mempolicy::consts::K::CacheTrimStepMb) << 20 } else { 0 });
-    (part_cache_budget(server, target, derived), follows || ladder)
+    (part_cache_budget(server, target, part_cache_auto), follows || ladder)
 }
 
 /// C3 (`cache_purge_now`): the part cache's cut applied off every query thread (memruntime's purger, through
@@ -819,6 +813,8 @@ mod tests {
     fn the_budget_is_the_servers_setting_and_under_the_broker_its_target_never_under_the_setting() {
         const M: u64 = 1 << 20;
         assert_eq!(part_cache_budget(None, None, || 77 * M), 77 * M, "derived");
+        let auto = mempolicy::cache::part_cache_derived;
+        assert_eq!((auto(77 * M, 128 * M), auto(77 * M, 1024 * M), auto(77 * M, 0)), (32 * M, 77 * M, 77 * M));
         assert_eq!(part_cache_budget(Some(6 * M), None, || 77 * M), 6 * M, "the server's setting");
         assert_eq!(part_cache_budget(Some(0), None, || 77 * M), 0, "0 keeps only the parts in use");
         assert_eq!(part_cache_budget(None, Some(40 * M), || 77 * M), 40 * M, "the broker's target");
