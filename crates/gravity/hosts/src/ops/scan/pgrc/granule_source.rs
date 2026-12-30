@@ -2984,16 +2984,16 @@ pub fn take_io_depth() -> u64 {
 }
 
 /// `(max run, max hole)` bytes of a claim's run reads, read once: `pgrust.gravity_read_run_kb` /
-/// `PGRUST_GRAVITY_READ_RUN_KB` (0 = per-extent demand reads), `..._hole_kb` / `..._HOLE_KB`.
+/// `PGRUST_GRAVITY_READ_RUN_KB` (0 = per-extent demand reads), `..._hole_kb` / `..._HOLE_KB`; the run a share of the cache.
 fn read_tuning() -> (u64, u64) {
-    let (run, hole, ..) = read_knobs();
-    (run, hole)
+    let (run, hole, _, _, combine) = read_knobs();
+    (gravity_program::cost::pgrc::read_run_within(run, combine, pgrc_read::partcache::budget()), hole)
 }
 
 /// The read knobs, read once together (one once site): `read_tuning`'s run and hole, and read.advise's piece and
-/// in-flight budget (`advise_piece`, `advise_budget`).
-fn read_knobs() -> (u64, u64, u64, u64) {
-    static T: OnceLock<(u64, u64, u64, u64)> = OnceLock::new();
+/// in-flight budget (`advise_piece`, `advise_budget`), and PostgreSQL's combined read in bytes.
+fn read_knobs() -> (u64, u64, u64, u64, u64) {
+    static T: OnceLock<(u64, u64, u64, u64, u64)> = OnceLock::new();
     *T.get_or_init(|| {
         use gravity_program::cost::pgrc::{read_run_bytes, READ_HOLE_BYTES};
         // PostgreSQL's read stream on the session's settings (a process without them takes their boot values)
@@ -3003,7 +3003,7 @@ fn read_knobs() -> (u64, u64, u64, u64) {
         let hole = knob_kb("pgrust.gravity_read_hole_kb", "PGRUST_GRAVITY_READ_HOLE_KB", READ_HOLE_BYTES >> 10);
         let (max_io, queue) = device_io();
         let (piece, budget) = advise_knobs(max_io, queue);
-        (run, hole, piece, budget)
+        (run, hole, piece, budget, combine)
     })
 }
 

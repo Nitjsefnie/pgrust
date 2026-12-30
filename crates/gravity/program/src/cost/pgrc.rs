@@ -254,6 +254,13 @@ pub const fn read_run_bytes(combine: u64, ahead: u64) -> u64 {
     combine.saturating_mul(ahead)
 }
 
+/// granule_source.rs (read_tuning): a claim's run within the part cache's budget `cache`: a 64th of it at most, so that
+/// what four workers read ahead for four columns each stays within a quarter of the cache, and one combined read at least.
+pub const fn read_run_within(run: u64, combine: u64, cache: u64) -> u64 {
+    let most = if cache / 64 > combine { cache / 64 } else { combine };
+    if run < most { run } else { most }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +273,9 @@ mod tests {
         assert_eq!(READ_HOLE_BYTES, 334_567);
         assert_eq!(read_run_bytes(16 * 8192, 16), 2 << 20, "PostgreSQL's defaults: io_combine_limit 128 kB x effective_io_concurrency 16");
         assert_eq!(read_run_bytes(u64::MAX, 2), u64::MAX);
+        let within = |cache| read_run_within(2 << 20, 128 << 10, cache);
+        assert_eq!((within(0), within(16 << 20), within(1 << 30)), (128 << 10, 256 << 10, 2 << 20), "a 64th of the part cache");
+        assert_eq!((read_run_within(0, 128 << 10, 16 << 20), read_run_within(64 << 10, 128 << 10, 16 << 20)), (0, 64 << 10), "never past the knob");
     }
 
     /// The largest survivor share 1/div (select_fit's ladder) at which the model still gathers one granule's random

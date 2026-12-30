@@ -814,7 +814,7 @@ mod tests {
         const M: u64 = 1 << 20;
         assert_eq!(part_cache_budget(None, None, || 77 * M), 77 * M, "derived");
         let auto = mempolicy::cache::part_cache_derived;
-        assert_eq!((auto(77 * M, 128 * M), auto(77 * M, 1024 * M), auto(77 * M, 0)), (32 * M, 77 * M, 77 * M));
+        assert_eq!((auto(77 * M, 128 * M), auto(77 * M, 1024 * M), auto(77 * M, 0)), (16 * M, 77 * M, 77 * M));
         assert_eq!(part_cache_budget(Some(6 * M), None, || 77 * M), 6 * M, "the server's setting");
         assert_eq!(part_cache_budget(Some(0), None, || 77 * M), 0, "0 keeps only the parts in use");
         assert_eq!(part_cache_budget(None, Some(40 * M), || 77 * M), 40 * M, "the broker's target");

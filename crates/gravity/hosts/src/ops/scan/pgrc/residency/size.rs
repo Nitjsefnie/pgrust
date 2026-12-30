@@ -2,7 +2,7 @@
 use super::SERVER_BYTES;
 use std::sync::atomic::Ordering;
 
-/// The budget without a setting: `cost::part_cache_cap` over RAM and the pool as armed now, at most a quarter of
+/// The budget without a setting: `cost::part_cache_cap` over RAM and the pool as armed now, at most an eighth of
 /// shared_buffers.
 pub fn part_cache_auto() -> u64 {
     let cap =

@@ -469,7 +469,7 @@ string_var!(CELL_pgrust_memory_broker_actuators, pgrust_memory_broker_actuators,
 int_var!(I_pgrust_memory_broker_interval, pgrust_memory_broker_interval, set_pgrust_memory_broker_interval, 30);
 int_var!(I_pgrust_memory_page_cache_floor_mb, pgrust_memory_page_cache_floor_mb, set_pgrust_memory_page_cache_floor_mb, 0);
 int_var!(I_pgrust_memory_reserve_mb, pgrust_memory_reserve_mb, set_pgrust_memory_reserve_mb, 0);
-// the pgrc part cache's server-wide budget in MB (-1 = derived, a quarter of shared_buffers at most): read at every Gravity statement
+// the pgrc part cache's server-wide budget in MB (-1 = derived, an eighth of shared_buffers at most): read at every Gravity statement
 // start, one value for every session (a session SET is refused, PGC_SIGHUP)
 int_var!(I_pgrust_pgrc_part_cache_mb, pgrust_pgrc_part_cache_mb, set_pgrust_pgrc_part_cache_mb, -1);
 // pgrust-only (docs/design/test-views.md D1): the ephemeral-database

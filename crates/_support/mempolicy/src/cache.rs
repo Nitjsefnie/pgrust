@@ -20,10 +20,11 @@ pub fn part_cache_sizer(broker: bool, ladder: bool) -> Sizer {
     }
 }
 
-/// The cache's own size where no setting names one: the machine's share `cap`, at most a quarter of shared_buffers (0 =
-/// unknown), so that a server's caches stay in proportion to the one memory setting its owner knows.
+/// The cache's own size where no setting names one: the machine's share `cap`, at most an eighth of shared_buffers (0 =
+/// unknown), so that a server's caches stay in proportion to the one memory setting its owner knows. A column scan's peak
+/// follows this budget; a repeat over a table larger than it unwraps what the budget did not keep.
 pub fn part_cache_derived(cap: u64, shared: u64) -> u64 {
-    if shared == 0 { cap } else { cap.min(shared / 4) }
+    if shared == 0 { cap } else { cap.min(shared / 8) }
 }
 
 /// A server setting is the cache's minimum: the broker's target never takes it under.
