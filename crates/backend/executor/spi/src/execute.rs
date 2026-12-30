@@ -349,7 +349,7 @@ pub(crate) fn _SPI_execute_plan(
     let allow_nonatomic = options.allow_nonatomic && !atomic && !xact::IsSubTransaction();
 
     let mut pushed_active_snap = false;
-    let mut held_cplan: Option<types_portal::CachedPlanHandle> = None;
+    let held_cplan: std::cell::Cell<Option<types_portal::CachedPlanHandle>> = std::cell::Cell::new(None);
     let mut my_processed: u64 = 0;
     let mut my_tuptable: Option<u64> = None;
 
@@ -357,7 +357,7 @@ pub(crate) fn _SPI_execute_plan(
     // query is filled in per plansource below.
     let errctx = SpiErrorContext::push(plan.parse_mode);
 
-    let result = (|| -> PgResult<i32> {
+    let run = || -> PgResult<i32> {
         let mut my_res: i32 = 0;
 
         if let Some(snap) = &snapshot {
@@ -401,7 +401,7 @@ pub(crate) fn _SPI_execute_plan(
 
             let cplan =
                 plancache::GetCachedPlan(psrc, options.params, None, crate::current_query_env())?;
-            held_cplan = Some(cplan);
+            held_cplan.set(Some(cplan));
             let stmt_list = plancache::CachedPlanStmtList(cplan);
             let query_string = plancache::CachedPlanQueryString(psrc);
 
@@ -589,9 +589,9 @@ pub(crate) fn _SPI_execute_plan(
         }
 
         Ok(my_res)
-    })();
+    };
 
-    let mut result = result;
+    let mut result = plancache::or_give_back(run, || if let Some(p) = held_cplan.take() { plancache::ReleaseCachedPlan(p) });
     if pushed_active_snap {
         let popped = snapmgr::PopActiveSnapshot();
         if result.is_ok() {

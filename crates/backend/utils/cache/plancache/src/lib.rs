@@ -61,8 +61,11 @@ pub fn SetCachedPlanPostRewrite(h: CachedPlanSourceHandle, f: PostRewriteFn, arg
     with_source(h, |src| src.post_rewrite = Some((f, arg)));
 }
 
+mod give_back;
 mod history;
 mod stamp;
+pub use give_back::or_give_back;
+use give_back::compact_into;
 pub use history::*;
 pub use stamp::*;
 
@@ -194,42 +197,6 @@ fn with_plan<R>(h: CachedPlanHandle, f: impl FnOnce(&mut CachedPlan) -> R) -> R 
 
 fn leak_ctx(name: &'static str) -> *mut MemoryContext {
     Box::into_raw(Box::new(MemoryContext::new_start_small(name)))
-}
-
-// C copyObjects a finished query or plan tree into a fresh context; analysis
-// here runs in the query arena, and arenas grow by doubling blocks, so a large
-// arena is recopied into a context sized to its tree.
-const COMPACT_MIN_BYTES: usize = 64 * 1024;
-
-fn compact_into<T>(
-    old: *mut MemoryContext,
-    name: &'static str,
-    copy: impl Fn(Mcx<'static>) -> PgResult<T>,
-) -> PgResult<Option<(*mut MemoryContext, T)>> {
-    let footprint = ctx_ref(old).stats().arena_footprint;
-    if footprint < COMPACT_MIN_BYTES {
-        return Ok(None);
-    }
-    let probe = leak_ctx(name);
-    let measured = copy(ctx_mcx(probe)).map(|first| {
-        let st = ctx_ref(probe).stats();
-        let used = st.arena_footprint.saturating_sub(st.free_bytes);
-        drop(first);
-        used
-    });
-    reclaim_ctx(probe);
-    let used = measured?;
-    if used.saturating_mul(5) / 4 >= footprint {
-        return Ok(None);
-    }
-    let exact = Box::into_raw(Box::new(MemoryContext::new_sized(name, used + used / 8 + 2048)));
-    match copy(ctx_mcx(exact)) {
-        Ok(v) => Ok(Some((exact, v))),
-        Err(e) => {
-            reclaim_ctx(exact);
-            Err(e)
-        }
-    }
 }
 
 struct QueryArenaCopy {
@@ -1328,14 +1295,8 @@ fn BuildCachedPlan(
 
     let plan_ctx = leak_ctx("CachedPlan");
     ctx_ref(plan_ctx).set_ident(Some(ident_prefix(query_string)));
-    let result = build_stmt_list(
-        ctx_mcx(plan_ctx),
-        query_list,
-        query_string,
-        cursor_options,
-        requires_snapshot,
-        boundParams,
-    );
+    let build = || build_stmt_list(ctx_mcx(plan_ctx), query_list, query_string, cursor_options, requires_snapshot, boundParams);
+    let result = or_give_back(build, || reclaim_ctx(plan_ctx));
     let stmt_list = match result {
         Ok(list) => list,
         Err(e) => {
@@ -1351,7 +1312,8 @@ fn BuildCachedPlan(
         }
         mcx::vec_borrow_in(m, v)
     };
-    let (plan_ctx, stmt_list) = match compact_into(plan_ctx, "CachedPlan", copy_stmts) {
+    let compacted = or_give_back(|| compact_into(plan_ctx, "CachedPlan", copy_stmts), || reclaim_ctx(plan_ctx));
+    let (plan_ctx, stmt_list) = match compacted {
         Ok(Some((compacted, list))) => {
             ctx_ref(compacted).set_ident(Some(ident_prefix(query_string)));
             reclaim_ctx(plan_ctx);
@@ -1469,7 +1431,8 @@ fn build_stmt_list(
                 });
             } else {
                 let scratch = Box::into_raw(Box::new(MemoryContext::new("CachedPlan planning")));
-                let planned = plan_one(ctx_mcx(scratch), q).and_then(|p| copyfuncs::copy_planned_stmt(mcx, &p));
+                let plan_it = || plan_one(ctx_mcx(scratch), q).and_then(|p| copyfuncs::copy_planned_stmt(mcx, &p));
+                let planned = or_give_back(plan_it, || reclaim_ctx(scratch));
                 reclaim_ctx(scratch);
                 stmts.push(planned?);
             }
