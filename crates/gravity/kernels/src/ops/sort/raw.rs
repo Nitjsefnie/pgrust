@@ -1,4 +1,5 @@
 //! sort's raw half (rule R6: the family's new unsafe code lives here).
+pub(crate) mod ahead;
 pub(crate) mod apart;
 pub(crate) mod cosplit;
 pub(crate) mod packed;
@@ -27,9 +28,8 @@ use super::runmerge::{RunCur, RunMerge};
 use super::runs::{index, RUN_CUT, RUN_HEAP, RUN_KEYLANE, RUN_ORDERED};
 
 /// F3 (b): the merge laid at `own` given up before its end (its reader stopped reading and will not resume): each run
-/// reader it holds open closed (a run whose buffer still holds rows; an over run's reader was dropped by its last fill,
-/// and its handle may be another reader's since), the merge no longer active. The runs stay; a merge laid again reads
-/// them from their start. 0, or `ERROR` when the host refused a close.
+/// reader it holds open closed (its buffer still holds rows; an over run's was dropped by its last fill, its handle maybe
+/// another's since), the merge no longer active. The runs stay for a merge laid again. 0, or `ERROR`: a close refused.
 /// # Safety
 /// `own` holds a merge `runmerge::open_impl` laid (its header, then `nruns` cursors).
 pub(crate) unsafe fn abandon(ctx: *mut Ctx, own: *mut u8) -> i64 {

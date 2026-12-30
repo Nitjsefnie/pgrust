@@ -479,7 +479,7 @@ mod tests {
                 0
             }
             SPILL_WORK_TAKE | SPILL_WORK_WITHIN | SPILL_WORK_TRY => 1,
-            SPILL_WORK_GIVE => 0,
+            SPILL_WORK_GIVE | gravity_abi::program::SPILL_RUN_AHEAD => 0,
             _ => ERROR,
         })
     }

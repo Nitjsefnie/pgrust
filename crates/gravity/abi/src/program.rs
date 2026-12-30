@@ -158,13 +158,11 @@ pub const SPILL_REGION_GROW_DEBT: u32 = 29;
 /// batch's records gathered into the pointer array behind an emit state at the owner's table space
 /// (`breaker::OWNED_EMIT_BYTES`). The state's address, 0 past the last batch, or an error status.
 pub const SPILL_OWNED_NEXT: u32 = 30;
-/// D4373: the permutation's copy of `arg` bytes within the sort's grant: W, else G, never the grant pool past G and never a
-/// file; 1 under mempolicy `work_floor`; 0 when neither had room, nothing held and nothing raised (the rows are permuted in
-/// place).
+/// D4373: the permutation's copy of `arg` bytes within the sort's grant: W, else G, never the pool past G nor a file; 1
+/// under mempolicy `work_floor`; 0 when neither had room, nothing held or raised (the rows are permuted in place).
 pub const SPILL_WORK_TRY: u32 = 31;
-/// D4373: a block the sort cannot do without (its index, cut scratch, relay and put copies): W, else G, else (`WORK_SEAL`
-/// in the arg: the pool's room now, then) the statement's mapped temp file (`map_owners`); 0 refused, the refusal held for
-/// the emit's raise.
+/// D4373: a block the sort cannot do without: W, else G, else (`WORK_SEAL` in the arg: the pool's room now, then) the
+/// statement's mapped temp file (`map_owners`); 0 refused, the refusal held for the emit's raise.
 pub const SPILL_WORK_WITHIN: u32 = 32;
 /// D4373: `SPILL_WORK_WITHIN`'s arg flag: a block of a run sealed in memory (not being put): past W and G the pool's room
 /// now (counted as grown) before the mapped temp file, as PostgreSQL's in-memory sort holds its rows.
@@ -178,6 +176,8 @@ pub const OWNED_REWIND: u64 = 1 << 32;
 pub const SPILL_ARENA_CHUNK: u32 = 33;
 /// LEDGER2 step 3: an `SPILL_ARENA_CHUNK` chunk at `arg` given back (the arena's reset or drop).
 pub const SPILL_ARENA_GIVE: u32 = 34;
+/// Every put run behind one reader, `arg` a `ahead::RunsAhead`: its handle plus one, 0 where they are read one by one.
+pub const SPILL_RUN_AHEAD: u32 = 35;
 /// LEDGER2 step 3: an operator arena's chunk asks (gravity_fn `arena`): its first chunk, each next one twice the last up
 /// to the second (an ask past it is a chunk of its own size).
 pub const ARENA_CHUNK_FIRST: usize = 64 << 10;

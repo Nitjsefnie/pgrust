@@ -12,16 +12,13 @@ use crate::mem::runcodec::{self, RowShape, BLOCK};
 use crate::mem::spill::{RunReader, SpillFile};
 use crate::{Error, Result};
 
-/// A fence every this many raw bytes of a run's records or more (two codec blocks): a cut reads at most about this much
-/// of a run per boundary.
+/// A fence every this many raw bytes of a run's records or more: a cut reads about this much of a run per boundary.
 pub const FENCE: usize = 2 * BLOCK;
 /// A fenced record's copy is at most 1/`SPREAD` of the raw bytes since the fence before it: a run of long records keeps
 /// fewer fences, never a copy of its bytes (a 16 KiB fence spacing holds for rows up to 64 bytes).
 const SPREAD: usize = 256;
 /// D3974: fence 0's copy is kept when it is at most `FIRST_FREE` bytes or at most 1/`SPREAD` of the run's raw bytes; past
-/// both the run keeps no fences (its cut falls back as for a run put without them). A run of a few long records (one
-/// 640 KB text row a run at work_mem 64kB) otherwise kept its first record whole beside it for the statement: ~390 KB
-/// resident per run, ~39 GB over 100k runs, where the merge reads the runs from their files.
+/// both the run keeps no fences (its cut falls back as for a run put without them): 100k runs of one 640 KB row held 39 GB.
 const FIRST_FREE: usize = 1024;
 
 /// Whether a run of `raw` bytes keeps fence 0, a copy of its first record of `first` bytes (`FIRST_FREE`).
@@ -35,8 +32,9 @@ const BUF_WORDS: usize = BLOCK / 8;
 /// One fence of a put run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fence {
-    /// The fenced record's row index in the run.
+    /// The fenced record's row index in the run, and its first byte's place among the run's records.
     pub row: u64,
+    raw: u64,
     /// Its copy: the word offset in `Fences::recs`, its bytes.
     word: usize,
     len: usize,
@@ -49,14 +47,14 @@ pub struct Fence {
 /// A put run's fences, fence 0 its first record, in row order.
 #[derive(Debug)]
 pub struct Fences {
-    /// LEDGER2 step 5: the fences' heap bytes (copies and entries) claimed for the run's slot owner (`put_run`'s), released
-    /// with them (`Charge::NONE` without an owner). Declared FIRST (D4633): the charge goes before the heap it counts.
+    /// The heap bytes claimed for the run's slot owner; declared first (D4633): the charge goes before the heap it counts.
     _claim: memledger::Charge,
     recs: Vec<u64>,
     at: Vec<Fence>,
     shape: RowShape,
     compact: bool,
     rows: u64,
+    pub raw: u64,
 }
 
 /// The fences `pick` chose: `(row, raw offset, bytes)` of each fenced record, and the run's rows.
@@ -65,9 +63,8 @@ pub(crate) struct Picks {
     pub(crate) rows: u64,
 }
 
-/// The records of `raw` that are fences under `shape`, record 0 first; `None` when the shape does not frame `raw` (a
-/// record shorter than the head or not in words, or one past the bytes), or when fence 0's copy would pass its bound
-/// (`first_kept`): the run is then put without fences.
+/// The records of `raw` that are fences under `shape`, record 0 first; `None` (a run put without fences) when the shape
+/// does not frame `raw` or fence 0's copy would pass its bound (`first_kept`).
 pub(crate) fn pick(shape: &RowShape, raw: &[u8]) -> Option<Picks> {
     let head = shape.head as usize;
     if shape.var.is_none() {
@@ -96,9 +93,8 @@ pub(crate) fn pick(shape: &RowShape, raw: &[u8]) -> Option<Picks> {
 }
 
 impl Fences {
-    /// The fences of a run whose records are `raw`, chosen by `pick`: `ends[i]` the offset in the run's coded stream
-    /// just past fence i's record (its raw end, or a compacted run's coded end), `starts[b]` block b's part offset,
-    /// `total` the part's bytes; `owner` the run's slot owner, whose the fences' heap bytes are (`None`: no one's).
+    /// The fences `pick` chose of a run whose records are `raw`: `ends[i]` the offset in its coded stream just past fence
+    /// i's record, `starts[b]` block b's part offset, `total` the part's bytes; `owner` the run's slot owner.
     pub(crate) fn new(raw: &[u8], shape: &RowShape, picks: Picks, ends: &[usize], starts: &[u64], total: u64, compact: bool, owner: Option<memledger::Owner>) -> Fences {
         let copied: usize = picks.at.iter().map(|p| p.2 / 8).sum();
         let mut recs = Vec::with_capacity(copied); // alloc: Exec charged owner
@@ -107,11 +103,11 @@ impl Fences {
             let word = recs.len();
             recs.extend(raw[off..off + len].chunks_exact(8).map(|c| u64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))); // alloc: Exec charged owner
             let b = end / BLOCK;
-            at.push(Fence { row, word, len, at: starts.get(b).copied().unwrap_or(total), skip: (end % BLOCK) as u32 }); // alloc: Exec charged owner
+            at.push(Fence { row, raw: off as u64, word, len, at: starts.get(b).copied().unwrap_or(total), skip: (end % BLOCK) as u32 }); // alloc: Exec charged owner
         }
         let bytes = recs.capacity() * 8 + at.capacity() * core::mem::size_of::<Fence>();
         let claim = owner.map_or(memledger::Charge::NONE, |o| memledger::Charge::open(o, memledger::Release::Statement, memledger::Kind::Sort, memledger::charge::Door::Heap, bytes as u64));
-        Fences { recs, at, shape: shape.clone(), compact, rows: picks.rows, _claim: claim }
+        Fences { recs, at, shape: shape.clone(), compact, rows: picks.rows, raw: raw.len() as u64, _claim: claim }
     }
 
     pub fn len(&self) -> usize {
@@ -125,6 +121,11 @@ impl Fences {
     /// The run's rows.
     pub fn rows(&self) -> u64 {
         self.rows
+    }
+
+    /// The records' bytes before fence `i`'s.
+    pub fn raw_at(&self, i: usize) -> usize {
+        self.at.get(i).map_or(self.raw, |f| f.raw) as usize
     }
 
     /// Fence `i`'s row index.
@@ -155,6 +156,7 @@ impl Fences {
     }
 }
 
+mod bulk;
 /// A put run's records in row order, from its first or from a fence: each record's bytes whole and 8-aligned (a sort
 /// run's compares read words).
 pub struct Records {
@@ -248,8 +250,7 @@ impl Records {
         SliceReader { recs: self, left: rows, held: Vec::new(), at: 0 } // alloc: Exec
     }
 
-    /// The next record whole at `lo`: its bytes, `None` at the run's end (a record cut short is an error). Every record
-    /// is a whole number of words, so `lo` stays 8-aligned.
+    /// The next record whole at `lo`: its bytes, whole words, so `lo` stays 8-aligned; `None` at the run's end.
     fn fill(&mut self) -> Result<Option<usize>> {
         let head = self.shape.head as usize;
         loop {
@@ -285,9 +286,8 @@ impl Records {
     }
 }
 
-/// A slice of a put run as a run reader's bytes (`SPILL_RUN_SLICE`: a co-split claim's merge over each outer run's slice
-/// fills from it as from `SpillTable::run_open`'s reader): the records of `Records::slice`, whole and in order. A record
-/// longer than the buffer a read asks for goes in pieces (the merge's fill tops its buffer up read after read).
+/// A slice of a put run (`SPILL_RUN_SLICE`) as a run reader's bytes: the records of `Records::slice`, whole and in order.
+/// A record longer than the buffer a read asks for goes in pieces (the merge's fill tops its buffer up read after read).
 pub struct SliceReader {
     recs: Records,
     /// The records still to hand out.

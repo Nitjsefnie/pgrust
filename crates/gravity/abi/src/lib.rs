@@ -2,6 +2,7 @@
 //! and the status vocabulary (docs/gravity/abi.md, docs/gravity/abi-v2.md).
 #![no_std]
 
+pub mod ahead;
 pub mod breaker;
 pub mod buildrows;
 pub mod ctx;

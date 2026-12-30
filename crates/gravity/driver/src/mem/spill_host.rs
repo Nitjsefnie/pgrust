@@ -27,14 +27,23 @@ impl Inner {
     }
 
     fn spill_table(&mut self) -> &mut SpillTable {
-        // SAFETY: the table is a heap box the Node owns for its whole life; workers write only
-        // their own slot, the leader reads every slot after the section.
+        // SAFETY: the table is the Node's for its whole life; workers write their own slot, the leader reads after the section
         unsafe { &mut *self.spill }
+    }
+
+    /// An open run reader's handle.
+    pub(crate) fn hold_reader(&mut self, reader: Option<Box<dyn crate::mem::spill::RunReader>>) -> i64 {
+        let handle = self.readers.iter().position(Option::is_none).unwrap_or_else(|| {
+            self.readers.push(None); // alloc: Exec
+            self.readers.len() - 1
+        });
+        self.readers[handle] = reader;
+        handle as i64
     }
 
     /// The stream a host argument names: 0 the owner's own slot, `STREAM_CONSUMED | k` the running pipeline's consumed
     /// slot `k` (D1324), else `slot + 1`.
-    fn stream_of(&self, arg: u64) -> Result<u8> {
+    pub(crate) fn stream_of(&self, arg: u64) -> Result<u8> {
         // SAFETY: the table is a heap box the Node owns for its whole life.
         let nslots = unsafe { (*self.spill).streams.len() };
         let arg = match arg {
@@ -183,12 +192,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             let run = arg as u32;
             let slot = n.stream_of(arg >> 32)?;
             let reader = n.spill_table().run_open(slot, run)?;
-            let handle = n.readers.iter().position(Option::is_none).unwrap_or_else(|| {
-                n.readers.push(None); // alloc: Exec
-                n.readers.len() - 1
-            });
-            n.readers[handle] = reader;
-            Ok(handle as i64)
+            Ok(n.hold_reader(reader))
         }
         // D3190: a co-split claim's slice of one put run (mem/fence.rs `slice_of`), a handle as `SPILL_RUN_OPEN`'s. The runs
         // are frozen past their producer and every worker reads them at once, so the table is borrowed shared.
@@ -205,13 +209,9 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
                 Some(r) => Some(Box::new(r) as Box<dyn crate::mem::spill::RunReader>), // alloc: Exec
                 None => None,
             };
-            let handle = n.readers.iter().position(Option::is_none).unwrap_or_else(|| {
-                n.readers.push(None); // alloc: Exec
-                n.readers.len() - 1
-            });
-            n.readers[handle] = reader;
-            Ok(handle as i64)
+            Ok(n.hold_reader(reader))
         }
+        gravity_abi::program::SPILL_RUN_AHEAD => crate::mem::spill::ahead::open(n, arg),
         SPILL_RUN_FILL => {
             let handle = (arg & 0xffff) as usize;
             let offset = ((arg >> 16) & 0xffff_ffff) as usize;

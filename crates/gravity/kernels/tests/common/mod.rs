@@ -165,7 +165,7 @@ unsafe extern "C" fn h_spill(ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
     let h = host_of(ctx);
     let own = gravity_abi::program::partial(ctx);
     match op {
-        SPILL_PARTS => 0,
+        SPILL_PARTS | gravity_abi::program::SPILL_RUN_AHEAD => 0,
         SPILL_RUN_PUT => {
             let run = &mut *(own as *mut gravity_abi::breaker::SortRun);
             // a var run's put compacted it into `var_bytes` of records (M4 L3B), else `len × row_bytes`

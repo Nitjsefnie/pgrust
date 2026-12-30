@@ -23,7 +23,7 @@ pub struct RowCmp {
     /// The keys ordered by their comparator (`KFLAG_HOSTED`), and the table's hosted section (each key's support function's
     /// resolution id, `gravity_fn::resolved`;
     /// an address, 0 with no hosted key): the struct stays the size a non-hosted sort compares with (HO condition (d)).
-    hosted: u16,
+    pub(super) hosted: u16,
     /// The hosted keys whose equal copies tie with no call (`KFLAG_EQTIE`).
     eqtie: u16,
     /// The hosted keys whose words mark themselves whole by their low bit (`KFLAG_WORDEXACT`).
@@ -1174,9 +1174,9 @@ unsafe fn begin_in(ctx: *mut Ctx, own: *mut u8, tbl: *const u32, stream: u64) ->
             let rc = RowCmp::of(tbl);
             let cmp = runmerge::Cmp { by: &|a, b| rc.cmp(a, b), head: Some(&|a| rc.lead(a)) };
             let opened = match var_shape(tbl) {
-                None => runmerge::open_by(ctx, own, usable, row_bytes, nkey as u16, true, stream, cmp),
+                None => super::ahead::open_or(ctx, own, usable, tbl, stream, cmp, || runmerge::open_by(ctx, own, usable, row_bytes, nkey as u16, true, stream, cmp)),
                 Some(v) => match super::apart::open(ctx, own, usable, tbl, v.rec_off as u16, stream) {
-                    Ok(None) => runmerge::open_var_in(ctx, own, usable, row_bytes, v.rec_off as u16, stream, cmp),
+                    Ok(None) => super::ahead::open_or(ctx, own, usable, tbl, stream, cmp, || runmerge::open_var_in(ctx, own, usable, row_bytes, v.rec_off as u16, stream, cmp)),
                     laid => laid.map(|_| true),
                 },
             };
@@ -1445,7 +1445,7 @@ pub(crate) unsafe fn next_in(ctx: *mut Ctx, own: *mut u8, tbl: *const u32, mode:
             m.based = (stream != 0) as u8;
             let row = match super::apart::reads(m) {
                 true => super::apart::next(ctx, own, rc),
-                false => super::runmerge::next(ctx, own, runmerge::Cmp { by: &|a, b| rc.cmp(a, b), head: Some(&|a| rc.lead(a)) }),
+                false => super::runmerge::next(ctx, own, runmerge::Cmp { by: &|a, b| rc.cmp(a, b), head: (m.nruns > 1).then_some(&|a| rc.lead(a)) }),
             };
             if CMP_ERR.with(|c| c.get()) {
                 return cmp_failed("a sort merge compare failed") as *const u8;

@@ -94,8 +94,8 @@ pub struct MemFile {
     owner: Option<memledger::Owner>,
 }
 
-/// CONVERSION WAVE 2 (R4 b): one hand-off's chunk (`chunk.rs`), charged to the slot owner by construction (Kind Spill:
-/// records handed on in place of a spill file).
+pub(crate) mod ahead;
+/// CONVERSION WAVE 2 (R4 b): one hand-off's chunk, charged to the slot owner (records handed on in place of a spill file).
 mod chunk;
 mod stored;
 use chunk::ChunkRef;

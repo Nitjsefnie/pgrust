@@ -229,6 +229,10 @@ name = "d3910_suspend_lend"
 path = "tests/d3910_suspend_lend.rs"
 
 [[test]]
+name = "runs_ahead"
+path = "tests/runs_ahead.rs"
+
+[[test]]
 name = "d3974_run_fences"
 path = "tests/d3974_run_fences.rs"
 
