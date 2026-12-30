@@ -447,8 +447,8 @@ fn run_mate(program: &Program, p: usize, m: usize) -> bool {
 /// run and put back after it. A member's end flushes the out block (the kernels' `done`): the outer call's rows were pushed
 /// mid-row and the receiver's stop dropped, so the outer call ran past a pull's cap (a cursor's FETCH n, an Execute's max
 /// rows, a PL/pgSQL FOR loop), each re-run calling its VOLATILE members again, until the pull buffer overflowed. No member
-/// ends in the out block (a slot or an Init's cell): rows left there after the run are a Bug by name.
-struct OutRows(i64, i64);
+/// ends in the out block (a slot or an Init's cell): rows left there after the run are a Bug. With them `Node::mark_sites`'.
+struct OutRows(i64, i64, Vec<ScanPos>);
 
 /// M8 (RT-1): an out-of-order run the leader makes from inside one of its pipeline calls: a host in the call (an InitPlan
 /// read, `m8_init_run`) runs `members` (program order, width 1) nested, and the call goes on after it

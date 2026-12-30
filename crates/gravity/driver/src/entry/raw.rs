@@ -12,7 +12,9 @@ impl OutRows {
         // bound; the leader's thread is the only one writing them here, between the outer call's rows.
         unsafe {
             let o = (*exec.node.ctx()).out.ptr();
-            let held = OutRows((*o).count, (*o).region_len);
+            let ctx = exec.node.ctx();
+            let at = exec.node.mark_sites().map(|i| core::mem::replace(&mut site_mut(ctx, i).pos, ScanPos::NONE));
+            let held = OutRows((*o).count, (*o).region_len, at.collect()); // alloc: Cold
             ((*o).count, (*o).region_len) = (0, 0);
             held
         }
@@ -24,6 +26,10 @@ impl OutRows {
             let o = (*exec.node.ctx()).out.ptr();
             let left = (*o).count;
             ((*o).count, (*o).region_len) = (self.0, self.1);
+            let ctx = exec.node.ctx();
+            for (i, at) in exec.node.mark_sites().zip(self.2) {
+                site_mut(ctx, i).pos = at;
+            }
             left
         };
         match left {

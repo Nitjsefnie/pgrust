@@ -125,3 +125,10 @@ impl Node {
 pub(crate) fn reset(inner: &mut Inner) {
     inner.lazy = inner.lazy_all;
 }
+
+impl Node {
+    /// The sites a join's partner rows are marked at (`Inner::row_marks`), in one order.
+    pub(crate) fn mark_sites(&self) -> impl Iterator<Item = usize> + '_ {
+        self.inner.row_marks.iter().map(|m| m.site as usize)
+    }
+}

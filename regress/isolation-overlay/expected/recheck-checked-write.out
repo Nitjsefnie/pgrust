@@ -1,0 +1,403 @@
+Parsed test spec with 2 sessions
+
+starting permutation: hash once chg upd c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step upd: UPDATE rcw_t t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: hash once chg in c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step in: UPDATE rcw_t SET v = v + 10 WHERE k IN (SELECT k FROM rcw_o); <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|13
+ 3|3|13
+ 4|4|14
+(4 rows)
+
+
+starting permutation: hash once chg mrg c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step mrg: MERGE INTO rcw_t t USING rcw_o o ON o.k = t.k WHEN MATCHED THEN UPDATE SET v = t.v + o.w; <waiting ...>
+step c: COMMIT;
+step mrg: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: hash once chg mrgd c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step mrgd: MERGE INTO rcw_t t USING rcw_o o ON o.k = t.k WHEN MATCHED THEN UPDATE SET v = t.v + o.w WHEN NOT MATCHED BY SOURCE THEN DELETE; <waiting ...>
+step c: COMMIT;
+step mrgd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: hash row chg upd c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step row: CREATE POLICY p ON rcw_t USING ((SELECT count(*) FROM rcw_c c WHERE c.k = rcw_t.k) > 1); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step upd: UPDATE rcw_t t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: hash row chg in c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step row: CREATE POLICY p ON rcw_t USING ((SELECT count(*) FROM rcw_c c WHERE c.k = rcw_t.k) > 1); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step in: UPDATE rcw_t SET v = v + 10 WHERE k IN (SELECT k FROM rcw_o); <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|13
+ 3|3|13
+ 4|4|14
+(4 rows)
+
+
+starting permutation: merge once chg upd c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step upd: UPDATE rcw_t t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: merge once chg in c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step in: UPDATE rcw_t SET v = v + 10 WHERE k IN (SELECT k FROM rcw_o); <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|13
+ 3|3|13
+ 4|4|14
+(4 rows)
+
+
+starting permutation: merge once chg mrg c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step mrg: MERGE INTO rcw_t t USING rcw_o o ON o.k = t.k WHEN MATCHED THEN UPDATE SET v = t.v + o.w; <waiting ...>
+step c: COMMIT;
+step mrg: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: merge once chg mrgd c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step mrgd: MERGE INTO rcw_t t USING rcw_o o ON o.k = t.k WHEN MATCHED THEN UPDATE SET v = t.v + o.w WHEN NOT MATCHED BY SOURCE THEN DELETE; <waiting ...>
+step c: COMMIT;
+step mrgd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: merge row chg upd c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step row: CREATE POLICY p ON rcw_t USING ((SELECT count(*) FROM rcw_c c WHERE c.k = rcw_t.k) > 1); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step upd: UPDATE rcw_t t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: merge row chg in c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step row: CREATE POLICY p ON rcw_t USING ((SELECT count(*) FROM rcw_c c WHERE c.k = rcw_t.k) > 1); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step in: UPDATE rcw_t SET v = v + 10 WHERE k IN (SELECT k FROM rcw_o); <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|13
+ 3|3|13
+ 4|4|14
+(4 rows)
+
+
+starting permutation: nest once chg upd c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step upd: UPDATE rcw_t t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: nest once chg in c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step in: UPDATE rcw_t SET v = v + 10 WHERE k IN (SELECT k FROM rcw_o); <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|13
+ 3|3|13
+ 4|4|14
+(4 rows)
+
+
+starting permutation: nest once chg mrg c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step mrg: MERGE INTO rcw_t t USING rcw_o o ON o.k = t.k WHEN MATCHED THEN UPDATE SET v = t.v + o.w; <waiting ...>
+step c: COMMIT;
+step mrg: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: nest once chg mrgd c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step once: CREATE POLICY p ON rcw_t USING (k <= (SELECT max(x) FROM rcw_c)); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step mrgd: MERGE INTO rcw_t t USING rcw_o o ON o.k = t.k WHEN MATCHED THEN UPDATE SET v = t.v + o.w WHEN NOT MATCHED BY SOURCE THEN DELETE; <waiting ...>
+step c: COMMIT;
+step mrgd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: nest row chg upd c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step row: CREATE POLICY p ON rcw_t USING ((SELECT count(*) FROM rcw_c c WHERE c.k = rcw_t.k) > 1); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step upd: UPDATE rcw_t t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: nest row chg in c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step row: CREATE POLICY p ON rcw_t USING ((SELECT count(*) FROM rcw_c c WHERE c.k = rcw_t.k) > 1); SET ROLE rcw_u;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step in: UPDATE rcw_t SET v = v + 10 WHERE k IN (SELECT k FROM rcw_o); <waiting ...>
+step c: COMMIT;
+step in: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|13
+ 3|3|13
+ 4|4|14
+(4 rows)
+
+
+starting permutation: hash chg vi c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step vi: UPDATE rcw_vi t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step vi: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: hash chg vs c sel
+step hash: SET enable_nestloop = off; SET enable_mergejoin = off;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step vs: UPDATE rcw_vs t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step vs: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: merge chg vi c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step vi: UPDATE rcw_vi t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step vi: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: merge chg vs c sel
+step merge: SET enable_nestloop = off; SET enable_hashjoin = off;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step vs: UPDATE rcw_vs t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step vs: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: nest chg vi c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step vi: UPDATE rcw_vi t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step vi: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
+
+starting permutation: nest chg vs c sel
+step nest: SET enable_mergejoin = off; SET enable_hashjoin = off;
+step chg: UPDATE rcw_t SET v = 3 WHERE id < 3;
+step vs: UPDATE rcw_vs t SET v = t.v + o.w FROM rcw_o o WHERE o.k = t.k; <waiting ...>
+step c: COMMIT;
+step vs: <... completed>
+step sel: RESET ROLE; SELECT * FROM rcw_t ORDER BY id;
+id|k| v
+--+-+--
+ 1|1|13
+ 2|2|23
+ 3|3|33
+ 4|4|44
+(4 rows)
+
