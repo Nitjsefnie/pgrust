@@ -9328,8 +9328,8 @@
     1794
   ],
   "crates/gravity/abi/src/breaker.rs": [
-    84928,
-    208464
+    84876,
+    208466
   ],
   "crates/gravity/abi/src/buildrows.rs": [
     2456,
@@ -10756,8 +10756,8 @@
     461
   ],
   "crates/gravity/driver/src/section.rs": [
-    40567,
-    98859
+    40539,
+    98856
   ],
   "crates/gravity/driver/src/section/raw.rs": [
     13481,
