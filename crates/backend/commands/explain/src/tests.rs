@@ -306,10 +306,9 @@ fn install_fixtures() {
             XMLOUT => Ok(FmgrInfo::new(textout_fn, XMLOUT, 1, true, false)),
             _ => panic!("fmgr_info: unexpected oid {oid}"),
         });
-        guc_tables::vars::standard_conforming_strings.install(guc_tables::GucVarAccessors {
-            get: || true,
-            set: |_| {},
-        });
+        use guc_tables::{vars, GucVarAccessors};
+        vars::standard_conforming_strings.install(GucVarAccessors { get: || true, set: |_| {} });
+        vars::temp_file_limit.install(GucVarAccessors { get: || -1, set: |_| {} });
     });
 }
 
