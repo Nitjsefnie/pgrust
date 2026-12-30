@@ -287,10 +287,13 @@ mod tests {
             let s0 = memledger::charge::owner_ctx(s).0;
             let mut small = SendRoot::new_owned_small("SendRootSmall", s);
             let mut big = SendRoot::new_owned("SendRootDefault", s);
-            for r in [&mut small, &mut big] {
+            let mut unpooled = SendRoot::new_owned_unpooled("SendRootUnpooled", s);
+            for r in [&mut small, &mut big, &mut unpooled] {
                 let mut v = crate::PgVec::<u64>::new_in(r.mcx());
                 v.push(7);
             }
+            assert_eq!(unpooled.allocated(), crate::ALLOCSET_SMALL_INITSIZE);
+            drop(unpooled);
             assert_eq!((small.allocated(), big.allocated()), (crate::ALLOCSET_SMALL_INITSIZE, crate::aset::INIT_BLOCK_SIZE));
             let held = memledger::charge::owner_ctx(s).0 - s0;
             std::eprintln!("small keeper witness: a small root {} B, a default root {} B, on their owner {held} B", small.allocated(), big.allocated());

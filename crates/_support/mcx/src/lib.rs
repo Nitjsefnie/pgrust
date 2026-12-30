@@ -1948,9 +1948,9 @@ impl MemoryContext {
     /// allocated by its first alloc; a fresh account node) and gives nothing to the dropping thread's (its drop frees its
     /// blocks and its node): a root built in one account's home and dropped in it on another thread (`SendRoot`'s
     /// `new_owned_unpooled`), whose pooled pieces would otherwise park as that account's in a thread that then uses them as
-    /// its own.
+    /// its own. Its first block is 1 KiB, the next ones double: what it is for holds a few small tables.
     pub fn new_unobserved_unpooled(name: &'static str) -> Self {
-        let a = aset::AllocSet::new_sized(aset::INIT_BLOCK_SIZE, aset::MAX_BLOCK_SIZE);
+        let a = aset::AllocSet::new_sized(ALLOCSET_SMALL_INITSIZE, aset::MAX_BLOCK_SIZE);
         Self::with_backend_full(name, Backend::Aset(core::cell::UnsafeCell::new(a)), None, false, true)
     }
 
