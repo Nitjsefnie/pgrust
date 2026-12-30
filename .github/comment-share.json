@@ -10763,6 +10763,10 @@
     37072,
     90568
   ],
+  "crates/gravity/driver/src/mem/spill/ahead.rs": [
+    1298,
+    7874
+  ],
   "crates/gravity/driver/src/mem/spill/chunk.rs": [
     1065,
     2017
@@ -10838,6 +10842,10 @@
   "crates/gravity/driver/src/section.rs": [
     40383,
     98896
+  ],
+  "crates/gravity/driver/src/section/cut.rs": [
+    987,
+    3668
   ],
   "crates/gravity/driver/src/section/raw.rs": [
     13481,
