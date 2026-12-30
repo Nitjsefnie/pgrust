@@ -1,5 +1,6 @@
 # A cursor scrollable only by default keeps none of the rows it was read forward over (no temporary file may be written
-# here), and read backward it returns those same rows, whatever has been written to the table since.
+# here), and read backward it returns those same rows, whatever has been written to the table since. The
+# table stays in use to the cursor's end, also where all its rows were read twice.
 
 setup
 {
@@ -30,6 +31,7 @@ step back { fetch prior from k; fetch backward 5 from k; fetch 4 from k; }
 step again { move absolute 0 in k; fetch 2 from k; }
 step last { reset temp_file_limit; fetch last from k; fetch backward 2 from k; fetch absolute 3 from k; fetch 0 from k; }
 step end { reset temp_file_limit; move all in k; fetch prior from k; fetch next from k; fetch next from k; fetch prior from k; }
+step change { truncate ckn; }
 step save { savepoint p; }
 step undo { rollback to p; }
 step done { rollback; }
@@ -46,3 +48,5 @@ permutation open few write back current done
 permutation index few delete vacuum back current done
 permutation open few last done
 permutation index few save write end undo back done
+permutation open end change done
+permutation index few change done

@@ -1115,15 +1115,13 @@ pub fn rewind(qd: &mut QueryDesc) -> PgResult<()> {
     }
     // D622: the producers taken out alive (the adapter's close still reads them), their grant kept for the rerun: a served
     // rewind (a WITH HOLD cursor's persist) never gives its grant back to queue for it again behind what took its slot
-    let kept = qd.serve.as_mut().and_then(|s| s.producers.take());
+    let (kept, held) = qd.serve.as_mut().map(|s| (s.producers.take(), core::mem::take(&mut s.held))).unwrap_or_default();
     let closed = close(qd, true);
     // D703: the kept producers' protocols end as the rest of the run's do (ReScanExprContext's callbacks)
     let ended = kept.as_deref().map_or(Ok(()), |p| p.end());
     if let Some(serve) = qd.serve.as_mut() {
-        serve.done = false;
-        serve.rechecked = 0;
-        serve.rows = 0;
-        serve.entries = 0;
+        serve.held = held; // the relations stay open, as over ExecReScan
+        (serve.done, serve.rechecked, serve.rows, serve.entries) = (false, 0, 0, 0);
         if let Some(p) = kept {
             serve.nested = Some(Rc::new(core::cell::RefCell::new(p.into_kept(&serve.a.program))));
         }

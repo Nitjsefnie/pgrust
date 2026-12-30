@@ -236,3 +236,42 @@ step back: fetch prior from k; fetch backward 5 from k; fetch 4 from k;
 (4 rows)
 
 step done: rollback;
+
+starting permutation: open end change done
+step open: begin; declare k cursor for select a, left(b, 4) as b from ckn;
+step end: reset temp_file_limit; move all in k; fetch prior from k; fetch next from k; fetch next from k; fetch prior from k;
+    a|b   
+-----+----
+20000|d979
+(1 row)
+
+a|b
+-+-
+(0 rows)
+
+a|b
+-+-
+(0 rows)
+
+    a|b   
+-----+----
+20000|d979
+(1 row)
+
+step change: truncate ckn;
+ERROR:  cannot TRUNCATE "ckn" because it is being used by active queries in this session
+step done: rollback;
+
+starting permutation: index few change done
+step index: set enable_seqscan = off; begin; declare k cursor for select a, left(b, 4) as b from ckn where a > 100;
+step few: fetch 3 from k;
+  a|b   
+---+----
+101|38b3
+102|ec89
+103|6974
+(3 rows)
+
+step change: truncate ckn;
+ERROR:  cannot TRUNCATE "ckn" because it is being used by active queries in this session
+step done: rollback;
