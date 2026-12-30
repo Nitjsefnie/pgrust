@@ -5,6 +5,7 @@ pub mod cost_host;
 pub mod facts;
 pub mod inputs;
 pub mod memory_budget;
+mod part_yield;
 pub mod membroker;
 pub mod perms;
 pub mod recipe;

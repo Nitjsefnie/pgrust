@@ -87,6 +87,7 @@ pub fn fast_reclaim(want: u64) -> u64 {
 /// B0: a derived pool's capacity follows free room on the memory watchdog's 100 ms tick under the work pool's actuator,
 /// growing past what it holds only by `room`, the room under the headroom margin (`mempolicy::sizes::POOL_HEADROOM_PCT`).
 pub fn pool_tick(resident: u64, room: Option<u64>) {
+    crate::part_yield::watch(resident);
     if !budget::pool_follows() {
         return;
     }

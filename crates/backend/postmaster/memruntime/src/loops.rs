@@ -28,10 +28,20 @@ pub struct IdleHooks {
     pub idle_released: fn(),
 }
 
+static IDLE: pgsync::OnceLock<std::thread::Thread> = pgsync::OnceLock::new();
+
+/// Ends the idle loop's pause now.
+pub fn nudge_idle() {
+    if let Some(t) = IDLE.get() {
+        t.unpark();
+    }
+}
+
 /// The idle loop (never returns): every `mempolicy::keep::idle_period_ms` it ticks the reclaimer while it applies, gives
 /// the process caches back while the process is past the memory governor's bar (`past_bar`), and once per idle period
 /// (`idle_due`) gives back the kept pages and the process caches.
 pub fn idle_loop(h: &IdleHooks) -> ! {
+    let _ = IDLE.set(std::thread::current());
     // pagepool P3 (C.11): this is the memory runtime's loop thread (`memledger::ladder_pass::on_ladder_thread`): the
     // reclaimer's tick and the idle release below run here, never on a query thread
     memledger::ladder_pass::mark_ladder_thread();
@@ -41,7 +51,7 @@ pub fn idle_loop(h: &IdleHooks) -> ! {
     let mut done = 0u64;
     loop {
         let reclaiming = (h.reclaim_applies)();
-        pgsync::thread::sleep(Duration::from_millis(mempolicy::keep::idle_period_ms(reclaiming, h.reclaim_tick_ms, (h.idle_ms)())));
+        pgsync::thread::park_timeout(Duration::from_millis(mempolicy::keep::idle_period_ms(reclaiming, h.reclaim_tick_ms, (h.idle_ms)())));
         if reclaiming {
             (h.reclaim_tick)();
         }

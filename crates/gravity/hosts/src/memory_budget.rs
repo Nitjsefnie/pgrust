@@ -68,6 +68,7 @@ fn cut_caches() -> mcx::CacheCut {
 
 /// The idle loop's look at the column parts no statement uses (`PartIdleS`), once in `PART_IDLE_STEP_S`.
 pub(crate) fn release_idle_parts() {
+    crate::part_yield::release();
     static SEEN: pgsync::Mutex<(u32, pgrc_read::idle::Seen)> = pgsync::Mutex::new((0, pgrc_read::idle::Seen::new()));
     const PART_IDLE_STEP_S: u32 = 2;
     let idle = mempolicy::consts::get(mempolicy::consts::K::PartIdleS) as u32;
