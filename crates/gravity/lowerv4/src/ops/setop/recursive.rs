@@ -51,6 +51,7 @@
 //! past work_mem (D1377, the spools' named grant growth; the two tables reuse their arenas each generation, D2035 fixed;
 //! a grouping in the term reuses its owner chunks across generations, D2641 fixed in the driver's pull reattach); a
 //! UNION's set is the process allocator's (fallible), not the statement's grant, as PG's table grows past work_mem.
+mod run_on;
 use core::cell::Cell as Once;
 
 use gravity_abi::status::raise;
@@ -86,7 +87,6 @@ use crate::rerun::sets::Rerun;
 use crate::rerun::spool::rec::Rec;
 use crate::table::keyimg::{self, KeyCell};
 
-/// A window of the working table (the driver's and the WorkTableScan's).
 const WINDOW: i64 = 4096;
 /// The Generation proto's `arg`: the working table's handle word, the intermediate one's at bits 16..32, a streamed union's
 /// view words at bits 32..48 (exec reads only the kernels' `GEN_ARG_LOUD` bit, D2732, and `GEN_ARG_THIN`, D2230).
@@ -227,9 +227,10 @@ fn admit<'g>(px: &mut Px<'g, '_>, q: usize, d: &IterDesc) -> Gen<'g> {
     }
     let (Some(seed), Some(body)) = (gx.life_of(q, d.work), gx.life_of(q, d.next)) else { bug(node, "a recursive union without its two tables") };
     let (sc, bc) = (cols(gx, seed.0 as usize, node), cols(gx, body.0 as usize, node));
+    let viewed = d.stream || run_on::takes(gx, q, d);
     if let Some(p) = px.protos.iter().find(|p| p.kind == ProtoKind::Generation && p.pipeline as usize == q) {
         let (g, w, n) = (p.words.base, (p.arg & 0xffff) as u16, (p.arg >> ARG_NEXT_SHIFT & 0xffff) as u16);
-        let view = d.stream.then(|| Rec::by_words(px, (p.arg >> ARG_VIEW_SHIFT & 0xffff) as u16, node, sc));
+        let view = viewed.then(|| Rec::by_words(px, (p.arg >> ARG_VIEW_SHIFT & 0xffff) as u16, node, sc));
         return Gen { node, work: Rec::by_words(px, w, node, sc), next: Rec::by_words(px, n, node, bc), g, view };
     }
     let layout = Rec::by_words(px, 0, node, sc);
@@ -244,12 +245,12 @@ fn admit<'g>(px: &mut Px<'g, '_>, q: usize, d: &IterDesc) -> Gen<'g> {
     // D2230: a reader that may drop the union's rows: a counted pull asks for the rows it owes only (exec admission `thin_pull`)
     let thin = if d.thin { gravity_kernels::ops::setop::entries::GEN_ARG_THIN } else { 0 };
     // D2034: the view's handle word and the count word after it (zeroed at bind; the driver stores the handle per window)
-    let vw = if d.stream { px.proto_words(2) } else { 0 };
+    let vw = if viewed { px.proto_words(2) } else { 0 };
     let arg = work.words().0 as u64 | (next.words().0 as u64) << ARG_NEXT_SHIFT | (vw as u64) << ARG_VIEW_SHIFT | loud | thin;
     // D2230 / D2212: read through another CTE's plan the lowering runs whole first: a counted pull refuses (`peer`)
     let through = if d.through { q as u16 } else { gravity_program::protos::NONE };
     px.declare_proto(Proto::new(ProtoKind::Generation, q as u16).words(g, 1).arg(arg).peer(through));
-    let view = d.stream.then(|| Rec::by_words(px, vw, node, sc));
+    let view = viewed.then(|| Rec::by_words(px, vw, node, sc));
     Gen { node, work, next, g, view }
 }
 
@@ -315,7 +316,6 @@ fn host(b: &mut FunctionBuilder<'_>, name: &str, addr: usize) -> HostFn {
     b.declare_host_once(name, &[Type::Ptr, Type::I64], Some(Type::I64), addr, HostFlags { touches_memory: true, may_error: true, ..HostFlags::default() })
 }
 
-/// The raise exit with the host's stashed error.
 fn raise_host(b: &mut FunctionBuilder<'_>, env: &Env) {
     let e = b.iconst(Type::I64, raise::bit(raise::HOST) as i64);
     b.br(env.l_raise, &[e]);
@@ -561,6 +561,7 @@ struct Scan<'g> {
     seed: Option<(Rerun, [i32; 3])>,
     /// D2732 (D3377): the seed is pulled a row at a time (`IterDesc::seed_exact`).
     exact: bool,
+    on: Option<run_on::RunOn>,
     win: Once<bool>,
 }
 
@@ -588,7 +589,8 @@ pub(super) fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn So
         let r = crate::rerun::sets::declare(px, k, owner, RECURSIVE_SEED_SET).unwrap_or_else(|| shape(gen.node, NO_SEED_SET));
         (r, [driver_word(px, k, W_SEED), driver_word(px, k, W_SEED_WANT), driver_word(px, k, W_SEED_ASK)])
     });
-    mcx::pg_box_dyn!(px.mcx(), Scan { node: gen.node, gen, cursor, rerun, stream, seed, exact: d.seed_exact, win: Once::new(false) } => dyn SourceMech + 'g)
+    let on = run_on::RunOn::of(px, q, d);
+    mcx::pg_box_dyn!(px.mcx(), Scan { node: gen.node, gen, cursor, rerun, stream, seed, exact: d.seed_exact, on, win: Once::new(false) } => dyn SourceMech + 'g)
 }
 
 /// D2034: whether the term set's run is the body alone (every other member only re-armed: a CTE the set re-arms and its
@@ -620,6 +622,7 @@ impl Scan<'_> {
         b.switch_to(l_now);
         raise_host(b, env);
         b.switch_to(l_go);
+        self.run_on(b, env, l_eof);
         let (work, next) = (self.gen.work.words(), self.gen.next.words());
         crate::lifetime::setop::next_emptied(b, env, next.1);
         let st = rerun.status(b, env);
@@ -650,9 +653,7 @@ impl Scan<'_> {
         b.call_host(f, &[env.ctx, g], Some(Type::I64));
         raise_host(b, env);
     }
-}
 
-impl Scan<'_> {
     /// D2034, the seed cliff: the driver past the seed rows it has read while the seed set has not ended pulls it on for
     /// the next budget (`Rerun::pull`: the seed's end stops at the end of the source window in which `work` reached the
     /// want; the first pull runs the set from its start) and reads the rows it added as the next window, as PG's
@@ -815,6 +816,7 @@ impl Scan<'_> {
 impl SourceMech for Scan<'_> {
     fn open_words(&self, w: &mut OpenWords) {
         w.declare(OpenWord::open("setop.recursive cursor", Base::Words, self.cursor, Type::I64, 0));
+        self.on.iter().for_each(|on| on.open_words(w, self.rerun.is_some()));
         if let Some([phase, want, budget]) = self.stream {
             w.declare(OpenWord::open("setop.recursive streamed phase", Base::Words, phase, Type::I64, PHASE_SEED));
             w.declare(OpenWord::open("setop.recursive streamed want", Base::Words, want, Type::I64, 0));
@@ -832,6 +834,9 @@ impl SourceMech for Scan<'_> {
     }
 
     fn next_window(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, l_eof: Block) -> Win {
+        if let Some(on) = self.on.as_ref().filter(|_| self.rerun.is_none()) {
+            return self.on_window(b, env, on, l_eof);
+        }
         let cursor = env.load_word(b, self.cursor);
         let total = self.table(b, env);
         let (more, l_win) = (b.icmp(IntCond::Slt, cursor, total), b.create_block(&[Type::I64]));
@@ -855,12 +860,7 @@ impl SourceMech for Scan<'_> {
         b.switch_to(l_win);
         let c = b.block_params(l_win)[0];
         let total = self.table(b, env);
-        self.win.set(true);
-        let w = b.iconst(Type::I64, WINDOW);
-        let far = b.int_bin(IntBinOp::Add, c, w);
-        let past = b.icmp(IntCond::Sgt, far, total);
-        let end = b.select(past, total, far);
-        Win { cursor: c, end, facts: WinConds::default() }
+        self.window(b, c, total)
     }
 
     /// Record `j` of the working table (by reference: the table's copy, alive to the statement's end).
@@ -868,8 +868,8 @@ impl SourceMech for Scan<'_> {
         if !self.win.get() {
             bug(self.node, "a work-table row before its window");
         }
-        match (&self.gen.view, self.stream) {
-            (Some(view), Some(_)) => view.read(b, env, j, carry, next),
+        match &self.gen.view {
+            Some(view) if self.stream.is_some() || self.on.is_some() && self.rerun.is_none() => view.read(b, env, j, carry, next),
             _ => self.gen.work.read(b, env, j, carry, next),
         }
     }

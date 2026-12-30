@@ -217,3 +217,5 @@ mod t_window_over_sort;
 mod t_window_running;
 #[path = "../../lowerv4/tests/wide_numeric_kept.rs"]
 mod t_wide_numeric_kept;
+#[path = "../../lowerv4/tests/setop_runs_on.rs"]
+mod t_setop_runs_on;
