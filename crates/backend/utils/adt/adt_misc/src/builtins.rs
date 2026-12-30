@@ -659,9 +659,9 @@ pub fn fc_pg_promote(_flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgR
 
 // Session-level context for the SQL-callable backup functions (xlogfuncs.c's
 // static backup_state / tablespace_map, kept alive across the two calls).
+type BackupSession = Option<Box<(xlogbackup::BackupState, Vec<u8>)>>;
 std::thread_local! {
-    static BACKUP_SESSION: core::cell::RefCell<Option<Box<(xlogbackup::BackupState, Vec<u8>)>>> =
-        const { core::cell::RefCell::new(None) };
+    static BACKUP_SESSION: core::cell::RefCell<BackupSession> = const { core::cell::RefCell::new(None) };
 }
 
 // pg_backup_start(label text, fast bool) (xlogfuncs.c).

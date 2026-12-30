@@ -18,8 +18,7 @@ mod tests;
 // B1 (lifecycle test design §7): the gated, test-only single-backend crash
 // primitive. Compiled ONLY under `cfg(test)` or the opt-in
 // `test-crash-primitive` feature, so a shipped release server never carries
-// the symbol (I-2 hazard-adjacent: a crash entry point must not exist in
-// production).
+// the symbol (I-2 hazard-adjacent: a crash entry point must not exist in production).
 #[cfg(any(test, feature = "test-crash-primitive"))]
 pub mod crash_primitive;
 
@@ -30,6 +29,7 @@ pub mod logctx;
 
 // D4682 step 1: client backend thread reuse (default off; the `backend_thread_reuse` memory-policy knob).
 pub mod cpool;
+mod idle;
 
 fn is_external_connection_backend(backend_type: BackendType) -> bool {
     backend_type == BackendType::Backend || backend_type == BackendType::WalSender
@@ -1179,25 +1179,6 @@ fn retire_db_all_pools(dboid: types_core::Oid) {
     parallel::standing::retire_db(dboid);
 }
 
-/// A pooled thread's wait for its next task (`idle`: at most so long): one that has waited `CUT_AFTER` keeps only the
-/// pages it uses (`pagepool::thread_started`), since a task can leave a run of each size class touched whole. It cuts
-/// again each time its wait has doubled: what its task made for another thread is freed by that one, maybe much later.
-fn recv_idle<T>(rx: &pgsync::mpsc::Receiver<T>, idle: Option<std::time::Duration>) -> Result<T, pgsync::mpsc::RecvTimeoutError> {
-    use pgsync::mpsc::RecvTimeoutError::Timeout;
-    const CUT_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
-    let (mut waited, mut next) = (std::time::Duration::ZERO, CUT_AFTER);
-    loop {
-        let step = idle.map_or(next, |d| next.min(d - waited));
-        match rx.recv_timeout(step) {
-            Err(Timeout) if idle != Some(waited + step) => {}
-            done => return done,
-        }
-        pagepool::thread_started();
-        waited += step;
-        next = waited;
-    }
-}
-
 pub mod wpool {
     //! §3.1 P-pool + the phase-4 retention increment: a process-lifetime pool
     //! of parked standby threads for BGWORKER_CLASS_PARALLEL launches. A
@@ -1305,7 +1286,7 @@ pub mod wpool {
         if cfg!(pgrust_sim) {
             return rx.recv().ok();
         }
-        match crate::recv_idle(rx, Some(idle)) {
+        match crate::idle::recv_idle(rx, Some(idle)) {
             Ok(task) => Some(task),
             Err(RecvTimeoutError::Disconnected) => None,
             Err(RecvTimeoutError::Timeout) => {

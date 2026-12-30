@@ -52,8 +52,7 @@ impl WritebackContext {
 }
 
 thread_local! {
-    // C's BackendWritebackContext (one per backend, backend_flush_after).
-    // Boxed: 5 KiB inline would be written by every thread's start.
+    // C's BackendWritebackContext (one per backend, backend_flush_after); boxed: every thread's start would write 5 KiB.
     static BACKEND_WB: RefCell<Option<Box<WritebackContext>>> = const { RefCell::new(None) };
 }
 

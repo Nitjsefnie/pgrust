@@ -21,7 +21,7 @@ static CONCURRENCY_GATE: Mutex<()> = Mutex::new(());
 // via the register_two_phase_record seam (installed in setup()).
 static REGISTERED: Mutex<Vec<(u8, u16, Vec<u8>)>> = Mutex::new(Vec::new());
 
-fn exclusive() -> (MutexGuard<'static, ()>, u32) {
+pub(crate) fn exclusive() -> (MutexGuard<'static, ()>, u32) {
     let guard = CONCURRENCY_GATE.lock().unwrap_or_else(|e| e.into_inner());
     (guard, NEXT_XID.fetch_add(10, SeqCst))
 }
@@ -163,7 +163,7 @@ fn setup() {
     });
 }
 
-fn become_backend() {
+pub(crate) fn become_backend() {
     setup();
     thread_globals();
     if lmgr_proc::MyProc().is_none() {
@@ -800,14 +800,6 @@ fn summarization_under_sxact_pool_pressure() {
 
     // Checkpoint after the storm truncates the now-idle SLRU cleanly.
     CheckPointPredicate().unwrap();
-}
-
-/// A released conflict record is taken again before one whose page nobody has touched.
-#[test]
-fn a_released_conflict_record_goes_before_a_fresh_one() {
-    become_backend();
-    let (_gate, _base) = exclusive();
-    assert_eq!(crate::engine::test_rw_conflict_reuse(), 0);
 }
 
 // audit-18.6 w2-014: PredicateLockShmemInit creates its three tables through

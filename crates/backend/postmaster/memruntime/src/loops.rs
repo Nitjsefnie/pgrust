@@ -2,6 +2,8 @@
 //! `gravity-reuse-idle` thread at the build-buffer pool's first take); the loop is here, it asks `mempolicy::keep` when
 //! each step is due, and the mechanisms run behind the hooks their owner installs (`IdleHooks`).
 
+use super::{residency_pass, residency_period, retained_tick, RESIDENCY_AT, RESIDENCY_PASS, RESIDENCY_PASSES, WATCH_MS};
+use core::sync::atomic::Ordering;
 use core::time::Duration;
 
 /// The process-caches idle loop's mechanisms, installed by Gravity's hosts (their build-buffer pool, the grant pool's
@@ -68,6 +70,37 @@ pub fn idle_loop(h: &IdleHooks) -> ! {
         (h.release_caches)();
         (h.idle_released)();
         done = last;
+    }
+}
+
+/// `pg:memresident`'s loop: the residency pass and the retained reading, each when due.
+pub(super) fn resident_loop() {
+    let step = mempolicy::watchdog::RESIDENCY_PRESSED_MS;
+    let (mut since_residency, mut since_retained, mut at) = (0i64, 0i64, pg_clock::mono_ns());
+    let mut cut = false;
+    loop {
+        pgsync::thread::park_timeout(std::time::Duration::from_millis(step as u64));
+        let now = pg_clock::mono_ns();
+        let ms = (now.saturating_sub(at) / 1_000_000) as i64;
+        at = now;
+        since_residency += ms;
+        since_retained += ms;
+        // unwind-ok: log-then-die
+        let _ = std::panic::catch_unwind(memledger::resident::refresh_hinted);
+        // unwind-ok: log-then-die
+        if !RESIDENCY_PASS.load(Ordering::Acquire).is_null() && std::panic::catch_unwind(residency_period).is_ok_and(|p| since_residency >= p) {
+            since_residency = 0;
+            // unwind-ok: log-then-die
+            let _ = std::panic::catch_unwind(residency_pass);
+            RESIDENCY_AT.store(WATCH_MS.load(Ordering::Relaxed).max(1), Ordering::Relaxed);
+            RESIDENCY_PASSES.fetch_add(1, Ordering::Relaxed);
+            mcx::governor::note_residency_read();
+            if !std::mem::replace(&mut cut, true) {
+                pagepool::thread_started();
+            }
+        }
+        // unwind-ok: log-then-die
+        since_retained = std::panic::catch_unwind(|| retained_tick(since_retained)).unwrap_or(0);
     }
 }
 

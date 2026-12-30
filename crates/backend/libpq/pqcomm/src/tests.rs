@@ -547,8 +547,7 @@ fn a_second_session_on_the_thread_frees_its_send_buffer_at_its_end() {
         }
         // SAFETY: this test thread's own SEND slot; no send routine is live
         let freed = SEND.with(|cell| unsafe { &*cell.get() }.is_none());
-        assert!(freed, "session {session}'s end freed its send buffer");
-        assert!(PQ.with(|st| st.recv_buffer.get().is_null()), "session {session}'s end freed its receive buffer");
+        assert!(freed && PQ.with(|st| st.recv_buffer.get().is_null()), "session {session}'s end freed its buffers");
     }
 }
 

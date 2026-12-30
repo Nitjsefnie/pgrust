@@ -317,7 +317,7 @@ fn park(epoch: u64, retained: usize) -> Option<(u64, Receiver<ClientTask>)> {
 /// The next connection, or None when the thread leaves the pool: flushed, or idle past the bound (0 = no bound).
 fn wait(id: u64, rx: &Receiver<ClientTask>) -> Option<ClientTask> {
     let idle_ms = get(K::BackendThreadReuseIdleMs);
-    match crate::recv_idle(rx, (idle_ms != 0).then(|| std::time::Duration::from_millis(idle_ms))) {
+    match crate::idle::recv_idle(rx, (idle_ms != 0).then(|| std::time::Duration::from_millis(idle_ms))) {
         Ok(task) => Some(task),
         Err(RecvTimeoutError::Disconnected) => None,
         Err(RecvTimeoutError::Timeout) => {

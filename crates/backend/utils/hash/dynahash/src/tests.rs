@@ -8,7 +8,7 @@ use ::types_hash::hsearch::{
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
-fn search(t: *mut HTAB, k: *const u8, a: HASHACTION) -> PgResult<(*mut u8, bool)> {
+pub(crate) fn search(t: *mut HTAB, k: *const u8, a: HASHACTION) -> PgResult<(*mut u8, bool)> {
     let mut f = false;
     let p = hash_search(t, k, a, Some(&mut f))?;
     Ok((p, f))
@@ -23,7 +23,7 @@ fn search_hv(t: *mut HTAB, k: *const u8, hv: u32, a: HASHACTION) -> PgResult<(*m
 
 static SEAMS: Once = Once::new();
 
-fn install_test_seams() {
+pub(crate) fn install_test_seams() {
     SEAMS.call_once(|| {
         xact_seams::get_current_transaction_nest_level::set(|| 1);
     });
@@ -40,7 +40,7 @@ fn ctl(keysize: usize, entrysize: usize) -> HASHCTL {
 // dynahash.c:478-487: a shared table's header and directory are preallocated
 // by ShmemInitHash (shmem.c:353-363: hash_select_dirsize slots, HASH_DIRSIZE);
 // this stands in for it, leaking the block for the test process like shmem.
-fn shared_ctl(keysize: usize, entrysize: usize, max_size: i64) -> HASHCTL {
+pub(crate) fn shared_ctl(keysize: usize, entrysize: usize, max_size: i64) -> HASHCTL {
     let mut info = ctl(keysize, entrysize);
     info.dsize = hash_select_dirsize(max_size);
     info.max_dsize = info.dsize;
@@ -57,7 +57,7 @@ fn shared_ctl(keysize: usize, entrysize: usize, max_size: i64) -> HASHCTL {
 // through hashp->alloc (dynahash.c:1668/1694/1724), never a private context.
 static SHARED_ALLOC_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-fn shared_alloc(size: usize) -> *mut u8 {
+pub(crate) fn shared_alloc(size: usize) -> *mut u8 {
     SHARED_ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
     let Ok(layout) = std::alloc::Layout::from_size_align(size.max(1), 128) else {
         return ptr::null_mut();
@@ -590,34 +590,6 @@ fn growable_partitioned_shared_table_refills_its_freelists() {
             assert!(found);
         }
         assert_eq!(hash_get_num_entries(table), 0);
-    }
-}
-
-// A shared table's elements are linked only as they are handed out, each once, and a returned one goes first.
-#[test]
-fn a_shared_tables_elements_wait_unlinked() {
-    install_test_seams();
-    let mut info = shared_ctl(4, 8, 4096);
-    info.alloc = Some(shared_alloc);
-    let table = hash_create("shfresh", 640, &info, HASH_ELEM | HASH_BLOBS | HASH_SHARED_MEM | HASH_ALLOC | HASH_DIRSIZE).unwrap();
-    unsafe {
-        let list = &raw mut (*(*table).hctl).freeList[0];
-        assert_eq!(((*list).nfresh, (*(*list).freeList).link.is_null()), (640, true));
-        let enter = |i: u32| search(table, i.to_ne_bytes().as_ptr(), HASH_ENTER).unwrap().0;
-        let mut at: Vec<*mut u8> = (0u32..600).map(enter).collect();
-        assert_eq!((*list).nfresh, 40);
-        for i in 0u32..100 {
-            search(table, i.to_ne_bytes().as_ptr(), HASH_REMOVE).unwrap();
-        }
-        let again: Vec<*mut u8> = (1000u32..1100).map(enter).collect();
-        assert_eq!((again[0], (*list).nfresh), (at[99], 40), "the last one returned goes first");
-        at.extend((2000u32..2040).map(enter));
-        assert_eq!(((*list).nfresh, (*list).freeList.is_null()), (0, true));
-        enter(3000);
-        at.sort_unstable();
-        at.dedup();
-        assert_eq!(at.len(), 640, "every element once");
-        assert_eq!(hash_get_num_entries(table), 641);
     }
 }
 

@@ -425,28 +425,3 @@ fn retired_standby_leaves_no_child_thread_or_reserved_pid() {
     assert!(!RESERVED_PIDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&pid));
     wpool::retire_child_thread(pid);
 }
-
-/// A pooled thread's wait hands over a task that comes before the cut and one that comes after it, bounded or not, and
-/// ends at its bound or when the pool lets go.
-#[test]
-fn a_pooled_wait_takes_tasks_on_both_sides_of_the_cut() {
-    use pgsync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
-    for idle in [None, Some(Duration::from_secs(60))] {
-        let (tx, rx) = pgsync::mpsc::channel();
-        tx.send(1).unwrap();
-        assert_eq!(recv_idle(&rx, idle), Ok(1));
-        let late = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1300));
-            tx.send(2).unwrap();
-        });
-        assert_eq!(recv_idle(&rx, idle), Ok(2));
-        late.join().unwrap();
-        assert_eq!(recv_idle(&rx, idle), Err(Disconnected));
-    }
-    let (_tx, rx) = pgsync::mpsc::channel::<i32>();
-    for ms in [20, 1100] {
-        let start = std::time::Instant::now();
-        assert_eq!(recv_idle(&rx, Some(Duration::from_millis(ms))), Err(Timeout));
-        assert!(start.elapsed() >= Duration::from_millis(ms));
-    }
-}

@@ -24,6 +24,9 @@ use ::types_hash::hsearch::{
     DEF_SEGSIZE, DEF_SEGSIZE_SHIFT, NO_MAX_DSIZE, NUM_FREELISTS,
 };
 
+mod free;
+use free::{element_alloc, element_size, pop_free};
+
 const MAX_SEQ_SCANS: usize = 100;
 const MAXALIGN_SIZE: usize = 8;
 
@@ -882,29 +885,6 @@ pub fn hash_update_hash_key(
     }
 }
 
-fn element_size(entrysize: Size) -> Size {
-    MAXALIGN(size_of::<HASHELEMENT>()) + MAXALIGN(entrysize)
-}
-
-/// A free element of list `idx`, null when it has none. The list's mutex is held where the table is partitioned.
-#[inline]
-unsafe fn pop_free(hctl: *mut HASHHDR, idx: usize) -> *mut HASHELEMENT {
-    let list = &mut (*hctl).freeList[idx];
-    let el = list.freeList;
-    if el.is_null() {
-        return el;
-    }
-    list.freeList = (*el).link;
-    if list.freeList.is_null() && list.nfresh > 0 {
-        list.nfresh -= 1;
-        if list.nfresh > 0 {
-            list.freeList = el.byte_add(element_size((*hctl).entrysize));
-            (*list.freeList).link = ptr::null_mut();
-        }
-    }
-    el
-}
-
 unsafe fn get_hash_entry(hashp: *mut HTAB, freelist_idx: usize) -> *mut HASHELEMENT {
     let hctl = (*hashp).hctl;
     let mut new_element: *mut HASHELEMENT;
@@ -1213,43 +1193,6 @@ unsafe fn seg_alloc(hashp: *mut HTAB) -> HASHSEGMENT {
     segp as HASHSEGMENT
 }
 
-unsafe fn element_alloc(hashp: *mut HTAB, nelem: i32, freelist_idx: usize) -> bool {
-    let hctl = (*hashp).hctl;
-
-    if (*hashp).isfixed {
-        return false;
-    }
-
-    let element_size = element_size((*hctl).entrysize);
-
-    let first_element = hash_alloc(hashp, nelem as usize * element_size) as *mut HASHELEMENT;
-    if first_element.is_null() {
-        return false;
-    }
-
-    if IS_PARTITIONED(hctl) {
-        SpinLockAcquire(&mut (*hctl).freeList[freelist_idx].mutex);
-    }
-
-    let list = &mut (*hctl).freeList[freelist_idx];
-    if list.freeList.is_null() {
-        (*first_element).link = ptr::null_mut();
-        (list.freeList, list.nfresh) = (first_element, nelem);
-    } else {
-        // another backend refilled the list meanwhile
-        for i in 0..nelem as usize {
-            let el = first_element.byte_add(i * element_size);
-            (*el).link = list.freeList;
-            list.freeList = el;
-        }
-    }
-
-    if IS_PARTITIONED(hctl) {
-        SpinLockRelease(&mut (*hctl).freeList[freelist_idx].mutex);
-    }
-
-    true
-}
 
 #[inline]
 unsafe fn hash_initial_lookup(

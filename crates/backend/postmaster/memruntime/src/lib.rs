@@ -2129,7 +2129,7 @@ fn start_resident() {
     let spawned = std::thread::Builder::new().name("pg:memresident".into()).stack_size(WATCHDOG_STACK).spawn(pagegive::pinned(|| {
         // a memory thread: its lines (the residency report) never wait on the log either
         memlog::defer_here();
-        resident_loop();
+        loops::resident_loop();
     }));
     if let Ok(h) = spawned {
         let _ = RESIDENT_THREAD.set(h.thread().clone());
@@ -2141,36 +2141,6 @@ fn start_resident() {
 fn wake_resident() {
     if let Some(t) = RESIDENT_THREAD.get() {
         t.unpark();
-    }
-}
-
-fn resident_loop() {
-    let step = mempolicy::watchdog::RESIDENCY_PRESSED_MS;
-    let (mut since_residency, mut since_retained, mut at) = (0i64, 0i64, pg_clock::mono_ns());
-    let mut cut = false;
-    loop {
-        pgsync::thread::park_timeout(std::time::Duration::from_millis(step as u64));
-        let now = pg_clock::mono_ns();
-        let ms = (now.saturating_sub(at) / 1_000_000) as i64;
-        at = now;
-        since_residency += ms;
-        since_retained += ms;
-        // unwind-ok: log-then-die
-        let _ = std::panic::catch_unwind(memledger::resident::refresh_hinted);
-        // unwind-ok: log-then-die
-        if !RESIDENCY_PASS.load(Ordering::Acquire).is_null() && std::panic::catch_unwind(residency_period).is_ok_and(|p| since_residency >= p) {
-            since_residency = 0;
-            // unwind-ok: log-then-die
-            let _ = std::panic::catch_unwind(residency_pass);
-            RESIDENCY_AT.store(WATCH_MS.load(Ordering::Relaxed).max(1), Ordering::Relaxed);
-            RESIDENCY_PASSES.fetch_add(1, Ordering::Relaxed);
-            mcx::governor::note_residency_read();
-            if !std::mem::replace(&mut cut, true) {
-                pagepool::thread_started();
-            }
-        }
-        // unwind-ok: log-then-die
-        since_retained = std::panic::catch_unwind(|| retained_tick(since_retained)).unwrap_or(0);
     }
 }
 

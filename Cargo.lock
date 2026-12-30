@@ -19660,6 +19660,7 @@ dependencies = [
  "funcapi",
  "libc",
  "mcx",
+ "pgsync",
  "s_lock",
  "s_lock_seams",
  "shmem_seams",

@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
+pgsync = { workspace = true }
 s_lock_seams = { workspace = true }
 dynahash = { workspace = true }
 types_hash = { workspace = true }
