@@ -1319,7 +1319,7 @@
     "crates/gravity/driver/src/mem/grant.rs": 4269,
     "crates/gravity/driver/src/mem/grow.rs": 1699,
     "crates/gravity/driver/src/mem/reclaim.rs": 1054,
-    "crates/gravity/driver/src/mem/region.rs": 2511,
+    "crates/gravity/driver/src/mem/region.rs": 2510,
     "crates/gravity/driver/src/mem/runcodec.rs": 1724,
     "crates/gravity/driver/src/mem/spill.rs": 2471,
     "crates/gravity/driver/src/mem/spill_host.rs": 787,
