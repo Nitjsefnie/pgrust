@@ -316,8 +316,8 @@ const EXIT_AT: usize = ORPHAN + 1;
 pub const OP_CELLS: usize = 16384;
 pub(crate) const OP_AT: usize = EXIT_AT + EXIT_CELLS;
 pub(crate) const NCELLS: usize = OP_AT + OP_CELLS;
-/// Probes before a begin spills (a full table: the owner's numbers go to its spill cell, its own end check is skipped).
-const PROBES: usize = 16;
+mod probes;
+use probes::probes;
 
 pub(crate) static CELLS: [OwnerCell; NCELLS] = [CELL0; NCELLS];
 
@@ -356,7 +356,7 @@ fn mix(key: u64, acct: u32) -> usize {
 /// The table cell holding `key` (and `acct` when given) among `n` from `at`.
 fn find(at: usize, n: usize, key: u64, acct: Option<u32>) -> Option<usize> {
     let h = mix(key, acct.unwrap_or(0));
-    (0..PROBES).map(|i| at + (h.wrapping_add(i) % n)).find(|&i| {
+    probes(h, n).map(|i| at + i).find(|&i| {
         CELLS[i].key.load(Relaxed) == key && acct.is_none_or(|a| CELLS[i].acct.load(Relaxed) == a)
     })
 }
@@ -365,11 +365,11 @@ fn find(at: usize, n: usize, key: u64, acct: Option<u32>) -> Option<usize> {
 /// find none.
 fn claim(at: usize, n: usize, key: u64, acct: u32) -> Option<usize> {
     let h = mix(key, acct);
-    for i in 0..PROBES {
-        let c = &CELLS[at + (h.wrapping_add(i) % n)];
+    for i in probes(h, n) {
+        let c = &CELLS[at + i];
         if c.key.load(Relaxed) == 0 && c.key.compare_exchange(0, key, Relaxed, Relaxed).is_ok() {
             c.acct.store(acct, Relaxed);
-            return Some(at + (h.wrapping_add(i) % n));
+            return Some(at + i);
         }
     }
     OVERFLOW.fetch_add(1, Relaxed);
@@ -779,7 +779,7 @@ pub fn op_begin(parent: Owner, label: u32, budget: u64) -> Owner {
     let acct = parent.acct();
     let id = new_owner_id();
     let h = mix(id, acct.0);
-    let Some(i) = (0..PROBES).map(|k| OP_AT + (h.wrapping_add(k) % OP_CELLS)).find(|&i| {
+    let Some(i) = probes(h, OP_CELLS).map(|k| OP_AT + k).find(|&i| {
         let c = &CELLS[i];
         c.key.load(Relaxed) == 0 && c.key.compare_exchange(0, id, Relaxed, Relaxed).is_ok()
     }) else {
@@ -2419,7 +2419,7 @@ mod tests {
     const M: i64 = MIB as i64;
 
     /// Each test on its own thread and backend slot (3900..3909: no other test's).
-    fn on(procno: u32, f: impl FnOnce(Acct) + Send + 'static) {
+    pub(super) fn on(procno: u32, f: impl FnOnce(Acct) + Send + 'static) {
         std::thread::spawn(move || {
             bind_backend(procno, 8000 + procno);
             f(Acct::backend(procno));
