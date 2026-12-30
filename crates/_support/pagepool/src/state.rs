@@ -65,14 +65,13 @@ pub(crate) fn init(z: &Zones) {
 /// A whole free superpage for `class`, by the pick order for `zero`; held (Busy) on return. A Cold one counts as claimed
 /// and is refused past the cap. `supers`: the ask's superpages (0: runs), for the miss counts.
 pub(crate) fn claim(zero: Zero, class: Class, supers: u32) -> Option<u32> {
-    // pppress card 6 (`PGRUST_POOL_GROW_GUARD`): a zeroed take the ladder presses reuses a free warm superpage (zeroed by
-    // its taker) before it claims a Cold one
+    // pppress card 6 (`PGRUST_POOL_GROW_GUARD`): a sparse take the ladder presses reuses a free warm superpage (zeroed by
+    // its taker) before it claims a Cold one; a dense one always does, as it writes all of either
     let pressed = zero != Zero::No && crate::purger::pressed(SUPER);
     let order: &[State] = match zero {
         Zero::No => &[State::WarmDirty, State::WarmZero, State::Cold],
-        _ if pressed => &[State::WarmZero, State::WarmDirty, State::Cold],
-        Zero::Dense => &[State::WarmZero, State::Cold, State::WarmDirty],
-        Zero::Sparse => &[State::Cold, State::WarmZero, State::WarmDirty],
+        Zero::Sparse if !pressed => &[State::Cold, State::WarmZero, State::WarmDirty],
+        _ => &[State::WarmZero, State::WarmDirty, State::Cold],
     };
     for &st in order {
         if st == State::Cold && !stats::under_cap(SUPER) {
