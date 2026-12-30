@@ -52,6 +52,7 @@ mod structural_arrays;
 mod two_witness;
 mod wal_plan;
 mod wal_sink;
+mod word_idle_tests;
 
 /// D4084: door 1 of the memory ledger over this test binary's allocations, as the server's allocator counts them
 /// (`memledger::door_heap`: the calling thread's current account), so a test can read which account an allocation lands

@@ -455,7 +455,7 @@ pgsync::process_global! {
     /// C1-REG: word scratch (a granule's datums, a verify arena) kept for the next seal or verify task instead of
     /// allocated and freed per task: on an rtpool worker that churn is memory the allocator keeps (the d4c plateau).
     /// Two stacks (datums, arenas) of at most [`WORD_IDLE_MAX`] idle buffers of at most [`WORD_IDLE_MAX_WORDS`] words
-    /// each (one set per concurrent lane is enough); a bigger or surplus buffer is freed as before. A buffer comes back
+    /// each (one set per concurrent lane is enough); a bigger one (an arena of long texts) or a surplus one is freed. It comes back
     /// zeroed at the asked length, as a fresh `vec![0; n]` would. This stack holds the datum buffers.
     static DATUM_IDLE: pgsync::Mutex<Vec<(Vec<u64>, memledger::Charge)>> = pgsync::Mutex::new(Vec::new());
     /// The verify arenas' idle stack (see [`DATUM_IDLE`]).
@@ -474,7 +474,7 @@ fn park_charge(bytes: u64) -> memledger::Charge {
     )
 }
 const WORD_IDLE_MAX: usize = 8;
-const WORD_IDLE_MAX_WORDS: usize = 1 << 17;
+const WORD_IDLE_MAX_WORDS: usize = GRANULE_ROWS as usize;
 
 /// A word buffer from one of the idle stacks; it goes back when dropped.
 pub(crate) struct Words {
@@ -485,7 +485,7 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    fn idle(arena: bool) -> pgsync::MutexGuard<'static, Vec<(Vec<u64>, memledger::Charge)>> {
+    pub(crate) fn idle(arena: bool) -> pgsync::MutexGuard<'static, Vec<(Vec<u64>, memledger::Charge)>> {
         match arena {
             false => pgsync::lock(&DATUM_IDLE),
             true => pgsync::lock(&ARENA_IDLE),
