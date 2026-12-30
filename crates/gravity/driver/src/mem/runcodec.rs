@@ -33,17 +33,13 @@ const HEADED: u32 = 1 << 30;
 /// Set when a block's bytes are packed by columns.
 const PACKED: u32 = 1 << 29;
 const HDR: usize = 8;
+/// What a block takes at most in an epoch's buffer while it is coded.
+const CODED: usize = HDR + lz4_flex::block::get_maximum_output_size(BLOCK);
 
+mod coding;
 mod packed;
-
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Coding {
-    #[default]
-    Raw,
-    Lz4,
-    /// Fixed rows of so many words.
-    Packed(usize),
-}
+pub(crate) use coding::Blocks;
+use coding::{coding, Coding};
 
 /// `raw` (at most `BLOCK` bytes) appended to `out` as one block, LZ4-compressed when `compress` and it shrinks.
 pub fn encode_block(raw: &[u8], out: &mut memledger::ChargedVecMut<'_, u8>, compress: bool) {
@@ -83,15 +79,6 @@ pub fn raw_fits(spilled: u64, bytes: u64, limit: u64) -> bool {
     spilled.checked_add(bytes).and_then(|b| b.checked_mul(RAW_HEADROOM)).is_some_and(|b| b <= limit)
 }
 
-/// A run's blocks in a file that compresses it, or not: then a fixed row's are packed.
-fn coding(compress: bool, shape: Option<&RowShape>) -> Coding {
-    match shape {
-        _ if compress => Coding::Lz4,
-        Some(RowShape { head, var: None, .. }) => Coding::Packed(*head as usize / 8),
-        _ => Coding::Raw,
-    }
-}
-
 /// `raw` written as part `part` of `file`, in blocks and epochs, as the file asks after `spilled` bytes.
 fn write_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&RowShape>, spilled: u64) -> Result<()> {
     let coding = coding(file.compress_run(spilled, raw.len() as u64), shape);
@@ -109,7 +96,7 @@ fn write_blocks_at(file: &mut dyn SpillFile, part: u32, raw: &[u8], coding: Codi
     let mut written = 0u64;
     // C9: a block is an 8 KiB encode (an LZ4 compress or a copy), its epoch's write past `epoch`: a tick each
     let mut step = cancelpoll::step("spill run write: a run's blocks encoded and written");
-    for (i, chunk) in raw.chunks(BLOCK).enumerate() {
+    for (i, chunk) in raw.chunks(coding.block()).enumerate() {
         step.tick()?;
         if let Some(s) = starts.as_deref_mut() {
             let at = written + out.len() as u64;
@@ -117,7 +104,8 @@ fn write_blocks_at(file: &mut dyn SpillFile, part: u32, raw: &[u8], coding: Codi
         }
         encode_marked(chunk, &mut out, coding, headed && i == 0);
         out.sync();
-        if out.len() >= epoch {
+        // no block grows the buffer past the epoch, nor the memory a run kept there takes by its size
+        if out.len() + CODED > epoch {
             file.write_epoch(&[(part, &out[..])])?;
             written += out.len() as u64;
             out.clear();
@@ -187,13 +175,13 @@ impl Staged {
     /// `bytes` appended as they are; the epoch's bytes past `EPOCH` handed to `write`.
     fn push_raw(&mut self, mut bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
         while !bytes.is_empty() {
-            let take = (BLOCK - self.raw.len()).min(bytes.len());
+            let take = (self.coding.block() - self.raw.len()).min(bytes.len());
             self.raw.with_vec(|v| v.extend_from_slice(&bytes[..take])); // alloc: Exec charged self.owner
             bytes = &bytes[take..];
-            if self.raw.len() == BLOCK {
+            if self.raw.len() == self.coding.block() {
                 encode_marked(&self.raw, &mut self.enc.vec_mut(), self.coding, core::mem::take(&mut self.mark));
                 self.raw.clear();
-                if self.enc.len() >= EPOCH {
+                if self.enc.len() + CODED > EPOCH {
                     write(&self.enc)?;
                     self.enc.clear();
                 }
@@ -1007,7 +995,7 @@ pub fn put_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&R
     // the blocks' and the fences' offsets, one word a block / a fence (data-sized), on the run's slot owner until Fences
     // copies them
     let mut starts = memledger::ChargedVec::<u64>::new(owner, memledger::Kind::Sort);
-    starts.with_vec(|v| v.reserve_exact(raw.len() / BLOCK + 1)); // alloc: Exec charged owner
+    starts.with_vec(|v| v.reserve_exact(raw.len() / (BLOCK - 8 * packed::COLS) + 1)); // alloc: Exec charged owner
     if let Some((_held, mut out)) = (!raw.is_empty() && file.compress_run(spilled, raw.len() as u64)).then(|| coded_copy(raw.len(), owner)).flatten() {
         let mut o = out.vec_mut();
         put_header(s, &mut o);
@@ -1035,7 +1023,7 @@ pub fn put_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&R
         match coded {
             Ok(()) => {
                 let total = write_blocks_at(file, part, &out, Coding::Raw, true, Some(&mut starts), owner)?;
-                return Ok(Some(Fences::new(raw, s, picks, &ends, &starts, total, true, owner)));
+                return Ok(Some(Fences::new(raw, s, picks, &ends, Blocks { starts: &starts, raw: BLOCK, total }, true, owner)));
             }
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(_) => starts.clear(),
@@ -1044,8 +1032,9 @@ pub fn put_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&R
     let mut ends = memledger::ChargedVec::<usize>::new(owner, memledger::Kind::Sort);
     ends.with_vec(|v| v.extend(picks.at.iter().map(|&(_, off, len)| off + len))); // alloc: Exec charged owner
     let compress = file.compress_run(spilled, raw.len() as u64);
-    let total = write_blocks_at(file, part, raw, coding(compress, shape), false, Some(&mut starts), owner)?;
-    Ok(Some(Fences::new(raw, s, picks, &ends, &starts, total, false, owner)))
+    let coding = coding(compress, shape);
+    let total = write_blocks_at(file, part, raw, coding, false, Some(&mut starts), owner)?;
+    Ok(Some(Fences::new(raw, s, picks, &ends, Blocks { starts: &starts, raw: coding.block(), total }, false, owner)))
 }
 
 /// A run's reader over its part: its blocks decoded, and a headed run's records expanded past its header. E-kern R: the
@@ -1097,6 +1086,8 @@ mod tests {
     struct File {
         b: Vec<u8>,
         epochs: usize,
+        /// The largest epoch's bytes.
+        most: usize,
         raw: bool,
     }
 
@@ -1106,6 +1097,7 @@ mod tests {
                 self.b.extend_from_slice(b);
             }
             self.epochs += 1;
+            self.most = self.most.max(parts.iter().map(|p| p.1.len()).sum());
             Ok(())
         }
         fn read_part(&self, _part: u32, sink: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
@@ -1186,6 +1178,7 @@ mod tests {
                     assert!(f.b.len() <= raw.len() + raw.len().div_ceil(BLOCK) * HDR, "noise kept raw: {} of {n} B", f.b.len());
                 }
                 assert!(f.epochs <= f.b.len().div_ceil(EPOCH).max(1), "{} epochs for {} B", f.epochs, f.b.len());
+                assert!(f.most <= EPOCH, "{n} bytes: an epoch of {}", f.most);
                 for chunk in [1, 7, 1000, BLOCK, 64 << 10] {
                     assert_eq!(decode_all(f.b.clone(), chunk).unwrap(), raw, "{n} B (noise {noise}) read {chunk} B at a time");
                 }

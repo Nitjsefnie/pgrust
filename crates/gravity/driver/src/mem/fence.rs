@@ -8,7 +8,7 @@
 //! the run in its stream (`spill::Stream`), their copies at most about 1/256 of the run's bytes.
 #![allow(unsafe_code)]
 
-use crate::mem::runcodec::{self, RowShape, BLOCK};
+use crate::mem::runcodec::{self, Blocks, RowShape, BLOCK};
 use crate::mem::spill::{RunReader, SpillFile};
 use crate::{Error, Result};
 
@@ -94,16 +94,16 @@ pub(crate) fn pick(shape: &RowShape, raw: &[u8]) -> Option<Picks> {
 
 impl Fences {
     /// The fences `pick` chose of a run whose records are `raw`: `ends[i]` the offset in its coded stream just past fence
-    /// i's record, `starts[b]` block b's part offset, `total` the part's bytes; `owner` the run's slot owner.
-    pub(crate) fn new(raw: &[u8], shape: &RowShape, picks: Picks, ends: &[usize], starts: &[u64], total: u64, compact: bool, owner: Option<memledger::Owner>) -> Fences {
+    /// i's record, `blocks` where the coded ones lie; `owner` the run's slot owner.
+    pub(crate) fn new(raw: &[u8], shape: &RowShape, picks: Picks, ends: &[usize], blocks: Blocks<'_>, compact: bool, owner: Option<memledger::Owner>) -> Fences {
         let copied: usize = picks.at.iter().map(|p| p.2 / 8).sum();
         let mut recs = Vec::with_capacity(copied); // alloc: Exec charged owner
         let mut at = Vec::with_capacity(picks.at.len()); // alloc: Exec charged owner
         for (&(row, off, len), &end) in picks.at.iter().zip(ends) {
             let word = recs.len();
             recs.extend(raw[off..off + len].chunks_exact(8).map(|c| u64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))); // alloc: Exec charged owner
-            let b = end / BLOCK;
-            at.push(Fence { row, raw: off as u64, word, len, at: starts.get(b).copied().unwrap_or(total), skip: (end % BLOCK) as u32 }); // alloc: Exec charged owner
+            let b = end / blocks.raw;
+            at.push(Fence { row, raw: off as u64, word, len, at: blocks.starts.get(b).copied().unwrap_or(blocks.total), skip: (end % blocks.raw) as u32 }); // alloc: Exec charged owner
         }
         let bytes = recs.capacity() * 8 + at.capacity() * core::mem::size_of::<Fence>();
         let claim = owner.map_or(memledger::Charge::NONE, |o| memledger::Charge::open(o, memledger::Release::Statement, memledger::Kind::Sort, memledger::charge::Door::Heap, bytes as u64));
