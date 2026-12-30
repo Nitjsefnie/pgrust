@@ -10894,6 +10894,7 @@ dependencies = [
  "funcapi",
  "libc",
  "mcx",
+ "pgsync",
  "s_lock_seams",
  "shmem_seams",
  "types_error",
