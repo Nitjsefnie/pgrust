@@ -9823,6 +9823,10 @@
     29011,
     52887
   ],
+  "crates/gravity/decompose/src/effects/scales.rs": [
+    167,
+    1070
+  ],
   "crates/gravity/decompose/src/effects/scan.rs": [
     727,
     904
@@ -11412,8 +11416,8 @@
     3143
   ],
   "crates/gravity/exec/src/admit/entry/mod.rs": [
-    37017,
-    84542
+    36871,
+    84242
   ],
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
@@ -18220,8 +18224,8 @@
     5206
   ],
   "crates/gravity/program/src/protos.rs": [
-    34902,
-    59581
+    34805,
+    59512
   ],
   "crates/gravity/program/src/rep.rs": [
     1892,
