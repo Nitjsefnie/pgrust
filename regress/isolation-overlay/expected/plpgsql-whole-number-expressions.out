@@ -1,0 +1,122 @@
+Parsed test spec with 1 sessions
+
+starting permutation: small equal zero most least nulla nullb
+step small: SELECT * FROM edges(7, 40);
+edges                     
+--------------------------
+a + 1: 8                  
+a * a - 1: 48             
+a / -1: -7                
+a % -1 + 5: 5             
+b * 3 + a: 127            
+b % -1 - 1: -1            
+b / a: 5                  
+b::int - 1: 39            
+int of b + 1: 41          
+numeric of b - a: 33      
+a <> 0 and b / a > 1: true
+if: yes                   
+(12 rows)
+
+step equal: SELECT * FROM edges(5, 5);
+edges                      
+---------------------------
+a + 1: 6                   
+a * a - 1: 24              
+a / -1: -5                 
+a % -1 + 5: 5              
+b * 3 + a: 20              
+b % -1 - 1: -1             
+b / a: 1                   
+b::int - 1: 4              
+int of b + 1: 6            
+numeric of b - a: 0        
+a <> 0 and b / a > 1: false
+if: no                     
+(12 rows)
+
+step zero: SELECT * FROM edges(0, -1);
+edges                      
+---------------------------
+a + 1: 1                   
+a * a - 1: -1              
+a / -1: 0                  
+a % -1 + 5: 5              
+b * 3 + a: -3              
+b % -1 - 1: -1             
+b / a: division by zero    
+b::int - 1: -2             
+int of b + 1: 0            
+numeric of b - a: -1       
+a <> 0 and b / a > 1: false
+if: no                     
+(12 rows)
+
+step most: SELECT * FROM edges(2147483647, 9223372036854775807);
+edges                                
+-------------------------------------
+a + 1: integer out of range          
+a * a - 1: integer out of range      
+a / -1: -2147483647                  
+a % -1 + 5: 5                        
+b * 3 + a: bigint out of range       
+b % -1 - 1: -1                       
+b / a: 4294967298                    
+b::int - 1: integer out of range     
+int of b + 1: bigint out of range    
+numeric of b - a: 9223372034707292160
+a <> 0 and b / a > 1: true           
+if: yes                              
+(12 rows)
+
+step least: SELECT * FROM edges(-2147483648, -9223372036854775808);
+edges                                 
+--------------------------------------
+a + 1: -2147483647                    
+a * a - 1: integer out of range       
+a / -1: integer out of range          
+a % -1 + 5: 5                         
+b * 3 + a: bigint out of range        
+b % -1 - 1: -1                        
+b / a: 4294967296                     
+b::int - 1: integer out of range      
+int of b + 1: integer out of range    
+numeric of b - a: -9223372034707292160
+a <> 0 and b / a > 1: true            
+if: yes                               
+(12 rows)
+
+step nulla: SELECT * FROM edges(NULL, 3);
+edges                     
+--------------------------
+a + 1: null               
+a * a - 1: null           
+a / -1: null              
+a % -1 + 5: null          
+b * 3 + a: null           
+b % -1 - 1: -1            
+b / a: null               
+b::int - 1: 2             
+int of b + 1: 4           
+numeric of b - a: null    
+a <> 0 and b / a > 1: null
+if: no                    
+(12 rows)
+
+step nullb: SELECT * FROM edges(46341, NULL);
+edges                          
+-------------------------------
+a + 1: 46342                   
+a * a - 1: integer out of range
+a / -1: -46341                 
+a % -1 + 5: 5                  
+b * 3 + a: null                
+b % -1 - 1: null               
+b / a: null                    
+b::int - 1: null               
+int of b + 1: null             
+numeric of b - a: null         
+a <> 0 and b / a > 1: null     
+if: no                         
+(12 rows)
+

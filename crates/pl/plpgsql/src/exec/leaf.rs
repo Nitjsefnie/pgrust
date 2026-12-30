@@ -1,5 +1,8 @@
 use super::*;
 
+mod ints;
+pub(super) use ints::Ints;
+
 impl<'a> Estate<'a> {
     #[inline]
     pub(super) fn arm_result_ctx(&self, se: &mut SimpleExpr) {
@@ -52,6 +55,10 @@ impl<'a> Estate<'a> {
         }
     }
 
+    pub(super) fn leaf_expr(&self, node: types_nodes::Node<'static>) -> Option<Ints> {
+        self.is_leaf_expr(node).then(|| Ints::of(self.func, node))
+    }
+
     // exec_eval_simple_expr for a valid leaf expression, its state left in
     // its slot. Ok(None) = take the general path.
     #[inline]
@@ -61,7 +68,9 @@ impl<'a> Estate<'a> {
     ) -> PgResult<Option<(Datum, bool, Oid, i32)>> {
         let found = EXPR_PLANS.with(
             |t| match &mut t.borrow_mut().get_mut(&expr.expr_id)?.simple {
-                SimpleState::Ready(se) if se.leaf => Some(core::ptr::from_mut::<SimpleExpr>(se)),
+                SimpleState::Ready(se) if se.leaf.is_some() => {
+                    Some(core::ptr::from_mut::<SimpleExpr>(se))
+                }
                 _ => None,
             },
         );
@@ -74,6 +83,11 @@ impl<'a> Estate<'a> {
             || !plancache::CachedPlanIsSimplyValidStamped(se.psrc, se.cplan, &mut se.stamp)?
         {
             return Ok(None);
+        }
+        if se.failed != se.lxid && self.promises == 0 {
+            if let Some(value) = se.leaf.as_ref().and_then(|ints| ints.eval(&self.datums)) {
+                return Ok(Some((value, false, se.rettype, se.rettypmod)));
+            }
         }
         se.state
             .arm_param_callback_arg((self as *mut Estate<'a>).cast());

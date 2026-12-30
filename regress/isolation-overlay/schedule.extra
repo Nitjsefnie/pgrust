@@ -604,6 +604,7 @@ test: pgrc-top-numeric-key
 test: recheck-checked-write
 test: recheck-write-in-with
 test: pgrc-trigger-after-wait
+test: plpgsql-whole-number-expressions
 test: write-number-cast-gone
 test: cursor-type-gone
 test: cursor-keeps-no-rows

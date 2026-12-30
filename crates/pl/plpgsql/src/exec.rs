@@ -768,7 +768,7 @@ struct SimpleExpr {
     // (0 = none): a PL/pgSQL callee returns its array R/W to it.
     adopt_call: usize,
     // Built-in functions of plain scalars alone (`is_leaf_expr`).
-    leaf: bool,
+    leaf: Option<leaf::Ints>,
     // The transaction in which this leaf expression last failed: C then
     // evaluates it through SPI until the transaction ends, which shows in
     // an error's context and in ROW_COUNT alone.
@@ -3218,7 +3218,7 @@ impl<'a> Estate<'a> {
                 lxid: current_lxid(),
                 rettypmod: plan_expr.2,
                 mutable,
-                leaf: !mutable && adopt_call == 0 && rw.is_none() && self.is_leaf_expr(plan_expr.0),
+                leaf: (!mutable && adopt_call == 0 && rw.is_none()).then(|| self.leaf_expr(plan_expr.0)).flatten(),
                 failed: 0,
                 stamp: plancache::ValidStamp::default(),
                 armed: 0,
@@ -3263,7 +3263,7 @@ impl<'a> Estate<'a> {
                 put_simple(expr.expr_id, plan, SimpleState::Ready(se));
                 Ok(r)
             }
-            Err(e) if se.leaf => {
+            Err(e) if se.leaf.is_some() => {
                 se.failed = se.lxid;
                 put_simple(expr.expr_id, plan, SimpleState::Ready(se));
                 Err(e)
