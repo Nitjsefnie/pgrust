@@ -3399,6 +3399,10 @@
     490,
     3001
   ],
+  "crates/backend/access/pgrcolumnar/pgrc_write/src/tests/word_idle_tests.rs": [
+    98,
+    475
+  ],
   "crates/backend/access/pgrcolumnar/pgrc_write/src/walmodel.rs": [
     3053,
     12645
