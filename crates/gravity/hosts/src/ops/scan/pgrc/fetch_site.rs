@@ -145,6 +145,16 @@ impl FetchSource {
         (self.fetched, self.granule_decodes)
     }
 
+    /// Every buffer of `kept_bytes` freed (an unbound source: no published cell is read any more).
+    fn drop_buffers(&mut self) {
+        for v in [&mut self.datums, &mut self.valid, &mut self.arena, &mut self.dense, &mut self.vmask] {
+            *v = Vec::new(); // alloc: Node
+        }
+        (self.spent, self.order, self.groups) = (Vec::new(), Vec::new(), Vec::new()); // alloc: Node
+        (self.sel, self.didx) = (Vec::new(), Vec::new()); // alloc: Node
+        self.held.sync(0);
+    }
+
     fn pin(&mut self, p: usize) -> Result<()> {
         let list = Arc::clone(self.list.as_ref().ok_or_else(|| Error::host("gravity: fetch on an unbound source"))?);
         if p >= list.len() {
@@ -451,10 +461,13 @@ impl Source for FetchSource {
 
     /// The slot depot's hook: the kept slots' heap (`held`) to `to` (the depot's holder at a park, the taking statement at
     /// a take), and the kept cursors' own tables with it (cvpread's `transfer_kept`; their part uses stay where
-    /// `kept_uses_to` put them: `Cache(Parked)`).
+    /// `kept_uses_to` put them: `Cache(Parked)`). The depot keeps no decode buffer: the next bind makes them again.
     fn transfer_held(&mut self, to: memledger::Owner, release: memledger::Release) {
         if self.bound {
             return;
+        }
+        if to == memledger::Owner::Cache(memledger::Holder::SlotDepot) {
+            self.drop_buffers();
         }
         self.held.transfer(to, release);
         // bounded("other: one O(1) owner move per kept cursor, the read columns of the parts this source keeps")

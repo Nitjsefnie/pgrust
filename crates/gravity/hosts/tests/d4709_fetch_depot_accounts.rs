@@ -107,11 +107,15 @@ fn a_parked_fetch_set_is_the_depots_and_never_its_ended_sessions() {
         assert!(a1.committed > a0.committed, "A's session holds the kept buffers ({} -> {} B)", a0.committed, a1.committed);
         assert!(a1.uses > a0.uses, "and the kept cursors' part uses ({} -> {})", a0.uses, a1.uses);
 
-        // A's statement end parks the set: every byte and use leaves A for the depot's rows
+        // A's statement end parks the set: every byte and use leaves A, the cursors' for the depot's rows, the decode
+        // buffers for the allocator
+        let buffers = src.kept_bytes() as i64;
+        assert!(buffers >= 32 << 10, "the source keeps its buffers between statements ({buffers} B)");
         park(&mut src);
+        assert_eq!(src.kept_bytes(), 0, "a parked set keeps no decode buffer");
         let a2 = owner_row(sa);
         assert_eq!((a2.committed, a2.uses), (a0.committed, a0.uses), "parked: nothing of the set is A's");
-        let (held, uses) = (a1.committed - a0.committed, a1.uses - a0.uses);
+        let (held, uses) = (a1.committed - a0.committed - buffers, a1.uses - a0.uses);
         assert_eq!(owner_row(depot).committed - d0.committed, held, "the depot's holder has the kept heap");
         assert_eq!(owner_row(parked).uses - p0.uses, uses, "the parked holder has the part uses");
 
