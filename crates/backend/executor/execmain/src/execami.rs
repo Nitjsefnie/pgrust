@@ -102,7 +102,7 @@ fn relam_is_columnar(relam: ::types_core::Oid) -> bool {
 /// and extension AM (bloom, hnsw) leaves it false. So an undeclared cursor
 /// over a GiST index scan is NO SCROLL: FETCH BACKWARD raises "cursor can
 /// only scan forward" (55000).
-fn index_supports_backward_scan(indexid: ::types_core::Oid) -> bool {
+pub fn index_supports_backward_scan(indexid: ::types_core::Oid) -> bool {
     // Seamless unit-fixture worlds (no syscache installed) carry no relam to
     // consult; they keep the btree answer the fixtures were written against.
     if !::syscache_seams::lookup_pg_class_ls_shape::is_installed() {

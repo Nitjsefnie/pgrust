@@ -852,12 +852,12 @@ impl<'m> Rd<'m> {
             utilityStmt: self.node(f.raw("utilityStmt")?)?,
             stmt_location: f.i32("stmt_location")?,
             stmt_len: f.i32("stmt_len")?,
+            scrollsAsWritten: false,
         })
     }
 
     fn aux_node(&self, tag: &str, span: &str) -> R<Node<'m>> {
-        let (_, f) = self.fields(span)?;
-        let f = &f;
+        let f = &self.fields(span)?.1;
         match tag {
             "APPENDRELINFO" => self.mk(AppendRelInfo {
                 parent_relid: f.u32("parent_relid")?,

@@ -5237,8 +5237,7 @@ pub(crate) fn copy_PlanRowMark(_mcx: Mcx<'_>, s: &PlanRowMark) -> PgResult<PlanR
 pub(crate) fn copy_PlannedStmt<'d>(mcx: Mcx<'d>, s: &PlannedStmt<'_>) -> PgResult<PlannedStmt<'d>> {
     Ok(PlannedStmt {
         commandType: s.commandType,
-        // SAFETY: PlannedStmt.queryId is owned by a single backend's plan tree
-        // (no cross-thread sharing), matching C's in-place scribble discipline.
+        // SAFETY: PlannedStmt.queryId is owned by a single backend's plan tree (no cross-thread sharing).
         queryId: types_nodes::SyncCell::new(unsafe { s.queryId.get() }),
         planId: s.planId,
         hasReturning: s.hasReturning,
@@ -5264,6 +5263,7 @@ pub(crate) fn copy_PlannedStmt<'d>(mcx: Mcx<'d>, s: &PlannedStmt<'_>) -> PgResul
         utilityStmt: copy_node_opt(mcx, s.utilityStmt)?,
         stmt_location: s.stmt_location,
         stmt_len: s.stmt_len,
+        scrollsAsWritten: s.scrollsAsWritten,
     })
 }
 

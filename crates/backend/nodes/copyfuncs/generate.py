@@ -166,8 +166,7 @@ def field_expr(owner, fname, ty):
         return f"copy_{inner}(mcx, &{acc})?"
     m = re.fullmatch(r"SyncCell<(\w+)>", t)
     if m:
-        return ("// SAFETY: PlannedStmt.queryId is owned by a single backend's plan tree\n"
-                "        // (no cross-thread sharing), matching C's in-place scribble discipline.\n"
+        return ("// SAFETY: PlannedStmt.queryId is owned by a single backend's plan tree (no cross-thread sharing).\n"
                 f"        {fname}: types_nodes::SyncCell::new(unsafe {{ {acc}.get() }})", None)
     if t == "Datum":
         raise SystemExit(f"Datum field outside hand-written arms: {owner}.{fname}")

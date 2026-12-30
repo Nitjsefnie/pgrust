@@ -1,0 +1,134 @@
+Parsed test spec with 1 sessions
+
+starting permutation: count scrolls read done
+step count: begin; declare k cursor for select a, (select count(*) from csw_of o where o.a = csw.a) from csw;
+step scrolls: select is_scrollable from pg_cursors;
+is_scrollable
+-------------
+t            
+(1 row)
+
+step read: fetch 4 from k; fetch backward 2 from k; fetch last from k; fetch prior from k;
+a|count
+-+-----
+1|    5
+2|    5
+3|    5
+4|    5
+(4 rows)
+
+a|count
+-+-----
+3|    5
+2|    5
+(2 rows)
+
+  a|count
+---+-----
+200|    0
+(1 row)
+
+  a|count
+---+-----
+199|    0
+(1 row)
+
+step done: rollback;
+
+starting permutation: sum scrolls read done
+step sum: begin; declare k cursor for select a, (select sum(b) from csw_of o where o.a = csw.a) from csw order by a limit 20;
+step scrolls: select is_scrollable from pg_cursors;
+is_scrollable
+-------------
+t            
+(1 row)
+
+step read: fetch 4 from k; fetch backward 2 from k; fetch last from k; fetch prior from k;
+a|sum
+-+---
+1|905
+2|910
+3|915
+4|920
+(4 rows)
+
+a|sum
+-+---
+3|915
+2|910
+(2 rows)
+
+ a| sum
+--+----
+20|1000
+(1 row)
+
+ a|sum
+--+---
+19|995
+(1 row)
+
+step done: rollback;
+
+starting permutation: join scrolls read done
+step join: begin; declare k cursor for select csw.a, o.b from csw join csw_of o using (a) order by a, b;
+step scrolls: select is_scrollable from pg_cursors;
+is_scrollable
+-------------
+t            
+(1 row)
+
+step read: fetch 4 from k; fetch backward 2 from k; fetch last from k; fetch prior from k;
+a|  b
+-+---
+1|  1
+1| 91
+1|181
+1|271
+(4 rows)
+
+a|  b
+-+---
+1|181
+1| 91
+(2 rows)
+
+ a|  b
+--+---
+89|359
+(1 row)
+
+ a|  b
+--+---
+89|269
+(1 row)
+
+step done: rollback;
+
+starting permutation: flat scrolls done
+step flat: begin; set local enable_sort = off; declare k cursor for select csw.a, count(*) from csw join csw_of o using (a) group by csw.a;
+step scrolls: select is_scrollable from pg_cursors;
+is_scrollable
+-------------
+f            
+(1 row)
+
+step done: rollback;
+
+starting permutation: no scrolls done
+step no: begin; declare k no scroll cursor for select a, (select count(*) from csw_of o where o.a = csw.a) from csw;
+step scrolls: select is_scrollable from pg_cursors;
+is_scrollable
+-------------
+f            
+(1 row)
+
+step done: rollback;
+
+starting permutation: pl
+step pl: select csw_walk('select a, (select count(*) from csw_of o where o.a = csw.a) from csw');
+csw_walk
+--------
+2:5 1:5 
+(1 row)
+

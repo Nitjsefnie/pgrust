@@ -1047,7 +1047,7 @@ fn plannedstmt_plan_result_field_order_match_c() {
         transientPlan: _, dependsOnRole: _, parallelModeNeeded: _, jitFlags: _, planTree: _,
         partPruneInfos: _, rtable: _, unprunableRelids: _, permInfos: _, resultRelations: _,
         appendRelations: _, subplans: _, rewindPlanIDs: _, rowMarks: _, relationOids: _,
-        invalItems: _, paramExecTypes: _, utilityStmt: _, stmt_location: _, stmt_len: _,
+        invalItems: _, paramExecTypes: _, utilityStmt: _, stmt_location: _, stmt_len: _, scrollsAsWritten: _,
     } = crate::plannodes::PlannedStmt::default();
 
     let plan_order = [

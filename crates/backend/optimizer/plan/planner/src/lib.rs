@@ -68,6 +68,7 @@ pub mod cte;
 pub(crate) mod cte_or;
 pub mod subquery;
 pub mod window;
+mod written_scroll;
 pub mod subselect;
 pub mod paramassign;
 
@@ -416,6 +417,8 @@ pub fn standard_planner<'mcx>(
     };
 
     let best_path = plan_query(&mut run_owner, &mut partition_directory, parse, bound_params, tuple_fraction)?;
+    let rewritten = alternative.is_some() || unnested.is_some() || restricted.is_some() || union.is_some();
+    let scrolls_as_written = rewritten && written_scroll::scrolls(&run_owner, best_path);
     let (mut run, best_path) = match alternative {
         Some(alt) => {
             let alt_owner = alt_owner.insert(mcx::ArenaForget::new(PlannerRun::new(mcx)));
@@ -500,15 +503,9 @@ pub fn standard_planner<'mcx>(
     crate::gravity_width_cost::trace(run, best_path)?;
     let mut top_plan = create_plan(&mut run, best_path)?;
 
-    // C planner.c:444-451 wraps a SCROLL cursor's plan in Material when
-    // !ExecSupportsBackwardScan, so the EXECUTOR can run backwards on demand.
-    // DELETED (backward-execution wave B3, cursors inc-2 §6 rider row 2):
-    // the executor never runs backwards — every backward cursor read is
-    // served by the portal tuplestore (SE13 CURSORS flip), and the run seam
-    // refuses backward entry outright (deletion-prep B1). The store gives
-    // the same re-read stability the Material wrap existed to provide.
-    // Ratified strategy divergence from C: Michael's 2026-07-17
-    // SCROLL/WITH-HOLD decision (notes/se-wave10-integration.md §5 item 2).
+    // C planner.c:444-451 wraps a SCROLL cursor's plan in Material when it
+    // cannot scan backward. Here the executor never runs backward: the portal's
+    // store serves every backward read, with the same re-read stability.
     // debug_parallel_query test wrap: a single-copy Gather over the whole
     // plan. Under =regress with initPlans present the wrap is skipped (moving
     // the initPlans to the Gather would change EXPLAIN output; C skips too).
@@ -651,6 +648,7 @@ pub fn standard_planner<'mcx>(
         utilityStmt: parse.utilityStmt,
         stmt_location: parse.stmt_location,
         stmt_len: parse.stmt_len,
+        scrollsAsWritten: scrolls_as_written,
     };
     // planner.c:624-625.
     run.partition_directory = None;

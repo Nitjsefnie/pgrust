@@ -15,9 +15,7 @@ use crate::tags::NodeTag;
 
 pub struct PlannedStmt<'mcx> {
     pub commandType: CmdType,
-    // repr(transparent) over i64 (layout unchanged): pg_stat_statements'
-    // ProcessUtility hook zeroes it through a shared ref, exactly where C
-    // scribbles pstmt->queryId in place.
+    // pg_stat_statements' ProcessUtility hook zeroes it in place through a shared ref, as C does.
     pub queryId: SyncCell<i64>,
     pub planId: i64,
     pub hasReturning: bool,
@@ -32,7 +30,6 @@ pub struct PlannedStmt<'mcx> {
     pub rtable: NodeList<'mcx>,
     pub unprunableRelids: Bitmapset<'mcx>,
     pub permInfos: NodeList<'mcx>,
-    // C: integer list of RT indexes, or NIL.
     pub resultRelations: IntList<'mcx>,
     pub appendRelations: NodeList<'mcx>,
     // NULL cells are ExecSerializePlan's parallel-unsafe holes: they keep the
@@ -46,6 +43,8 @@ pub struct PlannedStmt<'mcx> {
     pub utilityStmt: Option<Node<'mcx>>,
     pub stmt_location: ParseLoc,
     pub stmt_len: ParseLoc,
+    /// No C counterpart, never printed: a cursor over the plan of the statement as written scrolls (planner `written_scroll`).
+    pub scrollsAsWritten: bool,
 }
 
 impl Default for PlannedStmt<'_> {
@@ -77,6 +76,7 @@ impl Default for PlannedStmt<'_> {
             utilityStmt: None,
             stmt_location: -1,
             stmt_len: 0,
+            scrollsAsWritten: false,
         }
     }
 }

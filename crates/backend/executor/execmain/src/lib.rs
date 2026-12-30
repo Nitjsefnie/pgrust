@@ -9,7 +9,7 @@ mod execcurrent;
 mod perms;
 mod typefromtl;
 
-pub use execami::{plan_implicit_scroll_ok, plan_supports_backward_scan};
+pub use execami::{index_supports_backward_scan, plan_implicit_scroll_ok, plan_supports_backward_scan};
 pub use perms::exec_check_one_rel_perms;
 pub use typefromtl::{exec_clean_type_from_tl, exec_type_from_tl, expr_collation, expr_typmod};
 pub use ::execmain_seams::{

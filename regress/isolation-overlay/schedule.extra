@@ -607,3 +607,4 @@ test: pgrc-trigger-after-wait
 test: write-number-cast-gone
 test: cursor-type-gone
 test: cursor-keeps-no-rows
+test: cursor-scrolls-as-written
