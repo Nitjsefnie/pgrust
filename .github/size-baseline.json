@@ -48,7 +48,7 @@
     "crates/_support/pagepool/src/present.rs": 787,
     "crates/_support/pagepool/src/purger.rs": 1411,
     "crates/_support/pagepool/src/run.rs": 591,
-    "crates/_support/pagepool/src/small.rs": 1587,
+    "crates/_support/pagepool/src/small.rs": 1552,
     "crates/_support/pagepool/src/span.rs": 1409,
     "crates/_support/pagepool/src/state.rs": 730,
     "crates/_support/pagepool/src/warmres.rs": 519,
