@@ -1337,7 +1337,7 @@
     "crates/gravity/exec/src/admit/entry/current_of.rs": 561,
     "crates/gravity/exec/src/admit/entry/instrument.rs": 994,
     "crates/gravity/exec/src/admit/entry/mod.rs": 1958,
-    "crates/gravity/exec/src/admit/entry/run.rs": 1242,
+    "crates/gravity/exec/src/admit/entry/run.rs": 1240,
     "crates/gravity/exec/src/admit/mod.rs": 3187,
     "crates/gravity/exec/src/admit/reentry.rs": 619,
     "crates/gravity/exec/src/glue.rs": 551,
