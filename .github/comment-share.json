@@ -12032,8 +12032,12 @@
     25643
   ],
   "crates/gravity/exec/src/runner/drive.rs": [
-    23997,
-    65835
+    23514,
+    65051
+  ],
+  "crates/gravity/exec/src/runner/drive/rels.rs": [
+    667,
+    1765
   ],
   "crates/gravity/exec/src/runner/execute.rs": [
     15915,
@@ -13272,8 +13276,12 @@
     9645
   ],
   "crates/gravity/hosts/src/ops/scan/pgrc/residency.rs": [
-    18503,
-    37684
+    18421,
+    37589
+  ],
+  "crates/gravity/hosts/src/ops/scan/pgrc/residency/size.rs": [
+    240,
+    611
   ],
   "crates/gravity/hosts/src/ops/scan/raw.rs": [
     4075,
@@ -16027,6 +16035,14 @@
     2016,
     10690
   ],
+  "crates/gravity/lowerv4/src/ops/hashjoin/strategies/dense/rank.rs": [
+    1642,
+    7630
+  ],
+  "crates/gravity/lowerv4/src/ops/hashjoin/strategies/dense/rank/raw.rs": [
+    1154,
+    3951
+  ],
   "crates/gravity/lowerv4/src/ops/hashjoin/strategies/dense/raw.rs": [
     1757,
     5024
@@ -16096,8 +16112,8 @@
     18698
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/strategies/rtfilter/raw.rs": [
-    1941,
-    5296
+    1854,
+    5097
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/walk.rs": [
     4769,
