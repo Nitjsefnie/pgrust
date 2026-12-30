@@ -29,9 +29,14 @@ pub(crate) fn admit(cx: &AdmitCx<'_>) -> AdmitResult {
 /// The sites this admit takes, by their relation's AM: a pgrc or heap range whose site carries a `RowId` lane.
 fn claims(source: &Source<'_>, site: &SiteDesc) -> Option<Am> {
     match source {
-        Source::Range { am: am @ (Am::Pgrcolumnar | Am::Heap), .. } if site.lanes().iter().any(|l| l.id == LaneId::RowId) => Some(*am),
+        Source::Range { am: am @ (Am::Pgrcolumnar | Am::Heap), .. } if by_rowid(site) => Some(*am),
         _ => None,
     }
+}
+
+/// The site reads the rows it is asked for by their ids, never by claim.
+pub(crate) fn by_rowid(site: &SiteDesc) -> bool {
+    site.lanes().iter().any(|l| l.id == LaneId::RowId)
 }
 
 fn heap_template(recipe: PgResult<HeapFetchRecipe>) -> Result<Option<AdmitTpl>, Refused> {

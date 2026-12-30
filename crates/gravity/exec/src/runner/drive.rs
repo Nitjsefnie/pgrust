@@ -620,8 +620,9 @@ impl PartRelease {
 /// - D3823 (R3b) `Rels`: a program over several sites (a join's build and probe, a scan beside an InitPlan's): each relation
 ///   whose every site is read once by claim (`read_once`) releases its parts' uses once all of its sites' claims left each
 ///   part (the credit counts granules times its readers); a relation with a site read again (a nest's inner, a SubPlan's,
-///   a CTE re-run, a fetch site's row-id reads, an undriven seek per outer row) keeps every part to the end. The breakers
-///   keep D3003 as for one site (`Uses`).
+///   a CTE re-run, an undriven seek per outer row) keeps every part to the end. A fetch site (a wide top's winners by row
+///   id) is no such reader: it opens the parts of its rows itself, a released one again. The breakers keep D3003 as for one
+///   site (`Uses`).
 pub(super) fn part_release(program: &Program, cmd: Cmd, outer: bool) -> PartRelease {
     let Some(p0) = program.pipelines.first() else { return PartRelease::Off };
     if program.sites.len() > 1 {
@@ -663,42 +664,8 @@ fn codes_only(program: &Program, s: usize) -> bool {
     program.pipelines.iter().find(|p| usize::try_from(p.driving_site).ok() == Some(s)).is_some_and(|p| matches!(p.ends_in, End::Breaker(_)) && mempolicy::release::dicts_go_with_part(keeps_dict_images(&p.ends_in)))
 }
 
-/// D3823 (R3b): site `s` is read once by claim: exactly one pipeline drives it, claiming Source (an eligible one), with no
-/// two-pass admit (pass 2 reads the parts again), and no rerun set runs that pipeline again. A site no pipeline drives (a
-/// nest's inner sought per outer row, a fetch site's row-id reads) is not.
-fn read_once(program: &Program, s: usize) -> bool {
-    let reruns = |i: usize| program.v4.as_deref().is_some_and(|v| u16::try_from(i).is_ok_and(|i| v.lifetimes.member(i).is_some()));
-    let mut drivers = program.pipelines.iter().enumerate().filter(|(_, p)| usize::try_from(p.driving_site).ok() == Some(s));
-    let Some((i, p)) = drivers.next() else { return false };
-    drivers.next().is_none() && p.is_eligible() && matches!(p.claims, gravity_program::ClaimKind::Source) && p.admit.is_none() && !reruns(i)
-}
-
-/// D3823 (R3b): the relations of a program over several sites whose every site is read once (`read_once`), each with its
-/// readers (the sites over it) and whether its dictionaries go with its parts (D3823: the pipeline driving each of its
-/// sites ends in a breaker that keeps code words, `mempolicy::release::dicts_go_with_part`); `Off` when there is none.
-fn rels_read_once(program: &Program) -> PartRelease {
-    let mut rels: Vec<(u32, u32, bool)> = Vec::new(); // alloc: Exec
-    let mut out: Vec<u32> = Vec::new(); // alloc: Exec
-    for (s, d) in program.sites.iter().enumerate() {
-        if d.relation == 0 || out.contains(&d.relation) {
-            continue;
-        }
-        if !read_once(program, s) {
-            out.push(d.relation);
-            rels.retain(|r| r.0 != d.relation);
-            continue;
-        }
-        let dicts = codes_only(program, s);
-        match rels.iter_mut().find(|r| r.0 == d.relation) {
-            Some(r) => {
-                r.1 += 1;
-                r.2 &= dicts;
-            }
-            None => rels.push((d.relation, 1, dicts)),
-        }
-    }
-    if rels.is_empty() { PartRelease::Off } else { PartRelease::Rels(rels.into_boxed_slice()) }
-}
+mod rels;
+use rels::rels_read_once;
 
 /// D3823 (R3c): a portal's release (`Producers::prepare`: the pull adapter's producers and the emit it pulls; the outer
 /// sink of a portal is the portal itself): `part_release`'s per-site decision, uses only. A one-site stream's `Dicts`
@@ -1044,8 +1011,8 @@ mod part_release_tests {
 
     /// D3823 (R3b): a program over several sites releases per relation: a hash join's build and probe (each site driven once)
     /// both release; a self-join's two sites over one relation release it with two readers; a site no pipeline drives (a
-    /// nest's inner, a fetch site) or one a rerun set reads again keeps its relation's parts, the others still release; an
-    /// outer sink or a write releases nothing.
+    /// nest's inner) or one a rerun set reads again keeps its relation's parts, the others still release; a wide top's
+    /// fetch site keeps none; an outer sink or a write releases nothing.
     #[test]
     fn a_program_over_several_sites_releases_each_relation_read_once() {
         use gravity_program::lifetime::{Lifetimes, RunLife, RunMember, Runner, NO_PROBE};
@@ -1061,6 +1028,12 @@ mod part_release_tests {
         let pipes = [Pipeline::eligible(0, breaker(BreakerKind::HashBuild), 1000), Pipeline::eligible(1, End::Sink, 1000)];
         let selfjoin = Program::with_pipelines(layout, &sites, &[], WritePlan::SELECT, pipes.into_iter().map(|p| (p, Code::hand(crate::ops::ctescan::raw::test_noop))));
         assert_eq!(part_release(&selfjoin, sel, false), PartRelease::Rels(Box::new([(7, 2, false)])), "a self-join: one relation, two readers"); // alloc: Cold
+        let st = gravity_program::Arena::new(1 << 14);
+        let site = || SiteDesc::range_source(st.handle(), 7, &[1]);
+        let layout = Layout { nsites: 2, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
+        let pipes = [Pipeline::eligible(0, breaker(BreakerKind::Sort), 1000), emit()];
+        let wide_top = Program::with_pipelines(layout, &[site(), site().with_lane(gravity_program::LaneDesc::rowid(), false)], &[], WritePlan::SELECT, pipes.into_iter().map(|p| (p, Code::hand(crate::ops::ctescan::raw::test_noop))));
+        assert_eq!(part_release(&wide_top, sel, false), PartRelease::Rels(Box::new([(7, 1, true)])), "a wide top's scan: its winners are fetched by row id"); // alloc: Cold
         let inner = program(3, vec![Pipeline::eligible(0, breaker(BreakerKind::HashBuild), 1000), Pipeline::eligible(1, End::Sink, 1000)]); // alloc: Cold
         assert_eq!(part_release(&inner, sel, false), PartRelease::Rels(Box::new([(7, 1, false), (8, 1, false)])), "a site no pipeline drives (relation 9) keeps its parts"); // alloc: Cold
         let member = RunMember { pipeline: 1, runner: Runner::Set(0), life: RunLife::EveryRun, lazy_probe: NO_PROBE };
