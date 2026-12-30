@@ -5,6 +5,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use tpde_assembler::elf::SHF_WRITE;
 
 const CHUNK: usize = 1 << 20;
+/// What the last chunk keeps of its pages once every image in it is dropped: the next image finds them backed.
+const KEPT: usize = 64 << 10;
 
 struct Chunk {
     base: usize,
@@ -36,6 +38,22 @@ impl Chunk {
 
     #[cfg(not(target_os = "linux"))]
     fn give_back(&mut self, _at: usize, _size: usize) {}
+
+    /// An emptied chunk's pages past `KEPT` back to the kernel, read-write again as pages no image has had.
+    fn shrink(&mut self) {
+        let Some(size) = self.high.checked_sub(KEPT).filter(|&n| n != 0) else {
+            return;
+        };
+        let Some(base) = NonNull::new(self.base as *mut u8) else {
+            return;
+        };
+        if platform::protect(base, KEPT, size, SHF_WRITE) {
+            self.give_back(self.base + KEPT, size);
+            if core::mem::take(&mut self.dead) != 0 {
+                self.high = KEPT;
+            }
+        }
+    }
 }
 
 struct State {
@@ -140,7 +158,7 @@ pub fn allocate(size: usize) -> Option<NonNull<u8>> {
     })
 }
 
-/// The pages of each chunk no image has had yet are not backed.
+/// The pages of each chunk no image has had yet are not backed, and an empty chunk keeps `KEPT` at most.
 #[cfg(all(test, target_os = "linux"))]
 pub fn rest_is_untouched() -> bool {
     with(|st| {
@@ -152,6 +170,7 @@ pub fn rest_is_untouched() -> bool {
             };
             r == 0
                 && v.iter().all(|b| b & 1 == 0)
+                && (c.live != 0 || c.high <= KEPT)
                 && c.charge.committed() == (c.high - c.dead) as u64
         })
     })
@@ -167,6 +186,7 @@ pub fn release(pointer: NonNull<u8>, size: usize) {
         else {
             return;
         };
+        let only = st.chunks.len() == 1;
         let c = &mut st.chunks[i];
         c.live -= 1;
         if c.live != 0 {
@@ -175,7 +195,9 @@ pub fn release(pointer: NonNull<u8>, size: usize) {
         } else {
             c.used = 0;
             c.charge.commit(core::mem::take(&mut c.dead) as u64);
-            if st.chunks.len() > 1 {
+            if only {
+                c.shrink();
+            } else {
                 let c = st.chunks.remove(i);
                 let (at, size) = (c.base, c.size);
                 drop(c.charge);
@@ -195,13 +217,22 @@ pub fn release(pointer: NonNull<u8>, size: usize) {
 ))]
 #[test]
 fn an_image_backs_its_own_pages_alone() {
-    let page = platform::page_size();
-    let size = 3 * page;
-    let p = allocate(size).unwrap();
-    // SAFETY: the range just handed out, read-write.
-    let own = unsafe { core::slice::from_raw_parts_mut(p.as_ptr(), size) };
-    assert!(own.iter().all(|&b| b == 0));
-    own.fill(1);
-    assert!(rest_is_untouched());
-    release(p, size);
+    // the last two: a chunk emptied of a large image hands the pages it gave back out again
+    for size in [3 * platform::page_size(), 4 * KEPT, 4 * KEPT] {
+        let p = allocate(size).unwrap();
+        // SAFETY: the range just handed out, read-write.
+        let own = unsafe { core::slice::from_raw_parts_mut(p.as_ptr(), size) };
+        assert!(own.iter().all(|&b| b == 0));
+        own.fill(1);
+        assert!(rest_is_untouched());
+        // as the mapper leaves an image's pages
+        assert!(platform::protect(
+            p,
+            0,
+            size,
+            tpde_assembler::elf::SHF_EXECINSTR
+        ));
+        release(p, size);
+        assert!(rest_is_untouched());
+    }
 }
