@@ -38,7 +38,7 @@ use crate::frame::stop::{self, Exits, ResumeWord};
 use crate::admit::refusal::{Reason, ShapeWhy};
 use crate::frame::iface::kind_impl;
 
-use crate::ops::hashjoin::build::{region, A_RF, BITS, DBITS, DENSE, DIR, EMPTY, FORM, HI, LO, LOW, N, SLOTS};
+use crate::ops::hashjoin::build::{region, A_RF, BITS, DBITS, DIR, EMPTY, FORM, HI, LO, LOW, N, SLOTS};
 use crate::ops::hashjoin::keys::{any_null, check_keys, image, key_cells, KeySrc, Keys};
 use crate::ops::hashjoin::build_class::{feed, side_by, Side};
 use crate::ops::hashjoin::build_side::Shape;
@@ -1052,14 +1052,14 @@ impl StepMech for Probe<'_> {
         self.lazy.then_some(self.offset)
     }
 
-    /// V4R-27: a build laid `DBITS` or `DENSE` holds each key once (a duplicate lays another form), so the window's rows
+    /// V4R-27: a build laid `DBITS`, `DENSE` or `DRANK` holds each key once (a duplicate lays another form), so the window's rows
     /// take the single-row body (`lower_single`).
     fn single_guard(&self, b: &mut FunctionBuilder<'_>, _env: &mut Env) -> Option<Value> {
         // a marking probe (the right family, M7-DRAIN) reads only the KeyHash form: a match marks its record's address
         let marks = matches!(self.jt, JoinType::JOIN_RIGHT | JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI);
         let hv = self.hv.get().filter(|_| !self.mult && self.dense() && self.fill.is_none() && !marks)?;
-        let (db, de) = (b.iconst(Type::I64, DBITS as i64), b.iconst(Type::I64, DENSE as i64));
-        let (x, y) = (b.icmp(IntCond::Eq, hv.form, db), b.icmp(IntCond::Eq, hv.form, de));
+        let db = b.iconst(Type::I64, DBITS as i64);
+        let (x, y) = (b.icmp(IntCond::Eq, hv.form, db), crate::ops::hashjoin::strategies::dense::slotted(b, hv.form));
         Some(b.int_bin(IntBinOp::Or, x, y))
     }
 

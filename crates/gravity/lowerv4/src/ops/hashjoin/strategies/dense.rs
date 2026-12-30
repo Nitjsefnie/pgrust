@@ -4,7 +4,7 @@
 //! A one-word key image whose observed range spans at most the cost home's span for the records (rt.rs `dense_span_max`:
 //! the chain heads within reach of the KeyHash directory) is indexed by `key - lo` (the range the build measured, never a
 //! declared one): `DENSE` when the keys prove unique at lay-out (an occupancy bitmap, and each record's
-//! link and payload in its key's slot), `DCHAIN` when a duplicate shows up or the slots do not fit (u32 chain heads by
+//! link and payload in its key's slot; `DRANK`, rank.rs: the slots packed where the keys fill the range thinly), `DCHAIN` when a duplicate shows up or the slots do not fit (u32 chain heads by
 //! key over the records, the chains as the KeyHash form's). A probe key outside `[lo, hi]` misses without a load.
 use core::sync::atomic::Ordering::Relaxed;
 use core::sync::atomic::{AtomicU64, AtomicU8};
@@ -17,13 +17,15 @@ use crate::frame::env::Env;
 use gravity_driver::State;
 use mcx::GrowIn;
 
-use crate::ops::hashjoin::build::{ALLOW, A_DENSE, A_MULT, DBITS, DCHAIN, DENSE, DIR, FLAGS, FULL, F_COMPACT, F_DUP, F_RANGE, HDR, HI, LO, LOW, N, PHASE, SLOTS};
+use crate::ops::hashjoin::build::{ALLOW, A_DENSE, A_MULT, DBITS, DCHAIN, DENSE, DIR, FLAGS, FORM, FULL, F_COMPACT, F_DUP, F_RANGE, HDR, HI, LO, LOW, N, PHASE, SLOTS};
 use crate::ops::hashjoin::rt::{grow_to, rd, wr, Rt};
 use crate::ops::hashjoin::build_side::Shape;
 use crate::ops::hashjoin::probe::{rec_at, Hv};
 
+pub(crate) mod rank;
 mod raw;
-pub(crate) use raw::{compact_out, lay, put, span_of};
+use rank::DRANK;
+pub(crate) use raw::{compact_out, lay, marked, need, put, span_of};
 
 /// The road's value: the dense forms are laid (`lay`) and probed (`first`) by this file's functions.
 pub(crate) struct Dense;
@@ -38,6 +40,13 @@ pub(crate) const ROWS: crate::ops::Table = crate::ops::Table { strategies: &[(cr
 /// The occupancy bitmap's bytes over `span` keys (the slots follow it, a cache line up).
 pub(crate) fn bitmap(span: usize) -> usize {
     (span.div_ceil(64) * 8).next_multiple_of(64)
+}
+
+/// Whether `form` keeps each key's one record in a slot: `DENSE` or `DRANK`.
+pub(crate) fn slotted(b: &mut FunctionBuilder<'_>, form: Value) -> Value {
+    let (packed, dense) = (b.iconst(Type::I64, !(DRANK ^ DENSE) as i64), b.iconst(Type::I64, DENSE as i64));
+    let f = b.int_bin(IntBinOp::And, form, packed);
+    b.icmp(IntCond::Eq, f, dense)
 }
 
 /// A single-row hit (V4R-156) as values: `p` non-zero when the key is present, its `n` payload words (`I64`), then the
@@ -65,15 +74,14 @@ pub(crate) fn first_unique<'e>(b: &mut FunctionBuilder<'_>, env: &Env<'e, '_>, h
     }
     let off = b.int_bin(IntBinOp::Sub, k, hv.lo);
     let inr = b.icmp(IntCond::Ult, off, hv.span);
-    let (o, six, sixty3) = (b.select(inr, off, env.zero), b.iconst(Type::I64, 6), b.iconst(Type::I64, 63));
-    let (wi, bi) = (b.int_bin(IntBinOp::Ushr, o, six), b.int_bin(IntBinOp::And, o, sixty3));
-    let wp = b.ptr_add(hv.dir, wi, 8, 0);
-    let w = b.load(Type::I64, wp, 0);
+    let (o, sixty3) = (b.select(inr, off, env.zero), b.iconst(Type::I64, 63));
+    let bi = b.int_bin(IntBinOp::And, o, sixty3);
+    let (w, at) = rank::slot(b, env, hv, o);
     let (x, i1) = (b.int_bin(IntBinOp::Ushr, w, bi), b.conv(ConvOp::Zext, Type::I64, inr));
     let e = b.int_bin(IntBinOp::And, x, env.one);
     let set = b.int_bin(IntBinOp::And, e, i1);
     let srec = b.iconst(Type::I64, sh.rec.get() as i64 - 8 * sh.words.get() as i64);
-    let so = b.int_bin(IntBinOp::Mul, o, srec);
+    let so = b.int_bin(IntBinOp::Mul, at, srec);
     let view = b.ptr_add(hv.slots, so, 1, -8 * sh.words.get() as i32);
     let link = b.load(Type::I64, view, sh.link_off());
     let mut ws = mcx::pg_vec![in env.mcx; set];
@@ -97,21 +105,18 @@ pub(crate) fn first(b: &mut FunctionBuilder<'_>, env: &Env, hv: &Hv, k: Value, w
     let (l_in, l_out) = (b.create_block(&[]), b.create_block(&[Type::I64]));
     b.cond_br(inr, (l_in, &[]), (l_out, &[env.zero]));
     b.switch_to(l_in);
-    let dense = b.iconst(Type::I64, DENSE as i64);
-    let is_dense = b.icmp(IntCond::Eq, hv.form, dense);
+    let is_dense = slotted(b, hv.form);
     let (l_d, l_c) = (b.create_block(&[]), b.create_block(&[]));
     b.cond_br(is_dense, (l_d, &[]), (l_c, &[]));
     b.switch_to(l_d);
-    let (six, sixty3, one) = (b.iconst(Type::I64, 6), b.iconst(Type::I64, 63), env.one);
-    let wi = b.int_bin(IntBinOp::Ushr, off, six);
-    let wp = b.ptr_add(hv.dir, wi, 8, 0);
-    let w = b.load(Type::I64, wp, 0);
+    let (sixty3, one) = (b.iconst(Type::I64, 63), env.one);
+    let (w, at) = rank::slot(b, env, hv, off);
     let bi = b.int_bin(IntBinOp::And, off, sixty3);
     let sh = b.int_bin(IntBinOp::Ushr, w, bi);
     let bit = b.int_bin(IntBinOp::And, sh, one);
     let set = b.icmp(IntCond::Ne, bit, env.zero);
     let srec = b.iconst(Type::I64, rec as i64 - 8 * words);
-    let so = b.int_bin(IntBinOp::Mul, off, srec);
+    let so = b.int_bin(IntBinOp::Mul, at, srec);
     let si = b.conv(ConvOp::PtrToInt, Type::I64, hv.slots);
     let sp = b.int_bin(IntBinOp::Add, si, so);
     let img = b.iconst(Type::I64, 8 * words);
@@ -139,6 +144,7 @@ mod tests {
     use gravity_ir::{ConvOp, IntBinOp, IntCond, Type};
 
     use crate::ops::hashjoin::build::{ALLOW, A_DENSE, BITS, DBITS, DENSE, DIR, FLAGS, FORM, FULL, F_COMPACT, F_RANGE, HDR, HI, LO, N, PHASE, REC, SLOTS, TOP, VBITS, WORDS};
+    use super::rank::DRANK;
     use crate::ops::hashjoin::rt::{rd, wr, Rt};
     use crate::ops::hashjoin::build_side::Shape;
     use crate::ops::hashjoin::probe::Hv;
@@ -173,10 +179,11 @@ mod tests {
         v
     }
 
-    /// V4R-27: `first_unique` finds each key's one record, its payload and NULL bit, under both unique forms, and misses
-    /// an absent key and one outside the range; JOIN-02: a bool's value bit and a one-byte word's 16 bits alike.
+    /// V4R-27: `first_unique` finds each key's one record, its payload and NULL bit, under each unique form, and misses
+    /// an absent key and one outside the range; JOIN-02: a bool's value bit and a one-byte word's 16 bits alike. `first`
+    /// names the same record under the forms with slots.
     #[test]
-    fn first_unique_reads_the_one_record_under_dbits_and_dense() {
+    fn first_unique_reads_the_one_record_under_each_unique_form() {
         for vbits in [1, crate::ops::hashjoin::strategies::dense_bits::WIDE] {
             first_unique_under(vbits);
         }
@@ -193,7 +200,7 @@ mod tests {
         };
         let mut pb = ProgramBuilder::new();
         let core = env::declare(&mut pb);
-        let f = pb.declare_func("fu", &[Type::Ptr, Type::Ptr, Type::I64], &[Type::I64, Type::I64, Type::I64]);
+        let f = pb.declare_func("fu", &[Type::Ptr, Type::Ptr, Type::I64], &[Type::I64; 4]);
         {
             let mut b = pb.define(f);
             let x = stop::exits(&mut b);
@@ -215,22 +222,29 @@ mod tests {
             let planes = Some(crate::ops::hashjoin::strategies::dense_bits::planes(&mut b, dir, slots, &sh));
             let hv = Hv { form, dir, bits, shift, lo, span, slots, recs, base: ri, rec0, n, planes };
             let h = super::first_unique(&mut b, &env, &hv, k, &sh, 1);
-            let (l_hit, l_miss) = (b.create_block(&[]), b.create_block(&[]));
+            let (l_hit, l_miss, l_slot, l_on) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[]), b.create_block(&[Type::I64]));
+            let slots = super::slotted(&mut b, form);
+            b.cond_br(slots, (l_slot, &[]), (l_on, &[h.p]));
+            b.switch_to(l_slot);
+            let rec = super::first(&mut b, &env, &hv, k, 1, 24);
+            b.br(l_on, &[rec]);
+            b.switch_to(l_on);
+            let rec = b.block_params(l_on)[0];
             let hit = b.icmp(IntCond::Ne, h.p, env.zero);
             b.cond_br(hit, (l_hit, &[]), (l_miss, &[]));
             b.switch_to(l_hit);
             let (val, null) = (h.pay[0], h.null[0]);
-            b.ret(&[env.one, val, null]);
+            b.ret(&[env.one, val, null, rec]);
             b.switch_to(l_miss);
-            b.ret(&[env.zero, env.zero, env.zero]);
+            b.ret(&[env.zero, env.zero, env.zero, rec]);
             for l in [x.l_finish, x.l_stop_in, x.l_full, x.l_status, x.l_done, x.l_raise, x.l_cancel, x.l_exit] {
                 b.switch_to(l);
-                b.ret(&[env.zero, env.zero, env.zero]);
+                b.ret(&[env.zero, env.zero, env.zero, env.zero]);
             }
         }
         let p = pb.finish();
         let mut ctx = vec![0u64; gravity_abi::ctx::ctx_size(1) / 8];
-        for want in [DBITS, DENSE] {
+        for want in [DBITS, DENSE, DRANK] {
             let mut v = region(&keys, vbits);
             let d = v.as_mut_ptr() as *mut u8;
             // SAFETY: `v` holds the header, the records and room for either form past them.
@@ -238,6 +252,9 @@ mod tests {
                 if want == DBITS {
                     let t = Rt::of(d, v.len() * 8);
                     assert!(crate::ops::hashjoin::strategies::dense_bits::need(d) > 0 && crate::ops::hashjoin::strategies::dense_bits::lay(&t));
+                } else if want == DRANK {
+                    crate::ops::hashjoin::strategies::dense_bits::expand(d);
+                    assert!(super::rank::lay(&Rt::of(d, v.len() * 8), 200));
                 } else {
                     crate::ops::hashjoin::strategies::dense_bits::expand(d);
                     let (form, _) = super::lay(&Rt::of(d, v.len() * 8)).unwrap().expect("a dense form");
@@ -246,10 +263,17 @@ mod tests {
                 assert_eq!(rd::<u8>(d, FORM), want);
             }
             for k in -45..165 {
-                let got = Interp::new(&p).run(f, &[ctx.as_mut_ptr() as u64, d as u64, k as u64]).expect("runs");
+                let mut got = Interp::new(&p).run(f, &[ctx.as_mut_ptr() as u64, d as u64, k as u64]).expect("runs");
+                let rec = got.pop().expect("a record");
                 let on = (-40..160).contains(&k) && k % 3 != 0;
                 let exp = if on { vec![1, val(k, vbits), (k % 5 == 0) as u64] } else { vec![0, 0, 0] };
                 assert_eq!(got, exp, "vbits {vbits}, form {want}, key {k}");
+                assert_eq!(rec != 0, on, "vbits {vbits}, form {want}, key {k}");
+                if on && want != DBITS {
+                    assert!(rec > 1, "form {want} keeps its records in slots");
+                    // SAFETY: `first` named a record of `v`.
+                    assert_eq!(unsafe { rd::<u64>(rec as *const u8, sh.pay_off(0) as usize) }, val(k, vbits), "vbits {vbits}, form {want}, key {k}");
+                }
             }
         }
     }

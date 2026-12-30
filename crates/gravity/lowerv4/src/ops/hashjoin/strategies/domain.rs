@@ -22,7 +22,7 @@ use types_nodes::Node;
 
 use crate::frame::px::Px;
 use crate::graph::Gx;
-use crate::ops::hashjoin::build::{DBITS, DIR, FAILED, FORM, HI, KIND, LO, PHASE};
+use crate::ops::hashjoin::build::{FAILED, FORM, KIND, PHASE};
 use crate::ops::hashjoin::build_class::Side;
 use crate::ops::hashjoin::rt::{rd, Rt};
 use crate::ops::shared::twopass::Admit;

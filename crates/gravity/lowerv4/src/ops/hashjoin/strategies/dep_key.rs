@@ -123,16 +123,17 @@ pub(crate) fn code_col(px: &mut Px<'_, '_>, q: usize, u: &UniqueKey, col: i16, b
 }
 
 /// Whether `u`'s build is unique on its key now (`Bool`), read from its header in the producer's row: planner-proved, or
-/// laid out DENSE (build.rs) with no duplicate and no spilled partition (spill/build.rs `SPILL`); `None` where the form
+/// laid out DENSE or DRANK (build.rs) with no duplicate and no spilled partition (spill/build.rs `SPILL`); `None` where the form
 /// never skips (a spill pair's pass).
 pub(crate) fn unique_now(u: &UniqueKey, b: &mut FunctionBuilder<'_>, env: &Env) -> Option<Value> {
     use crate::ops::hashjoin::build::{DENSE, FLAGS, FORM, F_DUP, KIND, PHASE};
+    use crate::ops::hashjoin::strategies::dense::rank::DRANK;
     if u.unique {
         return Some(b.bconst(true));
     }
     let r = crate::ops::hashjoin::build::region(b, env, Some(u.consumed?));
     let mut ok = b.bconst(true);
-    for (off, mask, want) in [(gravity_abi::breaker::TABLE_KIND_OFF, u8::MAX, KIND), (PHASE, u8::MAX, 2), (FORM, u8::MAX, DENSE), (FLAGS, F_DUP, 0), (crate::ops::hashjoin::spill::build::SPILL, u8::MAX, 0)] {
+    for (off, mask, want) in [(gravity_abi::breaker::TABLE_KIND_OFF, u8::MAX, KIND), (PHASE, u8::MAX, 2), (FORM, !(DRANK ^ DENSE), DENSE), (FLAGS, F_DUP, 0), (crate::ops::hashjoin::spill::build::SPILL, u8::MAX, 0)] {
         let v = b.load_zext(Type::I8, r, off as i32);
         let m = b.iconst(Type::I64, mask as i64);
         let v = b.int_bin(IntBinOp::And, v, m);

@@ -22,7 +22,7 @@ use crate::graph::Gx;
 use crate::props::code::scan_attno;
 use crate::frame::px::{Px, DRAFT_SITE};
 
-use crate::ops::hashjoin::build::{DBITS, DIR, FAILED, FLAGS, FORM, F_FP128, F_RANGE, F_RANGE0, HI, KIND, LO, PHASE};
+use crate::ops::hashjoin::build::{FAILED, FLAGS, FORM, F_FP128, F_RANGE, F_RANGE0, HI, KIND, LO, PHASE};
 use crate::ops::hashjoin::rt::{rd, Rt};
 use crate::ops::hashjoin::build_side::Shape;
 

@@ -20,7 +20,14 @@ pub(crate) unsafe fn lay(t: &Rt) -> gravity_driver::Result<Option<(u8, usize)>> 
     let (mut dup, mult) = (false, allow & A_MULT != 0);
     // join.dedup: a copy of a record its key's slot or chain holds is dropped (dedup.rs)
     let (dedup, mut dropped) = (flags & crate::ops::hashjoin::build::F_DEDUP != 0 && !t.compact && !mult, 0usize);
-    if !t.marks && t.room(slots, span * srec).is_ok() {
+    let packs = packs(t, span);
+    if packs && t.room(dir, rank::need(t.n, span, srec)).is_ok() {
+        if rank::lay(t, span) {
+            fires::fire_shared("join.dense"); // shapecheck fire signal (REGISTRY JOIN-03)
+            return Ok(Some((DRANK, dir + rank::need(t.n, span, srec))));
+        }
+        dup = true;
+    } else if !t.marks && !packs && t.room(slots, span * srec).is_ok() {
         let bits = t.d.add(dir) as *mut u64;
         core::ptr::write_bytes(bits, 0, bm / 8);
         for i in 0..t.n {
@@ -80,6 +87,44 @@ pub(crate) unsafe fn lay(t: &Rt) -> gravity_driver::Result<Option<(u8, usize)>> 
     wr::<u64>(t.d, DIR, dir as u64);
     fires::fire_shared("join.dense"); // shapecheck fire signal (REGISTRY JOIN-03)
     Ok(Some((DCHAIN, dir + 4 * span)))
+}
+
+/// Whether the serial lay-out packs `t`'s slots over `span`: not a marking build, nor one that counts or drops a key's
+/// copies in its slot.
+unsafe fn packs(t: &Rt, span: usize) -> bool {
+    let copies = rd::<u8>(t.d, ALLOW) & A_MULT != 0 || rd::<u8>(t.d, FLAGS) & crate::ops::hashjoin::build::F_DEDUP != 0;
+    !t.marks && !copies && rank::pays(t.n, span, t.rec - 8 * t.words)
+}
+
+/// The keys (`Rt::first`) of a finished build laid `DBITS` or `DRANK`, from its bitmap: under these forms a partitioned merge leaves the
+/// workers' records where they are, so the region's record run may not hold them. `None`: another form, read the records.
+///
+/// # Safety
+/// `t` is a finished build region that outlives the iterator, not empty.
+pub(crate) unsafe fn marked(t: &Rt) -> Option<impl Iterator<Item = i64> + '_> {
+    let d = t.d;
+    let step = match rd::<u8>(d, FORM) {
+        DBITS => 8,
+        DRANK => 16,
+        _ => return None,
+    };
+    let (dir, lo) = (rd::<u64>(d, DIR) as usize, rd::<i64>(d, LO));
+    let set = move |&k: &usize| rd::<u64>(d, dir + step * (k >> 6)) >> (k & 63) & 1 != 0;
+    Some((0..=(rd::<i64>(d, HI) - lo) as usize).filter(set).map(move |k| t.first(lo + k as i64)))
+}
+
+/// The directory's bytes for `t`'s records over `span`: the packed form's (or the chain heads' where a key comes twice),
+/// else a slot for each key of the range; a marking build's are DCHAIN's heads.
+///
+/// # Safety
+/// `t` is a build region with every record in.
+pub(crate) unsafe fn need(t: &Rt, span: usize) -> usize {
+    let srec = t.rec - 8 * t.words;
+    match t.marks {
+        true => 4 * span,
+        false if packs(t, span) => rank::need(t.n, span, srec).max(4 * span),
+        false => bitmap(span) + span * srec,
+    }
 }
 
 /// The keys' span when `n` records may lay dense (the road on, one-word keys over at most the cost home's span for `n`

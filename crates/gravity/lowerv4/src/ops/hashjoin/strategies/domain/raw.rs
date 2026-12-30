@@ -4,7 +4,7 @@
 use super::*;
 
 /// The runner's reader over a finished build (`RegionFn`): each record's key part 0 image word as a one-word key
-/// `(word, 0, 1)` (hosts m1 `admit_set`'s items; the bits form's keys from its exist bitmap, as rtfilter's `export` reads
+/// `(word, 0, 1)` (hosts m1 `admit_set`'s items; a unique form's keys from its bitmap, as rtfilter's `export` reads
 /// them). `None`, so the end admits every key: a region that is not a laid-out build, op 14's held build error (FORM
 /// `FAILED`: the probe's first row must still come to raise it), or a build of more records than the cap in `arg` (the
 /// reader's last word, bits 0..32).
@@ -24,13 +24,9 @@ pub(super) unsafe fn domain_keys(region: *const u8, words: &[u64], _owner: Optio
     if t.n == 0 {
         return Some(0);
     }
-    if rd::<u8>(d, FORM) == DBITS {
-        // the bits form's records may stay the workers' (build_part.rs): its unique keys from the exist bitmap
-        let (dir, lo) = (rd::<u64>(d, DIR) as usize, rd::<i64>(d, LO));
-        let set = (0..=(rd::<i64>(d, HI) - lo) as usize).filter(|&k| rd::<u64>(d, dir + 8 * (k >> 6)) >> (k & 63) & 1 != 0);
-        set.for_each(|k| emit((lo + k as i64) as u64, 0, 1));
-    } else {
-        (0..t.n).for_each(|i| emit(t.first(t.key(i)) as u64, 0, 1));
+    match crate::ops::hashjoin::strategies::dense::marked(&t) {
+        Some(keys) => keys.for_each(|k| emit(k as u64, 0, 1)),
+        None => (0..t.n).for_each(|i| emit(t.first(t.key(i)) as u64, 0, 1)),
     }
     Some(t.n)
 }
@@ -71,6 +67,18 @@ mod tests {
         let (n, v) = items(&region(&[7, -3, 0], F_RANGE0), 16);
         assert_eq!((n, v), (Some(3), vec![(7, 0, 1), ((-3i64) as u64, 0, 1), (0, 0, 1)]));
         assert_eq!(items(&region(&[], F_RANGE0), 16), (Some(0), vec![]), "an empty build");
+    }
+
+    /// A `DRANK` build whose jobs left the records with the workers gives every key.
+    #[test]
+    fn a_packed_table_of_two_workers_gives_every_key() {
+        let keys: Vec<i64> = (-900..200_000).filter(|k| k % 8 == 0).collect();
+        let (a, b) = keys.split_at(9_000);
+        let mut buf = crate::ops::hashjoin::strategies::dense::rank::tests::merged(a, b, true);
+        // SAFETY: `buf` holds the header.
+        unsafe { wr::<u8>(buf.as_mut_ptr() as *mut u8, 15, KIND) };
+        let (n, v) = items(&buf, 1 << 17);
+        assert!(n == Some(keys.len()) && v == keys.iter().map(|&k| (k as u64, 0, 1)).collect::<Vec<_>>(), "{n:?}, {:?}", &v[..3]);
     }
 
     /// Past the cap, op 14's held error and a region not laid out give no set (every key admitted), never an empty one.

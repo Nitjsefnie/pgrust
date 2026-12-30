@@ -39,13 +39,9 @@ pub(super) unsafe fn export(region: *const u8, words: &[u64], _owner: Option<gra
     if t.n > if one { cap } else { cap.max(gravity_program::cost::RTFILTER_RUNS_READ) } {
         return Some(1);
     }
-    if rd::<u8>(d, FORM) == DBITS {
-        // the bits form's records may stay the workers' (build_part.rs): its unique keys from the exist bitmap
-        let (dir, lo) = (rd::<u64>(d, DIR) as usize, rd::<i64>(d, LO));
-        let set = (0..=(rd::<i64>(d, HI) - lo) as usize).filter(|&k| rd::<u64>(d, dir + 8 * (k >> 6)) >> (k & 63) & 1 != 0);
-        set.for_each(|k| emit(1, (lo + k as i64) as u64, 0));
-    } else {
-        (0..t.n).for_each(|i| emit(1, t.first(t.key(i)) as u64, 0));
+    match crate::ops::hashjoin::strategies::dense::marked(&t) {
+        Some(keys) => keys.for_each(|k| emit(1, k as u64, 0)),
+        None => (0..t.n).for_each(|i| emit(1, t.first(t.key(i)) as u64, 0)),
     }
     Some(1 + t.n)
 }

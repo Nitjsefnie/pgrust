@@ -13,7 +13,7 @@ use gravity_driver::{Error, Partial, PartitionPlan, Region, State};
 
 use crate::ops::hashjoin::layout;
 use crate::ops::hashjoin::build::{PACKED, ALLOW, A_DENSE, A_KEEP, A_MARKS, BITS, DENSE, DIR, D_CSTR, D_VARLENA, EMPTY, END, FAILED, FLAGS, FORM, F_COMPACT, F_DUP, F_FP128, F_RANGE, F_RANGE0, F_SPLIT, GUARD, GUARD_BUCKETS, HASH, HDR, HI, KEPT, KIND, LIMIT, LO, LOW, MARKS, N, NULLKEY, PHASE, REC, RF_BITS, SLOTS, TOP, WORDS};
-use crate::ops::hashjoin::strategies::rowfilter;
+use crate::ops::hashjoin::strategies::{dense, dense::rank::DRANK, rowfilter};
 use crate::ops::hashjoin::rt::{dir_bits, past_share};
 use crate::ops::hashjoin::strategies::dense_bits as bits;
 
@@ -180,7 +180,7 @@ pub(crate) fn finish(leader: &mut State<'_>) -> gravity_driver::Result<()> {
         if rd::<u8>(d, PHASE) != 0 {
             one_batch(d, rd::<u64>(d, N) + kept(d) as u64, leader.hash_ceiling())?;
         }
-        crate::ops::hashjoin::strategies::dense::compact_out(leader)?;
+        dense::compact_out(leader)?;
         let d = leader.bytes.as_mut_ptr();
         match (rd::<u8>(d, PHASE), rd::<u8>(d, FORM), rd::<u8>(d, FLAGS) & F_DUP) {
             (1, _, _) if crate::ops::hashjoin::spill::build::spilling(d) => {
@@ -248,7 +248,7 @@ unsafe fn grow_to_at(st: &mut State<'_>, bytes: usize, counted: Option<u64>) -> 
 unsafe fn dense_within(leader: &mut State<'_>) -> gravity_driver::Result<()> {
     let d = leader.bytes.as_mut_ptr();
     let t = Rt::of(d, leader.bytes.len());
-    if crate::ops::hashjoin::strategies::dense::span_of(d, t.n).is_some() && !crate::ops::hashjoin::spill::build::grow_leader(leader, t.dir() + dir_need(&t) + tail(d), true, Some((t.n + t.kept) as u64))? {
+    if dense::span_of(d, t.n).is_some() && !crate::ops::hashjoin::spill::build::grow_leader(leader, t.dir() + dir_need(&t) + tail(d), true, Some((t.n + t.kept) as u64))? {
         let d = leader.bytes.as_mut_ptr();
         wr::<u8>(d, ALLOW, rd::<u8>(d, ALLOW) & !A_DENSE);
     }
@@ -261,11 +261,8 @@ pub(crate) unsafe fn dir_need(t: &Rt) -> usize {
     if t.n == 0 {
         // a build whose every record spilled lays an empty directory (`forms`)
         if rd::<u64>(t.d, crate::ops::hashjoin::spill::build::SPILLED) != 0 { 8 << dir_bits(0) } else { 0 }
-    } else if let Some(span) = crate::ops::hashjoin::strategies::dense::span_of(t.d, t.n) {
-        match t.marks {
-            true => 4 * span, // DCHAIN's heads: a marking build lays no DENSE slots (dense raw.rs `lay`)
-            false => crate::ops::hashjoin::strategies::dense::bitmap(span) + span * (t.rec - 8 * t.words),
-        }
+    } else if let Some(span) = dense::span_of(t.d, t.n) {
+        dense::need(t, span)
     } else {
         // the lay-out's split leaves a keeping build's keyed records alone at N: few enough, they sit at the sparse
         // load and may want more heads than all N records (dir_bits is not monotonic there), so both counts are sized
@@ -281,7 +278,7 @@ pub(crate) unsafe fn dir_need(t: &Rt) -> usize {
 /// that form (`dir_need`'s last arm); 0 for the other forms. A spilling build's room is `dir_need`'s alone: its words
 /// are laid only where the room is left (`rowfilter::open`).
 pub(crate) unsafe fn rf_need(t: &Rt) -> usize {
-    let keyhash = t.n > 0 && crate::ops::hashjoin::strategies::dense::span_of(t.d, t.n).is_none();
+    let keyhash = t.n > 0 && dense::span_of(t.d, t.n).is_none();
     if keyhash { rowfilter::need(t) } else { 0 }
 }
 
@@ -407,7 +404,7 @@ unsafe fn forms(t: &Rt) -> gravity_driver::Result<u8> {
         EMPTY
     } else if t.n == 0 {
         crate::ops::hashjoin::strategies::bloomtag::lay(t)?.0
-    } else if let Some((f, _)) = crate::ops::hashjoin::strategies::dense::lay(t)? {
+    } else if let Some((f, _)) = dense::lay(t)? {
         f
     } else {
         crate::ops::hashjoin::strategies::bloomtag::lay(t)?.0
@@ -521,10 +518,14 @@ pub(crate) fn prepare_parts(leader: &mut State<'_>, partials: &[Partial<'_>]) ->
             wr::<u8>(leader.bytes.as_mut_ptr(), RF_BITS, 0);
             return Ok(wr::<u8>(leader.bytes.as_mut_ptr(), PHASE, 2));
         }
+        if dense::rank::prepare(leader, partials, nd as usize, td + ts)? {
+            return Ok(());
+        }
+        let (d, t) = (leader.bytes.as_mut_ptr(), Rt::of(leader.bytes.as_mut_ptr(), leader.bytes.len()));
         // the jobs chain into DENSE slots or KeyHash heads; a marking build takes no DENSE slots (dense raw.rs `lay`)
-        let (at, span) = (t.dir(), crate::ops::hashjoin::strategies::dense::span_of(d, t.n).filter(|_| !t.marks));
+        let (at, span) = (t.dir(), dense::span_of(d, t.n).filter(|&sp| !t.marks && !dense::rank::pays(t.n, sp, t.rec - 8 * t.words)));
         let bits = dir_bits(t.n as u64);
-        let need = span.map_or(8 << bits, |sp| crate::ops::hashjoin::strategies::dense::bitmap(sp) + sp * (t.rec - 8 * t.words));
+        let need = span.map_or(8 << bits, |sp| dense::bitmap(sp) + sp * (t.rec - 8 * t.words));
         // exactsize B1a: every partial's records counted (N), the shared directory sized from them: grown to that need
         // D3194: the KeyHash heads' Bloom words past them (rowfilter.rs), opened below where the room is
         let rf = if span.is_none() { rowfilter::need(&t) } else { 0 };
@@ -543,7 +544,7 @@ pub(crate) fn prepare_parts(leader: &mut State<'_>, partials: &[Partial<'_>]) ->
         let (d, len) = (leader.bytes.as_mut_ptr(), leader.bytes.len());
         wr::<u64>(d, TOP, rd::<u64>(d, END) - (td + ts) as u64);
         Rt::of(d, len).room(at, need)?;
-        core::ptr::write_bytes(d.add(at), 0, span.map_or(need, crate::ops::hashjoin::strategies::dense::bitmap));
+        core::ptr::write_bytes(d.add(at), 0, span.map_or(need, dense::bitmap));
         wr::<u64>(d, DIR, at as u64);
         let t = Rt::of(d, len);
         if t.marks {
@@ -553,7 +554,7 @@ pub(crate) fn prepare_parts(leader: &mut State<'_>, partials: &[Partial<'_>]) ->
         match span {
             Some(sp) => {
                 fires::fire_shared("join.dense"); // shapecheck fire signal (REGISTRY JOIN-03)
-                (wr::<u64>(d, SLOTS, (at + crate::ops::hashjoin::strategies::dense::bitmap(sp)) as u64), wr::<u8>(d, FORM, DENSE))
+                (wr::<u64>(d, SLOTS, (at + dense::bitmap(sp)) as u64), wr::<u8>(d, FORM, DENSE))
             }
             None => {
                 rowfilter::open(&t, at + need);
@@ -591,10 +592,17 @@ pub(crate) fn merge_part(leader: Region, part: u32, plan: PartitionPlan, partial
             return if dup { Err(Error::Unsupported(UNSUPPORTED_SHAPE)) } else { Ok(()) };
         }
         settle(&t, lo..hi.min(base), end);
+        let ranked = rd::<u8>(d, FORM) == DRANK;
+        if ranked {
+            (lo..hi.min(base)).for_each(|i| dense::rank::put(&t, &t, i));
+        }
         for s in live(partials) {
             let (ns, ts) = (rd::<u64>(s, N) as usize, tail(s));
             let (a, b) = (lo.max(base), hi.min(base + ns));
-            if a < b {
+            if ranked {
+                let from = Rt::of(s, 0);
+                (a..b).for_each(|i| dense::rank::put_copied(&t, &from, i - base, end - off));
+            } else if a < b {
                 core::ptr::copy_nonoverlapping(s.add(t.base + (a - base) * t.rec), t.rec(a), (b - a) * t.rec);
                 settle(&t, a..b, end - off);
             }
@@ -604,7 +612,8 @@ pub(crate) fn merge_part(leader: Region, part: u32, plan: PartitionPlan, partial
             (base, off) = (base + ns, off + ts);
         }
         match rd::<u8>(d, FORM) {
-            DENSE => (lo..hi).for_each(|i| crate::ops::hashjoin::strategies::dense::put(&t, i)),
+            DRANK => {}
+            DENSE => (lo..hi).for_each(|i| dense::put(&t, i)),
             _ => {
                 let rf = rowfilter::shared(&t);
                 (lo..hi).for_each(|i| crate::ops::hashjoin::strategies::bloomtag::put(&t, i, rf.as_ref()))
@@ -672,18 +681,4 @@ pub(crate) unsafe fn set_pay(d: *mut u8, pay: usize) {
 }
 
 #[cfg(test)]
-mod pay_tests {
-    use super::*;
-
-    #[test]
-    fn the_width_round_trips_past_a_byte() {
-        let mut h = [0xA5u8; 192];
-        for pay in [0, 1, 32, 255, 256, 1000, layout::MAX_PAY] {
-            unsafe {
-                set_pay(h.as_mut_ptr(), pay);
-                assert_eq!(pay_of(h.as_ptr()), pay);
-            }
-        }
-        assert!(layout::PAY_HI < 64 && layout::PAY_HI != crate::ops::hashjoin::build::PAY && layout::PAY_HI != crate::ops::hashjoin::build::GUARD_BUCKETS);
-    }
-}
+mod pay_tests;
