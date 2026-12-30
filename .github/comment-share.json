@@ -952,8 +952,8 @@
     16032
   ],
   "crates/_support/pagepool/src/lib.rs": [
-    15919,
-    34940
+    15918,
+    34939
   ],
   "crates/_support/pagepool/src/os.rs": [
     6797,
@@ -984,8 +984,12 @@
     5346
   ],
   "crates/_support/pagepool/src/small.rs": [
-    10135,
-    36254
+    9324,
+    34154
+  ],
+  "crates/_support/pagepool/src/small/cut.rs": [
+    1049,
+    2403
   ],
   "crates/_support/pagepool/src/span.rs": [
     14383,
@@ -4583,6 +4587,10 @@
     4539,
     19220
   ],
+  "crates/backend/libpq/pqcomm/src/recv.rs": [
+    509,
+    1646
+  ],
   "crates/backend/libpq/pqcomm/src/socket.rs": [
     7294,
     35690
@@ -5159,9 +5167,13 @@
     2376,
     2846
   ],
+  "crates/backend/postmaster/launch_backend/src/idle.rs": [
+    458,
+    1685
+  ],
   "crates/backend/postmaster/launch_backend/src/lib.rs": [
-    61104,
-    118393
+    61102,
+    118415
   ],
   "crates/backend/postmaster/launch_backend/src/logctx.rs": [
     814,
@@ -5400,8 +5412,8 @@
     864
   ],
   "crates/backend/replication/launcher/src/lib.rs": [
-    10040,
-    34499
+    9998,
+    34484
   ],
   "crates/backend/replication/launcher/src/tests.rs": [
     3941,
@@ -5656,12 +5668,16 @@
     4802
   ],
   "crates/backend/storage/aio/aio_core/src/lib.rs": [
-    4469,
-    16693
+    3435,
+    14119
   ],
   "crates/backend/storage/aio/aio_core/src/method_worker.rs": [
     2592,
     13670
+  ],
+  "crates/backend/storage/aio/aio_core/src/snapshot.rs": [
+    1147,
+    2984
   ],
   "crates/backend/storage/aio/aio_core/src/target.rs": [
     603,
@@ -5756,8 +5772,12 @@
     4442
   ],
   "crates/backend/storage/buffer/bufmgr/src/write.rs": [
-    5552,
-    21389
+    4415,
+    17484
+  ],
+  "crates/backend/storage/buffer/bufmgr/src/write/checksum.rs": [
+    1502,
+    5405
   ],
   "crates/backend/storage/buffer/bufmgr/src/wss.rs": [
     1072,
@@ -5952,8 +5972,12 @@
     17929
   ],
   "crates/backend/storage/ipc/shmem/src/lib.rs": [
-    5597,
-    15473
+    5099,
+    14338
+  ],
+  "crates/backend/storage/ipc/shmem/src/pages.rs": [
+    568,
+    1655
   ],
   "crates/backend/storage/ipc/shmem/src/tests.rs": [
     3030,
@@ -6082,6 +6106,10 @@
   "crates/backend/storage/lmgr/lock_seams/src/lib.rs": [
     435,
     1882
+  ],
+  "crates/backend/storage/lmgr/predicate/src/engine/conflicts.rs": [
+    405,
+    1868
   ],
   "crates/backend/storage/lmgr/predicate/src/serial.rs": [
     4354,
@@ -6995,9 +7023,13 @@
     1433,
     5933
   ],
+  "crates/backend/utils/cache/l2cache/src/keyed.rs": [
+    2716,
+    5721
+  ],
   "crates/backend/utils/cache/l2cache/src/lib.rs": [
-    27536,
-    61608
+    25317,
+    57580
   ],
   "crates/backend/utils/cache/l2cache/tests/byte_cap.rs": [
     195,
@@ -18552,8 +18584,12 @@
     678
   ],
   "crates/tpde/elf-mapper/src/mapping_guard.rs": [
-    6437,
-    21033
+    5239,
+    17179
+  ],
+  "crates/tpde/elf-mapper/src/mapping_guard/arena.rs": [
+    1542,
+    4931
   ],
   "crates/tpde/function-writer-a64/build.rs": [
     119,
