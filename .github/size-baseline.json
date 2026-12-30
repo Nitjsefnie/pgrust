@@ -50,7 +50,7 @@
     "crates/_support/pagepool/src/run.rs": 591,
     "crates/_support/pagepool/src/small.rs": 1488,
     "crates/_support/pagepool/src/span.rs": 1409,
-    "crates/_support/pagepool/src/state.rs": 730,
+    "crates/_support/pagepool/src/state.rs": 729,
     "crates/_support/pagepool/src/warmres.rs": 519,
     "crates/_support/pgsync/src/lib.rs": 806,
     "crates/_support/pgsync/src/mailbox.rs": 536,
