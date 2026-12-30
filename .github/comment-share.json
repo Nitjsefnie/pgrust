@@ -1047,6 +1047,10 @@
     567,
     1213
   ],
+  "crates/_support/pagepool/tests/dense_warm.rs": [
+    221,
+    728
+  ],
   "crates/_support/pagepool/tests/fast_release.rs": [
     894,
     4641
