@@ -10659,6 +10659,10 @@
     81026,
     178660
   ],
+  "crates/gravity/driver/src/mem/grant/one_sort.rs": [
+    271,
+    1567
+  ],
   "crates/gravity/driver/src/mem/grow.rs": [
     31351,
     72252
@@ -10688,16 +10692,20 @@
     5284
   ],
   "crates/gravity/driver/src/mem/runcodec.rs": [
-    18526,
-    59843
+    17003,
+    58872
   ],
   "crates/gravity/driver/src/mem/spill.rs": [
-    39897,
-    96016
+    39005,
+    94967
   ],
   "crates/gravity/driver/src/mem/spill/chunk.rs": [
     1065,
     2017
+  ],
+  "crates/gravity/driver/src/mem/spill/held.rs": [
+    839,
+    4637
   ],
   "crates/gravity/driver/src/mem/spill_host.rs": [
     13095,
@@ -10760,8 +10768,8 @@
     461
   ],
   "crates/gravity/driver/src/section.rs": [
-    40479,
-    98881
+    40383,
+    98896
   ],
   "crates/gravity/driver/src/section/raw.rs": [
     13481,
