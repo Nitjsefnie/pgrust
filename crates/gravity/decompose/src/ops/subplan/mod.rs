@@ -1,5 +1,6 @@
+mod cap;
 mod started;
-use started::{read_never, read_on_demand, reruns_over_a_run};
+use started::{gated, read_never, read_on_demand, reruns_over_a_run};
 
 use core::fmt::{self, Write};
 
@@ -94,6 +95,7 @@ pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> R
             }
             _ => {
                 let open = b.plan(root)?;
+                cap::cap_union(b, &open, link, root, s.plan_id);
                 let open = crate::ops::shared::union::settle(&mut b.graph, open); // an InitPlan is one pipeline
                 if b.graph.pipelines.len() + 2 > gravity_program::limits::PIPELINES {
                     return Err(Refusal::shape(Kind::SubPlan, id, "more than 65535 pipelines (the u16 pipeline id)"));
@@ -214,19 +216,6 @@ fn reprojects(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
 fn sorted_run(b: &Builder<'_, '_>, open: &Open<'_>) -> bool {
     let Source::Breaker { slot } = &open.source else { return false };
     crate::breakers::decl_of(&b.graph, *slot).is_some_and(|d| matches!(d.breaker.kind, BreakerKind::Sort | BreakerKind::TopK) && d.breaker.spill == Spill::Runs)
-}
-
-/// Whether the statement has a one-time filter and a WITH query written after CTE `plan_id`, which the filter may ask. A CTE
-/// without a store of its own runs before that one is filled, so its error or VOLATILE call would show where the filter
-/// lets no row through.
-fn gated(b: &Builder<'_, '_>, plan_id: i32) -> bool {
-    let (mut filter, mut later) = (false, false);
-    crate::rerun::each_plan_node(b.stmt, &mut |n| {
-        filter |= n.as_result().is_some_and(|r| r.resconstantqual.is_some());
-        let inits = n.as_plan().into_iter().flat_map(|p| p.initPlan.iter()).filter_map(|i| i.as_sub_plan());
-        later |= inits.into_iter().any(|s| s.plan_id > plan_id && matches!(link_of(s.subLinkType), SubLink::Cte));
-    });
-    filter && later
 }
 
 /// Whether an arm of a union that may be read again (below a nest loop's inner side, or in a subplan) scans CTE `plan_id`:

@@ -721,7 +721,7 @@ fn first_rows<'p>(b: &Builder<'p, '_>, w: &'p WindowAgg<'p>, functions: &[WinFn<
 /// rows an arm leaves unread are rows PostgreSQL never reads. Any other arm (a
 /// join, a union, a set function) is left whole, its rows counted by no cap, and each capped arm then counts its own rows
 /// (true: every arm took the cap, `WindowDesc::arms_capped`).
-fn cap_arms<'p>(b: &mut Builder<'p, '_>, open: &Open<'p>, n: i64) -> bool {
+pub(crate) fn cap_arms<'p>(b: &mut Builder<'p, '_>, open: &Open<'p>, n: i64) -> bool {
     let Some(u) = open.union else { return false };
     let mut all = true;
     for a in b.graph.unions[u as usize].arms.iter_mut() {

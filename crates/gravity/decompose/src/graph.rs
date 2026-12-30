@@ -1,8 +1,7 @@
 use gravity_abi::breaker::{Breaker, KeyKind, RecordLayout, SlotKind};
 use gravity_program::{ArenaRef, ArenaVec, End, Pipeline, SiteDesc};
 use types_nodes::list::{IntList, NodeList};
-use types_nodes::plannodes::Plan;
-use types_nodes::primnodes::{SubLinkType, SubPlan, INDEX_VAR, OUTER_VAR};
+use types_nodes::primnodes::{INDEX_VAR, OUTER_VAR};
 use types_nodes::Node;
 
 use crate::ops::shared::agg::GroupDecl;
@@ -10,6 +9,9 @@ use crate::ops::scan::closure::SampleDesc;
 use crate::ops::shared::scan::{BitmapPlan, TidForm};
 use crate::catalog::{Am, ExprFp};
 use crate::ledger::Kind;
+
+mod charge;
+pub use charge::{eager_mask, scan_charge, InitCharge};
 
 #[derive(Clone, Copy, Debug)]
 pub struct IndexKey<'p> {
@@ -737,6 +739,8 @@ pub struct PipelineGraph<'p> {
     /// in the recheck's EState (ExecInitSubPlan arms them), so the recheck evaluates them again where it reads them; lowerv4
     /// marks their protos `INIT_EPQ_FRESH`.
     pub epq_fresh: ArenaVec<i32>,
+    /// The InitPlans (`plan_id`) over a union whose every arm carries the cap of the rows PostgreSQL reads (`ops::subplan::cap`).
+    pub capped_inits: ArenaVec<i32>,
     /// D3271: the `plan_node_id` of the ModifyTable / LockRows `recheck_inits` and `epq_fresh` are measured from (the first
     /// down the top plan's outer chain, else the one LockRows of a statement that writes nothing, wherever it is:
     /// `ops::subplan::recheck_site`), set with the first InitPlan; -1 for none. Any other row lock (one of several) has its
@@ -782,58 +786,6 @@ impl ValuesCoded {
     pub fn consts_only(self) -> bool {
         self.coded_rows == 0
     }
-}
-
-/// PS1-05 (mechanism C): an InitPlan as the eager rule (`eager_mask`) weighs it: its `plan_id`, the PARAM_EXEC ids it
-/// sets and its planner charge (`None`: a CTE's, never run early).
-#[derive(Clone, Copy, Debug)]
-pub struct InitCharge<'p> {
-    pub plan_id: i32,
-    pub sets: &'p IntList<'p>,
-    pub cost: Option<f64>,
-}
-
-impl<'p> InitCharge<'p> {
-    /// InitPlan `s`'s, as the plan holds it: its SubPlan's startup_cost + per_call_cost, what SS_charge_for_initplans adds
-    /// to the node it hangs on. The one home of the charge for decompose's `init_costs` (ops/subplan) and a front hit's
-    /// (exec inputs/front.rs), so both weigh one statement alike.
-    pub fn of(s: &'p SubPlan<'p>) -> Self {
-        let cost = (s.subLinkType != SubLinkType::CTE_SUBLINK).then(|| s.startup_cost + s.per_call_cost);
-        InitCharge { plan_id: s.plan_id, sets: &s.setParam, cost }
-    }
-}
-
-/// PS1-05: what an eager InitPlan's charge is weighed against: scan `plan`'s own total cost, less the InitPlans it holds
-/// (a scan at the top of its query level: SS_charge_for_initplans adds their charge to the top node's cost). The one
-/// home for decompose's `scan_costs` and a front hit's.
-pub fn scan_charge(plan: &Plan<'_>) -> f64 {
-    plan.total_cost - plan.initPlan.iter().filter_map(|n| n.as_sub_plan()).map(|s| s.startup_cost + s.per_call_cost).sum::<f64>()
-}
-
-/// PS1-05 (mechanism C), the rule: which of `ids` (PARAM_EXEC ids, in a pgrc range scan's order) the scan may run at
-/// its open, given its own cost `scan` (`scan_charge`) and the statement's InitPlans `inits`. Bit `i` is set when the
-/// InitPlans setting `ids[i]`, each counted once along with those of earlier ids that run early, keep the planner charge
-/// under the scan's cost. So an eager run never adds more than the scan itself costs, however large the InitPlan. A cost
-/// that is not held (no scan cost, a CTE's InitPlan) is no.
-pub fn eager_mask(scan: Option<f64>, inits: &[InitCharge<'_>], ids: &[i32]) -> u64 {
-    let Some(scan) = scan else { return 0 };
-    let sets = |i: &InitCharge<'_>, id: i32| i.sets.iter().any(|p| p == id);
-    let (mut mask, mut spent) = (0u64, 0.0f64);
-    for (b, &id) in ids.iter().enumerate().take(64) {
-        let mut add = 0.0f64;
-        for (n, i) in inits.iter().enumerate().filter(|(_, i)| sets(i, id)) {
-            let once = inits[..n].iter().any(|e| e.plan_id == i.plan_id && sets(e, id));
-            let early = ids[..b].iter().enumerate().any(|(e, &x)| mask & (1 << e) != 0 && inits.iter().any(|q| q.plan_id == i.plan_id && sets(q, x)));
-            if !once && !early {
-                add += i.cost.unwrap_or(f64::INFINITY);
-            }
-        }
-        if spent + add < scan {
-            spent += add;
-            mask |= 1 << b;
-        }
-    }
-    mask
 }
 
 /// Who binds a PARAM_EXEC id per row: the NestLoop `node` (a `nestParams` entry) or the SubPlan `plan_id` (an `args` entry).
@@ -886,7 +838,7 @@ impl<'p> PipelineGraph<'p> {
     }
 
     pub fn new(arena: ArenaRef) -> PipelineGraph<'p> {
-        PipelineGraph { stmt: None, pipelines: ArenaVec::new_in(arena), breakers: ArenaVec::new_in(arena), groups: ArenaVec::new_in(arena), streams: ArenaVec::new_in(arena), init_plans: ArenaVec::new_in(arena), shared_sets: ArenaVec::new_in(arena), reruns: ArenaVec::new_in(arena), held: ArenaVec::new_in(arena), kept: ArenaVec::new_in(arena), kept_by: ArenaVec::new_in(arena), refills: ArenaVec::new_in(arena), stale_reads: ArenaVec::new_in(arena), params: ArenaVec::new_in(arena), root: 0, mapped: 0, reads: [0; 256], scan_lanes: ArenaVec::new_in(arena), qual_only: ArenaVec::new_in(arena), outs: ArenaVec::new_in(arena), unions: ArenaVec::new_in(arena), record_rows: ArenaVec::new_in(arena), fault: None, cur_node: None, term_from: None, first_cte: None, spool_runs: ArenaVec::new_in(arena), cascades: ArenaVec::new_in(arena), user_hashes: ArenaVec::new_in(arena), acts: false, acts_read: None, recheck: false, licensed_nodes: ArenaVec::new_in(arena), exact: ArenaVec::new_in(arena), stops: ArenaVec::new_in(arena), srf_lits: ArenaVec::new_in(arena), arm_subs: ArenaVec::new_in(arena), in_order: ArenaVec::new_in(arena), held_incs: ArenaVec::new_in(arena), whole: ArenaVec::new_in(arena), cte_reads: ArenaVec::new_in(arena), recheck_inits: ArenaVec::new_in(arena), epq_fresh: ArenaVec::new_in(arena), recheck_node: -1, recheck_above: ArenaVec::new_in(arena), partial: false, init_costs: ArenaVec::new_in(arena), scan_costs: ArenaVec::new_in(arena), copy_unions: ArenaVec::new_in(arena), copy_one: ArenaVec::new_in(arena), copy_union_cols: ArenaVec::new_in(arena), raising_keys: ArenaVec::new_in(arena), values: ArenaVec::new_in(arena), union_nests: ArenaVec::new_in(arena) }
+        PipelineGraph { stmt: None, pipelines: ArenaVec::new_in(arena), breakers: ArenaVec::new_in(arena), groups: ArenaVec::new_in(arena), streams: ArenaVec::new_in(arena), init_plans: ArenaVec::new_in(arena), shared_sets: ArenaVec::new_in(arena), reruns: ArenaVec::new_in(arena), held: ArenaVec::new_in(arena), kept: ArenaVec::new_in(arena), kept_by: ArenaVec::new_in(arena), refills: ArenaVec::new_in(arena), stale_reads: ArenaVec::new_in(arena), params: ArenaVec::new_in(arena), root: 0, mapped: 0, reads: [0; 256], scan_lanes: ArenaVec::new_in(arena), qual_only: ArenaVec::new_in(arena), outs: ArenaVec::new_in(arena), unions: ArenaVec::new_in(arena), record_rows: ArenaVec::new_in(arena), fault: None, cur_node: None, term_from: None, first_cte: None, spool_runs: ArenaVec::new_in(arena), cascades: ArenaVec::new_in(arena), user_hashes: ArenaVec::new_in(arena), acts: false, acts_read: None, recheck: false, licensed_nodes: ArenaVec::new_in(arena), exact: ArenaVec::new_in(arena), stops: ArenaVec::new_in(arena), srf_lits: ArenaVec::new_in(arena), arm_subs: ArenaVec::new_in(arena), in_order: ArenaVec::new_in(arena), held_incs: ArenaVec::new_in(arena), whole: ArenaVec::new_in(arena), cte_reads: ArenaVec::new_in(arena), recheck_inits: ArenaVec::new_in(arena), epq_fresh: ArenaVec::new_in(arena), capped_inits: ArenaVec::new_in(arena), recheck_node: -1, recheck_above: ArenaVec::new_in(arena), partial: false, init_costs: ArenaVec::new_in(arena), scan_costs: ArenaVec::new_in(arena), copy_unions: ArenaVec::new_in(arena), copy_one: ArenaVec::new_in(arena), copy_union_cols: ArenaVec::new_in(arena), raising_keys: ArenaVec::new_in(arena), values: ArenaVec::new_in(arena), union_nests: ArenaVec::new_in(arena) }
     }
 
     pub fn note(&mut self, k: Kind) {

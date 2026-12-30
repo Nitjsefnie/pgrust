@@ -921,7 +921,7 @@ pub(crate) fn cap_union(gx: &Gx<'_, '_>, k: usize, j: usize) -> Option<(u32, usi
     // window's own pipeline, its one reader, opens with the window op
     let e = (k..ps.len()).find(|&q| union_of(&ps[q]).is_some_and(|u| u.0 == slot))?;
     let window = reader(gx, e).and_then(|c| ps[c].ops.first()).is_some_and(|op| matches!(op, Op::Window(d) if d.arms_capped));
-    window.then(|| (crate::rerun::inner::op_node(p, f) as u32, j))
+    (window || crate::rerun::union_init::capped_init(gx, k, e)).then(|| (crate::rerun::inner::op_node(p, f) as u32, j))
 }
 
 /// The one pipeline that reads pipeline `q`'s product (its life), none when it has another count of readers.

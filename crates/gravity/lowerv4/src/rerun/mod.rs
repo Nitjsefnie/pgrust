@@ -17,5 +17,6 @@ pub mod spool;
 pub(crate) mod store_read;
 pub(crate) mod union_arms;
 pub(crate) mod union_build;
+mod union_init;
 pub(crate) mod union_join_arms;
 pub(crate) mod union_reads;

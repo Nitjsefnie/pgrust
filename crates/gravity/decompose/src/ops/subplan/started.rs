@@ -152,3 +152,22 @@ pub(super) fn read_never(b: &Builder<'_, '_>, plan_id: i32) -> bool {
     });
     hit
 }
+
+/// Whether the statement has a one-time filter and a WITH query written after CTE `plan_id`, which the filter may ask. A CTE
+/// without a store of its own runs before that one is filled, so its error or VOLATILE call would show where the filter
+/// lets no row through.
+pub(super) fn gated(b: &Builder<'_, '_>, plan_id: i32) -> bool {
+    let (mut filter, mut later) = (false, false);
+    crate::rerun::each_plan_node(b.stmt, &mut |n| {
+        filter |= n.as_result().is_some_and(|r| r.resconstantqual.is_some());
+        let inits = n
+            .as_plan()
+            .into_iter()
+            .flat_map(|p| p.initPlan.iter())
+            .filter_map(|i| i.as_sub_plan());
+        later |= inits
+            .into_iter()
+            .any(|s| s.plan_id > plan_id && matches!(link_of(s.subLinkType), SubLink::Cte));
+    });
+    filter && later
+}

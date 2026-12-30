@@ -485,6 +485,7 @@ test: late-arm-build
 test: hashjoin-cte-arms
 test: setop-skip-on-demand
 test: initplan-union-copies
+test: initplan-union-stops
 test: pgrc-fastadd-cascaded
 test: initplan-correlated-subplan
 test: held-error-text
