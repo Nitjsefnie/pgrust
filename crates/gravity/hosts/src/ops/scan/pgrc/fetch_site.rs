@@ -88,6 +88,15 @@ struct Slot {
     cursors: Vec<Option<StreamCursor<'static>>>, // alloc: Node
 }
 
+/// The rows of one granule in the sorted request: its requests in `order`, its distinct rows in `sel`.
+#[derive(Clone)]
+struct Group {
+    part: usize,
+    granule: u32,
+    asked: core::ops::Range<usize>,
+    rows: core::ops::Range<usize>,
+}
+
 pub struct FetchSource {
     /// CONVERT wave 2: the kept buffers' charge (`kept_bytes`), first so it drops before them.
     held: HeldCharge,
@@ -106,10 +115,13 @@ pub struct FetchSource {
     /// `ARENA_MIN`), and their published pointers read the freed buffer.
     spent: Vec<Vec<u64>>,
     order: Vec<u32>,
-    /// Per column its last extent, in one fetch.
-    whole: Vec<Option<WholeExtent>>,
+    /// The fetch's granules, by part.
+    groups: Vec<Group>,
+    /// The last extent the column being read was cut from.
+    whole: Option<WholeExtent>,
+    /// Every group's distinct rows, one group after another.
     sel: Vec<u16>,
-    /// Per request of the current group, its row's index in `sel` (a rowid asked twice decodes once).
+    /// Per request in `order`, its row's index in its group's rows (a rowid asked twice decodes once).
     didx: Vec<u16>,
     dense: Vec<u64>,
     vmask: Vec<u64>,
@@ -125,7 +137,7 @@ fn read_err(e: ReadError) -> Error {
 
 impl FetchSource {
     pub fn new(recipe: FetchRecipe) -> FetchSource {
-        FetchSource { held: HeldCharge::new(), recipe, list: None, slots: Vec::new(), held_generation: 0, datums: Vec::new(), valid: Vec::new(), arena: Vec::new(), spent: Vec::new(), order: Vec::new(), whole: Vec::new(), sel: Vec::new(), didx: Vec::new(), dense: Vec::new(), vmask: Vec::new(), fetched: 0, granule_decodes: 0, bound: false, cur: Cursor::new() } // alloc: Node
+        FetchSource { held: HeldCharge::new(), recipe, list: None, slots: Vec::new(), held_generation: 0, datums: Vec::new(), valid: Vec::new(), arena: Vec::new(), spent: Vec::new(), order: Vec::new(), groups: Vec::new(), whole: None, sel: Vec::new(), didx: Vec::new(), dense: Vec::new(), vmask: Vec::new(), fetched: 0, granule_decodes: 0, bound: false, cur: Cursor::new() } // alloc: Node
     }
 
     /// The census: rows fetched, `(granule, column)` decodes.
@@ -182,76 +194,96 @@ impl FetchSource {
         self.dense[MAX_FETCH_ROWS] = 0;
     }
 
-    /// One `(part, granule)` group of the sorted request: every column decoded once for the group's rows.
+    /// The `(part, granule)` group `order[from..to]` of the sorted request: its part pinned, its distinct rows listed.
     fn group(&mut self, rowids: &[u64], from: usize, to: usize) -> Result<()> {
         let id = rowids[self.order[from] as usize];
         let (p, lg) = (rowid_part(id) as usize, rowid_granule(id));
         self.pin(p)?;
         let list = Arc::clone(self.list.as_ref().expect("bound"));
         let deletes = list.parts()[p].deletes.as_ref().and_then(|d| d.granule_mask(lg));
-        self.sel.clear();
-        self.didx.clear();
+        let first = self.sel.len();
         // bounded("small-fixed: one fetch request's rows, at most MAX_FETCH_ROWS (1024)")
         for &i in &self.order[from..to] {
             let row = rowid_row(rowids[i as usize]);
             if deletes.is_some_and(|m| PartDeletes::is_deleted(m, row)) {
                 return Err(Error::host("gravity: a fetched row is deleted under the snapshot"));
             }
-            if self.sel.last() != Some(&(row as u16)) {
+            if self.sel[first..].last() != Some(&(row as u16)) {
                 self.sel.push(row as u16); // alloc: Node charged self.held.owner()
             }
-            self.didx.push(self.sel.len() as u16 - 1); // alloc: Node charged self.held.owner()
+            self.didx.push((self.sel.len() - first) as u16 - 1); // alloc: Node charged self.held.owner()
         }
-        let n = self.sel.len();
-        // a tick per column: each decodes its granule's selected rows
-        let mut step = cancelpoll::step("fetch_site group: a granule's columns decoded");
-        for k in 0..self.recipe.natts {
-            step.tick()?;
-            let rows = self.cursor(p, k)?.rows_in_granule(lg);
-            if self.sel.last().is_some_and(|&r| r as u32 >= rows) {
-                return Err(Error::host("gravity: a rowid names a row outside its granule"));
+        self.groups.push(Group { part: p, granule: lg, asked: from..to, rows: first..self.sel.len() }); // alloc: Node charged self.held.owner()
+        Ok(())
+    }
+
+    /// Column `k` decoded once for `g`'s rows.
+    fn column(&mut self, k: usize, g: &Group) -> Result<()> {
+        let (p, lg) = (g.part, g.granule);
+        let rows = self.cursor(p, k)?.rows_in_granule(lg);
+        let picked = &self.sel[g.rows.clone()];
+        let n = picked.len();
+        if picked.last().is_some_and(|&r| r as u32 >= rows) {
+            return Err(Error::host("gravity: a rowid names a row outside its granule"));
+        }
+        // bounded("small-fixed: one retry per doubling of the fetch's arena chunk, at most 64 (a usize's bits)")
+        loop {
+            let arena_len = self.arena.len() * 8;
+            let mut arena = ByteArena::new(super::raw::words_as_bytes_mut(&mut self.arena));
+            // the arena continues past the images this fetch wrote before
+            let used = self.dense[MAX_FETCH_ROWS] as usize;
+            if arena.alloc(used).is_err() {
+                self.grow((used + ARENA_MIN).div_ceil(8) * 16);
+                continue;
             }
-            // bounded("small-fixed: one retry per doubling of the fetch's arena chunk, at most 64 (a usize's bits)")
-            loop {
-                let arena_len = self.arena.len() * 8;
-                let mut arena = ByteArena::new(super::raw::words_as_bytes_mut(&mut self.arena));
-                // the arena continues past the images earlier groups wrote in this fetch
-                let used = self.dense[MAX_FETCH_ROWS] as usize;
-                if arena.alloc(used).is_err() {
-                    self.grow((used + ARENA_MIN).div_ceil(8) * 16);
-                    continue;
-                }
-                let mut out = DecodeOut { datums: &mut self.dense[..n], arena };
-                let sel = Selection { rows: &self.sel };
-                let cur = self.slots[p].cursors[k].as_mut().expect("cursor");
-                match cur.decode_rows(lg, &sel, &mut out, &mut self.whole[k]) {
-                    Ok(got) if got as usize == n => {
-                        self.dense[MAX_FETCH_ROWS] = out.arena.used() as u64;
-                        break;
-                    }
-                    Ok(_) => return Err(Error::host("gravity: fetch decoded count")),
-                    Err(ReadError::Format(FormatError::ArenaExhausted { needed })) => {
-                        // the column's images (this group's) are decoded again into the fresh chunk
-                        let want = (arena_len + needed).max(arena_len * 2).max(ARENA_MIN);
-                        self.grow(want);
-                    }
-                    Err(e) => return Err(read_err(e)),
-                }
-            }
+            let mut out = DecodeOut { datums: &mut self.dense[..n], arena };
+            let sel = Selection { rows: &self.sel[g.rows.clone()] };
             let cur = self.slots[p].cursors[k].as_mut().expect("cursor");
-            let all = !cur.has_validity_stream() || matches!(cur.validity(lg, &mut self.vmask).map_err(read_err)?, ValidityVerdict::AllValid);
-            self.granule_decodes += 1;
-            FETCH_DIAG[1].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            // bounded("small-fixed: one fetch request's rows, at most MAX_FETCH_ROWS (1024)")
-            for (j, &i) in self.order[from..to].iter().enumerate() {
-                let (i, j) = (i as usize, self.didx[j] as usize);
-                self.datums[k * MAX_FETCH_ROWS + i] = self.dense[j];
-                let row = self.sel[j] as usize;
-                if all || (self.vmask[row / 64] >> (row % 64)) & 1 == 1 {
-                    self.valid[k * VALIDITY_WORDS / 8 + i / 64] |= 1 << (i % 64);
+            match cur.decode_rows(lg, &sel, &mut out, &mut self.whole) {
+                Ok(got) if got as usize == n => {
+                    self.dense[MAX_FETCH_ROWS] = out.arena.used() as u64;
+                    break;
                 }
+                Ok(_) => return Err(Error::host("gravity: fetch decoded count")),
+                Err(ReadError::Format(FormatError::ArenaExhausted { needed })) => {
+                    // the column's images (this group's) are decoded again into the fresh chunk
+                    let want = (arena_len + needed).max(arena_len * 2).max(ARENA_MIN);
+                    self.grow(want);
+                }
+                Err(e) => return Err(read_err(e)),
             }
         }
+        let cur = self.slots[p].cursors[k].as_mut().expect("cursor");
+        let all = !cur.has_validity_stream() || matches!(cur.validity(lg, &mut self.vmask).map_err(read_err)?, ValidityVerdict::AllValid);
+        self.granule_decodes += 1;
+        FETCH_DIAG[1].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        // bounded("small-fixed: one fetch request's rows, at most MAX_FETCH_ROWS (1024)")
+        for at in g.asked.clone() {
+            let (i, j) = (self.order[at] as usize, self.didx[at] as usize);
+            self.datums[k * MAX_FETCH_ROWS + i] = self.dense[j];
+            let row = self.sel[g.rows.start + j] as usize;
+            if all || (self.vmask[row / 64] >> (row % 64)) & 1 == 1 {
+                self.valid[k * VALIDITY_WORDS / 8 + i / 64] |= 1 << (i % 64);
+            }
+        }
+        Ok(())
+    }
+
+    /// The groups' columns, a part at a time and in it a column at a time: an extent is read whole to cut its granules, so
+    /// one extent is held, not one of each column.
+    fn columns(&mut self) -> Result<()> {
+        let groups = core::mem::take(&mut self.groups);
+        let mut step = cancelpoll::step("fetch_site columns: a granule's column decoded");
+        for part in groups.chunk_by(|a, b| a.part == b.part) {
+            for k in 0..self.recipe.natts {
+                for g in part {
+                    step.tick()?;
+                    self.column(k, g)?;
+                }
+                self.whole = None;
+            }
+        }
+        self.groups = groups;
         Ok(())
     }
 }
@@ -330,10 +362,12 @@ impl Source for FetchSource {
         self.order.sort_unstable_by_key(|&i| rowids[i as usize]);
         self.valid[..natts * VALIDITY_WORDS / 8].fill(0);
         self.dense[MAX_FETCH_ROWS] = 0;
-        self.whole.clear();
-        self.whole.resize_with(natts, || None); // alloc: Node
+        self.whole = None;
+        self.groups.clear();
+        self.sel.clear();
+        self.didx.clear();
         let mut from = 0;
-        // a tick per (part, granule) group: each pins its part and decodes its columns
+        // a tick per (part, granule) group: each pins its part
         let mut step = cancelpoll::step("fetch_site fetch: a request's granule groups");
         while from < n {
             step.tick()?;
@@ -346,7 +380,7 @@ impl Source for FetchSource {
             self.group(rowids, from, to)?;
             from = to;
         }
-        self.whole.clear();
+        self.columns()?;
         // bounded("key-columns: one lane per fetched column, its validity over at most MAX_FETCH_ROWS rows, at most MaxTupleAttributeNumber (1664) columns")
         for k in 0..natts {
             let words = n.div_ceil(64);
@@ -384,7 +418,7 @@ impl Source for FetchSource {
 
     fn unbind(&mut self) {
         self.bound = false;
-        self.whole.clear();
+        self.whole = None;
         self.list = None;
         // C8: the kept cursors' part uses pass to the backend's session (D1507: they outlive the statement)
         // bounded("other: one O(1) owner move per kept cursor, the read columns of the parts this source keeps")
@@ -397,7 +431,7 @@ impl Source for FetchSource {
     /// D3213: the published cells and the decode buffers, kept between statements (`slots` is not: `release_rel` takes it).
     fn kept_bytes(&self) -> usize {
         use gravity_driver::vec_bytes as v;
-        v(&self.datums) + v(&self.valid) + v(&self.arena) + v(&self.spent) + self.spent.iter().map(v).sum::<usize>() + v(&self.order) + v(&self.sel) + v(&self.didx) + v(&self.dense) + v(&self.vmask)
+        v(&self.datums) + v(&self.valid) + v(&self.arena) + v(&self.spent) + self.spent.iter().map(v).sum::<usize>() + v(&self.order) + v(&self.groups) + v(&self.sel) + v(&self.didx) + v(&self.dense) + v(&self.vmask)
     }
 
     /// D1507: an unbound source's kept parts and cursors (each holds its part file open) moved out; the next bind grows the
