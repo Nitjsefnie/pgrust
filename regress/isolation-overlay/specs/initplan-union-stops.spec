@@ -28,5 +28,7 @@ step per_row	{ SELECT o.id, (SELECT EXISTS (SELECT FROM is_p WHERE is_p.id = o.i
 step none	{ SELECT EXISTS (SELECT FROM is_p WHERE id > 1000), (SELECT id FROM is_p WHERE id > 1000 LIMIT 1); }
 step reached	{ SELECT EXISTS (SELECT FROM is_p WHERE id > 60 AND 10 / (id - 80) > 100); }
 step counted	{ SELECT EXISTS (SELECT FROM is_p WHERE nextval('is_s') > 0); SELECT last_value FROM is_s; }
+step behind	{ SELECT EXISTS (SELECT FROM (SELECT id, g FROM is_p LIMIT 40) z WHERE id = 3), EXISTS (SELECT FROM (SELECT id FROM is_p LIMIT 40) z OFFSET 39), EXISTS (SELECT FROM (SELECT id FROM is_p LIMIT 40) z OFFSET 40), EXISTS (SELECT FROM (SELECT id FROM is_p LIMIT 40) z JOIN is_o o USING (id)), ARRAY(SELECT id FROM (SELECT id, g FROM is_p LIMIT 9) z WHERE g = 2 LIMIT 1); }
+step kept	{ BEGIN; DELETE FROM is_o WHERE NOT EXISTS (SELECT FROM (SELECT id FROM is_p LIMIT 40) z WHERE id = 3); SELECT count(*) FROM is_o; ROLLBACK; }
 
-permutation first second limited skipped listed unioned outer per_row none reached counted
+permutation first second limited skipped listed unioned outer per_row none reached counted behind kept

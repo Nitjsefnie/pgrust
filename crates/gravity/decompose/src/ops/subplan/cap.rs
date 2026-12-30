@@ -31,7 +31,8 @@ pub(super) fn cap_union<'p>(
 /// constant LIMIT's last; none where it reads them all, or a filter above the arms drops some. Each arm takes them as its
 /// cap (window.rs `cap_arms`), so the arms behind the last row read nothing.
 fn first_rows(open: &Open<'_>, link: SubLink) -> Option<i64> {
-    let at = open.ops.iter().position(|op| !matches!(op, Op::Project(_)));
+    let drops = |op: &Op<'_>| !matches!(op, Op::Project(_));
+    let at = open.ops.iter().position(drops);
     let (count, skipped) = match at.map(|i| &open.ops[i]) {
         None => (i64::MAX, 0),
         Some(Op::Limit {
@@ -48,10 +49,8 @@ fn first_rows(open: &Open<'_>, link: SubLink) -> Option<i64> {
         }
         Some(_) => return None,
     };
-    let count = if link == SubLink::Exists {
-        count.min(1)
-    } else {
-        count
-    };
+    // what follows a LIMIT may drop its rows
+    let first = link == SubLink::Exists && open.ops.iter().filter(|op| drops(op)).count() < 2;
+    let count = if first { count.min(1) } else { count };
     Some(count.saturating_add(skipped)).filter(|&n| count >= 1 && n < i64::MAX)
 }
