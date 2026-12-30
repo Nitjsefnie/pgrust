@@ -15,8 +15,11 @@ fn pair(name: &str) -> (u32, u32) {
 #[test]
 fn two_counts_alone_keep_no_count_beside_their_pairs() {
     let (bare, ridden) = (pair("bare-pair.plan"), pair("ridden-pair.plan"));
+    // the group's number, the tag and its argument in one word
+    assert_eq!(bare.0, 8);
     // the group, the tag with its argument, the flags of the nullable columns
-    assert_eq!(bare.0, 24);
+    let again = gravity_decompose::effects::unscaled(|| pair("bare-pair.plan"));
+    assert_eq!(again, (24, bare.1));
     assert!(ridden.0 >= 40, "a sum and a count more: {ridden:?}");
 }
 

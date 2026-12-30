@@ -24,6 +24,7 @@ pub(crate) struct Names {
     licence: Licence,
 }
 
+/// Words saved that pay for a row's lookup; a pair without riders pays once it is half as long.
 const LEAST: usize = 4;
 
 fn pays(rows: u64, a: &[u64; 4]) -> u64 {
@@ -70,8 +71,11 @@ pub(crate) fn of(
         .iter()
         .map(|k| k.rep as usize)
         .fold(slots, usize::min);
+    let n = 1 + if t.packed { 0 } else { t.w };
+    let bare = riders == 0 && n <= gravity_abi::breaker::MAX_RECORD_KEYS;
+    let saved = t.gw + t.flags as usize + slots - riders;
     if reps().enumerate().any(|(i, s)| s != riders + i)
-        || t.gw + t.flags as usize + slots - riders < LEAST
+        || saved < if bare { n.min(LEAST) } else { LEAST }
     {
         return None;
     }
@@ -87,8 +91,6 @@ pub(crate) fn of(
         .ok()
         .filter(|_| px.licensed_late(k, true) == Late::No)?;
     let kinds = [KeyKind::I64; 256];
-    let n = 1 + if t.packed { 0 } else { t.w };
-    let bare = riders == 0 && n <= gravity_abi::breaker::MAX_RECORD_KEYS;
     let pair = if bare {
         RecordLayout::keyed(&kinds[..n], 0)
     } else {
