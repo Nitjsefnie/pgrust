@@ -98,8 +98,10 @@ pub(crate) mod ahead;
 /// CONVERSION WAVE 2 (R4 b): one hand-off's chunk, charged to the slot owner (records handed on in place of a spill file).
 mod chunk;
 mod held;
+pub(crate) mod stage;
 mod stored;
 use chunk::ChunkRef;
+use stage::Stage;
 
 impl MemFile {
     fn new(nparts: u32, owner: Option<memledger::Owner>) -> MemFile {
@@ -453,7 +455,7 @@ pub struct Stream {
     /// The owners' round-2 files (partitioned-record.md §3.5, §3.7), one per owner ordinal, written by its owner alone in round 1 and read by every owner in round 2.
     pub round2: Vec<Option<Box<dyn SpillFile>>>,
     /// M7-SPILL (V4R-359): each owner's staged bytes per partition of its stored file (`stage_put`), indexed by the part
-    /// (a put finds its stage in one step), written as an epoch when a partition's reach `STAGE` bytes and at `stage_flush`:
+    /// (a put finds its stage in one step), written as an epoch when a put would take a partition's past `STAGE` bytes and at `stage_flush`:
     /// a kind-7 build's routed records and its probe's kept rows. CONVERSION WAVE 2: with their capacity's claim (`Stage`).
     stage: Vec<Stage>,
     /// D1327: the runs each pass of the sort's merge wrote (runmerge `merge_pass`), a file per pass (a pass reads the
@@ -538,9 +540,6 @@ impl Chain {
         Ok(())
     }
 }
-
-/// M7-SPILL: a staged partition's bytes written as their own epoch past this many.
-pub const STAGE: usize = 64 << 10;
 
 /// D4215 / D4408: the spilled bytes read back, process-wide, by path: `[READ_PART]` a partition streamed whole
 /// (`SpillFile::read_part`: the parallel merge's folds), `[READ_RUN]` a run's or a pair's reload (`RunReader::read`). The
@@ -1087,69 +1086,6 @@ impl SpillTable {
             return Err(Error::host("gravity: a spill's partition count changed mid-execution"));
         }
         Ok((io, s.files[index].as_mut().expect("opened").as_mut()))
-    }
-
-    /// M7-SPILL (V4R-359): `bytes` (whole records or rows) staged for partition `part` of owner `index`'s stored file of
-    /// `slot` (`file_stored` at `bits`: parts `1 << bits ..` hold a kind-7 build's kept probe rows); a partition's stage past
-    /// `STAGE` bytes is written as its own epoch, so the stages stay small whatever the owner writes. CONVERSION WAVE 2: a
-    /// stage a put grew past `2 * STAGE` (a whole part put at once) is dropped after its write, not kept at that capacity
-    /// to the life's end; the stages' capacity is charged to the slot's owner (`StageClaim`).
-    pub fn stage_put(&mut self, slot: u8, index: usize, bits: u8, part: u32, bytes: &[u8]) -> Result<()> {
-        let s = &mut self.streams[slot as usize];
-        if s.stage.len() <= index {
-            s.provision(index + 1);
-        }
-        let owner = s.owner;
-        let Stage { claim, bufs: st } = &mut s.stage[index];
-        let at = part as usize;
-        if st.len() <= at {
-            st.resize_with(at + 1, Vec::new); // alloc: Exec
-        }
-        let had = st[at].capacity();
-        st[at].extend_from_slice(bytes); // alloc: Exec charged owner
-        claim.moved(owner, had, st[at].capacity());
-        if st[at].len() < STAGE {
-            return Ok(());
-        }
-        // D3968: the step names a put's wait to the probe (the stored io lock, the file's first open, the epoch's write: one
-        // call each) and ticks before it
-        let mut step = cancelpoll::step("spill stage: the stored file's lock, open and epoch write");
-        step.tick()?;
-        let buf = core::mem::take(&mut st[at]);
-        let r = self.file_locked(slot, index, bits, true, Some(&mut step)).and_then(|(_io, f)| f.write_epoch(&[(part, &buf)]));
-        let s = &mut self.streams[slot as usize];
-        let had = buf.capacity();
-        let st = &mut s.stage[index];
-        st.bufs[at] = StageClaim::kept(buf);
-        st.claim.moved(s.owner, had, st.bufs[at].capacity());
-        r
-    }
-
-    /// M7-SPILL: owner `index`'s staged bytes of `slot` written as one epoch (nothing staged: nothing written).
-    pub fn stage_flush(&mut self, slot: u8, index: usize, bits: u8) -> Result<()> {
-        let Some(st) = self.streams[slot as usize].stage.get_mut(index) else { return Ok(()) };
-        if st.bufs.iter().all(|b| b.is_empty()) {
-            return Ok(());
-        }
-        let mut step = cancelpoll::step("spill stage: the stored file's lock, open and epoch write");
-        step.tick()?;
-        let staged = core::mem::take(&mut st.bufs);
-        // an epoch's parts go in ascending order (the spill set's write rule): the stages' own order
-        let parts: Vec<(u32, &[u8])> = staged.iter().enumerate().filter(|e| !e.1.is_empty()).map(|(p, b)| (p as u32, b.as_slice())).collect(); // alloc: Exec
-        let r = self.file_locked(slot, index, bits, true, Some(&mut step)).and_then(|(_io, f)| f.write_epoch(&parts));
-        drop(parts);
-        let s = &mut self.streams[slot as usize];
-        let had: usize = staged.iter().map(|b| b.capacity()).sum();
-        let st = &mut s.stage[index];
-        st.bufs = staged.into_iter().map(StageClaim::kept).collect(); // alloc: Exec charged s.owner
-        let now = st.bufs.iter().map(|b| b.capacity()).sum();
-        st.claim.moved(s.owner, had, now);
-        r
-    }
-
-    /// M7-SPILL: whether owner `index` holds staged bytes of `slot` (a read before its flush would miss them).
-    pub fn staged(&self, slot: u8, index: usize) -> bool {
-        self.streams[slot as usize].stage.get(index).is_some_and(|st| st.bufs.iter().any(|b| !b.is_empty()))
     }
 
     /// The round-2 buffers at `region` (an owner's phase-1 table) flushed as one epoch of owner
@@ -1848,57 +1784,6 @@ unsafe fn scatter_stored(step: &mut Step, build: &mut HashBuild, n: usize, store
         file.write_epoch(&epoch[..ne])?;
     }
     Ok(n as u64)
-}
-
-/// CONVERSION WAVE 2 (M7-SPILL's stage): one owner's stage buffers, one per partition of its stored file, with their
-/// capacity's claim (`StageClaim`), grown and shrunk on the owner's own thread with its buffers. The claim is declared
-/// first: its drop moves the buffers' bytes to this thread's account, where their frees land next.
-#[derive(Default)]
-struct Stage {
-    claim: StageClaim,
-    bufs: Vec<Vec<u8>>,
-}
-
-impl Stage {
-    /// Emptied at the stream's `clear`: the claim given back first, then the buffers freed.
-    fn clear(&mut self) {
-        self.claim = StageClaim::default();
-        self.bufs.clear();
-    }
-}
-
-/// CONVERSION WAVE 2: one owner's stage buffers' capacity, charged to the slot's owner through door 1 (a stage is the
-/// stream's: the breaker's spill staging). Moved only on the thread that grows or frees the stage (the owner's own, and
-/// the leader at the stream's `clear`, where the drop gives the bytes back with the buffers).
-#[derive(Default)]
-pub(crate) struct StageClaim(Option<memledger::Charge>);
-
-impl StageClaim {
-    /// The stage's capacity went `from` -> `to` bytes on this thread: a growth committed to `owner` (no owner: none), a
-    /// shrink freed from the claim.
-    fn moved(&mut self, owner: Option<memledger::Owner>, from: usize, to: usize) {
-        if to > from {
-            if self.0.is_none() {
-                let Some(o) = owner else { return };
-                self.0 = Some(memledger::Charge::open(o, memledger::Release::Statement, memledger::Kind::Spill, memledger::charge::Door::Heap, 0));
-            }
-            if let Some(c) = self.0.as_mut() {
-                c.commit((to - from) as u64);
-            }
-        } else if let Some(c) = self.0.as_mut() {
-            c.free((from - to) as u64);
-        }
-    }
-
-    /// A written stage kept for the next puts, emptied; one a whole put grew past `2 * STAGE` dropped instead (its
-    /// capacity would otherwise stay to the life's end: the partition's next puts stage at most `STAGE` again).
-    fn kept(mut b: Vec<u8>) -> Vec<u8> {
-        if b.capacity() > 2 * STAGE {
-            return Vec::new(); // alloc: Exec
-        }
-        b.clear();
-        b
-    }
 }
 
 /// CONVERSION WAVE 2 (the step-5 pattern of `runcodec::coded_copy` / `fence::Fences`): a Vec's heap capacity charged to its

@@ -14,7 +14,7 @@ use crate::ops::hashjoin::build::{D_CSTR, D_VARLENA, END, FLAGS, F_COMPACT, HDR,
 use crate::ops::hashjoin::layout::{self, desc_at};
 use crate::ops::hashjoin::rt::{append, head, headed, rd, tail, varlena_len, wr, Rt};
 use crate::ops::hashjoin::spill::build::{route, wider, PBITS, ROW_STACK, SPILL, SPILLED};
-use gravity_program::cost::JOIN_SPILL_EPOCH;
+use gravity_driver::SPILL_STAGE;
 use crate::ops::hashjoin::spill::raw;
 use crate::ops::hashjoin::strategies::dedup;
 
@@ -259,7 +259,7 @@ pub(crate) fn any_spilled(partials: &[Partial<'_>]) -> bool {
     partials.iter().filter(|p| p.bytes.len() >= HDR).any(|p| unsafe { rd::<u8>(p.bytes.as_ptr(), PHASE) != 0 && rd::<u64>(p.bytes.as_ptr(), SPILLED) != 0 })
 }
 
-/// The leader's spill writes, per partition. Each is written as an epoch of the leader's file past `JOIN_SPILL_EPOCH` (the cost home) and at the end.
+/// The leader's spill writes, per partition. Each is written as an epoch of the leader's file past `SPILL_STAGE`, as an owner's stage is, and at the end.
 /// CONVERT wave 2 (R1 (ii)): every block (a part's stage, the part list, the flush's sorted list) is a `ChargedVec` on the
 /// leader slot's owner (`State::op_owner`), hash build kind: its capacity charged as it grows, given back as it drops.
 struct Out {
@@ -289,7 +289,7 @@ impl Out {
             }
         };
         self.parts[at].1.extend_from_slice(bytes).map_err(|_| refused_heap(bytes.len()))?; // alloc: Exec charged self.owner
-        if self.parts[at].1.len() >= JOIN_SPILL_EPOCH {
+        if self.parts[at].1.len() >= SPILL_STAGE {
             st.spill_write(self.bits, &[(p, self.parts[at].1.as_slice())])?;
             self.parts[at].1.clear();
         }

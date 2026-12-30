@@ -521,6 +521,10 @@ name = "spill"
 path = "tests/spill.rs"
 
 [[test]]
+name = "spill_stage"
+path = "tests/spill_stage.rs"
+
+[[test]]
 name = "stored_bytes"
 path = "tests/stored_bytes.rs"
 

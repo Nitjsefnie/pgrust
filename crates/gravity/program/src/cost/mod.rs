@@ -323,9 +323,7 @@ pub const DEFAULT_BITS: u8 = gravity_abi::breaker::PARTITION_DEFAULT_BITS;
 /// it go out in another run of the same file.
 pub const SPILL_SCATTER_CHUNK: usize = 256 << 10;
 
-/// The bytes a hash join build's spill holds per partition before it writes them as one epoch of the leader's file
-/// (lowerv4 ops/hashjoin spill/raw/region.rs). CHOSEN, not measured: it bounds a partition's write buffer / a partition
-/// past it writes several epochs, and its rest at the end.
+/// The slices a partition's drain records go to its file in, each an epoch of its own. CHOSEN, not measured.
 pub const JOIN_SPILL_EPOCH: usize = 64 << 10;
 
 /// The sort runs' parts a phase-2 cut reads and sums per lock (exec ops/sort/merge.rs `prepare_partial`: positions and
