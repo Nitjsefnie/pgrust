@@ -9932,8 +9932,12 @@
     3252
   ],
   "crates/gravity/decompose/src/graph.rs": [
-    21077,
-    42706
+    20084,
+    40710
+  ],
+  "crates/gravity/decompose/src/graph/charge.rs": [
+    387,
+    1582
   ],
   "crates/gravity/decompose/src/join.rs": [
     17988,
@@ -10151,9 +10155,17 @@
     1123,
     4342
   ],
+  "crates/gravity/decompose/src/ops/subplan/cap.rs": [
+    407,
+    1462
+  ],
   "crates/gravity/decompose/src/ops/subplan/mod.rs": [
-    20017,
-    57352
+    19797,
+    56786
+  ],
+  "crates/gravity/decompose/src/ops/subplan/started.rs": [
+    676,
+    4427
   ],
   "crates/gravity/decompose/src/ops/window.rs": [
     17883,
@@ -17282,6 +17294,10 @@
   "crates/gravity/lowerv4/src/rerun/union_build.rs": [
     1629,
     2887
+  ],
+  "crates/gravity/lowerv4/src/rerun/union_init.rs": [
+    202,
+    582
   ],
   "crates/gravity/lowerv4/src/rerun/union_join_arms.rs": [
     5354,
