@@ -22,6 +22,7 @@ use syscache_seams::PgTypeTypcacheShape;
 use types_core::{InvalidOid, Oid, BTREE_AM_OID};
 use types_error::{PgError, PgResult, ERRCODE_UNDEFINED_OBJECT};
 use types_fmgr::FmgrInfo;
+use types_tuple::{RowDesc, TupleDescData};
 
 pub use domain::{
     DomConstraintType, DomainConstraintCache, DomainConstraintRef, DomainConstraintState,
@@ -1235,6 +1236,7 @@ pub fn init_seams() {
     typcache_seams::at_eosubxact_type_cache::set(AtEOSubXact_TypeCache);
     typcache_seams::assign_record_type_typmod::set(assign_record_type_typmod);
     typcache_seams::lookup_rowtype_tupdesc_copy::set(lookup_rowtype_tupdesc_copy);
+    typcache_seams::lookup_rowtype_tupdesc::set(lookup_rowtype_tupdesc);
     typcache_seams::record_registry_handle::set(|| {
         with_state(|st| std::sync::Arc::clone(&st.record_registry))
     });
@@ -1364,14 +1366,16 @@ fn record_type_not_registered() -> Box<PgError> {
     )
 }
 
-/// C: lookup_rowtype_tupdesc_copy (typcache.c) — registered records by
-/// typmod; named composites via the typcache entry's cached descriptor
-/// (lookup_rowtype_tupdesc_internal + CreateTupleDescCopyConstr).
-pub fn lookup_rowtype_tupdesc_copy<'mcx>(
-    mcx: Mcx<'mcx>,
-    type_id: Oid,
-    typmod: i32,
-) -> PgResult<types_tuple::TupleDescData<'mcx>> {
+/// C: lookup_rowtype_tupdesc_copy (typcache.c).
+pub fn lookup_rowtype_tupdesc_copy<'mcx>(mcx: Mcx<'mcx>, type_id: Oid, typmod: i32) -> PgResult<TupleDescData<'mcx>> {
+    match lookup_rowtype_tupdesc(mcx, type_id, typmod)? {
+        RowDesc::Own(d) => Ok(d),
+        RowDesc::Cached(d) => tupdesc::CreateTupleDescCopyConstr(mcx, &d),
+    }
+}
+
+/// C: lookup_rowtype_tupdesc (typcache.c): a registered record's copied, a named type's the entry's own.
+pub fn lookup_rowtype_tupdesc<'mcx>(mcx: Mcx<'mcx>, type_id: Oid, typmod: i32) -> PgResult<RowDesc<'mcx>> {
     if type_id == types_core::catalog::RECORDOID {
         let handle = with_state(|st| std::sync::Arc::clone(&st.record_registry));
         let reg = handle.lock().unwrap_or_else(|e| e.into_inner());
@@ -1381,14 +1385,10 @@ pub fn lookup_rowtype_tupdesc_copy<'mcx>(
         let mut d = tupdesc::CreateTupleDesc(mcx, &e.attrs)?;
         d.tdtypeid = types_core::catalog::RECORDOID;
         d.tdtypmod = typmod;
-        return Ok(d);
+        return Ok(RowDesc::Own(d));
     }
-    // It's a named composite type, so use the regular typcache. C's
-    // lookup_rowtype_tupdesc_internal: tupDesc == NULL (the type is not
+    // C's lookup_rowtype_tupdesc_internal: tupDesc == NULL (the type is not
     // composite) is the error, not a failed relation open.
     let e = lookup_type_cache(type_id, TYPECACHE_TUPDESC)?;
-    let Some(cached) = e.tupdesc() else {
-        return Err(type_not_composite(type_id));
-    };
-    tupdesc::CreateTupleDescCopyConstr(mcx, &cached)
+    e.tupdesc().map(RowDesc::Cached).ok_or_else(|| type_not_composite(type_id))
 }

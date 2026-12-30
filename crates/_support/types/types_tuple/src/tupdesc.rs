@@ -188,6 +188,25 @@ pub struct TupleDescData<'mcx> {
 
 pub type TupleDesc<'a, 'mcx> = &'a TupleDescData<'mcx>;
 
+/// A row type to read: the type cache's own descriptor, kept alive over an invalidation, or the caller's copy.
+#[derive(Debug)]
+pub enum RowDesc<'mcx> {
+    Cached(alloc::rc::Rc<TupleDescData<'static>>),
+    Own(TupleDescData<'mcx>),
+}
+
+impl<'mcx> core::ops::Deref for RowDesc<'mcx> {
+    type Target = TupleDescData<'mcx>;
+
+    #[inline]
+    fn deref(&self) -> &TupleDescData<'mcx> {
+        match self {
+            RowDesc::Cached(d) => d,
+            RowDesc::Own(d) => d,
+        }
+    }
+}
+
 // SearchSysCache1(TYPEOID) projected to the fields TupleDescInitEntry reads.
 #[derive(Clone, Copy, Debug)]
 pub struct PgTypeShape {

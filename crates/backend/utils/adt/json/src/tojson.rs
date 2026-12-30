@@ -469,7 +469,7 @@ pub fn composite_to_json(
     let header = unsafe { &*(image.as_ptr() as *const types_tuple::htup::HeapTupleHeaderData) };
     let tup_type = header.type_id();
     let tup_typmod = header.typmod();
-    let tupdesc = typcache_seams::lookup_rowtype_tupdesc_copy::call(mcx, tup_type, tup_typmod)?;
+    let tupdesc = typcache_seams::lookup_rowtype_tupdesc::call(mcx, tup_type, tup_typmod)?;
     // SAFETY: image is the live 8-aligned tuple image for its datum length.
     let tuple = unsafe {
         types_tuple::htup::HeapTupleData::from_raw_parts(

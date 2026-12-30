@@ -59,7 +59,7 @@ pub fn fc_record_out(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgRe
     let hdr = unsafe { &*(rec.as_ptr() as *const HeapTupleHeaderData) };
     let tup_type = hdr.type_id();
     let tup_typmod = hdr.typmod();
-    let tupdesc = ::typcache::lookup_rowtype_tupdesc_copy(mcx, tup_type, tup_typmod)?;
+    let tupdesc = ::typcache::lookup_rowtype_tupdesc(mcx, tup_type, tup_typmod)?;
     let ncolumns = tupdesc.natts as usize;
 
     // SAFETY: MAXALIGN'd detoasted image of datum_length() == rec.len() bytes.
@@ -243,7 +243,7 @@ fn hash_record_common(
     let hdr = unsafe { &*(rec.as_ptr() as *const HeapTupleHeaderData) };
     let tup_type = hdr.type_id();
     let tup_typmod = hdr.typmod();
-    let tupdesc = ::typcache::lookup_rowtype_tupdesc_copy(mcx, tup_type, tup_typmod)?;
+    let tupdesc = ::typcache::lookup_rowtype_tupdesc(mcx, tup_type, tup_typmod)?;
     let ncolumns = tupdesc.natts as usize;
 
     // SAFETY: MAXALIGN'd detoasted image of datum_length() == rec.len() bytes.
@@ -397,7 +397,7 @@ use alloc::rc::Rc;
 struct DeformedRec<'mcx> {
     tup_type: Oid,
     tup_typmod: i32,
-    tupdesc: types_tuple::TupleDescData<'mcx>,
+    tupdesc: types_tuple::RowDesc<'mcx>,
     values: PgVec<'mcx, Datum>,
     nulls: PgVec<'mcx, bool>,
     // By-ref values point into the detoasted image; dropping it early is a
@@ -423,7 +423,7 @@ fn deform_record<'mcx>(
     let hdr = unsafe { &*(rec.as_ptr() as *const HeapTupleHeaderData) };
     let tup_type = hdr.type_id();
     let tup_typmod = hdr.typmod();
-    let tupdesc = ::typcache::lookup_rowtype_tupdesc_copy(mcx, tup_type, tup_typmod)?;
+    let tupdesc = ::typcache::lookup_rowtype_tupdesc(mcx, tup_type, tup_typmod)?;
     let ncolumns = tupdesc.natts as usize;
     // SAFETY: MAXALIGN'd detoasted image of datum_length() == rec.len() bytes.
     let tuple = unsafe {
@@ -1227,7 +1227,7 @@ pub fn fc_record_in(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgRes
         };
     }
 
-    let tupdesc = ::typcache::lookup_rowtype_tupdesc_copy(mcx, tup_type, tup_typmod)?;
+    let tupdesc = ::typcache::lookup_rowtype_tupdesc(mcx, tup_type, tup_typmod)?;
     let ncolumns = tupdesc.natts as usize;
 
     let flinfo = flinfo.expect("record_in: NULL flinfo");
@@ -1434,7 +1434,7 @@ pub fn fc_record_recv(flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgR
             .with_sqlstate(::types_error::ERRCODE_FEATURE_NOT_SUPPORTED),
         ));
     }
-    let tupdesc = ::typcache::lookup_rowtype_tupdesc_copy(mcx, tup_type, tup_typmod)?;
+    let tupdesc = ::typcache::lookup_rowtype_tupdesc(mcx, tup_type, tup_typmod)?;
     let ncolumns = tupdesc.natts as usize;
 
     let flinfo = flinfo.expect("record_recv: NULL flinfo");

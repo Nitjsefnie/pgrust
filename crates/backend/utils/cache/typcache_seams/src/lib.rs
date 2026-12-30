@@ -1,7 +1,7 @@
 use mcx::Mcx;
 use types_core::Oid;
 use types_error::PgResult;
-use types_tuple::{FormData_pg_attribute, NameData, TupleDescData};
+use types_tuple::{FormData_pg_attribute, NameData, RowDesc, TupleDescData};
 
 // Thread-native analog of SharedRecordTypmodRegistry (typcache.c,
 // access/common/session.c): real Postgres attaches this to CurrentSession's
@@ -54,6 +54,11 @@ seam_core::seam!(
         type_id: Oid,
         typmod: i32,
     ) -> PgResult<TupleDescData<'mcx>>
+);
+
+seam_core::seam!(
+    // lookup_rowtype_tupdesc(type_id, typmod) (typcache.c) — to read only.
+    pub fn lookup_rowtype_tupdesc<'mcx>(mcx: Mcx<'mcx>, type_id: Oid, typmod: i32) -> PgResult<RowDesc<'mcx>>
 );
 
 seam_core::seam!(
