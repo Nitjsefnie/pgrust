@@ -5,23 +5,15 @@
 //! run is written LZ4-compressed (Spark's and Velox's spill codec) and read back whole: the run's rows are the same bytes
 //! after the reader, every merge and emit unchanged. A block that does not shrink is kept as written.
 //!
-//! The compress costs CPU (LZ4 at about 0.6 GB/s here: a spilled sort at 256 kB to 4 MB took 1.3x to 1.6x the time it takes with
-//! raw runs), and the bytes matter only under a `temp_file_limit` (the 53400 PostgreSQL does not raise), so a run is
-//! compressed only when its file says so (`SpillFile::compress_runs`: the host's temp file while the session has a
-//! `temp_file_limit`); else every block is stored raw behind its header, the same format, read by the same reader.
-//! Debt: a compact run row on disk (the compare layout stripped, PostgreSQL's MinimalTuple role) would cut
-//! the bytes and this CPU both.
+//! LZ4 costs CPU (about 0.6 GB/s), and the bytes matter most under a `temp_file_limit` (the 53400 PostgreSQL does not
+//! raise), so a run is compressed only when its file says so (`SpillFile::compress_runs`); else a fixed row's blocks are
+//! packed by columns (`packed`) and a var row's stored raw, each behind its header, read by the same reader.
 //!
-//! D2572-c: under a limit a sort run's rows are compacted instead (`RowEncoder`: each head word without its zero high
-//! bytes or as its difference from the row before's, a var record's pointer words, copy padding and plain varlena
-//! headers rebuilt on read, a copy repeating the row before's left out), the shape declared by the run's kernel
-//! (`SPILL_RUN_SHAPE`) or its fixed width, and its blocks stored raw: the compact rows come to 0.30x-1.00x PostgreSQL's
-//! temp bytes on the spill rigs where LZ4 took 0.43x-1.25x, at less CPU on most. The run's bytes begin with the shape
-//! (`put_header`) and its first block is marked `HEADED`, so the run reads back the same whatever the reading session's
-//! limit. A run the codec has no shape for keeps the LZ4 blocks.
+//! D2572-c: under a limit a run of a known shape is compacted instead (`RowEncoder`), its blocks stored raw behind the
+//! shape (`put_header`; the first block is `HEADED`), so it reads back the same whatever the reading session's limit.
 //!
-//! A block: the raw length (`u32` LE; `STORED` set when its bytes are kept raw, `HEADED` on a compacted run's first), the
-//! encoded length (`u32` LE), the bytes.
+//! A block: the raw length (`u32` LE; with `STORED` for bytes kept raw, `PACKED` for packed ones, `HEADED` on a compacted
+//! run's first), the encoded length (`u32` LE), the bytes.
 
 use crate::mem::fence::{self, Fences};
 use crate::mem::spill::{HeapClaim, RunReader, SpillFile};
@@ -32,51 +24,58 @@ use crate::{Error, Result};
 pub const BLOCK: usize = 8 << 10;
 /// A run's encoded bytes are written as an epoch past this many (each epoch opens and closes the file).
 pub const EPOCH: usize = 256 << 10;
-/// A raw run's (no compress) epoch: larger, so a put run is one epoch as before the codec (16 epochs of a 4 MB run cost a
-/// spilled sort about 10% of its time at 4 MB), the copy it gathers bounded.
+/// A raw run's, larger: 16 epochs of a 4 MB run cost a spilled sort about 10% of its time.
 pub const RAW_EPOCH: usize = 4 << 20;
 const STORED: u32 = 1 << 31;
 /// D2572-c: set on a run's first block when the run's bytes begin with its rows' header (`put_header`): the run then
 /// reads back as written whatever the reading session's `temp_file_limit`.
 const HEADED: u32 = 1 << 30;
+/// Set when a block's bytes are packed by columns.
+const PACKED: u32 = 1 << 29;
 const HDR: usize = 8;
 
-/// `raw` (at most `BLOCK` bytes) appended to `out` as one block, LZ4-compressed when `compress` and it shrinks, else
-/// stored raw. E-kern R: every coder's out-buffer is a live `ChargedVecMut` (its owner the caller's), never a `Vec`.
+mod packed;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Coding {
+    #[default]
+    Raw,
+    Lz4,
+    /// Fixed rows of so many words.
+    Packed(usize),
+}
+
+/// `raw` (at most `BLOCK` bytes) appended to `out` as one block, LZ4-compressed when `compress` and it shrinks.
 pub fn encode_block(raw: &[u8], out: &mut memledger::ChargedVecMut<'_, u8>, compress: bool) {
-    encode_marked(raw, out, compress, false)
+    encode_marked(raw, out, if compress { Coding::Lz4 } else { Coding::Raw }, false)
 }
 
-/// `encode_block`, the block marked `HEADED` when `headed` (a run's first block).
-fn encode_marked(raw: &[u8], out: &mut memledger::ChargedVecMut<'_, u8>, compress: bool, headed: bool) {
+fn encode_marked(raw: &[u8], out: &mut memledger::ChargedVecMut<'_, u8>, coding: Coding, headed: bool) {
     debug_assert!(raw.len() <= BLOCK);
-    let mark = if headed { HEADED } else { 0 };
-    let at = out.len();
-    let packed = if compress {
-        out.resize(at + HDR + lz4_flex::block::get_maximum_output_size(raw.len()), 0); // alloc: Exec charged out.owner()
-        lz4_flex::block::compress_into(raw, &mut out[at + HDR..]).ok().filter(|&n| n < raw.len())
-    } else {
-        None
+    let body = out.len() + HDR;
+    out.resize(body, 0); // alloc: Exec charged out.owner()
+    let kind = match coding {
+        Coding::Lz4 => {
+            out.resize(body + lz4_flex::block::get_maximum_output_size(raw.len()), 0); // alloc: Exec charged out.owner()
+            let n = lz4_flex::block::compress_into(raw, &mut out[body..]).ok().filter(|&n| n < raw.len());
+            n.map(|n| out.truncate(body + n)).map(|()| 0)
+        }
+        Coding::Packed(words) => packed::pack(raw, words, out).then_some(PACKED),
+        Coding::Raw => None,
     };
-    let Some(n) = packed else {
-        out.truncate(at);
-        out.extend_from_slice(&(raw.len() as u32 | STORED | mark).to_le_bytes()); // alloc: Exec charged out.owner()
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes()); // alloc: Exec charged out.owner()
+    let kind = kind.unwrap_or_else(|| {
+        out.truncate(body);
         out.extend_from_slice(raw); // alloc: Exec charged out.owner()
-        return;
-    };
-    out[at..at + 4].copy_from_slice(&(raw.len() as u32 | mark).to_le_bytes());
-    out[at + 4..at + HDR].copy_from_slice(&(n as u32).to_le_bytes());
-    out.truncate(at + HDR + n);
+        STORED
+    });
+    let (word, n) = (raw.len() as u32 | kind | if headed { HEADED } else { 0 }, (out.len() - body) as u32);
+    out[body - HDR..body - 4].copy_from_slice(&word.to_le_bytes());
+    out[body - 4..body].copy_from_slice(&n.to_le_bytes());
 }
 
-/// D2572-d: a run is written raw, whatever the limit, while the statement's sort-run bytes with it (every stream's put
-/// runs, raw: `SpillTable::put_raw_bytes`) stay under 1/`RAW_HEADROOM` of the `temp_file_limit`. Compacting buys bytes
-/// only where they can decide a 53400 (the m5 sort at 4 MB under a 1 GB limit paid the codec, ~3 ms of 27, for bytes 1%
-/// of the limit). Bound on the error PostgreSQL does not raise: the raw put runs come to at most limit/32 past what their
-/// compacted bytes would be (a merge pass's rewrite of them is raw only when they fit beside the put runs too), so
-/// Gravity reaches the limit early only when PostgreSQL's own bytes sit within about that 1/32 under it; a statement past
-/// limit/32 compacts every later run as before.
+/// D2572-d: a run is not compacted while the statement's sort-run bytes with it (`SpillTable::put_raw_bytes`) stay under
+/// 1/`RAW_HEADROOM` of the `temp_file_limit`: its bytes cannot decide a 53400 there, so Gravity reaches the limit early
+/// only where PostgreSQL's own bytes lie within that part under it.
 pub const RAW_HEADROOM: u64 = 32;
 
 /// D2572-d: whether `bytes` more written raw after `spilled` stay under 1/`RAW_HEADROOM` of a `temp_file_limit` of `limit` bytes.
@@ -84,24 +83,26 @@ pub fn raw_fits(spilled: u64, bytes: u64, limit: u64) -> bool {
     spilled.checked_add(bytes).and_then(|b| b.checked_mul(RAW_HEADROOM)).is_some_and(|b| b <= limit)
 }
 
-/// `raw` written as part `part` of `file`, encoded (compressed when the file says so for a run of its size after
-/// `spilled` bytes, `SpillFile::compress_run`), in epochs of about `EPOCH` bytes.
-pub fn write_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], spilled: u64) -> Result<()> {
-    let compress = file.compress_run(spilled, raw.len() as u64);
-    write_blocks(file, part, raw, compress, false)
+/// A run's blocks in a file that compresses it, or not: then a fixed row's are packed.
+fn coding(compress: bool, shape: Option<&RowShape>) -> Coding {
+    match shape {
+        _ if compress => Coding::Lz4,
+        Some(RowShape { head, var: None, .. }) => Coding::Packed(*head as usize / 8),
+        _ => Coding::Raw,
+    }
 }
 
-/// `raw` written as part `part` of `file` in blocks, LZ4-compressed when `compress`, the first marked `HEADED` when
-/// `headed`, in epochs.
-fn write_blocks(file: &mut dyn SpillFile, part: u32, raw: &[u8], compress: bool, headed: bool) -> Result<()> {
-    write_blocks_at(file, part, raw, compress, headed, None, None).map(|_| ())
+/// `raw` written as part `part` of `file`, in blocks and epochs, as the file asks after `spilled` bytes.
+fn write_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&RowShape>, spilled: u64) -> Result<()> {
+    let coding = coding(file.compress_run(spilled, raw.len() as u64), shape);
+    write_blocks_at(file, part, raw, coding, false, None, None).map(|_| ())
 }
 
 /// `write_blocks`, each block's offset in the part (from the bytes this call writes) pushed to `starts` (D3190: a
 /// put run's fences); the bytes written. The epoch buffer (up to `EPOCH` / `RAW_EPOCH`) is charged to `owner`, the run's
 /// slot owner when `put_run` names one, re-synced after each block's encode.
-fn write_blocks_at(file: &mut dyn SpillFile, part: u32, raw: &[u8], compress: bool, headed: bool, mut starts: Option<&mut memledger::ChargedVec<u64>>, owner: Option<memledger::Owner>) -> Result<u64> {
-    let epoch = if compress { EPOCH } else { RAW_EPOCH };
+fn write_blocks_at(file: &mut dyn SpillFile, part: u32, raw: &[u8], coding: Coding, headed: bool, mut starts: Option<&mut memledger::ChargedVec<u64>>, owner: Option<memledger::Owner>) -> Result<u64> {
+    let epoch = if coding == Coding::Raw { RAW_EPOCH } else { EPOCH };
     let mut buf = memledger::ChargedVec::<u8>::new(owner, memledger::Kind::Sort);
     let mut out = buf.vec_mut();
     out.reserve_exact(epoch.min(raw.len() + raw.len() / 64 + HDR * 2)); // alloc: Exec charged owner
@@ -114,7 +115,7 @@ fn write_blocks_at(file: &mut dyn SpillFile, part: u32, raw: &[u8], compress: bo
             let at = written + out.len() as u64;
             s.with_vec(|v| v.push(at)); // alloc: Exec charged s.owner()
         }
-        encode_marked(chunk, &mut out, compress, headed && i == 0);
+        encode_marked(chunk, &mut out, coding, headed && i == 0);
         out.sync();
         if out.len() >= epoch {
             file.write_epoch(&[(part, &out[..])])?;
@@ -139,7 +140,7 @@ pub struct Staged {
     pub token: Option<u32>,
     pub raw: memledger::ChargedVec<u8>,
     pub enc: memledger::ChargedVec<u8>,
-    pub compress: bool,
+    coding: Coding,
     /// D2572-c: a compressing file's run's rows compacted (`begin` with a shape), its header written ahead of its first
     /// bytes, its blocks stored raw.
     rows: Option<RowEncoder>,
@@ -150,10 +151,8 @@ pub struct Staged {
 }
 
 impl Staged {
-    /// Merged run `token` begins under its file's `compress_runs` (`compress`): its records compacted when the stream's
-    /// rows have a `shape` (the run's bytes begun with their header, `write_run_rows`'s, its blocks stored raw), else its
-    /// blocks LZ4-compressed. E-kern R: `owner`, the merged run's stream owner, takes the buffers (made anew, empty, when
-    /// it is not the one they are on).
+    /// Merged run `token` begins: its records compacted when its file compresses (`compress`) and they have a `shape`,
+    /// else its blocks coded as a put run's; `owner`, the stream's, takes the buffers.
     pub fn begin(&mut self, token: u32, compress: bool, shape: Option<&RowShape>, owner: Option<memledger::Owner>) {
         if owner != self.owner {
             self.raw = memledger::ChargedVec::<u8>::new(owner, memledger::Kind::Sort);
@@ -164,7 +163,7 @@ impl Staged {
         self.token = Some(token);
         self.rows = if compress { shape.cloned().map(|s| RowEncoder::owned(s, owner)) } else { None };
         (self.head, self.mark) = (self.rows.is_some(), self.rows.is_some());
-        self.compress = compress && self.rows.is_none();
+        self.coding = coding(compress && self.rows.is_none(), shape.filter(|_| !compress));
     }
 
     /// `bytes` appended (a compressed run's records compacted); the epoch's bytes past `EPOCH` handed to `write`.
@@ -192,7 +191,7 @@ impl Staged {
             self.raw.with_vec(|v| v.extend_from_slice(&bytes[..take])); // alloc: Exec charged self.owner
             bytes = &bytes[take..];
             if self.raw.len() == BLOCK {
-                encode_marked(&self.raw, &mut self.enc.vec_mut(), self.compress, core::mem::take(&mut self.mark));
+                encode_marked(&self.raw, &mut self.enc.vec_mut(), self.coding, core::mem::take(&mut self.mark));
                 self.raw.clear();
                 if self.enc.len() >= EPOCH {
                     write(&self.enc)?;
@@ -208,7 +207,7 @@ impl Staged {
         let rows = self.rows.take().map_or(Ok(()), |mut r| r.finish());
         self.head = false;
         if !self.raw.is_empty() {
-            encode_marked(&self.raw, &mut self.enc.vec_mut(), self.compress, core::mem::take(&mut self.mark));
+            encode_marked(&self.raw, &mut self.enc.vec_mut(), self.coding, core::mem::take(&mut self.mark));
             self.raw.clear();
         }
         let r = if self.enc.is_empty() { Ok(()) } else { write(&self.enc) };
@@ -244,9 +243,9 @@ impl Decoder {
     pub fn headed(&mut self) -> Result<bool> {
         if self.first.is_none() {
             match self.next_block(0)? {
-                Some((raw_len, enc, stored)) => {
+                Some((raw_len, enc, kind)) => {
                     self.raw.resize(raw_len, 0); // alloc: Exec
-                    Self::decode(&self.enc[enc], &mut self.raw, stored)?;
+                    Self::decode(&self.enc[enc], &mut self.raw, kind)?;
                     self.pos = 0;
                 }
                 None => self.first = Some(false),
@@ -300,35 +299,36 @@ impl Decoder {
         Ok(true)
     }
 
-    /// The next block's header and encoded bytes held: `(raw_len, its bytes in self.enc, stored)`, `None` at the run's end;
+    /// The next block's header and encoded bytes held: `(raw_len, its bytes in self.enc, its kind)`, `None` at the run's end;
     /// `ask` the caller's room (`hold`).
-    fn next_block(&mut self, ask: usize) -> Result<Option<(usize, core::ops::Range<usize>, bool)>> {
+    fn next_block(&mut self, ask: usize) -> Result<Option<(usize, core::ops::Range<usize>, u32)>> {
         if !self.hold(HDR, ask)? {
             return Ok(None);
         }
         let hdr = &self.enc[self.lo..self.lo + HDR];
         let word = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
-        let (raw_len, stored) = ((word & !(STORED | HEADED)) as usize, word & STORED != 0);
+        let (raw_len, kind) = ((word & !(STORED | HEADED | PACKED)) as usize, word & (STORED | PACKED));
         match self.first {
             None => self.first = Some(word & HEADED != 0),
             Some(_) if word & HEADED != 0 => return Err(Error::host("gravity: spill: a sort run's block past its first is marked headed")),
             Some(_) => {}
         }
         let enc_len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
-        if raw_len > BLOCK || enc_len > lz4_flex::block::get_maximum_output_size(BLOCK) || (stored && enc_len != raw_len) {
+        if raw_len > BLOCK || enc_len > lz4_flex::block::get_maximum_output_size(BLOCK) || (kind == STORED && enc_len != raw_len) {
             return Err(Error::host(format!("gravity: spill: a sort run's block header reads {raw_len} raw / {enc_len} encoded bytes"))); // alloc: Cold
         }
         self.hold(HDR + enc_len, ask)?;
         let at = self.lo + HDR;
         self.lo = at + enc_len;
-        Ok(Some((raw_len, at..at + enc_len, stored)))
+        Ok(Some((raw_len, at..at + enc_len, kind)))
     }
 
     /// A block's bytes `enc` decoded into `dst` (exactly `dst.len()` bytes).
-    fn decode(enc: &[u8], dst: &mut [u8], stored: bool) -> Result<()> {
-        if stored {
-            dst.copy_from_slice(&enc[..dst.len()]);
-            return Ok(());
+    fn decode(enc: &[u8], dst: &mut [u8], kind: u32) -> Result<()> {
+        match kind {
+            0 => {}
+            STORED => return { dst.copy_from_slice(&enc[..dst.len()]); Ok(()) },
+            _ => return packed::unpack(enc, dst),
         }
         match lz4_flex::block::decompress_into(enc, dst) {
             Ok(n) if n == dst.len() => Ok(()),
@@ -351,14 +351,14 @@ impl RunReader for Decoder {
                 n += k;
                 continue;
             }
-            let Some((raw_len, enc, stored)) = self.next_block(buf.len())? else { break };
+            let Some((raw_len, enc, kind)) = self.next_block(buf.len())? else { break };
             if buf.len() - n >= raw_len {
                 // the caller's room holds the whole block: decoded straight into it
-                Self::decode(&self.enc[enc], &mut buf[n..n + raw_len], stored)?;
+                Self::decode(&self.enc[enc], &mut buf[n..n + raw_len], kind)?;
                 n += raw_len;
             } else {
                 self.raw.resize(raw_len, 0); // alloc: Exec
-                Self::decode(&self.enc[enc], &mut self.raw, stored)?;
+                Self::decode(&self.enc[enc], &mut self.raw, kind)?;
                 self.pos = 0;
             }
         }
@@ -977,8 +977,8 @@ fn coded_copy(raw: usize, owner: Option<memledger::Owner>) -> Option<(crate::mem
 /// `write_run` writes it, LZ4).
 /// `owner`: the run's slot owner, whose the coded copy is (`coded_copy`; `None`: no one's).
 pub fn write_run_rows(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&RowShape>, spilled: u64, owner: Option<memledger::Owner>) -> Result<()> {
-    let Some(s) = shape.filter(|_| !raw.is_empty() && file.compress_run(spilled, raw.len() as u64)) else { return write_run(file, part, raw, spilled) };
-    let Some((_held, mut out)) = coded_copy(raw.len(), owner) else { return write_run(file, part, raw, spilled) };
+    let Some(s) = shape.filter(|_| !raw.is_empty() && file.compress_run(spilled, raw.len() as u64)) else { return write_run(file, part, raw, shape, spilled) };
+    let Some((_held, mut out)) = coded_copy(raw.len(), owner) else { return write_run(file, part, raw, shape, spilled) };
     let coded = {
         let mut o = out.vec_mut();
         put_header(s, &mut o);
@@ -990,9 +990,9 @@ pub fn write_run_rows(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Op
         step.pieces(raw.len(), cancelpoll::PIECE, |r| e.push(&raw[r], &mut o)).and_then(|()| e.finish())
     };
     match coded {
-        Ok(()) => write_blocks(file, part, &out, false, true),
+        Ok(()) => write_blocks_at(file, part, &out, Coding::Raw, true, None, None).map(|_| ()),
         Err(Error::Cancelled) => Err(Error::Cancelled),
-        Err(_) => write_run(file, part, raw, spilled),
+        Err(_) => write_run(file, part, raw, None, spilled),
     }
 }
 
@@ -1034,7 +1034,7 @@ pub fn put_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&R
         drop(o);
         match coded {
             Ok(()) => {
-                let total = write_blocks_at(file, part, &out, false, true, Some(&mut starts), owner)?;
+                let total = write_blocks_at(file, part, &out, Coding::Raw, true, Some(&mut starts), owner)?;
                 return Ok(Some(Fences::new(raw, s, picks, &ends, &starts, total, true, owner)));
             }
             Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -1044,7 +1044,7 @@ pub fn put_run(file: &mut dyn SpillFile, part: u32, raw: &[u8], shape: Option<&R
     let mut ends = memledger::ChargedVec::<usize>::new(owner, memledger::Kind::Sort);
     ends.with_vec(|v| v.extend(picks.at.iter().map(|&(_, off, len)| off + len))); // alloc: Exec charged owner
     let compress = file.compress_run(spilled, raw.len() as u64);
-    let total = write_blocks_at(file, part, raw, compress, false, Some(&mut starts), owner)?;
+    let total = write_blocks_at(file, part, raw, coding(compress, shape), false, Some(&mut starts), owner)?;
     Ok(Some(Fences::new(raw, s, picks, &ends, &starts, total, false, owner)))
 }
 
@@ -1162,7 +1162,7 @@ mod tests {
         }
         let raw = rows(40 * BLOCK + 5, true);
         let mut f = File { raw: true, ..File::default() };
-        write_run(&mut f, 0, &raw, 0).unwrap();
+        write_run(&mut f, 0, &raw, None, 0).unwrap();
         for (chunk, most) in [(0xffff, 8), (BLOCK, 44)] {
             let calls = std::sync::Arc::new(core::sync::atomic::AtomicUsize::new(0)); // alloc: Cold
             let d = Decoder::new(Box::new(Counted(f.b.clone(), 0, calls.clone()))); // alloc: Cold
@@ -1178,7 +1178,7 @@ mod tests {
             for n in [0, 1, 17, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 17, 40 * BLOCK + 5] {
                 let raw = rows(n, noise);
                 let mut f = File::default();
-                write_run(&mut f, 0, &raw, 0).unwrap();
+                write_run(&mut f, 0, &raw, None, 0).unwrap();
                 if !noise && n >= BLOCK {
                     assert!(f.b.len() * 2 < raw.len(), "{n} B of rows: {} B encoded", f.b.len());
                 }
@@ -1197,7 +1197,7 @@ mod tests {
     fn a_file_without_a_temp_limit_keeps_every_block_raw() {
         let raw = rows(40 * BLOCK + 5, false);
         let mut f = File { raw: true, ..File::default() };
-        write_run(&mut f, 0, &raw, 0).unwrap();
+        write_run(&mut f, 0, &raw, None, 0).unwrap();
         assert_eq!(f.b.len(), raw.len() + raw.len().div_ceil(BLOCK) * HDR, "each block stored raw behind its header");
         assert_eq!(f.epochs, 1, "a raw run under RAW_EPOCH is one epoch");
         for chunk in [1, 1000, BLOCK, 64 << 10] {
@@ -1224,7 +1224,7 @@ mod tests {
     fn a_merged_runs_writes_staged_read_back_as_one_run() {
         let raw = rows(5 * BLOCK + 333, false);
         let mut out = Vec::new(); // alloc: Cold
-        let mut st = Staged { compress: true, ..Staged::default() };
+        let mut st = Staged { coding: Coding::Lz4, ..Staged::default() };
         for piece in raw.chunks(777) {
             st.push(piece, &mut |b| {
                 out.extend_from_slice(b);
@@ -1245,7 +1245,7 @@ mod tests {
     fn a_block_cut_short_is_an_error() {
         let raw = rows(2 * BLOCK, false);
         let mut f = File::default();
-        write_run(&mut f, 0, &raw, 0).unwrap();
+        write_run(&mut f, 0, &raw, None, 0).unwrap();
         for cut in [3, HDR + 1, f.b.len() - 1] {
             let mut b = f.b.clone();
             b.truncate(cut);
@@ -1358,7 +1358,7 @@ mod tests {
         }
         enc.finish().unwrap();
         let mut f = File { raw: !compress, ..File::default() };
-        write_run(&mut f, 0, &rows, 0).unwrap();
+        write_run(&mut f, 0, &rows, None, 0).unwrap();
         let mut rd = RowReader::new(Box::new(Decoder::new(Box::new(Bytes { b: f.b.clone(), pos: 0 }))), s.clone()); // alloc: Cold
         let (mut out, mut buf) = (Vec::new(), vec![0u8; 1 + r.below(20_000) as usize]); // alloc: Cold
         loop {
@@ -1424,7 +1424,7 @@ mod tests {
         push_into(&mut enc, &raw[..raw.len() - 3], &mut rows).unwrap();
         assert!(enc.finish().is_err(), "a record held at the run's end");
         let mut f = File { raw: true, ..File::default() };
-        write_run(&mut f, 0, &rows[..rows.len() - 1], 0).unwrap();
+        write_run(&mut f, 0, &rows[..rows.len() - 1], None, 0).unwrap();
         let mut rd = RowReader::new(Box::new(Decoder::new(Box::new(Bytes { b: f.b, pos: 0 }))), s); // alloc: Cold
         let mut buf = vec![0u8; 1 << 20]; // alloc: Cold
         let mut res = Ok(1);
@@ -1492,7 +1492,7 @@ mod tests {
             assert!(back == raw, "put run {i}: shape {s:?} declared {}, compress {compress}: {} of {} B", declared.is_some(), back.len(), raw.len());
             if !compress {
                 let mut plain = File { raw: true, ..File::default() };
-                write_run(&mut plain, 0, &raw, 0).unwrap();
+                write_run(&mut plain, 0, &raw, declared, 0).unwrap();
                 assert!(plain.b == f.b, "a file without a limit keeps write_run's bytes");
             }
             if i % 8 == 7 {
@@ -1508,7 +1508,7 @@ mod tests {
     fn a_header_that_names_a_bad_shape_is_an_error() {
         let open = |b: &[u8], headed: bool| {
             let mut f = File::default();
-            write_blocks(&mut f, 0, b, false, headed).unwrap();
+            write_blocks_at(&mut f, 0, b, Coding::Raw, headed, None, None).unwrap();
             reader(f.open_part(0).unwrap().unwrap(), None).map(|r| read_all(r, 64))
         };
         let mut b = vec![MODE_ROWS]; // alloc: Cold
@@ -1521,8 +1521,8 @@ mod tests {
         assert!(read_all(reader(Box::new(Bytes { b: Vec::new(), pos: 0 }), None).unwrap(), 64).is_empty(), "an empty run"); // alloc: Cold
         // a block past the first marked headed
         let mut f = File::default();
-        write_blocks(&mut f, 0, &rows(BLOCK, false), false, false).unwrap();
-        write_blocks(&mut f, 0, &rows(BLOCK, false), false, true).unwrap();
+        write_blocks_at(&mut f, 0, &rows(BLOCK, false), Coding::Raw, false, None, None).unwrap();
+        write_blocks_at(&mut f, 0, &rows(BLOCK, false), Coding::Raw, true, None, None).unwrap();
         let mut d = Decoder::new(f.open_part(0).unwrap().unwrap());
         let mut buf = vec![0u8; 4 * BLOCK]; // alloc: Cold
         assert!(d.read(&mut buf).is_err());
@@ -1623,7 +1623,7 @@ mod tests {
             raw.extend_from_slice(&[0; 4]);
         }
         let (mut lz4, mut rows) = (File::default(), File::default());
-        write_run(&mut lz4, 0, &raw, 0).unwrap();
+        write_run(&mut lz4, 0, &raw, None, 0).unwrap();
         write_run_rows(&mut rows, 0, &raw, Some(&s), 0, None).unwrap();
         let per = |b: usize| b as f64 / md5s.len() as f64;
         println!("D2572-c bytes/row: raw {:.1}, lz4 {:.1}, compact {:.1}", per(raw.len()), per(lz4.b.len()), per(rows.b.len()));
@@ -1690,7 +1690,7 @@ mod tests {
             let mut back = 0;
             for _ in 0..5 {
                 let mut f = File { raw: true, ..File::default() };
-                write_blocks(&mut f, 0, &enc, false, false).unwrap();
+                write_blocks_at(&mut f, 0, &enc, Coding::Raw, false, None, None).unwrap();
                 let mut rd = RowReader::new(Box::new(Decoder::new(Box::new(Bytes { b: f.b, pos: 0 }))), s.clone()); // alloc: Cold
                 let mut buf = vec![0u8; 16 << 10]; // alloc: Cold
                 back = 0;
@@ -1708,7 +1708,7 @@ mod tests {
             let mut lz = File::default();
             for _ in 0..5 {
                 lz = File::default();
-                write_run(&mut lz, 0, raw, 0).unwrap();
+                write_run(&mut lz, 0, raw, None, 0).unwrap();
             }
             let tl = t.elapsed().as_nanos() as f64 / 5.0 / rows as f64;
             let t = std::time::Instant::now();
