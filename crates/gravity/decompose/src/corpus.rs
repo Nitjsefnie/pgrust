@@ -852,7 +852,7 @@ impl<'m> Rd<'m> {
             utilityStmt: self.node(f.raw("utilityStmt")?)?,
             stmt_location: f.i32("stmt_location")?,
             stmt_len: f.i32("stmt_len")?,
-            scrollsAsWritten: false,
+            asWritten: Default::default(),
         })
     }
 

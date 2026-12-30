@@ -1,0 +1,192 @@
+Parsed test spec with 1 sessions
+
+starting permutation: count upd done
+step count: begin; declare k cursor for select a, (select count(*) from cnr_of o where o.a = cnr.a) from cnr;
+step upd: update cnr set note = 'named' where current of k returning a, b;
+ERROR:  cursor "k" is not positioned on a row
+step done: rollback;
+
+starting permutation: count three upd prior del seen done
+step count: begin; declare k cursor for select a, (select count(*) from cnr_of o where o.a = cnr.a) from cnr;
+step three: fetch 3 from k;
+a|count
+-+-----
+1|    5
+2|    5
+3|    5
+(3 rows)
+
+step upd: update cnr set note = 'named' where current of k returning a, b;
+a|b
+-+-
+3|3
+(1 row)
+
+step prior: fetch prior from k;
+a|count
+-+-----
+2|    5
+(1 row)
+
+step del: delete from cnr where current of k returning a, b;
+a|b
+-+-
+2|2
+(1 row)
+
+step seen: select a, note from cnr where note <> '' order by a;
+a|note 
+-+-----
+3|named
+(1 row)
+
+step done: rollback;
+
+starting permutation: count three other done
+step count: begin; declare k cursor for select a, (select count(*) from cnr_of o where o.a = cnr.a) from cnr;
+step three: fetch 3 from k;
+a|count
+-+-----
+1|    5
+2|    5
+3|    5
+(3 rows)
+
+step other: update cnr_of set b = 0 where current of k;
+ERROR:  cursor "k" is not a simply updatable scan of table "cnr_of"
+step done: rollback;
+
+starting permutation: count end upd done
+step count: begin; declare k cursor for select a, (select count(*) from cnr_of o where o.a = cnr.a) from cnr;
+step end: move forward all in k;
+step upd: update cnr set note = 'named' where current of k returning a, b;
+ERROR:  cursor "k" is not positioned on a row
+step done: rollback;
+
+starting permutation: scroll three prior upd seen done
+step scroll: begin; declare k scroll cursor for select a, (select count(*) from cnr_of o where o.a = cnr.a) from cnr;
+step three: fetch 3 from k;
+a|count
+-+-----
+1|    5
+2|    5
+3|    5
+(3 rows)
+
+step prior: fetch prior from k;
+a|count
+-+-----
+2|    5
+(1 row)
+
+step upd: update cnr set note = 'named' where current of k returning a, b;
+a|b
+-+-
+2|2
+(1 row)
+
+step seen: select a, note from cnr where note <> '' order by a;
+a|note 
+-+-----
+2|named
+(1 row)
+
+step done: rollback;
+
+starting permutation: no three upd seen done
+step no: begin; declare k no scroll cursor for select a, (select count(*) from cnr_of o where o.a = cnr.a) from cnr;
+step three: fetch 3 from k;
+a|count
+-+-----
+1|    5
+2|    5
+3|    5
+(3 rows)
+
+step upd: update cnr set note = 'named' where current of k returning a, b;
+a|b
+-+-
+3|3
+(1 row)
+
+step seen: select a, note from cnr where note <> '' order by a;
+a|note 
+-+-----
+3|named
+(1 row)
+
+step done: rollback;
+
+starting permutation: two three upd seen done
+step two: begin; declare k cursor for select a, (select sum(b) from cnr_of o where o.a = cnr.a) from cnr where a > 5 and (select max(b) from cnr_of o where o.a = cnr.b) > 4;
+step three: fetch 3 from k;
+a|sum
+-+---
+6|930
+7|935
+8|940
+(3 rows)
+
+step upd: update cnr set note = 'named' where current of k returning a, b;
+a|b
+-+-
+8|1
+(1 row)
+
+step seen: select a, note from cnr where note <> '' order by a;
+a|note 
+-+-----
+8|named
+(1 row)
+
+step done: rollback;
+
+starting permutation: lim three del done
+step lim: begin; declare k cursor for select a, (select sum(b) from cnr_of o where o.a = cnr.a) from cnr limit 50;
+step three: fetch 3 from k;
+a|sum
+-+---
+1|905
+2|910
+3|915
+(3 rows)
+
+step del: delete from cnr where current of k returning a, b;
+a|b
+-+-
+3|3
+(1 row)
+
+step done: rollback;
+
+starting permutation: sort three upd done
+step sort: begin; declare k cursor for select a, (select sum(b) from cnr_of o where o.a = cnr.a) from cnr order by b, a;
+step three: fetch 3 from k;
+ a| sum
+--+----
+ 7| 935
+14| 970
+21|1005
+(3 rows)
+
+step upd: update cnr set note = 'named' where current of k returning a, b;
+ERROR:  cursor "k" is not a simply updatable scan of table "cnr"
+step done: rollback;
+
+starting permutation: walk seen done
+step walk: begin; select cnr_walk();
+cnr_walk
+--------
+        
+(1 row)
+
+step seen: select a, note from cnr where note <> '' order by a;
+  a|note
+---+----
+ 50|n4  
+100|n0  
+150|n0  
+200|n0  
+(4 rows)
+
+step done: rollback;

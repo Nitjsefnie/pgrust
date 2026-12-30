@@ -191,7 +191,7 @@ fn cursor_open_internal(
                 if stmt_slice.len() == 1
                     && stmt_slice[0].commandType != types_nodes::nodes_enums::CmdType::CMD_UTILITY
                     && stmt_slice[0].rowMarks.is_nil()
-                    && (stmt_slice[0].scrollsAsWritten
+                    && (stmt_slice[0].asWritten.scrolls
                         || execmain::plan_implicit_scroll_ok(stmt_slice[0].planTree))
                 {
                     p.cursorOptions |= CURSOR_OPT_SCROLL;

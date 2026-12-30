@@ -5263,7 +5263,7 @@ pub(crate) fn copy_PlannedStmt<'d>(mcx: Mcx<'d>, s: &PlannedStmt<'_>) -> PgResul
         utilityStmt: copy_node_opt(mcx, s.utilityStmt)?,
         stmt_location: s.stmt_location,
         stmt_len: s.stmt_len,
-        scrollsAsWritten: s.scrollsAsWritten,
+        asWritten: s.asWritten,
     })
 }
 

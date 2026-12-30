@@ -145,7 +145,7 @@ pub fn PerformCursorOpen(
             // decides which cursors accept FETCH BACKWARD by default (C
             // parity); the reads themselves are store-served.
             if plan.rowMarks.is_nil()
-                && (plan.scrollsAsWritten || execmain::plan_implicit_scroll_ok(plan.planTree))
+                && (plan.asWritten.scrolls || execmain::plan_implicit_scroll_ok(plan.planTree))
             {
                 p.cursorOptions |= CURSOR_OPT_SCROLL;
                 p.cursorLazy = true;

@@ -7,6 +7,7 @@
 //! `current` answers `exec_current_of` from the sidecar as the store-armed arm does. An index-only scan emits the index
 //! entry's heap tid (C5b-2); a named portal with row marks is C5b's (`current_rowmark`). D2281: a cursor with no store
 //! (not SCROLL) is served over the same copy; run.rs keeps its last row's identity, which `current` reads instead.
+mod written;
 use datum::Datum;
 use execmain_seams::{cursor_plan_current_of_eligible, cursor_store_fill_enabled};
 use mcx::Mcx;
@@ -66,12 +67,13 @@ pub fn cursor(pstmt: &PlannedStmt<'static>) -> Cursor {
     // reads `ctid` and `tableoid`. PGRCSERVE M3: over another table AM that scan takes the rows road (its ctid the AM's
     // TID, pgrcolumnar's stable ID, which WHERE CURRENT OF's TID scan fetches), but not under an invisible portal
     // (EXECUTE's: no CURRENT OF names it, its native road stays); an AM this server does not carry keeps the plain serve
-    let heap = heap_only(pstmt, pstmt.planTree, !p.visible);
+    let root = written::root(pstmt);
+    let heap = heap_only(pstmt, root, !p.visible);
     let stored = p.cursorOptions & CURSOR_OPT_SCROLL != 0 && cursor_store_fill_enabled::is_installed() && cursor_store_fill_enabled::call();
     if !heap && !stored {
         return Cursor::Plain;
     }
-    if !shape(pstmt.planTree) {
+    if !shape(root) {
         return Cursor::Refused(WHY);
     }
     Cursor::Identity
@@ -94,7 +96,7 @@ pub fn plan_cursor(pstmt: &PlannedStmt<'static>) -> Cursor {
     Cursor::Identity
 }
 
-fn scanrelid(n: Node<'_>) -> Option<u32> {
+pub(super) fn scanrelid(n: Node<'_>) -> Option<u32> {
     Some(match n.node_tag() {
         NodeTag::T_SeqScan => n.as_variant::<SeqScan>()?.scan.scanrelid,
         NodeTag::T_SampleScan => n.as_variant::<SampleScan>()?.scan.scanrelid,
@@ -187,10 +189,11 @@ pub(super) const HEAP_TABLE_AM_OID: Oid = 2;
 pub fn identity_plan(mcx: Mcx<'static>, pstmt: &PlannedStmt<'static>) -> PgResult<Option<&'static PlannedStmt<'static>>> {
     let copy = copyfuncs::copy_utility_planned_stmt(mcx, pstmt)?;
     let Some(root) = copy.planTree else { return Ok(None) };
-    Ok(add(mcx, root, false)?.map(|_| copy))
+    let made = if written::root(pstmt).is_some_and(|r| scanrelid(r) == Some(pstmt.asWritten.scan)) { written::add(mcx, root, pstmt.asWritten.scan)? } else { add(mcx, root, false)? };
+    Ok(made.map(|_| copy))
 }
 
-fn var<'m>(mcx: Mcx<'m>, varno: i32, varattno: i16, vartype: Oid) -> PgResult<Node<'m>> {
+pub(super) fn var<'m>(mcx: Mcx<'m>, varno: i32, varattno: i16, vartype: Oid) -> PgResult<Node<'m>> {
     Node::mk(mcx, Var { varno, varattno, vartype, vartypmod: -1, varnosyn: varno.max(0) as u32, varattnosyn: varattno, location: -1, ..Var::default() })
 }
 
@@ -238,6 +241,12 @@ fn add(mcx: Mcx<'static>, n: Node<'static>, junk: bool) -> PgResult<Option<i16>>
     };
     // a scan's own system columns; a wrapper's the child's two new columns
     let (ctid, toid) = if at == 0 { (var(mcx, varno, -1, TIDOID)?, var(mcx, varno, -6, OIDOID)?) } else { (var(mcx, varno, at, TIDOID)?, var(mcx, varno, at + 1, OIDOID)?) };
+    append(mcx, n, ctid, toid, junk)
+}
+
+/// `n`'s target list with the two identity columns after its own; the resno of the first.
+pub(super) fn append<'m>(mcx: Mcx<'m>, n: Node<'m>, ctid: Node<'m>, toid: Node<'m>, junk: bool) -> PgResult<Option<i16>> {
+    let Some(plan) = n.as_plan() else { return Ok(None) };
     let base = plan.targetlist.len() as i16;
     let mut tl = NodeList::with_capacity(mcx, plan.targetlist.len() + IDENTITY)?;
     for te in plan.targetlist.iter() {
@@ -269,16 +278,7 @@ fn no_identity<'m>(mcx: Mcx<'m>, n: Node<'m>) -> PgResult<Option<i16>> {
         }
         (var(mcx, OUTER_VAR, at, TIDOID)?, var(mcx, OUTER_VAR, at + 1, OIDOID)?)
     };
-    let base = plan.targetlist.len() as i16;
-    let mut tl = NodeList::with_capacity(mcx, plan.targetlist.len() + IDENTITY)?;
-    for te in plan.targetlist.iter() {
-        tl.lappend(mcx, te)?;
-    }
-    for (k, (expr, name)) in [(ctid, "ctid"), (toid, "tableoid")].into_iter().enumerate() {
-        tl.lappend(mcx, Node::mk(mcx, TargetEntry { expr, resno: base + 1 + k as i16, resname: Some(name), ressortgroupref: 0, resorigtbl: 0, resorigcol: 0, resjunk: false })?)?;
-    }
-    super::raw::set_targetlist(n, tl);
-    Ok(Some(base + 1))
+    append(mcx, n, ctid, toid, false)
 }
 
 /// The scan of `table_oid` the plan's root row comes from, as execcurrent's `search_plan_tree` walks the plan state:
@@ -334,7 +334,7 @@ pub fn current(portal: &types_portal::Portal<'static>, pstmt: &PlannedStmt<'_>, 
         let p = portal.borrow();
         (p.atStart, p.atEnd, p.cursorTidStore, p.portalPos)
     };
-    if !scans(pstmt, pstmt.planTree, table_oid) {
+    if !scans(pstmt, written::root(pstmt), table_oid) {
         return Err(invalid(format!("cursor \"{cursor_name}\" is not a simply updatable scan of table \"{table_name}\""))); // alloc: Cold
     }
     if at_start || at_end {
@@ -356,7 +356,7 @@ pub fn current_running(portal: &types_portal::Portal<'static>, pstmt: &PlannedSt
         let p = portal.borrow();
         (p.atStart, p.atEnd)
     };
-    if !scans(pstmt, pstmt.planTree, table_oid) {
+    if !scans(pstmt, written::root(pstmt), table_oid) {
         return Err(not_simply_updatable(cursor_name, table_name));
     }
     if at_start || at_end {

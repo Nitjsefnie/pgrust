@@ -79,8 +79,9 @@ pub(crate) fn cursor_plan_current_of_eligible_seam(
     scroll: bool,
 ) -> bool {
     // A SCROLL plan C would top with Material (planner.c:460-463) is never
-    (!scroll || crate::execami::plan_implicit_scroll_ok(pstmt.planTree))
-        && plan_has_capturable_scan(pstmt.planTree, &pstmt.rtable)
+    let w = pstmt.asWritten;
+    (!scroll || w.scrolls || crate::execami::plan_implicit_scroll_ok(pstmt.planTree))
+        && (w.scan != 0 || plan_has_capturable_scan(pstmt.planTree, &pstmt.rtable))
 }
 
 /// Seam impl (execmain_seams::cursor_plan_capture_batch_fill; SE-R41,

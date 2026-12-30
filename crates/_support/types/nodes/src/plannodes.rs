@@ -43,8 +43,8 @@ pub struct PlannedStmt<'mcx> {
     pub utilityStmt: Option<Node<'mcx>>,
     pub stmt_location: ParseLoc,
     pub stmt_len: ParseLoc,
-    /// No C counterpart, never printed: a cursor over the plan of the statement as written scrolls (planner `written_scroll`).
-    pub scrollsAsWritten: bool,
+    /// No C counterpart, never printed: what a cursor may do where the plan is of a rewritten statement.
+    pub asWritten: crate::as_written::AsWritten,
 }
 
 impl Default for PlannedStmt<'_> {
@@ -76,7 +76,7 @@ impl Default for PlannedStmt<'_> {
             utilityStmt: None,
             stmt_location: -1,
             stmt_len: 0,
-            scrollsAsWritten: false,
+            asWritten: Default::default(),
         }
     }
 }

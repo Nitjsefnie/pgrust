@@ -416,9 +416,9 @@ pub fn standard_planner<'mcx>(
         0.0
     };
 
+    let written_rels = parse.rtable.len();
     let best_path = plan_query(&mut run_owner, &mut partition_directory, parse, bound_params, tuple_fraction)?;
-    let rewritten = alternative.is_some() || unnested.is_some() || restricted.is_some() || union.is_some();
-    let scrolls_as_written = rewritten && written_scroll::scrolls(&run_owner, best_path);
+    let as_written = written_scroll::as_written(alternative.is_some() || unnested.is_some() || restricted.is_some() || union.is_some(), &run_owner, best_path, written_rels);
     let (mut run, best_path) = match alternative {
         Some(alt) => {
             let alt_owner = alt_owner.insert(mcx::ArenaForget::new(PlannerRun::new(mcx)));
@@ -648,7 +648,7 @@ pub fn standard_planner<'mcx>(
         utilityStmt: parse.utilityStmt,
         stmt_location: parse.stmt_location,
         stmt_len: parse.stmt_len,
-        scrollsAsWritten: scrolls_as_written,
+        asWritten: as_written,
     };
     // planner.c:624-625.
     run.partition_directory = None;

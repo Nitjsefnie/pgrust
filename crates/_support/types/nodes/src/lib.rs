@@ -14,6 +14,7 @@ pub(crate) fn oom(mcx: mcx::Mcx<'_>, request: usize) -> alloc::boxed::Box<types_
     mcx.oom_boxed(request)
 }
 
+pub mod as_written;
 pub mod bitmapset;
 pub mod equal;
 pub mod fdw;
