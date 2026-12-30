@@ -299,6 +299,10 @@ mod tests {
             len,
             HEAD + 3 * 8 + 4 * COL + rows as usize * 45usize.div_ceil(8) + TAIL
         );
+        // one order beside its key's differs: as wide a column, stored
+        let mut near = words;
+        near[3 * 100 + 1] ^= 1;
+        assert!(packed(&near, 3).expect("packs").len() > len);
     }
 
     #[test]
