@@ -387,7 +387,7 @@
     "crates/backend/commands/explain/src/format.rs": 517,
     "crates/backend/commands/explain/src/lib.rs": 1115,
     "crates/backend/commands/explain/src/node.rs": 3868,
-    "crates/backend/commands/explain/src/tests.rs": 1741,
+    "crates/backend/commands/explain/src/tests.rs": 1740,
     "crates/backend/commands/extension/src/alter.rs": 578,
     "crates/backend/commands/extension/src/contents.rs": 546,
     "crates/backend/commands/extension/src/control.rs": 619,
