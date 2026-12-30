@@ -1540,7 +1540,6 @@ impl Entry {
         let own_slot = node.own_slot_of(pipeline);
         // LEDGER2 step 5: the slot's owner (`open_slot` began it above): each worker's draws for this pipeline charge it
         let op_owner = node.slot_owner(own_slot);
-        // CONVERT wave 2 (R2, R3): the produced slot's owner and kind, and the statement's owner, for the workers' sources
         let (feed_owner, stmt_owner) = (node.feed_owner_of(pipeline), node.stmt_owner());
         // CONVERT wave 2 (commit 7): the own slot's breaker kind, beside `op_owner` (the spill host's own-slot answer)
         let own_kind = node.own_kind_of(pipeline);
@@ -1553,6 +1552,7 @@ impl Entry {
         // D2894: or of the breaker's PostgreSQL floor where it passes the worker's modeled share (`grow::floor_reserve`)
         let (mut reserve, mut floor) = crate::mem::grow::share_reserve(&p, stmt.map(|s| s.grant), split.worker.bytes as u64, width, false);
         let worker_ceil = stmt.map_or(0, |s| crate::mem::grant::worker_ceiling(&program, pipeline, s.grant, width));
+        node.spill.hold_runs(own_slot, stmt.map_or(0, |s| crate::mem::grant::held_runs(&program, pipeline, s.grant, width)));
         let worker_fault = crate::mem::grow::Fault::every(stmt.map_or(0, |s| s.grant.spill_every)).with_revoke_every(stmt.map_or(0, |s| s.grant.revoke_every)).with_refuse_debt(stmt.is_some_and(|s| s.grant.refuse_debt));
         // C10 / NR-1: `WorkerSlot::share_spills`, `share_debt`
         let worker_holds = if program.lowered() { p.holds() } else { None };

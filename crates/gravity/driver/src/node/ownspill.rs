@@ -48,14 +48,24 @@ impl Node {
         if !r.buf.is_reserved() || r.buf.past_bytes(own_keep(r)) == 0 || !super::raw::sealed_fixed_run(r.ptr, r.buf.len() + r.buf.committed()) {
             return false;
         }
+        self.unread(slot, p)
+    }
+
+    /// Whether no pipeline but `p` that consumes `slot` is open.
+    fn unread(&self, slot: u8, p: usize) -> bool {
         self.program.pipelines.iter().enumerate().all(|(q, pipe)| q == p || !pipe.consumes.contains(&slot) || !self.is_opened(q))
+    }
+
+    /// Whether slot `s` holds put runs in memory (`spill/held.rs`) that `p`'s open may write to their files.
+    fn held_spillable(&self, s: usize, p: usize) -> bool {
+        self.spill.held_bytes(s as u8) != 0 && self.unread(s as u8, p)
     }
 
     /// D4291: pipeline `p`'s open, on the own-spill road when the statement holds a run `own_spillable` names: a refusal
     /// past the depots ends the first try, the runs are put (`put_own_sorts`) and the open runs once more through the
     /// whole ladder. Any other open is `open_pipeline_once` as before.
     pub(crate) fn open_pipeline(&mut self, p: usize, share: Share, images: u32) -> Result<()> {
-        if self.inner.stmt().is_none() || !(0..self.slots.len()).any(|s| self.own_spillable(s, p)) {
+        if self.inner.stmt().is_none() || !(0..self.slots.len()).any(|s| self.own_spillable(s, p) || self.held_spillable(s, p)) {
             return self.open_pipeline_once(p, share, images);
         }
         self.set_own_try(true);
@@ -121,6 +131,10 @@ impl Node {
     fn put_sealed_sorts(&mut self, except: usize) -> Result<(u64, u64)> {
         let (mut runs, mut given) = (0u64, 0u64);
         for s in 0..self.slots.len() {
+            if self.held_spillable(s, except) {
+                given += self.spill.unhold_runs(s as u8)?;
+                runs += 1;
+            }
             if !self.own_spillable(s, except) {
                 continue;
             }

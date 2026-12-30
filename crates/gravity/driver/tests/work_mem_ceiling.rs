@@ -174,6 +174,33 @@ fn a_parallel_sorts_workers_share_one_work_mem() {
     assert!(at(&p, one, 4).0 > 16 && at(&p, one, 4) == at(&p, each, 4), "a top's rows are bounded already");
 }
 
+/// A sort of fixed rows whose planned bytes are few puts small runs, the rest of its work_mem for them once packed.
+#[test]
+fn a_sort_of_few_fixed_rows_holds_its_put_runs() {
+    use gravity_abi::breaker::{BreakerKind, Spill};
+    use gravity_driver::mem::grant::{held_runs, worker_ceiling};
+    use gravity_program::protos::{cosplit_arg, Proto, ProtoKind, V4Descs};
+    let sort = |rows: u64, protos: Vec<Proto>| {
+        let mut p = p_grow_in(4);
+        let gravity_program::End::Breaker(b) = &mut p.pipelines[0].ends_in else { panic!("a breaker") };
+        (b.kind, b.spill) = (BreakerKind::Sort, Spill::Runs);
+        (p.pipelines[0].predicted_rows, p.pipelines[0].store_row_bytes) = (rows, 32);
+        p.set_v4(&V4Descs::new(protos));
+        p
+    };
+    let grant = Grant { one_sort: true, ..Grant::of(1024 * MIB).with_floors(64 * MIB, 64 * MIB).with_ceilings(64 * MIB, 64 * MIB) };
+    let at = |p: &gravity_program::Program, g: Grant, w: u16| (worker_ceiling(p, 0, g, w) / MIB, held_runs(p, 0, g, w) / MIB);
+    let merge = |keys| Proto::new(ProtoKind::SortMerge, 0).slot(0).peer(keys);
+    let few = sort(1_500_000, vec![merge(2)]);
+    assert_eq!([4, 8, 1].map(|w| at(&few, grant, w)), [(4, 48), (4, 32), (64, 0)]);
+    assert_eq!(at(&few, Grant { one_sort: false, ..grant }, 4), (64, 0), "a temp_file_limit");
+    assert_eq!(at(&sort(9_000_000, vec![merge(2)]), grant, 4), (16, 0), "many rows");
+    assert_eq!(at(&sort(0, vec![merge(2)]), grant, 4), (16, 0), "no estimate");
+    assert_eq!(at(&sort(1_500_000, vec![merge(gravity_program::protos::NONE)]), grant, 4), (16, 0), "rows with text");
+    let inner = Proto::new(ProtoKind::CoSplit, 1).slot(3).arg(cosplit_arg(0, 1));
+    assert_eq!(at(&sort(1_500_000, vec![merge(2), inner]), grant, 4), (64, 0), "a merge join's inner");
+}
+
 static RUN_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A sort run grown in place (`region_grow_place`) until it is refused, as kernels sort `sort_grow` asks.

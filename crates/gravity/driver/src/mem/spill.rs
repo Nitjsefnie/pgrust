@@ -97,6 +97,7 @@ pub struct MemFile {
 pub(crate) mod ahead;
 /// CONVERSION WAVE 2 (R4 b): one hand-off's chunk, charged to the slot owner (records handed on in place of a spill file).
 mod chunk;
+mod held;
 mod stored;
 use chunk::ChunkRef;
 
@@ -155,12 +156,7 @@ impl SpillFile for MemFile {
 
     /// CONVERSION WAVE 2 (R4 c): a reader over the partition's extents in place (it shares their chunks), no copy.
     fn open_part(&self, part: u32) -> Result<Option<Box<dyn RunReader>>> {
-        let Some(list) = self.parts.get(part as usize).filter(|l| l.iter().any(|e| e.2 != 0)) else { return Ok(None) };
-        // the list is the reader's, charged to the file's owner, filled inside its reservation
-        let mut extents = memledger::ChargedVec::new(self.owner, memledger::Kind::Spill); // alloc: Exec charged self.owner
-        extents.try_reserve(list.len()).map_err(|_| Error::host("gravity: a hand-off reader's extents"))?;
-        extents.with_vec(|v| v.extend(list.iter().filter(|e| e.2 != 0).map(|&(c, off, len)| (self.chunks[c as usize].share(), off, len)))); // alloc: Exec charged self.owner
-        Ok(Some(Box::new(MemReader { extents, at: 0, pos: 0 }) as Box<dyn RunReader>)) // alloc: Exec
+        self.reader(part, 0)
     }
 
     fn spilled_bytes(&self) -> u64 {
@@ -472,9 +468,8 @@ pub struct Stream {
     /// D2572-c: each owner's run rows' shape (`shape_of` at its put, a var sort's as its kernel declared it,
     /// `SPILL_RUN_SHAPE`): a compressing file's runs compact their rows by it, a merge's runs by the first owner's.
     shapes: Vec<Option<runcodec::RowShape>>,
-    /// D2572-d: the raw bytes of the put runs (every owner's, each put adding its own: owners put at once, hence an
-    /// atomic): what `SpillTable::put_raw_bytes` sums for a run's raw-or-compact choice; a merge pass rewrites at most
-    /// these, so its runs are written raw only when they fit too (`compress_run`).
+    /// The raw bytes of the put runs (owners put at once): what a run's raw-or-compact choice weighs
+    /// (`put_raw_bytes`); a merge pass rewrites at most these.
     put_raw: AtomicU64,
     /// D3190: each owner's put runs' fences (`mem::fence`), by run; `None` for a run put without them (no shape, or
     /// rows its shape does not frame). Dropped with the runs.
@@ -490,24 +485,30 @@ pub struct Stream {
     /// C10 2b (D3582): a batched slot's one owner and its batches (mem/batch.rs `lay`), read by its emit's refills; dropped
     /// with the life.
     pub batched: Option<Box<crate::mem::batch::Batched>>,
-    /// LEDGER2 step 5: the slot's ledger owner (`SlotRegion::owner`, `SpillTable::set_owner`) and the run bytes posted to
-    /// its `spilled` (each put run's file bytes, `run_put`; owners put at once, hence an atomic): taken back when the runs
-    /// are dropped (`clear`) or the owner leaves the slot.
+    /// The slot's ledger owner (`set_owner`) and the run bytes posted to its `spilled` (`post`; owners put at once):
+    /// taken back when the runs are dropped (`clear`) or the owner leaves the slot.
     owner: Option<memledger::Owner>,
     posted: core::sync::atomic::AtomicI64,
+    /// What the put runs may hold in memory, and hold.
+    hold: held::Hold,
 }
 
 /// D1493: the files of one owner's put runs, or of one merge pass's runs: run `i` is part `i % MAX_RUNS` of file
 /// `i / MAX_RUNS` (each chained file its own name: `file_key`'s lineage names the chain, `chain_key`). Dropped with its
-/// files (a stream's `clear`, a life's end, the statement's) or deleted (`delete`, a merge pass two before).
+/// files (a stream's `clear`, a life's end, the statement's) or deleted (`delete`, a merge pass two before). `held`: the
+/// put runs in memory instead, by their index.
 #[derive(Default)]
 pub struct Chain {
     files: Vec<Box<dyn SpillFile>>,
+    held: Vec<(u32, held::HeldRun)>,
 }
 
 impl Chain {
     /// The file run `i` is a part of, and its part; `None` past the files opened.
     fn at(&self, i: u32) -> Option<(&dyn SpillFile, u32)> {
+        if let Ok(k) = self.held.binary_search_by_key(&i, |h| h.0) {
+            return Some((&self.held[k].1, 0));
+        }
         self.files.get((i / MAX_RUNS) as usize).map(|f| (f.as_ref(), i % MAX_RUNS))
     }
 
@@ -516,7 +517,7 @@ impl Chain {
     }
 
     fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.files.is_empty() && self.held.is_empty()
     }
 
     /// Files open (a test's count: `D1493`).
@@ -616,6 +617,7 @@ impl Stream {
         *self.put_raw.get_mut() = 0;
         *self.seal_over.get_mut() = false;
         *self.seal_rows.get_mut() = 0;
+        self.hold = held::Hold::default();
         self.batched = None;
     }
 
@@ -1014,9 +1016,8 @@ impl SpillTable {
         self.streams.iter().map(Stream::spilled_bytes).sum::<u64>() + self.ended.iter().map(|e| e.3).sum::<u64>()
     }
 
-    /// D2572-d: the raw bytes of every stream's put runs so far, the statement's sort-run bytes a run's raw-or-compact
-    /// choice weighs (`SpillFile::compress_run`). Read through the streams' atomic counts alone: during a section each
-    /// owner writes its own runs and files, so a walk of their files (`spilled_bytes`) is the leader's after it.
+    /// The raw bytes of every stream's put runs so far. Read through the streams' atomic counts alone: during a section
+    /// each owner writes its own runs and files, so a walk of their files (`spilled_bytes`) is the leader's after it.
     pub fn put_raw_bytes(&self) -> u64 {
         self.streams.iter().map(|s| s.put_raw.load(Ordering::Relaxed)).sum()
     }
@@ -1187,20 +1188,18 @@ impl SpillTable {
         let (base, bytes) = dense_rows(region).ok_or_else(|| Error::host("gravity: a run from a table that is not dense"))?;
         let rows = table_rows(region);
         self.streams[slot as usize].provision(index + 1);
-        // D2572-d: the statement's sort-run bytes before this run (a run far under the limit is written raw), this run's
-        // counted first so owners putting at once see each other's; never `spilled_bytes`, which walks the other owners'
-        // files while they write them (a W8 sort's SIGSEGV)
+        // this run's bytes counted first, so owners putting at once see each other's; never `spilled_bytes`, which walks
+        // the other owners' files while they write them
         self.streams[slot as usize].put_raw.fetch_add(bytes as u64, Ordering::Relaxed);
         let spilled = self.put_raw_bytes().saturating_sub(bytes as u64);
         let run = self.streams[slot as usize].nruns[index];
         if run >= MAX_CHAIN_RUNS {
             return Err(Error::Unsupported(UNSUPPORTED_SPILL));
         }
-        // D1493: the owner's runs past a file's MAX_RUNS go on in a chained file (a sort of more than 4096 runs at W0)
-        let chain = (run / MAX_RUNS) as usize;
-        if self.streams[slot as usize].runs[index].files.len() == chain {
-            let f = self.open_file(slot, "run", self.file_key(slot, chain as u64), index, MAX_RUNS)?;
-            self.streams[slot as usize].runs[index].files.push(f); // alloc: Exec
+        let s = &self.streams[slot as usize];
+        let mut held = s.hold.run(bytes, s.owner);
+        if held.is_none() {
+            self.open_run_file(slot, index, run)?;
         }
         let s = &mut self.streams[slot as usize];
         let mut fenced = None;
@@ -1212,32 +1211,31 @@ impl SpillTable {
                 s.shapes[index] = shape;
             }
             let shape = s.shapes[index].as_ref().filter(|_| known);
-            let (f, part) = s.runs[index].at_mut(run).expect("a run's chained file");
-            // D2572: as LZ4 blocks (`runcodec`), D2572-c its rows compacted; `run_open` reads the rows back; D3190:
-            // its fences built as it is written (the bytes unchanged). D3974: the fences serve only the co-split cut, which
-            // takes at most MAXORDER runs of the stream in all (exec ops/sort/cosplit.rs): an owner's runs past that are
-            // put without them
+            let (f, part): (&mut dyn SpillFile, u32) = match held.as_mut() {
+                Some(h) => (h, 0),
+                None => s.runs[index].at_mut(run).map(|(f, part)| (f.as_mut(), part)).expect("a run's chained file"),
+            };
+            // its fences built as it is written; no cut reads a stream past MAXORDER runs (exec ops/sort/cosplit.rs)
             let raw = core::slice::from_raw_parts(base, bytes);
             if (run as usize) < MAXORDER {
-                fenced = runcodec::put_run(f.as_mut(), part, raw, shape, spilled, s.owner)?;
+                fenced = runcodec::put_run(f, part, raw, shape, spilled, s.owner)?;
             } else {
-                runcodec::write_run_rows(f.as_mut(), part, raw, shape, spilled, s.owner)?;
+                runcodec::write_run_rows(f, part, raw, shape, spilled, s.owner)?;
             }
-            // LEDGER2 step 5: the run's file bytes on the slot owner's `spilled` (its rows' bytes when the file cannot say)
-            if let Some(o) = s.owner {
-                let b = match f.part_bytes(part) {
-                    0 => bytes as i64,
-                    n => n as i64,
-                };
-                s.posted.fetch_add(b, Ordering::Relaxed);
-                memledger::charge::spilled(o, b);
+            // the rows' bytes when the file cannot say its own
+            let b = f.part_bytes(part);
+            if held.is_none() {
+                s.post(if b == 0 { bytes as u64 } else { b });
             }
+        }
+        if let Some(mut h) = held {
+            s.hold.settle(&mut h);
+            s.runs[index].held.push((run, h)); // alloc: Exec
         }
         let fs = &mut s.fences[index];
         fs.truncate(run as usize);
         fs.resize_with(run as usize, || None); // alloc: Exec
-        // D3974: at its MAXORDER-th run the owner's earlier fences go too (no cut reads a stream past MAXORDER runs): the
-        // fences a stream keeps are bounded by MAXORDER runs an owner, never one per run of a long run formation
+        // at its MAXORDER-th run the owner's earlier fences go too: a stream keeps those of MAXORDER runs an owner
         if run as usize == MAXORDER {
             fs.iter_mut().for_each(|f| *f = None);
         }
@@ -1278,6 +1276,8 @@ impl SpillTable {
             t.shapes[i] = f.shapes[i].take();
             moved += t.nruns[i];
         }
+        let hold = core::mem::take(&mut self.streams[from as usize].hold);
+        self.streams[to as usize].hold.join(hold);
         let raw = self.streams[from as usize].put_raw.swap(0, Ordering::Relaxed);
         self.streams[to as usize].put_raw.fetch_add(raw, Ordering::Relaxed);
         Ok(moved)

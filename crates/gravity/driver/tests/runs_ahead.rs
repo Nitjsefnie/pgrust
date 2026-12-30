@@ -43,12 +43,13 @@ fn fan(_: usize, n: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
     true
 }
 
-/// `runs[r]` the keys of run r in order, put by worker `r % workers + 1`.
-fn table(runs: &[Vec<u64>], workers: usize) -> SpillTable {
+/// `runs[r]` the keys of run r in order, put by worker `r % workers + 1`; `hold` bytes of them in memory.
+fn table_held(runs: &[Vec<u64>], workers: usize, hold: u64) -> SpillTable {
     install_spill_factory(&MEM_SPILL);
     let _ = END_FAN_OUT.set(fan);
     let mut t = SpillTable::with_slots(1);
     t.begin_life(0);
+    t.hold_runs(0, hold);
     let by_worker = (0..workers).flat_map(|w| (0..runs.len()).filter(move |r| r % workers == w));
     for (token, r) in by_worker.enumerate() {
         let mut buf = vec![0u64; (SORTRUN_HDR + runs[r].len() * ROW + 64) / 8];
@@ -65,6 +66,10 @@ fn table(runs: &[Vec<u64>], workers: usize) -> SpillTable {
         }
     }
     t
+}
+
+fn table(runs: &[Vec<u64>], workers: usize) -> SpillTable {
+    table_held(runs, workers, 0)
 }
 
 fn open(
@@ -120,8 +125,14 @@ fn runs(keys: u64) -> Vec<Vec<u64>> {
 
 #[test]
 fn every_row_comes_once_in_the_order_of_key_run_and_row() {
-    for keys in [1, 2, 5, 1000, u32::MAX as u64] {
-        let t = table(&runs(keys), 3);
+    let kinds = [1, 2, 5, 1000, u32::MAX as u64];
+    // 625 KiB a run: some in memory, some in a file
+    for (keys, hold) in kinds
+        .iter()
+        .flat_map(|&k| [(k, 0), (k, 1 << 20), (k, 1 << 30)])
+    {
+        let t = table_held(&runs(keys), 3, hold);
+        assert_eq!(t.held_bytes(0) > 0, hold > 0);
         let got = drain(&mut *open(&t, merge).expect("parts"));
         assert_eq!(got.len(), 280_000, "{keys} keys");
         assert!(
