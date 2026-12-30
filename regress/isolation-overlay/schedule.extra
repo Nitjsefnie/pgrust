@@ -605,3 +605,4 @@ test: recheck-checked-write
 test: recheck-write-in-with
 test: pgrc-trigger-after-wait
 test: write-number-cast-gone
+test: cursor-type-gone

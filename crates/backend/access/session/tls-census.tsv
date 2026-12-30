@@ -1434,6 +1434,7 @@ gravity/fn/src/typesem/keysem.rs	BODIES	non-session
 gravity/fn/src/typesem/keysem/call.rs	BOUND	non-session
 gravity/fn/src/typesem/keysem/call.rs	SWEPT	non-session
 gravity/fn/src/typesem/mod.rs	LAST	non-session
+gravity/fn/src/typesem/storage.rs	SEEN	non-session
 gravity/fn/tests/differential.rs	CUR_TYPES	non-session
 gravity/fn/tests/differential.rs	QUIET	non-session
 gravity/fn/tests/fresh_vs_scratch.rs	NUM_SCRATCH	non-session

@@ -152,7 +152,7 @@ pub fn opclass(opclass: Oid) -> PgResult<(Oid, Oid)> {
 
 /// Type `typid`'s `typlen`, `typbyval` and `typalign`.
 pub fn layout(typid: Oid) -> PgResult<(i16, bool, i8)> {
-    lsyscache::get_typlenbyvalalign(typid)
+    super::storage::len_byval_align(typid)
 }
 
 /// Type `typid`'s `typcollation`.

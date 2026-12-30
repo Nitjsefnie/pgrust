@@ -312,7 +312,7 @@ fn spec(p: &Proto, cx: &mut Prepare<'_>, pstmt: &'static PlannedStmt<'static>, p
         for (a, &t) in types.iter().enumerate() {
             let (len, byval) = gravity_fn::typesem::storage::len_byval(t)?;
             cols.with_vec(|v| v.push((len, byval))); // alloc: Exec charged cx.owner
-            let deferred = defer && gravity_decompose::ops::window::deferred_arg(f, a, lsyscache::getBaseType(t)?, byval);
+            let deferred = defer && gravity_decompose::ops::window::deferred_arg(f, a, gravity_fn::typesem::storage::base(t)?, byval);
             lazy_cells.with_vec(|v| v.push(all_lazy || deferred)); // alloc: Exec charged cx.owner
         }
         if f.aggfilter.is_some() {

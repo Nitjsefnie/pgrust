@@ -1,0 +1,105 @@
+Parsed test spec with 1 sessions
+
+starting permutation: number gone read back
+step number: declare k cursor for select a, d::text, row_number() over (order by a) from ctg where a < 5 order by a;
+step gone: drop type ctg_d cascade; drop type ctg_e cascade;
+step read: fetch 2 from k; fetch all from k;
+a|d                                   |row_number
+-+------------------------------------+----------
+1|c4ca4238-a0b9-2382-0dcc-509a6f75849b|         1
+2|c81e728d-9d4c-2f63-6f06-7f89cc14862c|         2
+(2 rows)
+
+a|d                                   |row_number
+-+------------------------------------+----------
+3|eccbc87e-4b5c-e2fe-2830-8fd9f2a7baf3|         3
+4|a87ff679-a2f3-e71d-9181-a67b7542122c|         4
+(2 rows)
+
+step back: rollback;
+s: NOTICE:  drop cascades to column d of table ctg
+s: NOTICE:  drop cascades to column e of table ctg
+
+starting permutation: sum gone read back
+step sum: declare k cursor for select a, sum(a) over (partition by a % 3 order by a), d::text from ctg order by a;
+step gone: drop type ctg_d cascade; drop type ctg_e cascade;
+step read: fetch 2 from k; fetch all from k;
+a|sum|d                                   
+-+---+------------------------------------
+1|  1|c4ca4238-a0b9-2382-0dcc-509a6f75849b
+2|  2|c81e728d-9d4c-2f63-6f06-7f89cc14862c
+(2 rows)
+
+ a|sum|d                                   
+--+---+------------------------------------
+ 3|  3|eccbc87e-4b5c-e2fe-2830-8fd9f2a7baf3
+ 4|  5|a87ff679-a2f3-e71d-9181-a67b7542122c
+ 5|  7|e4da3b7f-bbce-2345-d777-2b0674a318d5
+ 6|  9|1679091c-5a88-0faf-6fb5-e6087eb1b2dc
+ 7| 12|8f14e45f-ceea-167a-5a36-dedd4bea2543
+ 8| 15|c9f0f895-fb98-ab91-59f5-1fd0297e236d
+ 9| 18|45c48cce-2e2d-7fbd-ea1a-fc51c7c6ad26
+10| 22|d3d94468-02a4-4259-755d-38e6d163e820
+11| 26|6512bd43-d9ca-a6e0-2c99-0b0a82652dca
+12| 30|c20ad4d7-6fe9-7759-aa27-a0c99bff6710
+(10 rows)
+
+step back: rollback;
+s: NOTICE:  drop cascades to column d of table ctg
+s: NOTICE:  drop cascades to column e of table ctg
+
+starting permutation: rank gone read back
+step rank: declare k cursor for select a, rank() over (order by d) from ctg order by a;
+step gone: drop type ctg_d cascade; drop type ctg_e cascade;
+step read: fetch 2 from k; fetch all from k;
+a|rank
+-+----
+1|   7
+2|   8
+(2 rows)
+
+ a|rank
+--+----
+ 3|  12
+ 4|   5
+ 5|  11
+ 6|   1
+ 7|   4
+ 8|   9
+ 9|   2
+10|  10
+11|   3
+12|   6
+(10 rows)
+
+step back: rollback;
+s: NOTICE:  drop cascades to column d of table ctg
+s: NOTICE:  drop cascades to column e of table ctg
+
+starting permutation: part gone read back
+step part: declare k cursor for select a, count(*) over (partition by e) from ctg order by a;
+step gone: drop type ctg_d cascade; drop type ctg_e cascade;
+step read: fetch 2 from k; fetch all from k;
+a|count
+-+-----
+1|    4
+2|    4
+(2 rows)
+
+ a|count
+--+-----
+ 3|    4
+ 4|    4
+ 5|    4
+ 6|    4
+ 7|    4
+ 8|    4
+ 9|    4
+10|    4
+11|    4
+12|    4
+(10 rows)
+
+step back: rollback;
+s: NOTICE:  drop cascades to column d of table ctg
+s: NOTICE:  drop cascades to column e of table ctg

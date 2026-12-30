@@ -1,0 +1,1 @@
+gravity/fn/src/typesem/storage.rs	SEEN	keys	key:the type's OID, asked only when pg_type has no row of it	cache	the storage of the last 32 user types read, for a cursor whose transaction dropped one; forget empties it before a reused thread's next session

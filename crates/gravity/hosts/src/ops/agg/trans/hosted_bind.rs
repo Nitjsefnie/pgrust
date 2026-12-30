@@ -205,7 +205,7 @@ pub(crate) fn specs(aggrefs: &[&'static Aggref<'static>], width: u16, keep: &Mem
             direct.push(Some(NullableDatum { value: v, isnull: c.constisnull })); // alloc: Exec
         }
         let reslen = match gravity_fn::typesem::storage::len_byval(a.aggtype)? { (_, true) => 0, (len, false) => len };
-        let resword = lsyscache::typ::getBaseType(a.aggtype)?;
+        let resword = gravity_fn::typesem::storage::base(a.aggtype)?;
         let ninputs = a.aggargtypes.iter().count() - direct.len();
         let ordered = shape.aggtransfn == ORDERED_SET_TRANSITION && ninputs == 1 && distinct.is_none();
         specs.push(Spec { a, shape, ninputs, ordered, direct, translen, transbyval, initval, reslen, resword, aggref: NonNull::from(a).cast(), distinct, shared: a.aggtransno >= 0 && aggrefs.iter().filter(|o| o.aggtransno == a.aggtransno).count() > 1 }); // alloc: Exec
