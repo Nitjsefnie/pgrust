@@ -3903,6 +3903,10 @@
     340,
     1351
   ],
+  "crates/backend/catalog/pg_cast/src/scales.rs": [
+    317,
+    1492
+  ],
   "crates/backend/catalog/pg_database_seams/src/lib.rs": [
     603,
     1574
@@ -7014,6 +7018,10 @@
   "crates/backend/utils/cache/partcache/src/lib.rs": [
     3840,
     16782
+  ],
+  "crates/backend/utils/cache/plancache/src/give_back.rs": [
+    404,
+    1926
   ],
   "crates/backend/utils/cache/plancache/src/tests.rs": [
     7744,
@@ -11436,8 +11444,8 @@
     3143
   ],
   "crates/gravity/exec/src/admit/entry/mod.rs": [
-    36871,
-    84242
+    36519,
+    83465
   ],
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
@@ -11450,6 +11458,10 @@
   "crates/gravity/exec/src/admit/entry/shelf.rs": [
     5420,
     9865
+  ],
+  "crates/gravity/exec/src/admit/entry/start.rs": [
+    650,
+    2937
   ],
   "crates/gravity/exec/src/admit/explain.rs": [
     418,
@@ -12078,6 +12090,10 @@
   "crates/gravity/exec/src/runner/recheck.rs": [
     7051,
     13178
+  ],
+  "crates/gravity/exec/src/runner/scales.rs": [
+    310,
+    1074
   ],
   "crates/gravity/exec/src/runner/start_gates.rs": [
     3174,
@@ -18360,8 +18376,12 @@
     23060
   ],
   "crates/pl/plpgsql/src/exec.rs": [
-    60276,
-    237177
+    60023,
+    236895
+  ],
+  "crates/pl/plpgsql/src/exec/carry.rs": [
+    319,
+    579
   ],
   "crates/pl/plpgsql/src/gram_audit_b081_tests.rs": [
     1599,
