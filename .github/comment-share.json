@@ -1516,8 +1516,8 @@
     969
   ],
   "crates/_support/types/nodes/src/plannodes.rs": [
-    9786,
-    43783
+    9783,
+    43828
   ],
   "crates/_support/types/nodes/src/supportnodes.rs": [
     1896,
@@ -4824,8 +4824,8 @@
     4785
   ],
   "crates/backend/optimizer/plan/planner/src/lib.rs": [
-    4631,
-    24314
+    4274,
+    24184
   ],
   "crates/backend/optimizer/plan/planner/src/lone_rows.rs": [
     2736,
@@ -4890,6 +4890,10 @@
   "crates/backend/optimizer/plan/planner/src/ts_selfuncs.rs": [
     1596,
     5601
+  ],
+  "crates/backend/optimizer/plan/planner/src/written_scroll.rs": [
+    436,
+    1290
   ],
   "crates/backend/optimizer/util/clauses/src/classify.rs": [
     7324,
@@ -6263,6 +6267,10 @@
     1533,
     5240
   ],
+  "crates/backend/tcop/pquery/src/cursor_store.rs": [
+    1349,
+    6515
+  ],
   "crates/backend/tcop/pquery/src/stmt_list.rs": [
     881,
     3144
@@ -7488,8 +7496,8 @@
     20705
   ],
   "crates/backend/utils/mmgr/portalmem/src/lib.rs": [
-    12409,
-    46088
+    12317,
+    46013
   ],
   "crates/backend/utils/resowner/resowner/src/lib.rs": [
     6582,
@@ -14934,6 +14942,10 @@
   "crates/gravity/lowerv4/src/effects/raise_free.rs": [
     3312,
     5305
+  ],
+  "crates/gravity/lowerv4/src/effects/rereads.rs": [
+    476,
+    2214
   ],
   "crates/gravity/lowerv4/src/effects/user_fn.rs": [
     3915,
