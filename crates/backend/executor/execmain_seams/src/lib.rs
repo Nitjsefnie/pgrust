@@ -375,6 +375,12 @@ seam_core::seam!(
 );
 
 seam_core::seam!(
+    // does a second run of this plan under the same snapshot return the same
+    // rows in the same order, with no call a reader could see made again?
+    pub fn cursor_plan_rereads<'p, 'a>(pstmt: &'p PlannedStmt<'a>) -> bool
+);
+
+seam_core::seam!(
     // false ⇒ the portal store stands in for C's Material wrap.
     pub fn plan_supports_backward_scan<'p, 'a>(pstmt: &'p PlannedStmt<'a>) -> bool
 );

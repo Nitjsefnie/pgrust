@@ -1,0 +1,238 @@
+Parsed test spec with 2 sessions
+
+starting permutation: walk
+step walk: select ckn_walk();
+ ckn_walk
+---------
+202570000
+(1 row)
+
+
+starting permutation: open far current again current done
+step open: begin; declare k cursor for select a, left(b, 4) as b from ckn;
+step far: move 15000 in k; fetch 2 from k;
+    a|b   
+-----+----
+15001|8bd0
+15002|5496
+(2 rows)
+
+step current: update ckn set b = 'here' where current of k returning a, b;
+    a|b   
+-----+----
+15002|here
+(1 row)
+
+step again: move absolute 0 in k; fetch 2 from k;
+a|b   
+-+----
+1|c4ca
+2|c81e
+(2 rows)
+
+step current: update ckn set b = 'here' where current of k returning a, b;
+a|b   
+-+----
+2|here
+(1 row)
+
+step done: rollback;
+
+starting permutation: index far current again few done
+step index: set enable_seqscan = off; begin; declare k cursor for select a, left(b, 4) as b from ckn where a > 100;
+step far: move 15000 in k; fetch 2 from k;
+    a|b   
+-----+----
+15101|0bbf
+15102|575d
+(2 rows)
+
+step current: update ckn set b = 'here' where current of k returning a, b;
+    a|b   
+-----+----
+15102|here
+(1 row)
+
+step again: move absolute 0 in k; fetch 2 from k;
+  a|b   
+---+----
+101|38b3
+102|ec89
+(2 rows)
+
+step few: fetch 3 from k;
+  a|b   
+---+----
+103|6974
+104|c9e1
+105|65b9
+(3 rows)
+
+step done: rollback;
+
+starting permutation: open few write back current done
+step open: begin; declare k cursor for select a, left(b, 4) as b from ckn;
+step few: fetch 3 from k;
+a|b   
+-+----
+1|c4ca
+2|c81e
+3|eccb
+(3 rows)
+
+step write: update ckn set b = 'new' where a % 2 = 0; insert into ckn select g, 'more' from generate_series(20001, 20050) g; delete from ckn where a = 102;
+step back: fetch prior from k; fetch backward 5 from k; fetch 4 from k;
+a|b   
+-+----
+2|c81e
+(1 row)
+
+a|b   
+-+----
+1|c4ca
+(1 row)
+
+a|b   
+-+----
+1|c4ca
+2|c81e
+3|eccb
+4|a87f
+(4 rows)
+
+step current: update ckn set b = 'here' where current of k returning a, b;
+a|b   
+-+----
+4|here
+(1 row)
+
+step done: rollback;
+
+starting permutation: index few delete vacuum back current done
+step index: set enable_seqscan = off; begin; declare k cursor for select a, left(b, 4) as b from ckn where a > 100;
+step few: fetch 3 from k;
+  a|b   
+---+----
+101|38b3
+102|ec89
+103|6974
+(3 rows)
+
+step delete: delete from ckn where a between 101 and 110;
+step vacuum: vacuum ckn;
+step back: fetch prior from k; fetch backward 5 from k; fetch 4 from k;
+  a|b   
+---+----
+102|ec89
+(1 row)
+
+  a|b   
+---+----
+101|38b3
+(1 row)
+
+  a|b   
+---+----
+101|38b3
+102|ec89
+103|6974
+104|c9e1
+(4 rows)
+
+step current: update ckn set b = 'here' where current of k returning a, b;
+a|b
+-+-
+(0 rows)
+
+step done: rollback;
+
+starting permutation: open few last done
+step open: begin; declare k cursor for select a, left(b, 4) as b from ckn;
+step few: fetch 3 from k;
+a|b   
+-+----
+1|c4ca
+2|c81e
+3|eccb
+(3 rows)
+
+step last: reset temp_file_limit; fetch last from k; fetch backward 2 from k; fetch absolute 3 from k; fetch 0 from k;
+    a|b   
+-----+----
+20000|d979
+(1 row)
+
+    a|b   
+-----+----
+19999|64ce
+19998|5f4f
+(2 rows)
+
+a|b   
+-+----
+3|eccb
+(1 row)
+
+a|b   
+-+----
+3|eccb
+(1 row)
+
+step done: rollback;
+
+starting permutation: index few save write end undo back done
+step index: set enable_seqscan = off; begin; declare k cursor for select a, left(b, 4) as b from ckn where a > 100;
+step few: fetch 3 from k;
+  a|b   
+---+----
+101|38b3
+102|ec89
+103|6974
+(3 rows)
+
+step save: savepoint p;
+step write: update ckn set b = 'new' where a % 2 = 0; insert into ckn select g, 'more' from generate_series(20001, 20050) g; delete from ckn where a = 102;
+step end: reset temp_file_limit; move all in k; fetch prior from k; fetch next from k; fetch next from k; fetch prior from k;
+    a|b   
+-----+----
+20000|d979
+(1 row)
+
+a|b
+-+-
+(0 rows)
+
+a|b
+-+-
+(0 rows)
+
+    a|b   
+-----+----
+20000|d979
+(1 row)
+
+step undo: rollback to p;
+step back: fetch prior from k; fetch backward 5 from k; fetch 4 from k;
+    a|b   
+-----+----
+19999|64ce
+(1 row)
+
+    a|b   
+-----+----
+19998|5f4f
+19997|4372
+19996|b37f
+19995|3769
+19994|bfb9
+(5 rows)
+
+    a|b   
+-----+----
+19995|3769
+19996|b37f
+19997|4372
+19998|5f4f
+(4 rows)
+
+step done: rollback;

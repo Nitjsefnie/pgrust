@@ -452,6 +452,7 @@ pub fn CreatePortal(name: &str, allowDup: bool, dupSilent: bool) -> PgResult<Por
             // WS-CA wave-10 (cursors inc-2): store fields idle until
             // PortalStart's arming decision.
             cursorStoreArmed: false,
+            cursorLazy: false,
             cursorStore: TuplestoreHandle::NULL,
             cursorFillExhausted: false,
             currentOfEligible: None,
@@ -800,10 +801,8 @@ pub fn PortalDrop(portal: &Portal<'static>, isTopCommit: bool) -> PgResult<()> {
             p.status,
         )
     };
-    // WS-CA wave-10: the cursor store + tid sidecar die with the portal
-    // (contract §1.1 "dies at PortalDrop"; §2.5 "the store is discarded at
-    // portal cleanup"). Freed ahead of holdStore below; tuplestore_end closes
-    // any spill file.
+    // The cursor store and its tid sidecar die with the portal, ahead of
+    // holdStore below; tuplestore_end closes any spill file.
     let (cursor_store, cursor_tid_store) = {
         let mut p = portal.borrow_mut();
         p.cursorStoreArmed = false;

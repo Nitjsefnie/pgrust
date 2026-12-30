@@ -231,8 +231,8 @@ fn make_portal<'mcx>(mcx: Mcx<'mcx>, formats: &[i16]) -> Portal<'mcx> {
         portalPos: 0,
         creation_time: 0,
         visible: false,
-        // WS-CA wave-10 (cursors inc-2): mechanical literal completion only.
         cursorStoreArmed: false,
+        cursorLazy: false,
         cursorStore: TuplestoreHandle::NULL,
         cursorFillExhausted: false,
         currentOfEligible: None,

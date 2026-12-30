@@ -167,6 +167,10 @@ pub struct PortalData<'mcx> {
     /// PORTAL_ONE_SELECT. Armed portals never set
     /// EXEC_FLAG_REWIND|EXEC_FLAG_BACKWARD on the child (contract §3.1).
     pub cursorStoreArmed: bool,
+    /// The store is not filled yet: forward fetches go straight to the reader, and the first backward one runs the plan
+    /// again up to `portalPos` (pquery `settle_cursor`). Set by the opener for a cursor scrollable only by default;
+    /// PortalStart keeps it where the plan reads the same rows again (`cursor_plan_rereads`).
+    pub cursorLazy: bool,
     /// The §1.1 store for SCROLL-without-HOLD (inter_xact=false; dies at
     /// PortalDrop). SCROLL+HOLD portals use `holdStore` instead (created at
     /// first fill demand, PortalCreateHoldStore shape — contract §1.1).

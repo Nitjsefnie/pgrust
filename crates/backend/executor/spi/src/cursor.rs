@@ -194,6 +194,7 @@ fn cursor_open_internal(
                     && execmain::plan_implicit_scroll_ok(stmt_slice[0].planTree)
                 {
                     p.cursorOptions |= CURSOR_OPT_SCROLL;
+                    p.cursorLazy = true;
                 } else {
                     p.cursorOptions |= CURSOR_OPT_NO_SCROLL;
                 }

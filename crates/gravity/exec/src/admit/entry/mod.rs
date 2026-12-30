@@ -102,8 +102,8 @@ pub fn init_seams() {
     es::query_desc_foreign_explain::set(instrument::query_desc_foreign_explain);
     es::cursor_capture_current::set(instrument::cursor_capture_current);
     es::with_hook_qd::set(with_hook_qd);
-    let p = Prev { exec_current_of: es::exec_current_of::wrap(exec_current_of), cursor_plan_rewind_replays: es::cursor_plan_rewind_replays::wrap(cursor_plan_rewind_replays) };
-    let _ = PREV.set(p);
+    es::cursor_plan_rereads::set(|p| gravity_lowerv4::effects::rereads::rereads(p, &gravity_expr::PgCatalog, &|rel| lsyscache::get_rel_relam(rel).is_ok_and(|am| am == current_of::HEAP_TABLE_AM_OID)));
+    let _ = PREV.set(Prev { exec_current_of: es::exec_current_of::wrap(exec_current_of), cursor_plan_rewind_replays: es::cursor_plan_rewind_replays::wrap(cursor_plan_rewind_replays) });
 }
 
 /// The entry's handles have a zero low word (execmain's registry carried `idx + 1` there): `(gen << 52) | ((idx + 1) << 32)`.

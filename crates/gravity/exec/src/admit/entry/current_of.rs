@@ -180,7 +180,7 @@ fn heap_only(pstmt: &PlannedStmt<'_>, n: Option<Node<'_>>, heap: bool) -> bool {
     }
 }
 
-const HEAP_TABLE_AM_OID: Oid = 2;
+pub(super) const HEAP_TABLE_AM_OID: Oid = 2;
 
 /// A copy of `pstmt` in `mcx` whose root emits the capturable scan's `ctid` and `tableoid` after its own columns;
 /// `None` when a level cannot thread them (`shape` said it could: a defensive answer, the caller refuses).

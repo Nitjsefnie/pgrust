@@ -9,12 +9,10 @@ mod ordered;
 pub(crate) use ordered::{json_reparsed, json_text, ordered_fed, ordered_fed_acting};
 
 use gravity_decompose::ops::window::running::RunningDesc;
-use gravity_decompose::catalog::typefacts::FIRST_NORMAL_OID;
+use gravity_decompose::catalog::{expr_type::type_of, typefacts::FIRST_NORMAL_OID, IndexAm};
 use types_core::catalog::{RECORDARRAYOID, RECORDOID};
 use gravity_decompose::ops::shared::agg::{AGG_HASHED, AGG_MIXED, AGG_SORTED};
 use gravity_decompose::expr::kids;
-use gravity_decompose::catalog::expr_type::type_of;
-use gravity_decompose::catalog::IndexAm;
 use gravity_decompose::graph::KeyForm;
 use gravity_decompose::ops::shared::scan::BitmapPlan;
 use gravity_decompose::{IndexKey, Op};
@@ -39,6 +37,8 @@ pub(crate) mod user_fn;
 /// The visible half: may the user see a change of row order, of call order or count, or of which error (order_visible,
 /// calls_visible, error_visible). This file keeps the primitives they read.
 pub mod visible;
+/// Whether a plan run again returns its rows again (a cursor that keeps none).
+pub mod rereads;
 
 /// Fold order: a group's aggregates order-free, its min / max member kept on any walk (moved from graph.rs).
 pub mod fold;

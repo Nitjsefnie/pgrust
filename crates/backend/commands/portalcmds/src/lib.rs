@@ -148,6 +148,7 @@ pub fn PerformCursorOpen(
                 && execmain::plan_implicit_scroll_ok(plan.planTree)
             {
                 p.cursorOptions |= CURSOR_OPT_SCROLL;
+                p.cursorLazy = true;
             } else {
                 p.cursorOptions |= CURSOR_OPT_NO_SCROLL;
             }
@@ -275,6 +276,7 @@ pub fn PersistHoldablePortal(portal: &Portal<'static>) -> PgResult<()> {
         let hold_store = portal.borrow().holdStore;
         if portal.borrow().cursorStoreArmed {
             debug_assert!(scroll);
+            pquery::settle_cursor(portal)?;
             pquery::fill_portal_store_to(portal, 0)?;
             // Auto-held portals (plpgsql pin + intra-procedure COMMIT, the
             // HoldPinnedPortals class): the filled store is the
