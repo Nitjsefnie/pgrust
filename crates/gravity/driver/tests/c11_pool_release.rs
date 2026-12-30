@@ -47,6 +47,23 @@ fn minflt() -> u64 {
     rest.split(' ').nth(7).unwrap().parse().unwrap()
 }
 
+/// A reservation committed whole is live to its last run, whole runs or not.
+#[test]
+fn a_whole_commit_takes_the_last_run_live() {
+    let _one = on();
+    for reserve in [MIB + 4096, 5 * MIB, 5 * MIB + 4096, 6 * MIB - 1, 40 * MIB + 3 * 4096] {
+        let (mut r, _) = reservation_witness(RUN, reserve).expect("a pool reservation");
+        assert!(r.is_pool() && commit_witness(&mut r, reserve - RUN).is_some());
+        let p = std::ptr::NonNull::new(r.as_mut_ptr()).unwrap();
+        let runs = reserve.next_multiple_of(RUN);
+        // SAFETY: the region's own runs, not read again before `take_pages`
+        unsafe {
+            assert_eq!(pagepool::give_pages(p, 0, runs), runs, "{reserve}: a dead run");
+            pagepool::take_pages(p, 0, runs);
+        }
+    }
+}
+
 /// A region of `BYTES` from the pool, every page written.
 fn written() -> gravity_driver::RegionBuf {
     let mut r = try_region(BYTES).expect("a region");

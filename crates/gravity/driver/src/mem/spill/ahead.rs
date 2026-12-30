@@ -221,7 +221,8 @@ impl Plan {
                 let (mut off, end) = (f.raw_at(i) - base, f.raw_at(i + 1) - base);
                 rows.clear();
                 while off < end {
-                    let n = record_len(f.shape(), &raw[off..end]).filter(|n| *n <= end - off);
+                    let n = record_len(f.shape(), &raw[off..end])
+                        .filter(|n| (1..=end - off).contains(n));
                     rows.push((off, n.ok_or_else(short)?, f.row(i) + rows.len() as u64)); // alloc: Exec
                     off += rows[rows.len() - 1].1;
                 }

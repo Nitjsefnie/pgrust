@@ -552,9 +552,9 @@ impl RegionBuf {
         }
     }
 
-    /// pagepool P3: `[at, at + len)` of a pool region live again before it is written: every dead run touching it. `pool_dead`
-    /// gives only whole runs inside the region's `reserve` bytes (`give_pages` rounds inward), so those are the runs from the
-    /// range's first run to its last, clipped to the whole runs of `[ptr, ptr + reserve)` (a run the region shares with
+    /// pagepool P3: `[at, at + len)` of a pool region live again before it is written: every dead run touching it, from the
+    /// range's first run to its last, clipped to the block's whole runs: a reservation's is a span of whole superpages, all
+    /// its own (`pool_reserved` leaves it dead to its end); an allocation's ends with `reserve` (a run it shares with
     /// another block at either edge is never its to revive). Their contents are dirty or zero; no region reads a byte past
     /// its length unwritten.
     /// pppress card 13 (3): the bytes the pool put back on its in-use count (its dead or released runs made live).
@@ -564,10 +564,9 @@ impl RegionBuf {
         }
         let b = self.ptr.as_ptr() as usize;
         let lo = ((b + at) & !(POOL_RUN - 1)).max(b.next_multiple_of(POOL_RUN));
-        let hi = (b + at + len).next_multiple_of(POOL_RUN).min((b + self.reserve) & !(POOL_RUN - 1));
-        if hi <= lo {
-            return 0;
-        }
+        let own = if self.rw != 0 { self.reserve.next_multiple_of(OPEN_STEP) } else { self.reserve };
+        let hi = (b + at + len).next_multiple_of(POOL_RUN).min((b + own) & !(POOL_RUN - 1));
+        if hi <= lo { return 0 }
         // SAFETY: whole runs inside this region's block (`take_pages` takes its range's whole runs), before any write.
         unsafe { pagepool::take_pages_counted(self.ptr, lo - b, hi - lo) }.1
     }
