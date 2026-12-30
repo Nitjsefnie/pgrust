@@ -10,7 +10,9 @@ use core::{cell::Cell, ptr::null_mut};
 use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 use std::alloc::System;
 
+mod left;
 mod road;
+pub(crate) use left::thread_retained;
 pub(crate) const SMALL_MAX: usize = 1024;
 /// The most alignment the tier serves: blocks start 128 B into a 64 KiB-aligned run, at multiples of their size.
 pub(crate) const ALIGN_MAX: usize = 128;
@@ -73,7 +75,7 @@ pub(crate) struct Run {
     kind: u8,
     prev: usize,
     next: usize,
-    _p1: usize,
+    cut: usize,
     owner: AtomicU64,
     remote: AtomicU64,
     _p2: [u64; 6],
@@ -630,6 +632,7 @@ unsafe fn format(r: *mut Run, c: usize, id: u64, lazy: bool, kind: u8) {
         (*r).kind = kind;
         (*r).prev = 0;
         (*r).next = 0;
+        (*r).cut = 0;
         remote(r).store(0, Relaxed);
         owner(r).store(id, Relaxed);
     }
@@ -999,6 +1002,7 @@ unsafe fn release(r: *mut Run, c: usize) {
         } else {
             (*r).state = FLOAT;
             (*r).watch = NEVER;
+            (*r).cut = 0;
             owner(r).store(0, Relaxed);
             COUNTS.abandoned.fetch_add(1, Relaxed);
             abandoned((*r).kind, c).push(&Abandoned, index(r));
@@ -1280,46 +1284,6 @@ unsafe fn cut_tail(r: *mut Run) -> (usize, bool) {
     }
 }
 
-/// This thread's runs' touched bytes less their used blocks (remote frees not yet collected stay used). Walks the runs.
-pub(crate) fn thread_retained() -> usize {
-    let h = heap();
-    if h.state.get() != LIVE {
-        return 0;
-    }
-    // SAFETY: this heap's runs, read on their owner thread.
-    let one = |r: *mut Run| unsafe {
-        let touched = if (*r).lazy { ((*r).bump as usize).next_multiple_of(4096).min(RUN) } else { RUN };
-        touched.saturating_sub((*r).used as usize * (*r).size as usize)
-    };
-    let list = |head: &Cell<*mut Run>| {
-        let (h, mut sum) = (head.get(), 0);
-        let mut r = h;
-        while !r.is_null() {
-            sum += one(r);
-            // SAFETY: as above; the list is circular.
-            r = unsafe { (*r).next as *mut Run };
-            if r == h {
-                break;
-            }
-        }
-        sum
-    };
-    let mut sum = 0;
-    for c in 0..NCLS {
-        for r in [h.cur[c].get(), h.ccur[c].get()] {
-            if r != empty() {
-                sum += one(r);
-            }
-        }
-        sum += list(&h.partial[c]) + list(&h.full[c]);
-    }
-    let s = h.spare.get();
-    if !s.is_null() {
-        sum += one(s);
-    }
-    sum
-}
-
 /// The session's idle point: this thread's current cache runs leave it (onto the cache lists) and its pending remote
 /// frees go out, so nothing a cut empties waits on this thread. No allocation, no syscall.
 pub(crate) fn idle_point() {
@@ -1347,9 +1311,9 @@ pub(crate) fn flush_remote() -> usize {
     sweep_abandoned()
 }
 
-/// Abandoned runs whose blocks have all come home (by remote frees) back to the pool; the rest stay for adoption.
+/// Abandoned runs whose blocks have all come home (by remote frees) back to the pool; the rest stay, tails cut.
 pub(crate) fn sweep_abandoned() -> usize {
-    let mut n = 0;
+    let (mut n, mut cuts) = (0, left::CUTS);
     for (kind, c) in [GENERAL, CACHE].into_iter().flat_map(|k| (0..NCLS).map(move |c| (k, c))) {
         let stack = abandoned(kind, c);
         let mut cur = ab_take_all(stack, ab_lock(kind, c)).unwrap_or(NONE);
@@ -1363,6 +1327,7 @@ pub(crate) fn sweep_abandoned() -> usize {
                     give_run(r);
                     n += 1;
                 } else {
+                    left::cut_left(r, &mut cuts);
                     stack.push(&Abandoned, cur);
                 }
             }
