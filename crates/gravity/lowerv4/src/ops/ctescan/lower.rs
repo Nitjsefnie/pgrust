@@ -620,7 +620,7 @@ pub(crate) const LICENSED_LATE: &str = "a CTE whose plan reads a group or a wind
 pub(crate) fn plan_late(px: &Px<'_, '_>, k: usize) -> Late {
     let gx = px.gx;
     let inner: PgVec<'_, usize> = fed(gx, k).into_iter().filter(|&c| c != k && is_cte(gx, c)).flat_map(|c| fed(gx, c)).collect_in(px.mcx());
-    fed(gx, k).into_iter().filter(|q| !inner.contains(q)).map(|q| px.licensed_late(q)).max().unwrap_or(Late::No)
+    fed(gx, k).into_iter().filter(|q| !inner.contains(q)).map(|q| px.licensed_late(q, false)).max().unwrap_or(Late::No)
 }
 
 /// D4203: CTE `k`'s producers (its plan's pipelines but its own) all come before the statement's first emitting pipeline

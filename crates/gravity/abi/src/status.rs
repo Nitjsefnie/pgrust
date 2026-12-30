@@ -28,6 +28,9 @@ pub const fn raised(mask: u64) -> i64 {
     -((-ERROR) | (((mask & ((1 << RAISE_BITS) - 1)) as i64) << 8))
 }
 
+/// The error of a run that met more groups than its table of numbers takes.
+pub const TOO_MANY_GROUPS: &str = "gravity: more groups than the count of distinct values numbers";
+
 /// The raise codes an expression form leaves in the status word (`raised`): PostgreSQL's sqlstate
 /// and message per code, the incumbent's texts; `HOST` and `TABLE` carry no text of their own (the host's stashed error, or the faulting table entry's re-evaluation, names the error).
 pub mod raise {

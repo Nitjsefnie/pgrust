@@ -21,7 +21,8 @@ use gravity_kernels::table::route::owner_share;
 use gravity_program::cost::owner::{dense_pays, ROUND2_T1_MAX, RUNS_FLOOR_MAX};
 use gravity_program::cost::runtime::GRANT_FLOOR;
 use gravity_program::{OwnerDesc, WordsDesc, RUNS_TOP_HEAP, ACC_PAIRS, ACC_SLOT_BASE, CHECK_ADD, CHECK_CAST, CHECK_KEY_NULLABLE, CHECK_NEG, CHECK_NONE, CHECK_RSUB, CHECK_SUB, NULL_ARG_NONE, OBSERVE_KEY_FLAGGED, OBSERVE_NONE, TIE_FLAGS_NONE};
-use super::tags::Tags;
+use super::names::Names;
+use super::tags::{words, Tags};
 
 const P_TOPK: usize = 0;
 const P_ORDER: usize = 1;
@@ -41,11 +42,11 @@ const _: () = assert!(KEY_CHECK_KEYS <= 8);
 /// The NULL-argument flag `(word + 1, bit)` in `P_ORDER`'s top two bytes (0: none) and the three argument-fold slots
 /// (`slot + 1`, 0: none) in `P_BITS`'s bytes 1, 2 and 3 (M5 §4.5, D1279; `OwnerDesc::null_arg` / `arg_fold`); `P_ORDER`'s top bit
 /// the group-flags form (D500, `OwnerDesc::group_flags`).
-const NULL_ARG_SHIFT: u32 = 48;
+pub(super) const NULL_ARG_SHIFT: u32 = 48;
 /// The count form's tie flags word + 1 (`OwnerDesc::tie_flags`, 0: none) in the byte the distinct form keeps its
 /// NULL-argument word in: the form (`pair` 0 or not) names which.
 const TIE_FLAGS_SHIFT: u32 = NULL_ARG_SHIFT;
-const GROUP_FLAGS_BIT: u32 = 63;
+pub(super) const GROUP_FLAGS_BIT: u32 = 63;
 /// SRC-38 slice 2: the generic form (`pair` 0) folds key 0's least / greatest datum word into `OwnerTop::key_lo` / `key_hi`
 /// (`OwnerDesc::observe_key`, set by the lowering under an `Observe` proto for one integer key): `P_ORDER`'s bit 62, and
 /// bit 61 when the key's `(value, flags)` image skips the NULL group (`OBSERVE_KEY_FLAGGED`). The distinct form's
@@ -58,7 +59,7 @@ const P_FLAG_WORDS: usize = P_CHECK + 1;
 /// The count form's order word (`OwnerDesc::order`, an emit slot sort word; 0: the count descending) in `P_CHECK`'s
 /// bits 16..32, under the key check's word and raise code.
 const ORDER_WORD_SHIFT: u32 = 16;
-const ARG_FOLD_SHIFT: u32 = 8;
+pub(super) const ARG_FOLD_SHIFT: u32 = 8;
 /// The representatives' slot words past `P_SLOT` (kernels `pack_slot`'s words 1..`REP_WORDS`), at the params' tail.
 const P_SLOT_MORE: usize = P_CHECK + 2 + 2 * KEY_CHECK_KEYS;
 const _: () = assert!(P_SLOT_MORE + REP_WORDS - 1 == OWNER_PARAMS);
@@ -73,6 +74,7 @@ const _: () = assert!(P_FLOOR > P_FLAG_WORDS && P_FLOOR + 2 < P_SLOT_MORE);
 /// word (a distinct form has no key check, and keeps its flags words before it).
 const P_TAGS: usize = P_CHECK + 2;
 const _: () = assert!(P_TAGS > P_FLAG_WORDS && P_TAGS < P_FLOOR);
+const P_NAMES: usize = P_FLOOR; // `Names`' two words: a distinct form has no bound
 const MAX_RUNS: usize = T1_MAX_PARTS as usize;
 const DIR_OFF: usize = OWNERTOP_HDR;
 const RUN_OFF: usize = DIR_OFF + 8 * MAX_RUNS;
@@ -122,6 +124,7 @@ pub fn bind_dense_plain_at(d: &OwnerDesc, words: &mut [u64], spill_bits: u8, rec
             let top = d.runs_top_of().filter(|&(n, _, slot)| n >= 1 && n <= RUNS_TOP_HEAP && (slot as usize) < d.layout.nslots() && d.check.width == 0 && d.layout.slot_kind(slot as usize) == SlotKind::Count);
             let bound = |dense: Option<(i64, i64)>| {
                 let mut f = owner_fns_at(d, bits, dense, parallel);
+                [f.params[P_NAMES], f.params[P_NAMES + 1]] = d.names.map_or([0; 2], |n| Names::words(n, words));
                 if let Some((off, lo, hi)) = floor {
                     (f.params[P_FLOOR], f.params[P_FLOOR + 1], f.params[P_FLOOR + 2]) = (off as u64 + 1, lo as u64, hi as u64);
                 }
@@ -338,8 +341,8 @@ pub fn distinct_fns_dense(d: &OwnerDesc, spill_bits: u8, dense: Option<(i64, i64
     let mut p = [0u64; OWNER_PARAMS];
     p[P_TOPK] = d.topk as u64 | (dw & 0xffff_ffff) << 32;
     let order = if count { ORDER_BY_COUNT } else if d.order_slot == ORDER_KEY { ORDER_BY_KEY } else { 0 };
-    p[P_ORDER] = order | (d.pair as u64) << 8 | (d.groups as u64) << 16 | null_arg_word(d);
-    p[P_BITS] = if spill_bits == 0 { DEFAULT_BITS } else { spill_bits } as u64 | (dw >> 32) << 32 | arg_fold_word(d);
+    p[P_ORDER] = order | (d.pair as u64) << 8 | (d.groups as u64) << 16 | words::null_arg(d);
+    p[P_BITS] = if spill_bits == 0 { DEFAULT_BITS } else { spill_bits } as u64 | (dw >> 32) << 32 | words::arg_fold(d);
     put_slot(&mut p, d);
     let words: [u64; LAYOUT_WORDS] = d.layout.words();
     p[P_LAYOUT..P_ACC].copy_from_slice(&words);
@@ -386,14 +389,6 @@ const fn dense_bytes(span: u32, entries: usize, acc: usize) -> usize {
     dense_idx_bytes(span, entries) + span as usize * acc
 }
 
-fn null_arg_word(d: &OwnerDesc) -> u64 {
-    if d.null_arg.0 == NULL_ARG_NONE { 0 } else { (d.null_arg.0 as u64 + 1) << NULL_ARG_SHIFT | (d.null_arg.1 as u64) << (NULL_ARG_SHIFT + 8) | (d.group_flags as u64) << GROUP_FLAGS_BIT }
-}
-
-fn arg_fold_word(d: &OwnerDesc) -> u64 {
-    d.arg_fold.iter().enumerate().filter(|(_, s)| **s != NULL_ARG_NONE).fold(0, |w, (i, s)| w | (*s as u64 + 1) << (ARG_FOLD_SHIFT + 8 * i as u32))
-}
-
 /// The pair's NULL-argument flag is set: it adds nothing to the pair count and folds no argument.
 #[inline(always)]
 unsafe fn flagged(q: *const u8, null_arg: Option<(usize, u8)>) -> bool {
@@ -425,6 +420,7 @@ const ACC_KEYS_MAX: usize = u8::MAX as usize;
 #[inline(always)]
 unsafe fn acc_keys<'a>(p: &Params, q: *const u8, nk: usize, buf: &'a mut [u64; ACC_KEYS_MAX]) -> &'a [u64] {
     match p.null_arg.filter(|_| p.group_flags) {
+        _ if p.names.is_some() => p.names.map_or(&[], |n| core::slice::from_raw_parts(n.at(q), nk)),
         Some((w, b)) => {
             let (first, carried) = p.flag_words;
             let g = nk - carried;
@@ -443,7 +439,7 @@ unsafe fn acc_keys<'a>(p: &Params, q: *const u8, nk: usize, buf: &'a mut [u64; A
 /// in the tagged form the pair counted into its tag's slot (`tag_slot`) and the riders of tag-0 pairs alone.
 #[inline(always)]
 unsafe fn note_pair(p: &Params, a: &Rec<'_>, q: *const u8, ns: usize) -> Result<(), FloatOverflow> {
-    let w = *(q as *const u64).add(p.acc.nkeys() - p.flag_words.1);
+    let w = *(q as *const u64).add(if p.names.is_some() { 0 } else { p.acc.nkeys() - p.flag_words.1 });
     if !flagged(q, p.null_arg) {
         a.add_count(p.tags.map_or(ACC_PAIRS as usize, |t| t.slot(w)), 1);
         for s in p.arg_fold.into_iter().flatten() {
@@ -935,6 +931,7 @@ unsafe fn distinct_reduce(params: *const u64, owner: *mut u8, table: *const Hash
         let a = Rec::at(d, &acc);
         if a.count(0) == 0 {
             a.add_count(0, 1);
+            p.names.inspect(|n| n.represent(&a, q, nk));
         }
         if note_pair(&p, &a, q, ns).is_err() {
             return FloatOverflow::STATUS;
@@ -1052,7 +1049,7 @@ fn owner_fns_at(d: &OwnerDesc, spill_bits: u8, dense: Option<(i64, i64)>, parall
         // one round where the form is declared (lower.md §15.9): the plain set without riding slots, the pair set partitioned by its group words
         let gw = d.layout.nkeys() - d.pair as usize;
         let declared = if gw == 0 { d.acc.nslots() == ACC_SLOT_BASE as usize } else { d.layout.pkeys as usize == gw && parallel };
-        if declared && !d.group_flags && d.tags.0 == NULL_ARG_NONE && d.order_slot != ORDER_KEY && (d.topk == 0 || d.order_slot == ACC_PAIRS) {
+        if declared && !d.group_flags && d.names.is_none() && d.tags.0 == NULL_ARG_NONE && d.order_slot != ORDER_KEY && (d.topk == 0 || d.order_slot == ACC_PAIRS) {
             return gravity_hosts::ops::group::distinct_fold::distinct_fold_fns_desc(d, spill_bits);
         }
         return distinct_fns_dense(d, spill_bits, dense);
@@ -1105,6 +1102,7 @@ struct Params {
     arg_fold: [Option<usize>; 3],
     /// The tagged distinct form's first tag slot (`OwnerDesc::tags`, `P_TAGS`).
     tags: Option<Tags>,
+    names: Option<Names>,
     group_flags: bool,
     /// The group-flags form's `(the pair's first flags word, the flags words the accumulator carries)`; `(0, 0)` outside it.
     flag_words: (usize, usize),
@@ -1169,10 +1167,11 @@ unsafe fn params_of(p: *const u64) -> Params {
     let group_flags = pair != 0 && w[P_ORDER] >> GROUP_FLAGS_BIT != 0;
     let flag_words = if group_flags { (w[P_FLAG_WORDS] as u8 as usize, (w[P_FLAG_WORDS] >> 8) as u8 as usize) } else { (0, 0) };
     let tags = if pair != 0 { Tags::read(w[P_TAGS]) } else { None };
+    let names = if pair != 0 { Names::read(w[P_NAMES], w[P_NAMES + 1]) } else { None };
     let order_word = w[P_CHECK] >> ORDER_WORD_SHIFT & 0xffff;
     let floor = (pair == 0 && order != ORDER_BY_COUNT && w[P_TOPK] as u32 == 0 && w[P_FLOOR] != 0).then(|| ((w[P_FLOOR] as u32 - 1) as usize, w[P_FLOOR + 1] as i64, w[P_FLOOR + 2] as i64));
     let top = floor.and_then(|_| (w[P_FLOOR] >> 32 & 0x7fff_ffff != 0).then(|| ((w[P_FLOOR] >> 32 & 0x7fff_ffff) as usize, w[P_FLOOR] >> 63 != 0)));
-    Params { n: w[P_TOPK] as u32 as usize, ordered: order == ORDER_BY_KEY, count, bits: w[P_BITS] as u8, rec: layout.size() as usize, layout, reps: slot_reps(w), pair, groups, acc, dense, null_arg, arg_fold: [fold(0), fold(1), fold(2)], tags, group_flags, flag_words, tie_flags, tie_text, check, order: order_word, floor, top }
+    Params { n: w[P_TOPK] as u32 as usize, ordered: order == ORDER_BY_KEY, count, bits: w[P_BITS] as u8, rec: layout.size() as usize, layout, reps: slot_reps(w), pair, groups, acc, dense, null_arg, arg_fold: [fold(0), fold(1), fold(2)], tags, names, group_flags, flag_words, tie_flags, tie_text, check, order: order_word, floor, top }
 }
 
 const fn count_table_off(n: usize, rec: usize) -> usize {

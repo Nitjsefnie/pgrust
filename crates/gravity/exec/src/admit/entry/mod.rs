@@ -951,16 +951,8 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     // counted start's and the whole reader's after a declined one (`run_counted`), a plan-order start
     let _zone = with_desc(h, |qd| qd.zoned.then(|| ZoneScope::enter(qd.plannedstmt() as *const PlannedStmt<'static> as usize)));
     let _nested = Nesting::enter(nested_now());
-    let mut r = start_ours(h, eflags);
-    if r.is_ok() && with_desc(h, unserve_unrestartable) {
-        r = crate::runner::plan_order(|| start_ours(h, eflags));
-        // no plan-order form of its shape: the licensed program runs after all, and an error its departure raises, which
-        // no second run can answer, is a refusal then (`unrechecked`)
-        if r.as_ref().is_err_and(|e| crate::runner::refusal_of(e).is_some()) {
-            r = gravity_decompose::effects::unscaled(|| start_ours(h, eflags));
-        }
-    }
-    r
+    let r = start_ours(h, eflags);
+    if r.is_ok() && with_desc(h, unserve_unrestartable) { start_unlicensed(h, eflags) } else { r }
 }
 
 /// D421 / D2281: the identity copy of `pstmt` (its root emitting the capturable scan's row identity), in the desc's

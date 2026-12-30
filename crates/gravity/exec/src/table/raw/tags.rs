@@ -40,6 +40,29 @@ impl Tags {
     }
 }
 
+/// A distinct form's NULL argument and argument folds, as the owner's words hold them.
+pub(super) mod words {
+    use crate::table::owner::{ARG_FOLD_SHIFT, GROUP_FLAGS_BIT, NULL_ARG_SHIFT};
+    use gravity_program::{OwnerDesc, NULL_ARG_NONE};
+
+    pub fn null_arg(d: &OwnerDesc) -> u64 {
+        let (word, bit) = (d.null_arg.0 as u64, d.null_arg.1 as u64);
+        if d.null_arg.0 == NULL_ARG_NONE {
+            return 0;
+        }
+        let flags = (d.group_flags as u64) << GROUP_FLAGS_BIT;
+        (word + 1) << NULL_ARG_SHIFT | bit << (NULL_ARG_SHIFT + 8) | flags
+    }
+
+    pub fn arg_fold(d: &OwnerDesc) -> u64 {
+        let set = d.arg_fold.iter().enumerate();
+        set.filter(|(_, s)| **s != NULL_ARG_NONE)
+            .fold(0, |w, (i, s)| {
+                w | (*s as u64 + 1) << (ARG_FOLD_SHIFT + 8 * i as u32)
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

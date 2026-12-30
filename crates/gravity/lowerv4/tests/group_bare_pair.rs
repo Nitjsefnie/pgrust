@@ -19,3 +19,17 @@ fn two_counts_alone_keep_no_count_beside_their_pairs() {
     assert_eq!(bare.0, 24);
     assert!(ridden.0 >= 40, "a sum and a count more: {ridden:?}");
 }
+
+#[test]
+fn pairs_of_texts_hold_their_groups_number() {
+    let (one, two) = (pair("numbered-pair.plan"), pair("numbered-pairs.plan"));
+    assert_eq!((one.0, two.0), (16, 8));
+    let again = gravity_decompose::effects::unscaled(|| pair("numbered-pair.plan"));
+    assert!(again.0 >= 64, "the texts' words: {again:?}");
+    assert_eq!(one.1, again.1, "the accumulator the emit reads");
+    let arm = pair("numbered-arm.plan");
+    assert!(
+        arm.0 >= 64,
+        "no second run after another arm's rows: {arm:?}"
+    );
+}

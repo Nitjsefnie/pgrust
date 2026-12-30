@@ -41,7 +41,7 @@ fn rows(n: usize, lo: i64, span: u64, dom: u64, seed: u64) -> Vec<Row> {
 }
 
 /// A group as the accumulator holds it: the key, the pairs, then the riding slots as `i128`s (an average as its sum and its count).
-type Group = (i64, i64, Vec<i128>);
+pub(crate) type Group = (i64, i64, Vec<i128>);
 
 fn oracle(rows: &[Row], slots: bool) -> Vec<Group> {
     let mut seen = std::collections::BTreeSet::new();
@@ -666,13 +666,13 @@ fn the_bind_reads_the_domain_from_the_declared_words() {
 }
 
 /// A pair as the phase-1 loop leaves it for M5 §4.5's forms: the key words (the flag word last) and the riding count.
-struct Flagged {
-    keys: Vec<u64>,
-    rows: i64,
+pub(crate) struct Flagged {
+    pub keys: Vec<u64>,
+    pub rows: i64,
 }
 
 /// `own_by` over explicit pairs: round 1 by the pair hash over every key word, round 2 by the group hash; per owner its kept records or runs.
-fn own_flagged(d: &OwnerDesc, fns: &OwnerFns, pairs: &[Flagged], pbits: u8, w: usize, bytes: usize) -> Vec<Vec<Group>> {
+pub(crate) fn own_flagged(d: &OwnerDesc, fns: &OwnerFns, pairs: &[Flagged], pbits: u8, w: usize, bytes: usize) -> Vec<Vec<Group>> {
     let (pair, acc) = (d.layout, d.acc);
     let p = fns.params.as_ptr();
     assert!(bytes as u64 >= (fns.min_bytes)(p, 1, u64::MAX), "the region holds the floor");

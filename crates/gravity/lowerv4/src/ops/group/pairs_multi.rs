@@ -18,7 +18,7 @@ use gravity_decompose::ops::shared::agg::{FinalForm, GroupDecl, NONE};
 use gravity_expr::emit::hash::{emit_image, emit_key_hash, KeyPart};
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{IntBinOp, IntCond, Type, Value};
-use gravity_program::{OwnerDesc, Pipeline, WordsDesc, MAX_REPS, REP_NONE};
+use gravity_program::{GroupNames, OwnerDesc, Pipeline, WordsDesc, MAX_REPS, REP_NONE};
 
 use crate::admit::refusal::Reason;
 use crate::face::end::EndMech;
@@ -27,6 +27,7 @@ use crate::frame::open::OpenWords;
 use crate::frame::px::Px;
 use crate::frame::row::{Carry, RowVals};
 use crate::frame::stop::Exits;
+use crate::ops::group::names::{self, Names};
 use crate::ops::agg::hashagg::{AccAt, GroupRec, KeyVal};
 use crate::table::face::{Domain, KeyShape, TableDecl, TableMech};
 use crate::table::keyimg::ImageWords;
@@ -61,7 +62,7 @@ pub(crate) struct Tagged {
 }
 
 /// Clear of the breaker's moving bit, the tag and the argument.
-const LIVE: u64 = 1 << 62;
+pub(crate) const LIVE: u64 = 1 << 62;
 
 impl Tagged {
     pub(crate) fn of(arena: gravity_program::ArenaRef, rec: &GroupRec<'_, '_>) -> Tagged {
@@ -117,23 +118,43 @@ impl Tagged {
 
 /// The tagged end (pairs.rs `make` boxes it with its other ends).
 pub(crate) fn make<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, g: &'g GroupDecl<'p>, node: i32) -> MultiEnd<'g, 'p> {
-    let mut rec = GroupRec::new(px, g);
+    let rec = GroupRec::new(px, g);
     if rec.hosted || rec.layout.partition_keys() < rec.layout.nkeys() {
         bug(node, "a tagged DISTINCT group with hosted states or a partitioned record");
     }
-    rec.compile_args(px, false);
     let tagged = Tagged::of(px.arena, &rec);
-    (rec.image, rec.layout) = (Some(rec.layout), tagged.pair);
-    let mut t = TableDecl { image_words: tagged.pair.nkeys() as u16, record_bytes: tagged.pair.size() - 8 * tagged.pair.nkeys() as u32, expect: None, depth: Depth::TOP, life: rec.home, layout: tagged.pair, state_off: 0, key: KeyShape { code: None, dense: None, domain: Domain::Unknown }, facts: 0, copies: crate::table::emit_key::copy_slots(&rec) };
+    let names = names::of(px, k, &rec, &tagged);
+    fires::fire("agg.distinct_multi_grouped"); // shapecheck fire signal: the tagged pair end
+    end(px, k, rec, tagged, names)
+}
+
+/// The end of a group with one DISTINCT argument, where its pairs hold their group's number (names.rs).
+pub(crate) fn numbered<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, g: &'g GroupDecl<'p>) -> Option<MultiEnd<'g, 'p>> {
+    let one = g.keys.iter().filter(|k| k.resno == 0).count() == 1 && !g.aggs.iter().any(|a| matches!(a.final_, FinalForm::PairFold | FinalForm::Distinct));
+    if !one || blocked(g) || g.keys.len() > 63 || g.keys.iter().all(|k| k.rep == NONE) || crate::ops::sort::topn::lower::count_top_of(px, k).is_some() {
+        return None;
+    }
+    let rec = GroupRec::new(px, g);
+    let tagged = Tagged::of(px.arena, &rec);
+    let names = names::of(px, k, &rec, &tagged)?;
+    Some(end(px, k, rec, tagged, Some(names)))
+}
+
+fn end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, mut rec: GroupRec<'g, 'p>, tagged: Tagged, names: Option<Names>) -> MultiEnd<'g, 'p> {
+    let (g, node) = (rec.g, rec.node);
+    rec.compile_args(px, false);
+    names.iter().for_each(|n| n.hold(px, k));
+    let pair = names.as_ref().map_or(tagged.pair, |n| n.pair);
+    (rec.image, rec.layout) = (Some(rec.layout), pair);
+    let mut t = TableDecl { image_words: pair.nkeys() as u16, record_bytes: pair.size() - 8 * pair.nkeys() as u32, expect: None, depth: Depth::TOP, life: rec.home, layout: pair, state_off: 0, key: KeyShape { code: None, dense: None, domain: Domain::Unknown }, facts: 0, copies: crate::table::emit_key::copy_slots(&rec) };
     t.facts = crate::table::size::declare_facts(px, k, &t, 0);
     // D2988: a table reopened per rescan opens at the planner's estimate
     if crate::rerun::sets::in_owner_set(px.gx, k) {
         t.expect = Some(g.groups).filter(|&n| n > 0);
     }
     let table = crate::table::face::table(&node, &t);
-    let dense = crate::ops::group::pairs::dense_of(px, g);
-    fires::fire("agg.distinct_multi_grouped"); // shapecheck fire signal: the tagged pair end
-    MultiEnd { rec, t, table, tagged, dense }
+    let dense = if names.is_some() { None } else { crate::ops::group::pairs::dense_of(px, g) };
+    MultiEnd { rec, t, table, tagged, names, dense }
 }
 
 pub(crate) struct MultiEnd<'g, 'p> {
@@ -141,24 +162,69 @@ pub(crate) struct MultiEnd<'g, 'p> {
     t: TableDecl,
     table: &'static dyn TableMech,
     tagged: Tagged,
+    names: Option<Names>,
     /// V4R-194: the one group key's dense domain (pairs.rs `dense_of`).
     dense: Option<(i16, u16)>,
 }
 
 impl<'p> MultiEnd<'_, 'p> {
+    /// The flags word of `img`'s first `keys` keys.
+    fn key_flags(&self, b: &mut FunctionBuilder<'_>, img: &ImageWords, keys: usize) -> Value {
+        let f = *img.words.words.last().unwrap_or_else(|| bug(self.rec.node, "a nullable image without its flags word"));
+        let mask = b.iconst(Type::I64, ((1u64 << keys) - 1) as i64);
+        b.int_bin(IntBinOp::And, f, mask)
+    }
+
+    /// The number of the group of `row`, whose image is `img`, at its place in a pair's word.
+    fn number(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, img: &ImageWords) -> Option<Value> {
+        let names = self.names.as_ref()?;
+        let mut words = img.words.words[..self.tagged.gw].to_vec(); // alloc: Program
+        if self.tagged.flags {
+            words.push(self.key_flags(b, img, self.tagged.gk)); // alloc: Program
+        }
+        let n = names.number(b, env, &self.rec, row, &words);
+        let place = b.iconst(Type::I64, i64::from(GroupNames::NUMBER_SHIFT));
+        Some(b.int_bin(IntBinOp::Shl, n, place))
+    }
+
+    /// Tag `t`'s pair in the group numbered `n`: the number, the tag and whether the argument is NULL in one word, with
+    /// the argument where it fits.
+    fn numbered(&self, b: &mut FunctionBuilder<'_>, env: &Env, img: &ImageWords, t: usize, n: Value, live: u64) -> ImageWords {
+        let Tagged { gk, w, flags, packed, .. } = self.tagged;
+        let (at, len) = self.rec.key_words(gk + t);
+        let own = b.const_raw(Type::I64, (t as u64) << 32 | live);
+        let mut word = b.int_bin(IntBinOp::Or, n, own);
+        if flags && t == 0 {
+            let f = self.key_flags(b, img, gk + 1);
+            let (down, up) = (b.iconst(Type::I64, gk as i64), b.iconst(Type::I64, i64::from(GroupNames::NULL_BIT)));
+            let f = b.int_bin(IntBinOp::Ushr, f, down);
+            let f = b.int_bin(IntBinOp::Shl, f, up);
+            word = b.int_bin(IntBinOp::Or, word, f);
+        }
+        let mut words = vec![word]; // alloc: Program
+        if packed {
+            let low = b.const_raw(Type::I64, u64::from(u32::MAX));
+            let low = b.int_bin(IntBinOp::And, img.words.words[at], low);
+            words[0] = b.int_bin(IntBinOp::Or, word, low);
+        } else {
+            words.extend_from_slice(&img.words.words[at..at + len]); // alloc: Program
+            words.resize(1 + w, env.zero); // alloc: Program
+        }
+        ImageWords::plain(gravity_expr::emit::hash::ImageValues { words }, img.exact)
+    }
+
     /// Tag `t`'s pair over the image `img` of every key (`keys` its cells): the group words, the tag, the argument's words
     /// padded with 0 to the widest, the flags word with the group keys' bits (and the argument's on tag 0).
-    fn pair(&self, b: &mut FunctionBuilder<'_>, env: &Env, img: &ImageWords, t: usize) -> ImageWords {
+    fn pair(&self, b: &mut FunctionBuilder<'_>, env: &Env, img: &ImageWords, t: usize, n: Option<Value>) -> ImageWords {
+        if let Some((n, names)) = n.zip(self.names.as_ref()) {
+            return self.numbered(b, env, img, t, n, names.live);
+        }
         let Tagged { gk, gw, w, flags, .. } = self.tagged;
         let (at, n) = self.rec.key_words(gk + t);
         let src = &img.words.words;
         let mut tag = [b.iconst(Type::I64, (t as i64) << if self.tagged.packed { 32 } else { 0 } | self.tagged.live as i64)];
         let pad = [env.zero; 256];
-        let fw = flags.then(|| {
-            let f = *src.last().unwrap_or_else(|| bug(self.rec.node, "a nullable image without its flags word"));
-            let mask = b.iconst(Type::I64, ((1u64 << (gk + (t == 0) as usize)) - 1) as i64);
-            b.int_bin(IntBinOp::And, f, mask)
-        });
+        let fw = flags.then(|| self.key_flags(b, img, gk + (t == 0) as usize));
         // the parts in order (none nullable: emit_image only joins their words)
         fn part(words: &[Value]) -> KeyPart<'_> {
             KeyPart { words, null: None }
@@ -195,14 +261,19 @@ impl<'p> MultiEnd<'_, 'p> {
     }
 
     /// The row's tag-0 pair: upserted, opened, every rider stepped into it.
-    fn tag0(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, img: &ImageWords) {
-        let pair = self.pair(b, env, img, 0);
+    fn tag0(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, row: &RowVals, img: &ImageWords, n: Option<Value>) {
+        let pair = self.pair(b, env, img, 0, n);
         let h = emit_key_hash(b, &pair.words);
         env.rec_window = None;
         let (rec, fresh) = self.table.upsert(b, env, &self.t, &pair, h);
         let window = env.rec_window.take();
-        let reps = crate::table::emit_group::rep_words(&self.rec, b, env, row);
-        let reps = crate::table::emit_key::keep_datums(&self.rec, b, env, row, fresh, &self.t, reps);
+        // a numbered group's representatives are its entry's
+        let reps = if n.is_some() {
+            mcx::PgVec::new_in(env.mcx)
+        } else {
+            let reps = crate::table::emit_group::rep_words(&self.rec, b, env, row);
+            crate::table::emit_key::keep_datums(&self.rec, b, env, row, fresh, &self.t, reps)
+        };
         self.open_rec(b, env, rec, fresh, &reps);
         let images = self.rec.images(b, env, &self.t);
         let zeroed = core::mem::replace(&mut env.rec_zeroed, true);
@@ -214,7 +285,7 @@ impl<'p> MultiEnd<'_, 'p> {
     }
 
     /// Tag `t`'s pair upserted (nothing folds) unless the argument's cell `kv` is NULL.
-    fn tag(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, img: &ImageWords, kv: &KeyVal, t: usize) {
+    fn tag(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, img: &ImageWords, kv: &KeyVal, t: usize, n: Option<Value>) {
         let l_next = b.create_block(&[]);
         if let Some(n) = kv.2 {
             let l_do = b.create_block(&[]);
@@ -222,7 +293,7 @@ impl<'p> MultiEnd<'_, 'p> {
             b.switch_to(l_do);
         }
         env.aside(|env| {
-            let pair = self.pair(b, env, img, t);
+            let pair = self.pair(b, env, img, t, n);
             let h = emit_key_hash(b, &pair.words);
             env.rec_window = None;
             self.table.upsert(b, env, &self.t, &pair, h);
@@ -251,9 +322,10 @@ impl EndMech for MultiEnd<'_, '_> {
         let out = b.int_bin(IntBinOp::Add, row.carry.out, one);
         let keys = self.rec.key_vals(b, env, row);
         let img = self.rec.image_of(b, env, &keys);
-        self.tag0(b, env, row, &img);
+        let n = self.number(b, env, row, &img);
+        self.tag0(b, env, row, &img, n);
         for t in 1..self.tagged.tags {
-            self.tag(b, env, &img, &keys[self.tagged.gk + t], t);
+            self.tag(b, env, &img, &keys[self.tagged.gk + t], t, n);
         }
         Carry::new(out, env.mcx)
     }
@@ -275,8 +347,15 @@ impl EndMech for MultiEnd<'_, '_> {
     /// where the flags word is kept (the tag-0 argument's NULL bit `gk`), each further tag counted into its own slot.
     fn pipeline_desc(&self, px: &Px<'_, '_>, _k: usize, d: Pipeline) -> Pipeline {
         let Tagged { pair, gk, gw, flags, .. } = self.tagged;
-        let (acc, first) = self.tagged.acc(px.arena);
         let groups = self.rec.g.groups.min(u32::MAX as u64) as u32;
+        if let Some(n) = &self.names {
+            let one = self.rec.image.as_ref().filter(|_| self.tagged.tags == 1);
+            // one argument's accumulator is the plain form's (frame/pairs_view.rs `view`)
+            let (acc, first) = one.map_or_else(|| self.tagged.acc(px.arena), |l| OwnerDesc::accumulator_folded(px.arena, l, self.tagged.w as u8, &[], flags));
+            let o = OwnerDesc::numbered(n.pair, acc, groups, n.desc);
+            return Pipeline { words: None, ..d }.owner(if one.is_some() { o } else { o.tagged(first, 32) });
+        }
+        let (acc, first) = self.tagged.acc(px.arena);
         let mut o = OwnerDesc::distinct(pair, acc, (pair.nkeys() - acc.nkeys()) as u8, groups, ORDER_NONE, 0, [(REP_NONE, 0); MAX_REPS]);
         if flags {
             let fw = (gw + self.tagged.words()) as u8;

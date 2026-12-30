@@ -195,6 +195,9 @@ fn make<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
         if !crate::graph::order_free(g) { // D859: PG's GroupAggregate over Sort(keys, arg) feeds every aggregate in that order
             shape(node, "a rider whose value reads the row order beside a DISTINCT");
         }
+        if let Some(m) = crate::ops::group::pairs_multi::numbered(px, k, g) {
+            return mcx::pg_box_dyn!(px.mcx(), PairEnd { inner: Inner::Multi(m) } => dyn EndMech + 'g);
+        }
         let mut pair = pair_of(px.gx, g, node);
         let inner = (crate::frame::iface::kind_impl::<EndMaker>(&node, KindId::KeyedHashagg).0)(px, k);
         pair.dense = dense_of(px, g);

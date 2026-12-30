@@ -5,6 +5,7 @@ pub mod fold_jit;
 pub(crate) mod fold_entries;
 pub mod image;
 pub(crate) mod img_reclaim;
+pub mod names;
 pub mod owner_fold;
 pub mod params;
 pub mod route;

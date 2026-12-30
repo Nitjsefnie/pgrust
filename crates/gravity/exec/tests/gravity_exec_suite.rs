@@ -63,5 +63,7 @@ mod t_table_owner;
 mod t_table_owner_dense;
 #[path = "table_owner_key_check.rs"]
 mod t_table_owner_key_check;
+#[path = "table_owner_numbered.rs"]
+mod t_table_owner_numbered;
 #[path = "table_owner_observe_key.rs"]
 mod t_table_owner_observe_key;

@@ -4,6 +4,7 @@ pub(crate) mod distinct_plain;
 pub(crate) mod distinct_total;
 pub(crate) mod group_distinct;
 pub(crate) mod lower;
+pub(crate) mod names;
 pub(crate) mod pairs;
 pub(crate) mod pairs_multi;
 pub(crate) mod premise;

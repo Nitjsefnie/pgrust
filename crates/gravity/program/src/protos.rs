@@ -222,10 +222,10 @@ kinds! {
     /// host call takes the handle (`m6_user_fp`, `m6_user_class`, the per-row collisions', a hashed IN list's set), so no
     /// class or representative outlives the run that made it. One per program, declared once its functions call one.
     UserKeys = 6, "keys.user";
-    /// runs.emit_runs (D3024 (b)): the run table of `pipeline`, a group emit that sorts its groups in place and runs wide
-    /// (kernels table/emit.rs `RUNS_*`), laid zeroed per execution behind handle word `words.base`: each claim's top files
-    /// its sorted run at the entry of the slice the claim started at; the top's drain merges them (`agg_merge_runs`).
+    /// runs.emit_runs (D3024 (b)): the run table of `pipeline`, a sorted wide group emit (exec ops/agg/emit_runs.rs).
     EmitRuns = 3, "runs.emit_runs";
+    /// groups.names: `pipeline`'s workers number their groups in a table (exec table/numbers.rs), an entry `arg` words.
+    GroupNames = 6, "groups.names";
 }
 
 /// `ProtoKind::Verdicts`'s enables (`Proto::arg`): the host verdicts a scan site takes.

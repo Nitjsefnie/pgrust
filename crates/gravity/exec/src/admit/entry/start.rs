@@ -73,3 +73,23 @@ pub(super) fn unserve_unrestartable(qd: &mut QueryDesc) -> bool {
     qd.state = State::Created;
     true
 }
+
+pub(super) fn start_unlicensed(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
+    let start = || gravity_decompose::effects::unscaled(|| start_ours(h, eflags));
+    let refused = |r: &PgResult<()>| {
+        r.as_ref()
+            .is_err_and(|e| crate::runner::refusal_of(e).is_some())
+    };
+    let r = start(); // ends a licence for statistics
+    let licensed = r.is_ok() && with_desc(h, unserve_unrestartable);
+    if !licensed && !refused(&r) {
+        return r;
+    }
+    let r = crate::runner::plan_order(|| start_ours(h, eflags));
+    // its departure's error is a refusal then (`unrechecked`)
+    if refused(&r) {
+        start()
+    } else {
+        r
+    }
+}

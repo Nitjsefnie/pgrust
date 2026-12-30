@@ -595,11 +595,11 @@ impl<'g, 'p> Px<'g, 'p> {
     /// - else the same of `q` itself.
     /// Its one caller is ops/ctescan/lower.rs (the CTE pull road). An `Unanswered` road, and a late node on another road,
     /// is C2 debt (driver ahead_trace.rs's Recheck-after-send is the backstop).
-    pub fn licensed_late(&self, q: usize) -> Late {
+    pub fn licensed_late(&self, q: usize, own: bool) -> Late {
         crate::stack_check();
         use gravity_decompose::ops::shared::subplan::{SubForm, SubLink};
         let (gx, ps) = (self.gx, self.gx.pipelines());
-        let licensed = q < ps.len() && gx.graph.licensed_nodes.iter().any(|&id| ps[q].node_id == id || ps[q].node_ops.iter().any(|o| o.node_id == id));
+        let licensed = own || q < ps.len() && gx.graph.licensed_nodes.iter().any(|&id| ps[q].node_id == id || ps[q].node_ops.iter().any(|o| o.node_id == id));
         if !licensed {
             return Late::No;
         }
