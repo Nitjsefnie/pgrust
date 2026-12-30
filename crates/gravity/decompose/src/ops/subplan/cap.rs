@@ -1,4 +1,5 @@
-use types_nodes::Node;
+use types_nodes::plannodes::PlannedStmt;
+use types_nodes::{Node, NodeTag};
 
 use crate::graph::{Bound, Op};
 use crate::ops::shared::subplan::SubLink;
@@ -22,9 +23,21 @@ pub(super) fn cap_union<'p>(
     let once = root
         .as_plan()
         .is_some_and(|p| p.extParam.iter().all(|x| set(b, x)));
-    if once && first_rows(open, link).is_some_and(|n| crate::ops::window::cap_arms(b, open, n)) {
+    let capped =
+        once && first_rows(open, link).is_some_and(|n| crate::ops::window::cap_arms(b, open, n));
+    if capped && !rechecks_unsited(b.stmt) {
         b.graph.capped_inits.push(plan_id);
     }
+}
+
+/// The statement writes or locks where `recheck_site` finds no one place (a write inside a WITH): a recheck may run any
+/// InitPlan again, and neither `recheck_inits` nor `epq_fresh` names it.
+fn rechecks_unsited<'p>(stmt: &'p PlannedStmt<'p>) -> bool {
+    let mut any = false;
+    crate::rerun::each_plan_node(stmt, &mut |x| {
+        any |= matches!(x.node_tag(), NodeTag::T_LockRows | NodeTag::T_ModifyTable)
+    });
+    any && super::recheck_site(stmt).is_none()
 }
 
 /// The rows an InitPlan over a union reads of it before PostgreSQL stops: the first one under an EXISTS, those up to a

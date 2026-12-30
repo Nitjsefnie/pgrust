@@ -1,0 +1,92 @@
+Parsed test spec with 2 sessions
+
+starting permutation: chg nest c sel
+step chg: UPDATE rww_t SET v = 5 WHERE id = 1;
+step nest: WITH u AS (UPDATE rww_t SET v = v + 10 * (EXISTS (SELECT FROM rww_q WHERE id = (SELECT id FROM rww_q WHERE g = 2 LIMIT 1)))::int WHERE id = 1 RETURNING *) SELECT * FROM u; <waiting ...>
+step c: COMMIT;
+step nest: <... completed>
+id| v
+--+--
+ 1|15
+(1 row)
+
+step sel: SELECT * FROM rww_t ORDER BY id;
+id| v
+--+--
+ 1|15
+ 2| 0
+(2 rows)
+
+
+starting permutation: chg value c sel
+step chg: UPDATE rww_t SET v = 5 WHERE id = 1;
+step value: WITH u AS (UPDATE rww_t SET v = v + (SELECT id FROM rww_q WHERE id > (SELECT id FROM rww_q WHERE g = 2 OFFSET 2 LIMIT 1) LIMIT 1) WHERE id = 1 RETURNING *) SELECT * FROM u; <waiting ...>
+step c: COMMIT;
+step value: <... completed>
+id| v
+--+--
+ 1|14
+(1 row)
+
+step sel: SELECT * FROM rww_t ORDER BY id;
+id| v
+--+--
+ 1|14
+ 2| 0
+(2 rows)
+
+
+starting permutation: chg list c sel
+step chg: UPDATE rww_t SET v = 5 WHERE id = 1;
+step list: WITH u AS (UPDATE rww_t SET v = v + cardinality(ARRAY(SELECT id FROM rww_q WHERE id > (SELECT id FROM rww_q OFFSET 3 LIMIT 1) LIMIT 9)) WHERE id = 1 RETURNING *) SELECT * FROM u; <waiting ...>
+step c: COMMIT;
+step list: <... completed>
+id| v
+--+--
+ 1|14
+(1 row)
+
+step sel: SELECT * FROM rww_t ORDER BY id;
+id| v
+--+--
+ 1|14
+ 2| 0
+(2 rows)
+
+
+starting permutation: chg mrg c sel
+step chg: UPDATE rww_t SET v = 5 WHERE id = 1;
+step mrg: WITH u AS (MERGE INTO rww_t t USING (VALUES (1)) s (id) ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = t.v + (SELECT id FROM rww_q WHERE id > (SELECT id FROM rww_q WHERE g = 2 LIMIT 1) LIMIT 1) RETURNING t.*) SELECT * FROM u; <waiting ...>
+step c: COMMIT;
+step mrg: <... completed>
+id|v
+--+-
+ 1|8
+(1 row)
+
+step sel: SELECT * FROM rww_t ORDER BY id;
+id|v
+--+-
+ 1|8
+ 2|0
+(2 rows)
+
+
+starting permutation: chg two c sel
+step chg: UPDATE rww_t SET v = 5 WHERE id = 1;
+step two: WITH u AS (UPDATE rww_t SET v = v + (SELECT id FROM rww_q WHERE id > (SELECT id FROM rww_q WHERE g = 2 LIMIT 1) LIMIT 1) WHERE id = 1 RETURNING *), w AS (UPDATE rww_t SET v = v + 1 WHERE id = 2 RETURNING *) SELECT * FROM u UNION ALL SELECT * FROM w; <waiting ...>
+step c: COMMIT;
+step two: <... completed>
+id|v
+--+-
+ 1|8
+ 2|1
+(2 rows)
+
+step sel: SELECT * FROM rww_t ORDER BY id;
+id|v
+--+-
+ 1|8
+ 2|1
+(2 rows)
+

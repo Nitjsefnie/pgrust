@@ -602,3 +602,4 @@ test: pgrc-volatile-beside-srf
 test: pgrc-cursor-reads-dropped-default
 test: pgrc-top-numeric-key
 test: recheck-checked-write
+test: recheck-write-in-with
