@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,13 +142,19 @@ def scans(commands=SCANS):
     a new site
     failed: sh -c echo a new site; exit 1
     1
+
+    One that waits for another's lock does not keep the other's output from being read:
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     scans([["timeout", "5", "sh", "-c", f"until [ -e {d}/x ]; do sleep .01; done"], ["sh", "-c", f"seq 99999; touch {d}/x"]])
+    0
     """
-    running = [(c, subprocess.Popen(c, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for c in commands]
+    with ThreadPoolExecutor(len(commands)) as pool:
+        done = list(pool.map(lambda c: subprocess.run(c, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True), commands))
     bad = 0
-    for command, process in running:
-        said = process.communicate()[0]
+    for command, process in zip(commands, done):
         if process.returncode:
-            print(f"{said}failed: {' '.join(command)}")
+            print(f"{process.stdout}failed: {' '.join(command)}")
             bad = 1
     return bad
 
