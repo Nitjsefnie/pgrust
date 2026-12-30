@@ -117,18 +117,18 @@ fn ShmemAllocRaw(size: usize, allocated_size: &mut usize) -> (*mut u8, usize) {
     else {
         return (std::ptr::null_mut(), 0);
     };
+    // Room first, as C: a refused request takes no memory.
+    let Some(off) = carve(&SHMEM_FREEOFFSET, SHMEM_TOTALSIZE.load(Ordering::Relaxed), padded)
+    else {
+        return (std::ptr::null_mut(), 0);
+    };
     // Zeroed to match a fresh C segment; leaked for the cluster lifetime, as
     // C shmem is never freed.
     let new_space = zeroed(layout);
     if new_space.is_null() {
+        SHMEM_FREEOFFSET.fetch_sub(padded, Ordering::Relaxed);
         return (std::ptr::null_mut(), 0);
     }
-    let Some(off) = carve(&SHMEM_FREEOFFSET, SHMEM_TOTALSIZE.load(Ordering::Relaxed), padded)
-    else {
-        // SAFETY: new_space came from zeroed(layout) just above.
-        unsafe { give_back(new_space, layout) };
-        return (std::ptr::null_mut(), 0);
-    };
     (new_space, off)
 }
 
@@ -192,27 +192,6 @@ fn zeroed(layout: Layout) -> *mut u8 {
 fn zeroed(layout: Layout) -> *mut u8 {
     // SAFETY: the caller's layout has non-zero size.
     unsafe { std::alloc::alloc_zeroed(layout) }
-}
-
-/// # Safety
-/// `p` came from `zeroed(layout)` and nothing uses it.
-unsafe fn give_back(p: *mut u8, layout: Layout) {
-    #[cfg(all(unix, not(miri)))]
-    if layout.size() >= OWN_PAGES_MIN {
-        // SAFETY: the whole mapping `zeroed` made.
-        unsafe { libc::munmap(p.cast(), layout.size()) };
-    } else {
-        // still zero; lost where another request has followed it meanwhile
-        let mut rest = SMALL.lock().unwrap_or_else(|e| e.into_inner());
-        if rest.0 == p.addr() + layout.size() {
-            rest.0 = p.addr();
-        }
-    }
-    #[cfg(not(all(unix, not(miri))))]
-    // SAFETY: the caller's.
-    unsafe {
-        std::alloc::dealloc(p, layout)
-    }
 }
 
 // shmem.c:210-216 under ShmemLock: newFree = freeoffset + size is carved
