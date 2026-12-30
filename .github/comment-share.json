@@ -10760,8 +10760,8 @@
     823
   ],
   "crates/gravity/driver/src/mem/spill.rs": [
-    39005,
-    94967
+    37072,
+    90568
   ],
   "crates/gravity/driver/src/mem/spill/chunk.rs": [
     1065,
@@ -10770,6 +10770,10 @@
   "crates/gravity/driver/src/mem/spill/held.rs": [
     839,
     4637
+  ],
+  "crates/gravity/driver/src/mem/spill/stage.rs": [
+    1559,
+    3897
   ],
   "crates/gravity/driver/src/mem/spill_host.rs": [
     13095,
@@ -11406,10 +11410,6 @@
   "crates/gravity/driver/tests/sort_runs.rs": [
     1057,
     5043
-  ],
-  "crates/gravity/driver/tests/spill.rs": [
-    4333,
-    28790
   ],
   "crates/gravity/driver/tests/spill_race.rs": [
     761,
@@ -18244,8 +18244,8 @@
     2529
   ],
   "crates/gravity/program/src/cost/mod.rs": [
-    27099,
-    32096
+    26941,
+    31938
   ],
   "crates/gravity/program/src/cost/num_front.rs": [
     4275,
