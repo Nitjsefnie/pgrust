@@ -67,6 +67,8 @@ pub struct AggArena {
     /// wide arena's workers open homes at once. pglserve (D4601): a shard is made at its first home (`AggArena::shard`);
     /// an unmade one holds no home, no bytes and no charge, so the shards' readers walk the made ones (`AggArena::shards`).
     homes: Box<[pgsync::OnceLock<Mutex<Homes>>]>, // alloc: Exec
+    /// Any shard was made: a rerun's aggregate asks for its bytes at every run.
+    homed: core::sync::atomic::AtomicBool,
     /// D3062-b: the wide homes' gathered states (the last state of a home's aggregate, combined once; the emit's alone).
     gathered: HashSet<usize>, // alloc: Exec charged AggArena::owner (gathered_charged)
     /// CONVERT (wave 2, H1): the keyed fold's breaker slot owner and its ledger kind, read once from the first home's ctx
@@ -234,7 +236,7 @@ impl AggArena {
         let n = if parallel { width as usize + 1 } else { 1 };
         let slots = (0..n).map(|_| Slot::new(&specs, parallel, &keep)).collect::<PgResult<Vec<_>>>()?; // alloc: Exec
         let head = AggHead { magic: AGG_MAGIC, trans: raw::trans_of, final_: raw::final_of, fold: raw::fold_of, combine: raw::combine_of, home: raw::home_of, homes_clear: raw::homes_clear_of, direct: 0, given: 0, stable: 0, wide: 1, gather: raw::gather_of };
-        Ok(Box::new(AggArena { head, specs, slots, parallel, keep, kept, naggs, homes: home_cells(), gathered: HashSet::new(), gathered_charge: Charge::NONE, owner: pgsync::OnceLock::new(), catalog, finals: Vec::new(), streamed: false, handed: false, budget: (crate::inputs::work_mem_kb().max(64) as u64) << 10 })) // alloc: Exec
+        Ok(Box::new(AggArena { head, specs, slots, parallel, keep, kept, naggs, homes: home_cells(), homed: false.into(), gathered: HashSet::new(), gathered_charge: Charge::NONE, owner: pgsync::OnceLock::new(), catalog, finals: Vec::new(), streamed: false, handed: false, budget: (crate::inputs::work_mem_kb().max(64) as u64) << 10 })) // alloc: Exec
     }
 
     /// The arena of an Agg whose keyed record holds its states. D3062-b: wide at `width` when parallel (PG's rule) and no
@@ -340,12 +342,16 @@ impl AggArena {
 
     /// pglserve (D4601): home shard `i`, made at its first home.
     fn shard(&self, i: usize) -> &Mutex<Homes> {
-        self.homes[i].get_or_init(Mutex::default)
+        self.homes[i].get_or_init(|| {
+            self.homed.store(true, Ordering::Release);
+            Mutex::default()
+        })
     }
 
     /// pglserve (D4601): the home shards made so far (an unmade one holds no home, no bytes and no charge).
     fn shards(&self) -> impl Iterator<Item = &Mutex<Homes>> {
-        self.homes.iter().filter_map(|c| c.get())
+        let made = if self.homed.load(Ordering::Acquire) { &self.homes[..] } else { &[] };
+        made.iter().filter_map(|c| c.get())
     }
 
     /// CONVERT (wave 2, H1): the homes' owner once a home read it (`raw::home_of`), else None.

@@ -86,6 +86,10 @@ impl<A: Allocator + Clone> ArmRuns<A> {
         ArmRuns(runs)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The run holding producer `q` as an arm of the slot it produces.
     pub fn run_of(&self, q: usize) -> Option<core::ops::Range<usize>> {
         self.0.get(q).filter(|r| r.0 < r.1).map(|r| r.0 as usize..r.1 as usize)

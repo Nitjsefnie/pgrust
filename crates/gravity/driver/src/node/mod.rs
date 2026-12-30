@@ -1850,7 +1850,7 @@ impl Node {
         if self.program.pipelines.get(q).and_then(|x| x.produces()) == Some(slot) {
             return self.sched.arms.run_of(q);
         }
-        let v4 = self.program.v4.as_deref()?;
+        let v4 = self.program.v4.as_deref().filter(|_| !self.sched.arms.is_empty())?;
         let produces = |q: usize| self.program.pipelines.get(q).and_then(|x| x.produces()) == Some(slot);
         v4.protos.iter().filter(|p| p.kind == gravity_program::protos::ProtoKind::Arms && p.slot == slot).map(|p| p.pipeline as usize..p.pipeline as usize + p.arg as usize).find(|run| run.contains(&q) && produces(run.start) && produces(run.end - 1))
     }
@@ -1880,7 +1880,7 @@ impl Node {
     pub fn arm_ends_run(&self, p: usize) -> bool {
         use gravity_abi::breaker::BreakerKind::{HashAgg, HashBuild, Sort};
         let pipe = &self.program.pipelines[p];
-        let Some(slot) = pipe.produces().filter(|_| pipe.breaker().is_some_and(|b| matches!(b.kind, Sort | HashAgg | HashBuild))) else { return false };
+        let Some(slot) = pipe.produces().filter(|_| !self.sched.arms.is_empty() && pipe.breaker().is_some_and(|b| matches!(b.kind, Sort | HashAgg | HashBuild))) else { return false };
         let produces = |a: usize| self.program.pipelines[a].produces() == Some(slot);
         self.arms_of(slot, p).is_some_and(|r| r.start == p && p + 1 < r.end && (p + 1..r.end).filter(|&a| produces(a)).all(|a| self.arm_empty(a)))
     }
@@ -1888,7 +1888,7 @@ impl Node {
     /// D3918: pipeline `p` is a later arm of a run that ended at its first arm (`arm_ends_run`): it is stepped past unopened
     /// (`Entry::skip_ended`), its claims none and the run sealed.
     pub fn arm_ended(&self, p: usize) -> bool {
-        self.program.pipelines[p].produces().and_then(|s| self.arms_of(s, p)).is_some_and(|r| r.start < p && self.arm_ends_run(r.start))
+        !self.sched.arms.is_empty() && self.program.pipelines[p].produces().and_then(|s| self.arms_of(s, p)).is_some_and(|r| r.start < p && self.arm_ends_run(r.start))
     }
 
     /// D393b: `FLAG_ARM_RUN` for a claim of pipeline `p` when it is an arm of an append.arms run (its phase-1 tables open at

@@ -353,14 +353,14 @@ impl State {
     /// back (`Live::drained`), before the finish takes memory of its own. An on-demand pipeline's end says nothing: its
     /// readers may run it, or another, again.
     pub fn drained(&self, program: &Program, p: usize) {
-        if self.answered(ask::DRAINED) && self.runs_in(program, p) == Some(p) {
+        let on_demand = || program.pipelines[p].lazy_for >= 0 || self.deferred(p) || self.rerun_owner(p).is_some();
+        if self.answered(ask::DRAINED) && !on_demand() {
             let done = |k: usize| self.read_until(program, k) == Some(p);
             self.asked(ask::DRAINED).for_each(|l| l.drained(&done));
         }
     }
 
-    /// The last top-level pipeline whose run reads what pipeline `q` produces; `None`: no reader, or one whose runs are not
-    /// known (an InitPlan's, a lazy set's).
+    /// The last top-level pipeline whose run reads what pipeline `q` produces; `None`: no reader, or unknown runs (an InitPlan's).
     fn read_until(&self, program: &Program, q: usize) -> Option<usize> {
         stack_depth_core::check_stack_depth_or_panic();
         program.consumers_of(gravity_program::LifeId(q as u16)).map(|r| self.runs_in(program, r)).try_fold(None, |m, r| r.map(|r| m.max(Some(r)))).flatten()
