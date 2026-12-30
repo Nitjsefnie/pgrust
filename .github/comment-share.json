@@ -4636,8 +4636,8 @@
     6795
   ],
   "crates/backend/main/main_main/src/bin/postgres.rs": [
-    15833,
-    38711
+    15831,
+    38716
   ],
   "crates/backend/main/main_main/src/lib.rs": [
     10327,
@@ -14034,6 +14034,10 @@
   "crates/gravity/kernels/src/ops/sort/raw/rowsort.rs": [
     21813,
     63399
+  ],
+  "crates/gravity/kernels/src/ops/sort/raw/rowsort/permute_tests.rs": [
+    1365,
+    8028
   ],
   "crates/gravity/kernels/src/ops/sort/raw/runmerge.rs": [
     5964,
