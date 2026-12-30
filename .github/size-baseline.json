@@ -532,7 +532,7 @@
     "crates/backend/optimizer/plan/planner/src/gravity_paths.rs": 1462,
     "crates/backend/optimizer/plan/planner/src/grouping.rs": 4004,
     "crates/backend/optimizer/plan/planner/src/groupingsets.rs": 680,
-    "crates/backend/optimizer/plan/planner/src/groupingsets_union.rs": 672,
+    "crates/backend/optimizer/plan/planner/src/groupingsets_union.rs": 506,
     "crates/backend/optimizer/plan/planner/src/inherit.rs": 1577,
     "crates/backend/optimizer/plan/planner/src/initsplan.rs": 2876,
     "crates/backend/optimizer/plan/planner/src/joinpath.rs": 1837,
