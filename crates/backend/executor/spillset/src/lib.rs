@@ -46,24 +46,25 @@ pub fn with_map_file<T>(bytes: u64, map: impl FnOnce(i32) -> T) -> PgResult<T> {
     let _io = runtime::blocking_io_section();
     ::fd::PrepareTempTablespaces()?;
     let file = ::fd::OpenTemporaryFile(false)?;
-    let io_error = |what: &str, state| {
+    let io_error = |what: &str| {
         let e = std::io::Error::from_raw_os_error(::fd::get_errno());
+        let full = e.kind() == std::io::ErrorKind::StorageFull;
+        let state = if full { ::types_error::ERRCODE_DISK_FULL } else { ::types_error::ERRCODE_IO_ERROR };
         Box::new(::types_error::PgError::error(format!("could not {what} temporary file of {bytes} bytes for a Gravity owner region: {e}")).with_sqlstate(state))
     };
     let laid = (|| -> PgResult<i32> {
         if bytes == 0 {
-            return Err(io_error("size", ::types_error::ERRCODE_IO_ERROR));
+            return Err(io_error("size"));
         }
         if ::fd::FileWrite(file, &[0u8], bytes as i64 - 1, ::fd::wait_event::WAIT_EVENT_BUFFILE_WRITE)? != 1 {
-            return Err(io_error("extend", ::types_error::ERRCODE_IO_ERROR));
+            return Err(io_error("extend"));
         }
         if ::fd::FileFallocate(file, 0, bytes as i64, ::fd::wait_event::WAIT_EVENT_BUFFILE_WRITE)? != 0 {
-            let state = if ::fd::get_errno() == 28 { ::types_error::ERRCODE_DISK_FULL } else { ::types_error::ERRCODE_IO_ERROR }; // 28: ENOSPC
-            return Err(io_error("allocate", state));
+            return Err(io_error("allocate"));
         }
         match ::fd::FileGetRawDesc(file)? {
             raw if raw >= 0 => Ok(raw),
-            _ => Err(io_error("open", ::types_error::ERRCODE_IO_ERROR)),
+            _ => Err(io_error("open")),
         }
     })();
     let mapped = laid.map(map);
