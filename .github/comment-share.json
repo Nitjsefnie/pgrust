@@ -1491,6 +1491,10 @@
     111,
     474
   ],
+  "crates/_support/types/nodes/src/as_written.rs": [
+    228,
+    324
+  ],
   "crates/_support/types/nodes/src/bitmapset.rs": [
     3050,
     14745
@@ -1516,8 +1520,8 @@
     969
   ],
   "crates/_support/types/nodes/src/plannodes.rs": [
-    9783,
-    43828
+    9761,
+    43829
   ],
   "crates/_support/types/nodes/src/supportnodes.rs": [
     1896,
@@ -11490,6 +11494,10 @@
   "crates/gravity/exec/src/admit/entry/current_of.rs": [
     8477,
     24204
+  ],
+  "crates/gravity/exec/src/admit/entry/current_of/written.rs": [
+    522,
+    1974
   ],
   "crates/gravity/exec/src/admit/entry/explain.rs": [
     2248,
