@@ -1326,7 +1326,7 @@
     "crates/gravity/driver/src/node/pull.rs": 560,
     "crates/gravity/driver/src/node/raw.rs": 882,
     "crates/gravity/driver/src/park.rs": 859,
-    "crates/gravity/driver/src/section.rs": 2212,
+    "crates/gravity/driver/src/section.rs": 2179,
     "crates/gravity/driver/src/section/raw.rs": 612,
     "crates/gravity/driver/src/slots.rs": 1127,
     "crates/gravity/driver/src/source.rs": 505,
