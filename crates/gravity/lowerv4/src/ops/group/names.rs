@@ -48,7 +48,11 @@ pub(crate) fn of(
         .iter()
         .flatten()
         .all(|r| !r.datum && !r.nocode);
-    if unscaling() || !plain || !coded || armed {
+    // the reader knows one table: an arm, or a join's unmatched rows, that fills the same group would number in its own
+    let ps = px.gx.pipelines();
+    let slot = ps[k].desc.produces();
+    let shared = (0..ps.len()).any(|p| p != k && ps[p].desc.produces() == slot);
+    if unscaling() || !plain || !coded || armed || shared {
         return None;
     }
     let implicit = l.flags & gravity_abi::breaker::LAYOUT_IMPLICIT_COUNT != 0;

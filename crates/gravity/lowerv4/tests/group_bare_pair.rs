@@ -33,3 +33,14 @@ fn pairs_of_texts_hold_their_groups_number() {
         "no second run after another arm's rows: {arm:?}"
     );
 }
+
+#[test]
+fn arms_of_one_group_hold_its_key() {
+    let name = "numbered-union.plan";
+    let again = gravity_decompose::effects::unscaled(|| pair(name));
+    assert_eq!(
+        pair(name),
+        again,
+        "each arm would number in a table of its own"
+    );
+}
