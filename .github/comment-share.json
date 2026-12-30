@@ -10648,16 +10648,16 @@
     33488
   ],
   "crates/gravity/driver/src/mem/fence.rs": [
-    6492,
-    20558
+    5967,
+    20174
   ],
   "crates/gravity/driver/src/mem/giveback.rs": [
     14003,
     27866
   ],
   "crates/gravity/driver/src/mem/grant.rs": [
-    81286,
-    178741
+    81026,
+    178660
   ],
   "crates/gravity/driver/src/mem/grow.rs": [
     31351,
@@ -10692,16 +10692,16 @@
     59843
   ],
   "crates/gravity/driver/src/mem/spill.rs": [
-    39936,
-    96036
+    39897,
+    96016
   ],
   "crates/gravity/driver/src/mem/spill/chunk.rs": [
     1065,
     2017
   ],
   "crates/gravity/driver/src/mem/spill_host.rs": [
-    13106,
-    30816
+    13095,
+    30890
   ],
   "crates/gravity/driver/src/node/ends.rs": [
     2511,
@@ -10760,8 +10760,8 @@
     461
   ],
   "crates/gravity/driver/src/section.rs": [
-    40539,
-    98856
+    40479,
+    98881
   ],
   "crates/gravity/driver/src/section/raw.rs": [
     13481,
@@ -11536,8 +11536,8 @@
     1256
   ],
   "crates/gravity/exec/src/inputs/knobs/room.rs": [
-    1652,
-    7390
+    1649,
+    8035
   ],
   "crates/gravity/exec/src/inputs/knobs/seam.rs": [
     2391,
@@ -13924,8 +13924,8 @@
     3965
   ],
   "crates/gravity/kernels/src/ops/sort/raw.rs": [
-    14039,
-    37481
+    13984,
+    37445
   ],
   "crates/gravity/kernels/src/ops/sort/raw/apart.rs": [
     4272,
