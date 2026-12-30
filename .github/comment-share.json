@@ -11692,8 +11692,8 @@
     3117
   ],
   "crates/gravity/exec/src/ops/mod.rs": [
-    9997,
-    26043
+    9971,
+    26127
   ],
   "crates/gravity/exec/src/ops/modifytable/after_query.rs": [
     3225,
@@ -16532,8 +16532,8 @@
     1016
   ],
   "crates/gravity/lowerv4/src/ops/setop/recursive.rs": [
-    14846,
-    43254
+    14743,
+    43297
   ],
   "crates/gravity/lowerv4/src/ops/setop/strategies/empty_left.rs": [
     1618,
