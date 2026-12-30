@@ -1,0 +1,107 @@
+Parsed test spec with 2 sessions
+
+starting permutation: chg upd c sel
+step chg: UPDATE ptw_t SET v = 3 WHERE id < 5;
+step upd: UPDATE ptw_t SET v = v + 1; <waiting ...>
+step c: COMMIT;
+step upd: <... completed>
+step sel: SELECT * FROM ptw_log ORDER BY what, n, total; SELECT * FROM ptw_t ORDER BY id;
+what         |n|total
+-------------+-+-----
+ptw_t any_col|4|   10
+ptw_t any_col|8|   38
+ptw_t of_v   | |     
+ptw_t of_v   | |     
+(4 rows)
+
+id|k|v|note
+--+-+-+----
+ 1|1|4|n1  
+ 2|2|4|n2  
+ 3|0|4|n3  
+ 4|1|4|n4  
+ 5|2|6|n5  
+ 6|0|7|n6  
+ 7|1|8|n7  
+ 8|2|9|n8  
+(8 rows)
+
+
+starting permutation: chg sub c sel
+step chg: UPDATE ptw_t SET v = 3 WHERE id < 5;
+step sub: UPDATE ptw_t t SET v = t.v + (SELECT max(x) FROM ptw_c c WHERE c.k = t.k); <waiting ...>
+step c: COMMIT;
+step sub: <... completed>
+step sel: SELECT * FROM ptw_log ORDER BY what, n, total; SELECT * FROM ptw_t ORDER BY id;
+what         |n|total
+-------------+-+-----
+ptw_t any_col|4|   10
+ptw_t any_col|8|   38
+ptw_t of_v   | |     
+ptw_t of_v   | |     
+(4 rows)
+
+id|k| v|note
+--+-+--+----
+ 1|1| 7|n1  
+ 2|2| 8|n2  
+ 3|0| 9|n3  
+ 4|1| 7|n4  
+ 5|2|10|n5  
+ 6|0|12|n6  
+ 7|1|11|n7  
+ 8|2|13|n8  
+(8 rows)
+
+
+starting permutation: chh heap c sel
+step chh: UPDATE ptw_h SET v = 3 WHERE id < 5;
+step heap: UPDATE ptw_h SET v = v + 1; <waiting ...>
+step c: COMMIT;
+step heap: <... completed>
+step sel: SELECT * FROM ptw_log ORDER BY what, n, total; SELECT * FROM ptw_t ORDER BY id;
+what         |n|total
+-------------+-+-----
+ptw_h any_col|4|   10
+ptw_h any_col|8|   38
+(2 rows)
+
+id|k|v|note
+--+-+-+----
+ 1|1|1|n1  
+ 2|2|2|n2  
+ 3|0|3|n3  
+ 4|1|4|n4  
+ 5|2|5|n5  
+ 6|0|6|n6  
+ 7|1|7|n7  
+ 8|2|8|n8  
+(8 rows)
+
+
+starting permutation: chp part c sel
+step chp: UPDATE ptw_p SET v = 3 WHERE id < 5;
+step part: UPDATE ptw_p SET v = v + 1; <waiting ...>
+step c: COMMIT;
+step part: <... completed>
+step sel: SELECT * FROM ptw_log ORDER BY what, n, total; SELECT * FROM ptw_t ORDER BY id;
+what         |n|total
+-------------+-+-----
+ptw_p any_col|4|   10
+ptw_p any_col|8|   38
+ptw_p of_v   | |     
+ptw_p of_v   | |     
+(4 rows)
+
+id|k|v|note
+--+-+-+----
+ 1|1|1|n1  
+ 2|2|2|n2  
+ 3|0|3|n3  
+ 4|1|4|n4  
+ 5|2|5|n5  
+ 6|0|6|n6  
+ 7|1|7|n7  
+ 8|2|8|n8  
+(8 rows)
+

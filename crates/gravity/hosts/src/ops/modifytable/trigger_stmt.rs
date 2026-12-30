@@ -116,7 +116,14 @@ impl StmtTriggers {
         if !wants(desc, ops) && capture.is_none() && oc_capture.is_none() {
             return Ok(None);
         }
-        let mut s = StmtTriggers { relid: heap.rd_id, desc: Rc::clone(desc), ops, modified, capture, oc_capture, fmgr: TriggerFmgrCache::default(), when: TriggerWhenCache::default(), scratch: NodeScratch::new("GravityTriggerStmt") };
+        let scratch = NodeScratch::new("GravityTriggerStmt");
+        // the entry waits for the statement's end, a recheck's node (whose context `modified` lies in) goes before it
+        let mcx = scratch.mcx();
+        let modified = match modified {
+            Some((ins, upd)) => Some((mcx::alloc_leak_in(mcx, ins.clone_in(mcx)?)?, mcx::alloc_leak_in(mcx, upd.clone_in(mcx)?)?)), // alloc: Node
+            None => None,
+        };
+        let mut s = StmtTriggers { relid: heap.rd_id, desc: Rc::clone(desc), ops, modified, capture, oc_capture, fmgr: TriggerFmgrCache::default(), when: TriggerWhenCache::default(), scratch };
         if ops.0 {
             s.before(heap, TRIGGER_TYPE_INSERT, TRIGGER_EVENT_INSERT)?;
         }
