@@ -10680,8 +10680,8 @@
     41390
   ],
   "crates/gravity/driver/src/mem/region.rs": [
-    53350,
-    110787
+    53343,
+    110850
   ],
   "crates/gravity/driver/src/mem/resident.rs": [
     698,
