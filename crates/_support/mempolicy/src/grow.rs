@@ -58,6 +58,9 @@ pub fn run_ceiling(c: u64, width: u16) -> u64 {
     (c / (width as u64).max(1)).max(c.min(RUN_MIN))
 }
 
+/// The least part of rows that pack: their runs stay in memory, so a small one costs no file.
+const PACKED_RUN_MIN: u64 = 1 << 20;
+
 /// The runs a sort is cut in by plan: more take more passes to merge.
 const RUNS: u64 = 64;
 
@@ -69,7 +72,8 @@ pub fn run_rooms(c: u64, width: u16, bytes: u64, packs: bool) -> (u64, u64) {
     if width < 2 || bytes == 0 || (bytes <= c && !packs) {
         return (most, 0);
     }
-    let run = (bytes / RUNS).max(RUN_MIN).min(most);
+    let least = if packs { PACKED_RUN_MIN } else { RUN_MIN };
+    let run = (bytes / RUNS).max(least).min(most);
     (run, if packs { c.saturating_sub(run * width as u64) } else { 0 })
 }
 
@@ -104,8 +108,8 @@ mod tests {
         assert_eq!(leader_ceiling(8 * MIB, 1, false, u64::MAX), 8 * MIB);
         assert_eq!(leader_ceiling(8 * MIB, 8, false, 16 * MIB), 16 * MIB);
         let rooms = |c: u64, w, b: u64, packs| { let r = run_rooms(c * MIB, w, b * MIB, packs); (r.0 / MIB, r.1 / MIB) };
-        assert_eq!([(64, 48), (64, 256), (20, 48), (64, 512), (64, 4096)].map(|(c, b)| rooms(c, 4, b, true)), [(4, 48), (4, 48), (4, 4), (8, 32), (16, 0)]);
-        assert_eq!([rooms(64, 4, 0, true), rooms(64, 1, 48, true), rooms(16, 4, 48, true)], [(16, 0), (64, 0), (4, 0)]);
+        assert_eq!([(64, 48), (64, 256), (20, 48), (64, 512), (64, 4096)].map(|(c, b)| rooms(c, 4, b, true)), [(1, 60), (4, 48), (1, 16), (8, 32), (16, 0)]);
+        assert_eq!([rooms(64, 4, 0, true), rooms(64, 1, 48, true), rooms(16, 4, 48, true)], [(16, 0), (64, 0), (1, 12)]);
         assert_eq!([64, 65, 512, 4096].map(|b| rooms(64, 4, b, false)), [(16, 0), (4, 0), (8, 0), (16, 0)]);
         assert_eq!([(64, 4), (64, 1), (64, 32), (8, 4), (2, 4)].map(|(c, w)| run_ceiling(c * MIB, w) / MIB), [16, 64, 4, 4, 2]);
     }

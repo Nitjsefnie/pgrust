@@ -192,7 +192,7 @@ fn a_sort_of_few_fixed_rows_holds_its_put_runs() {
     let at = |p: &gravity_program::Program, g: Grant, w: u16| (worker_ceiling(p, 0, g, w) / MIB, held_runs(p, 0, g, w) / MIB);
     let merge = |keys| Proto::new(ProtoKind::SortMerge, 0).slot(0).peer(keys);
     let few = sort(1_500_000, vec![merge(2)]);
-    assert_eq!([4, 8, 1].map(|w| at(&few, grant, w)), [(4, 48), (4, 32), (64, 0)]);
+    assert_eq!([4, 8, 1].map(|w| at(&few, grant, w)), [(1, 60), (1, 56), (64, 0)]);
     assert_eq!(at(&few, Grant { one_sort: false, ..grant }, 4), (64, 0), "a temp_file_limit");
     assert_eq!(at(&sort(40_000_000, vec![merge(2)]), grant, 4), (16, 0), "many rows");
     assert_eq!(at(&sort(0, vec![merge(2)]), grant, 4), (16, 0), "no estimate");
