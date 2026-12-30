@@ -127,6 +127,8 @@ pub fn run(budget: u64) {
 
         // the purger holds its splits: every pass leaves the PMD-mapped tails, TAIL_AGAIN runs out, the cut ends
         pagepool::hooks::purger_split_hold(true);
+        // the cut gives a thread's empty runs to the pool: they are out of the count before it
+        pagepool::release_heap();
         let before = resident();
         let (in_use0, (_, _, bytes0, d0, s0)) = (small_in_use(), pagepool::idle_tail_counts());
         let stops0 = pagepool::idle_tail_times().3;
