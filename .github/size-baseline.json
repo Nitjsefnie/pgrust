@@ -1449,7 +1449,7 @@
     "crates/gravity/kernels/src/ops/mergejoin/raw/window.rs": 636,
     "crates/gravity/kernels/src/ops/sort/raw.rs": 1031,
     "crates/gravity/kernels/src/ops/sort/raw/apart.rs": 611,
-    "crates/gravity/kernels/src/ops/sort/raw/rowsort.rs": 1738,
+    "crates/gravity/kernels/src/ops/sort/raw/rowsort.rs": 1532,
     "crates/gravity/kernels/src/ops/sort/raw/runmerge.rs": 538,
     "crates/gravity/kernels/src/ops/sort/raw/runs.rs": 1128,
     "crates/gravity/kernels/src/ops/sort/raw/topk.rs": 648,
