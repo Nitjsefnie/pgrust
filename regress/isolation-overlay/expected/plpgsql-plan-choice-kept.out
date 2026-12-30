@@ -55,3 +55,11 @@ runs
 1 2 3 4 5 refused refused 
 (1 row)
 
+
+starting permutation: failed
+step failed: SELECT runs(ARRAY['', '', '', '', '', '', 'alter function f(int) rename to f9', 'alter function f9(int) rename to f', '', 'set local role ppk_role', '', '']);
+runs                         
+-----------------------------
+1 2 3 4 5 6 7 gone 8 9 10 11 
+(1 row)
+

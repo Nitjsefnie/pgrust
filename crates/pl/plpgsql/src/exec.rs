@@ -20,11 +20,13 @@
 //
 // Std collections justified as in ast.rs (invocation-lifetime bookkeeping,
 // never per row on a steady path).
+mod carry;
 mod context;
 mod extern_params;
 mod leaf;
 mod scratch;
 mod trigger_rows;
+use carry::{Carry, SimpleCarry};
 use extern_params::*;
 pub(crate) use trigger_rows::{HeldRows, TriggerRows};
 pub use context::{FrameShared, StmtAt};
@@ -613,7 +615,7 @@ std::thread_local! {
         const { core::cell::RefCell::new(ExprSlab { slots: Vec::new() }) };
     // expr_id -> CALL OUT-arg row varnos (C stmt->target, cached in fn_cxt).
     // expr_id -> simple-expression state carried across a re-prepare.
-    static SIMPLE_CARRY: core::cell::RefCell<FxHashMap<u32, SimpleCarry>> =
+    static SIMPLE_CARRY: core::cell::RefCell<FxHashMap<u32, Carry>> =
         core::cell::RefCell::new(FxHashMap::default());
     static CALL_TARGETS: core::cell::RefCell<FxHashMap<u32, Vec<Dno>>> =
         core::cell::RefCell::new(FxHashMap::default());
@@ -703,18 +705,6 @@ enum SimpleBuild {
     /// (pl_exec.c:6172), never exec_simple_check_plan.
     Planned,
     Ready(Box<SimpleExpr>),
-}
-
-// C keeps expr_simple_expr / expr_simple_in_use / expr_simple_lxid when
-// RevalidateCachedQuery re-analyzes the source in place; the re-prepare that
-// stands in for it carries them to the new entry. A simple expression is
-// re-examined only if its replanning succeeds (pl_exec.c:6072-6121).
-#[derive(Clone, Copy)]
-enum SimpleCarry {
-    Redetermine,
-    NotSimple,
-    InUse,
-    Quarantined(u32),
 }
 
 // C PLpgSQL_expr expr_simple_expr/expr_simple_state lifecycle states.
@@ -2006,8 +1996,6 @@ impl<'a> Estate<'a> {
             Some(None) => Some(false),
             Some(Some(psrc)) => Some(plancache::CachedPlanSourceRequiresReanalysis(psrc)?),
         };
-        let mut relex = None;
-        let mut past = None;
         match stale {
             Some(false) => return Ok(()),
             // C's RevalidateCachedQuery re-analyzes in place; this port
@@ -2027,25 +2015,24 @@ impl<'a> Estate<'a> {
                     EXPR_PLANS.with(|t| t.borrow_mut().remove(&expr.expr_id))
                 {
                     let PlanEntry { plan, simple, lex, .. } = e;
-                    relex = Some(lex);
-                    past = cached.flatten().map(plancache::CachedPlanHistory);
-                    let carry = match simple {
+                    let past = cached.flatten().map(plancache::CachedPlanHistory);
+                    let simply = match simple {
                         SimpleState::Unknown | SimpleState::Ready(_) => SimpleCarry::Redetermine,
                         SimpleState::NotSimple => SimpleCarry::NotSimple,
                         SimpleState::InUse => SimpleCarry::InUse,
                         SimpleState::Quarantined(lxid) => SimpleCarry::Quarantined(lxid),
                     };
-                    SIMPLE_CARRY.with(|t| t.borrow_mut().insert(expr.expr_id, carry));
+                    SIMPLE_CARRY.with(|t| t.borrow_mut().insert(expr.expr_id, Carry { simple: simply, lex, past }));
                     drop(simple);
                     let _ = spi::SPI_freeplan(plan);
                 }
             }
             None => {}
         }
-        let r = self.prepare_entry(expr, cursor_options, relex, past);
+        let r = self.prepare_entry(expr, cursor_options);
         if r.is_err() {
             SIMPLE_CARRY.with(|t| {
-                if let Some(c @ SimpleCarry::Redetermine) = t.borrow_mut().get_mut(&expr.expr_id) {
+                if let Some(Carry { simple: c @ SimpleCarry::Redetermine, .. }) = t.borrow_mut().get_mut(&expr.expr_id) {
                     *c = SimpleCarry::NotSimple;
                 }
             });
@@ -2057,11 +2044,9 @@ impl<'a> Estate<'a> {
         &mut self,
         expr: &PlExpr,
         cursor_options: i32,
-        relex: Option<LexSettings>,
-        past: Option<plancache::PlanHistory>,
     ) -> PgResult<()> {
-        let first = relex.is_none();
-        let lex = relex.unwrap_or_else(LexSettings::current);
+        let kept = SIMPLE_CARRY.with(|t| t.borrow().get(&expr.expr_id).copied());
+        let lex = kept.map_or_else(LexSettings::current, |k| k.lex);
         let (hooks_names, params_by_dno, recs, valueless, recfields) = self
             .build_hook_tables(expr)
             .map_err(|e| spi_ctx_err(e, &expr.query, expr.parse_mode))?;
@@ -2096,7 +2081,7 @@ impl<'a> Estate<'a> {
         // internalize their cursor onto the expression text, as under C's
         // _SPI_error_callback during SPI_prepare_extended.
         spi_frame!(prep_frame, &expr.query, expr.parse_mode);
-        let outer = relex.map(|l| LexSettings { escape_string_warning: false, ..l }.install());
+        let outer = kept.map(|k| LexSettings { escape_string_warning: false, ..k.lex }.install());
         let plan = spi::SPI_prepare_plpgsql(&expr.query, expr.parse_mode, &hooks, cursor_options);
         if let Some(prev) = outer {
             prev.install();
@@ -2108,7 +2093,7 @@ impl<'a> Estate<'a> {
         }
         if let Some((psrc, _)) = spi::SPI_plan_single_source(plan) {
             plancache::SetCachedPlanReanalyze(psrc, reanalyze_plpgsql_expr, expr.expr_id as i32);
-            if let Some(past) = past {
+            if let Some(past) = kept.and_then(|k| k.past) {
                 plancache::SetCachedPlanHistory(psrc, past);
             }
         }
@@ -2137,7 +2122,7 @@ impl<'a> Estate<'a> {
             recfields,
             resolve_option,
         });
-        let simple = match SIMPLE_CARRY.with(|t| t.borrow_mut().remove(&expr.expr_id)) {
+        let simple = match SIMPLE_CARRY.with(|t| t.borrow_mut().remove(&expr.expr_id)).map(|k| k.simple) {
             None | Some(SimpleCarry::Redetermine) => SimpleState::Unknown,
             Some(SimpleCarry::NotSimple) => SimpleState::NotSimple,
             Some(SimpleCarry::InUse) => SimpleState::InUse,
@@ -2151,7 +2136,7 @@ impl<'a> Estate<'a> {
         });
         debug_assert!(old.is_none(), "ensure_plan: stale path removed the old entry");
         drop(old);
-        if first {
+        if kept.is_none() {
             self.exec_simple_check_plan(expr)?;
         }
         // C revalidates in place: the next generic plan comes with a run

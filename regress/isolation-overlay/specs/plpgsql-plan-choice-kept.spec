@@ -11,7 +11,7 @@ setup
   DECLARE o text := ''; x int := 0; a text;
   BEGIN
     FOREACH a IN ARRAY acts LOOP
-      BEGIN SELECT f(x) INTO x; o := o || x || ' '; EXCEPTION WHEN insufficient_privilege THEN o := o || 'refused '; END;
+      BEGIN SELECT f(x) INTO x; o := o || x || ' '; EXCEPTION WHEN insufficient_privilege THEN o := o || 'refused '; WHEN undefined_function THEN o := o || 'gone '; END;
       IF a <> '' THEN EXECUTE a; END IF;
     END LOOP;
     RETURN o;
@@ -30,6 +30,7 @@ step changed { SELECT runs(ARRAY['', '', '', '', '', 'alter function f(int) cost
 step table   { SELECT runs(ARRAY['', '', '', 'create temp table ppk_t (a int)', '', '', 'set local role ppk_role', '', '']); }
 step later   { SELECT runs(ARRAY['', '', 'create temp table ppk_t (a int)', '', 'set local role ppk_role', '', '']); }
 step made    { SELECT runs(ARRAY['', '', '', '', '', 'alter function f(int) cost 3', 'set local role ppk_role', '', '']); }
+step failed  { SELECT runs(ARRAY['', '', '', '', '', '', 'alter function f(int) rename to f9', 'alter function f9(int) rename to f', '', 'set local role ppk_role', '', '']); }
 teardown     { ROLLBACK; }
 
 permutation early
@@ -39,3 +40,4 @@ permutation changed
 permutation table
 permutation made
 permutation later
+permutation failed
