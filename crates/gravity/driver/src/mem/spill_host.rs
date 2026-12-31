@@ -373,9 +373,8 @@ gravity_abi::host! {
             if op == gravity_abi::program::SPILL_WORK_WITHIN {
                 return work_within(ctx, (arg & !gravity_abi::program::WORK_SEAL) as usize, true, arg & gravity_abi::program::WORK_SEAL != 0);
             }
-            if op == gravity_abi::program::SPILL_WORK_GIVE {
-                return work_give(ctx, arg as usize);
-            }
+            if op == gravity_abi::program::SPILL_WORK_GIVE { return work_give(ctx, arg as usize); }
+            if op == gravity_abi::program::SPILL_PAGES_GIVE { return v4::give_range(arg); }
             if op == gravity_abi::program::SPILL_OWNED_NEXT {
                 return owned_next(ctx, arg);
             }
@@ -601,7 +600,7 @@ pub mod v4 {
     use crate::{Error, Result};
 
     mod readers;
-    pub use readers::{close, give_inside, open, owners, part_bytes, read};
+    pub use readers::{close, give_inside, give_range, open, owners, part_bytes, read};
 
     pub const FAILED: i64 = -1;
 

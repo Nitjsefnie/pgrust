@@ -8,7 +8,6 @@ use gravity_fn::typesem::keysem::call;
 use gravity_abi::ctx::{cancel_pending, POLL_BATCH};
 use gravity_abi::status::CANCELLED;
 use crate::table::emit::{Road, Work};
-
 use super::super::polled::{Poll, Stopped};
 use super::super::rowsort::{bytes_cmp, order_failed, polled_scratch, sort_by_order_polled, var_alloc, var_cmp_as, want_begin, Order, SortSpec, VarShape, CMP_ERR, KFLAG_BPCHAR, KFLAG_HASHED, KFLAG_EQTIE, KFLAG_HOSTED, KFLAG_SPEC_SHIFT, KFLAG_TOTAL, KFLAG_USER, KFLAG_WORDEXACT, ROWCMP_KEYS, SEALED, SMALL_SORT_ROWS, SMALL_SORT_ROW_BYTES, SORTRUN_BIG, SORT_MODE_MEM, SORT_MODE_MERGE, SORT_TBL_HDR, SPOOL_EMPTY, SPOOL_SPILLED_WHAT, VAR_TBL, VAR_WIDTH, WANT, WANT_GEN, WORD_WIDTH};
 
@@ -1412,7 +1411,7 @@ crate::contract::host! {
 }
 unsafe fn rows_in(ctx: *mut Ctx, own: *mut u8, mode: u64, stream: u64) -> i64 {
     match mode as i64 {
-        SORT_MODE_MEM => (*(own as *const SortRun)).len as i64,
+        SORT_MODE_MEM | SORT_MODE_ONCE => (*(own as *const SortRun)).len as i64,
         SORT_MODE_MERGE => spill(ctx, SPILL_RUN_ROWS, stream as i64),
         _ => 0,
     }
@@ -1426,11 +1425,12 @@ crate::contract::host! {
 }
 pub(crate) unsafe fn next_in(ctx: *mut Ctx, own: *mut u8, tbl: *const u32, mode: u64, i: u64, stream: u64) -> *const u8 {
     {
-        let row = if mode as i64 == SORT_MODE_MEM {
+        let row = if mode as i64 != SORT_MODE_MERGE {
             let run = &*(own as *const SortRun);
             if i >= run.len as u64 {
                 return core::ptr::null();
             }
+            if mode as i64 == SORT_MODE_ONCE && i.is_multiple_of(super::behind::ROWS) { super::behind::give(ctx, run, tbl, i) }
             run.row(i as usize) as *mut u8
         } else {
             let m = &mut *(own as *mut runmerge::RunMerge);
@@ -1481,7 +1481,7 @@ crate::contract::host! {
 }
 unsafe fn stop_in(ctx: *mut Ctx, own: *mut u8, mode: u64, next: u64, hold: u64) -> i64 {
     {
-        if mode as i64 == SORT_MODE_MEM {
+        if mode as i64 != SORT_MODE_MERGE {
             (*ctx).resume = resume::word(resume::EMIT, next - hold);
         } else {
             let m = &mut *(own as *mut runmerge::RunMerge);

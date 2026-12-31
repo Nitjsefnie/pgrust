@@ -17,7 +17,6 @@ use crate::host_abi::{full_var_by, last_big, open_big, want_begin, bare, cmp_fai
 use crate::table::emit::{Road, Work};
 use gravity_fn::arena::{Kind, OpArena, Owner};
 use crate::util::spill;
-
 use super::super::runs::{RUN_CUT, RUN_HEAP, RUN_KEYLANE, RUN_ORDERED};
 use super::packed;
 mod pieces;
@@ -831,6 +830,7 @@ mod small_road_tests {
     use crate::host_abi::{cmp_rows, sort_image, KFLAG_BPCHAR, VAR_TBL, VAR_WIDTH};
     use crate::ops::sort::rowsort::SMALL_SORT_ROW_BYTES;
     use core::cell::Cell;
+    mod behind;
     mod pieces;
     mod words;
 

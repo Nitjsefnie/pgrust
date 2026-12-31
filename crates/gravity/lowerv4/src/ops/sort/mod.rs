@@ -9,6 +9,7 @@ pub use inc_stream::stream_producers;
 pub(crate) mod incremental;
 pub(crate) mod lower;
 pub(crate) mod numbers;
+mod once;
 pub(crate) mod raw;
 pub(crate) mod shapes;
 pub(crate) mod sort_noproc;

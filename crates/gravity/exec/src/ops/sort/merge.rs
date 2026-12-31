@@ -435,8 +435,8 @@ impl Merge for Resident {
             true
         };
         if laid {
-            fires::fire("sort.resident.laid"); // D3027 (b): the workers' sealed runs merged in place (a witness's signal)
-            raw::seal(&mut leader.bytes[..]);
+            fires::fire("sort.resident.laid"); // D3027 (b): the workers' sealed runs merged in place (a signal)
+            raw::seal_merged(leader.bytes, self.fixed.is_none());
         }
         Ok(())
     }

@@ -269,6 +269,14 @@ pub(super) fn seal(bytes: &mut [u8]) {
     unsafe { (*(bytes.as_mut_ptr() as *mut SortRun)).pad[0] = RUN_SEALED };
 }
 
+/// `seal` of a merged run: the copies of a var row's (`var`) lie in its rows' order.
+pub(super) fn seal_merged(bytes: &mut [u8], var: bool) {
+    seal(bytes);
+    // SAFETY: as `seal`.
+    let run = unsafe { &mut *(bytes.as_mut_ptr() as *mut SortRun) };
+    run.pad[2] |= if var { SORTRUN_COPIES_IN_ORDER } else { 0 };
+}
+
 /// The sealed source run whose rows start at `base`, compacted to its put form in place (`charged_compact`); `owner` the
 /// sort's slot owner, whose row its allocator copy is on.
 pub(super) fn compact(s: &RunShape, base: usize, owner: Option<Owner>) -> Result<()> {

@@ -1,6 +1,7 @@
 //! sort's raw half (rule R6: the family's new unsafe code lives here).
 pub(crate) mod ahead;
 pub(crate) mod apart;
+mod behind;
 pub(crate) mod cosplit;
 pub(crate) mod packed;
 pub(crate) mod place;
@@ -16,7 +17,6 @@ use gravity_abi::ctx::cancel_pending;
 use gravity_abi::program::{consumed, partial, SPILL_RUN_CLOSE, SPILL_RUN_DROP, SPILL_RUN_SHAPE, STREAM_CONSUMED};
 use gravity_abi::status::{CANCELLED, ERROR};
 use gravity_abi::Ctx;
-
 use crate::contract::Host;
 use crate::host_abi::{bare, cmp_failed, SortSpec};
 use super::entries::{RunShape, DESCRIBED};

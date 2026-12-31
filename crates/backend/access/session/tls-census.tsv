@@ -1736,5 +1736,6 @@ gravity/fn/src/typesem/interned.rs	KEPT	non-session	the running lowering's inter
 gravity/hosts/src/facts.rs	STATE	non-session	which road the running statement's window took
 gravity/hosts/src/ops/modifytable/trigger_stmt.rs	LATER	non-session	index entries held back until the statement's put_later
 gravity/kernels/src/ops/sort/raw/apart.rs	FAKE	non-session	test
+gravity/kernels/src/ops/sort/raw/runs/small_road_tests/behind.rs	GIVEN	non-session	test
 gravity/wire/tests/datarow.rs	REFUSE	non-session	test
 interfaces/pgclient/src/client_tests.rs	SEEN	non-session	test

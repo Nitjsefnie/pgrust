@@ -138,7 +138,10 @@ fn runs_in_pieces_merge_as_runs() {
             if rb == RB {
                 check(&leader, runs)
             } else {
-                vcheck(&leader, &ts)
+                vcheck(&leader, &ts);
+                // SAFETY: a sealed run lies at the leader's base.
+                let merged = unsafe { &*(leader.as_ptr() as *const SortRun) };
+                assert_eq!(merged.pad[2], SORTRUN_COPIES_IN_ORDER);
             }
         }
     }

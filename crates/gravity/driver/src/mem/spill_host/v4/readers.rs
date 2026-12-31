@@ -48,7 +48,7 @@ pub unsafe fn open(ctx: *mut Ctx, stream: u64, owner: usize, part: u32) -> i64 {
     })
 }
 
-/// 0 at the reader's end, where it is dropped.
+/// 0 at the end, where the reader goes.
 /// # Safety
 /// `ctx` is bound.
 pub unsafe fn read(ctx: *mut Ctx, handle: usize, buf: &mut [u8]) -> i64 {
@@ -75,6 +75,14 @@ pub unsafe fn close(ctx: *mut Ctx, handle: usize) -> i64 {
         }
         Ok(0)
     })
+}
+
+/// # Safety
+/// As `give_inside`.
+pub unsafe fn give_range(arg: u64) -> i64 {
+    let [at, bytes] = *(arg as *const [u64; 2]);
+    give_inside(at as *const u8, 0..bytes as usize);
+    0
 }
 
 /// # Safety

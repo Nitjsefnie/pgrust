@@ -138,11 +138,11 @@ pub(crate) fn want_begin() {
 }
 
 pub(crate) const SEALED: u8 = 0x5e;
-
 /// The emit table's words: `row_bytes, nkey (words), natts, nimg, spec lo, spec hi`, then `col, off, typlen` per image.
 pub const SORT_TBL_HDR: usize = 6;
 pub const SORT_MODE_MEM: i64 = 1;
 pub const SORT_MODE_MERGE: i64 = 2;
+pub const SORT_MODE_ONCE: i64 = 3; // raw/behind.rs
 
 /// Bit 31 of the table's `natts` word: the var section follows the images — `nvar, rec_off`, `(col, slot_off)` per var column, `(coll, kflags)` per key.
 pub const VAR_TBL: u32 = 1 << 31;

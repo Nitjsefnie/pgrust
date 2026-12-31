@@ -421,10 +421,8 @@ impl RunEnd {
         let out = b.int_bin(IntBinOp::Add, row.carry.out, env.one);
         Carry::new(out, env.mcx)
     }
-
 }
 
-/// The window's reader: the table and the mode.
 #[derive(Clone, Copy)]
 struct Reader {
     tbl: Value,
@@ -458,6 +456,7 @@ pub(crate) struct RunEmit {
     held: Option<crate::ops::sort::inc_held::Read>,
     /// The run row's columns that are never NULL (`Gx::never_null`): their null bytes are not read.
     never: u64,
+    once: bool, // each row is read once, in order (once.rs)
 }
 
 /// D3190: the co-split's range table (its handle word's address), as the kernels' `sort_cosplit_*` read it.
@@ -517,6 +516,7 @@ fn make_emit<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech 
     let rows = if held || cosplit.is_some() { None } else { crate::face::partfill::rows_form(px, k, producer, &shape) };
     let cut = rows.map(|(_, table)| (crate::face::partfill::object_word(px, k), table));
     let mut emit = RunEmit { cosplit: cosplit.or(rows.map(|(at, _)| at)), cut, never: px.gx.never_null(producer, cols), ..RunEmit::over(px, k, shape) };
+    emit.once = !held && emit.cosplit.is_none() && matches!(emit.at, Some((.., false))) && super::once::reads(px.gx, producer, k);
     if held {
         emit.held = crate::ops::sort::inc_held::read(px, k, producer, emit.at.map(|(i, ..)| i));
     }
@@ -553,7 +553,7 @@ impl RunEmit {
             },
             _ => false,
         };
-        RunEmit { shape, at, w_mode, w_cursor, w_total, reader: Once::new(None), open_tbl: Once::new(None), shared, cosplit: None, cut: None, held: None, never: 0 }
+        RunEmit { shape, at, w_mode, w_cursor, w_total, reader: Once::new(None), open_tbl: Once::new(None), shared, cosplit: None, cut: None, held: None, never: 0, once: false }
     }
 
     /// A pull-form merge's Sort arm (ops/append/merge_pull.rs through frame/iface/sort.rs `sort_cursor`): the run full sort
@@ -581,7 +581,7 @@ impl RunEmit {
         let (shape, _) = crate::ops::sort::exact_feed::shape(px, producer, &sd.keys, Some(sd.tlist), cols);
         let word = |px: &mut Px<'_, '_>, x: u8| px.frame_word(WordKey::Open { face: Face::Runs, k: words_k, j: u64::MAX, i: x }) as i32 * 8;
         let (w_mode, w_cursor, w_total) = (word(px, runs_word::READER_MODE), word(px, runs_word::READER_CURSOR), word(px, runs_word::READER_TOTAL));
-        RunEmit { shape, at: Some((i as u64, slot as u64, false)), w_mode, w_cursor, w_total, reader: Once::new(None), open_tbl: Once::new(None), shared: false, cosplit: None, cut: None, held: None, never: px.gx.never_null(producer, cols) }
+        RunEmit { shape, at: Some((i as u64, slot as u64, false)), w_mode, w_cursor, w_total, reader: Once::new(None), open_tbl: Once::new(None), shared: false, cosplit: None, cut: None, held: None, never: px.gx.never_null(producer, cols), once: false }
     }
 
     /// INCSTREAM (inc_stream.rs): the reader's mode, cursor and total words.
@@ -607,7 +607,7 @@ impl RunEmit {
         let open = saved.unwrap_or_else(|| b.iconst(Type::I64, RESUME_OPEN));
         b.store(env.ctx, hdr::RESUME as i32, open);
         let bad = b.icmp(IntCond::Slt, mode, env.zero);
-        let kept = b.select(bad, env.zero, mode);
+        let kept = { let m = b.select(bad, env.zero, mode); super::once::mode(b, m, self.once) };
         env.store_word(b, self.w_mode, kept);
         let total = match self.cosplit {
             Some(_) => {

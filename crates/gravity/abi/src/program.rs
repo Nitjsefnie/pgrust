@@ -164,8 +164,7 @@ pub const SPILL_WORK_TRY: u32 = 31;
 /// D4373: a block the sort cannot do without: W, else G, else (`WORK_SEAL` in the arg: the pool's room now, then) the
 /// statement's mapped temp file (`map_owners`); 0 refused, the refusal held for the emit's raise.
 pub const SPILL_WORK_WITHIN: u32 = 32;
-/// D4373: `SPILL_WORK_WITHIN`'s arg flag: a block of a run sealed in memory (not being put): past W and G the pool's room
-/// now (counted as grown) before the mapped temp file, as PostgreSQL's in-memory sort holds its rows.
+/// D4373: `SPILL_WORK_WITHIN`'s arg flag: a block of a run sealed in memory: past W and G the pool's room, then the file.
 pub const WORK_SEAL: u64 = 1 << 62;
 /// `SPILL_OWNED_NEXT`'s fresh-gather flag.
 pub const OWNED_REWIND: u64 = 1 << 32;
@@ -178,6 +177,7 @@ pub const SPILL_ARENA_CHUNK: u32 = 33;
 pub const SPILL_ARENA_GIVE: u32 = 34;
 /// Every put run behind one reader, `arg` a `ahead::RunsAhead`: its handle plus one, 0 where they are read one by one.
 pub const SPILL_RUN_AHEAD: u32 = 35;
+pub const SPILL_PAGES_GIVE: u32 = 36; // the pages inside `[start, bytes]` at `arg`, read by nobody again
 /// LEDGER2 step 3: an operator arena's chunk asks (gravity_fn `arena`): its first chunk, each next one twice the last up
 /// to the second (an ask past it is a chunk of its own size).
 pub const ARENA_CHUNK_FIRST: usize = 64 << 10;
