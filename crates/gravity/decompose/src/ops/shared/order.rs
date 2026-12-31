@@ -39,8 +39,8 @@ pub fn key_type(tlist: &NodeList<'_>, resno: i16) -> Option<u32> {
 /// The order an index-driven pipeline's rows come in: the index's key columns (an index-only scan's by position,
 /// an index scan's by attribute — an expression column by its fingerprint, matched at the projection that
 /// computes it) without the equality-probed ones, each in its declared direction (`indoption`: DESC / NULLS
-/// FIRST), all flipped by a backward scan. The order is cut at an expression column whose expression the facts
-/// do not carry.
+/// FIRST), all flipped by a backward scan. The order ends at an expression column whose expression the facts do not
+/// carry and before the INCLUDE columns, which no index orders.
 fn index_order(b: &Builder<'_, '_>, indexid: u32, probes: &[crate::graph::IndexKey<'_>], only: bool, scanrelid: u16, backward: bool) -> Order {
     let Some(idx) = b.facts.index(indexid) else { return Order::NONE };
     let mut o = Order::NONE;
@@ -56,7 +56,9 @@ fn index_order(b: &Builder<'_, '_>, indexid: u32, probes: &[crate::graph::IndexK
     if !idx.btree {
         return Order::NONE;
     }
-    for (i, &col) in idx.keys().iter().enumerate() {
+    let ext = b.facts.index_ext(indexid);
+    let nkey = if ext.known { ext.nkeyatts as usize } else { idx.keys().len() };
+    for (i, &col) in idx.keys().iter().enumerate().take(nkey) {
         if col != 0 && probes.iter().any(|p| p.attno == col && p.form == KeyForm::Op && b.facts.op_eq(p.opno)) {
             continue;
         }

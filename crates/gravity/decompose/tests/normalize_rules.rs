@@ -998,6 +998,26 @@ fn an_incremental_sort_over_rows_in_its_order_is_none() {
     assert_eq!(maps(&swap(":sort.sortOperators ( 97 412)", ":sort.sortOperators ( 97 413)")), (all, 1, 0), "the count falling");
 }
 
+/// ops/shared/order.rs `index_order`: an INCLUDE column stands in no order, so the Incremental Sort by it stays; as the
+/// index's second key column it is in the sort's order already.
+#[test]
+fn an_included_column_orders_no_rows() {
+    let plan = include_str!("standing/sums-presorted.plan");
+    let sorts = |nkeyatts: u8| {
+        let from = "keys=1,2 opts=0,0 unique=f am=btree partial=f deferrable=f excl=f primary=f nkeyatts=2";
+        assert!(plan.contains(from));
+        let text = plan.replace(from, &format!("keys=1,3 opts=0,0 unique=f am=btree partial=f deferrable=f excl=f primary=f nkeyatts={nkeyatts}"));
+        let ctx = MemoryContext::new("normalize");
+        let fx = gravity_decompose::corpus::load(ctx.mcx(), &text).unwrap();
+        let arena = gravity_program::Arena::new(1 << 22);
+        let g = gravity_decompose::decompose_in(arena.handle(), fx.stmt, &fx.facts, fx.mcx).expect("the grouping maps");
+        let mut out = String::new();
+        gravity_decompose::dump::dump(&g, &mut out).unwrap();
+        out.contains(" presorted=")
+    };
+    assert_eq!((sorts(2), sorts(1)), (false, true));
+}
+
 /// facts/order.rs `value_listed`: percentile_cont over float8 at a constant fraction is its group's values' alone, so the
 /// Sort that brought the groups together is absorbed; not one read from the top, at a NULL fraction or beside a call that
 /// takes its rows in order (percentile_disc keeps its hosted state).
