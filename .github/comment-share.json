@@ -11960,8 +11960,8 @@
     3166
   ],
   "crates/gravity/exec/src/ops/sort/merge.rs": [
-    8205,
-    31012
+    8196,
+    30997
   ],
   "crates/gravity/exec/src/ops/sort/merge/give.rs": [
     329,
@@ -16812,8 +16812,8 @@
     26736
   ],
   "crates/gravity/lowerv4/src/ops/sort/lower.rs": [
-    12500,
-    41635
+    12346,
+    41138
   ],
   "crates/gravity/lowerv4/src/ops/sort/mod.rs": [
     69,
