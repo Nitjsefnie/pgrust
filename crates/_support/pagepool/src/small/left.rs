@@ -10,7 +10,7 @@ pub(super) unsafe fn cut_left(r: *mut Run, cuts: &mut u32) {
         let seen = (*r).used as usize + 1;
         if (*r).cut == seen && *cuts > 0 && tail_on() {
             *cuts -= 1;
-            let deferred = cut_tail(r).1;
+            let deferred = cut::cut_tail(r).1;
             (*r).cut = if deferred { seen } else { seen | CUT };
         } else if (*r).cut != seen | CUT {
             (*r).cut = seen;
@@ -31,7 +31,8 @@ pub(crate) fn thread_retained() -> usize {
         } else {
             RUN
         };
-        touched.saturating_sub((*r).used as usize * (*r).size as usize)
+        let given = (*r).holes.count_ones() as usize * 4096;
+        touched.saturating_sub((*r).used as usize * (*r).size as usize + given)
     };
     let list = |head: &Cell<*mut Run>| {
         let (h, mut sum) = (head.get(), 0);

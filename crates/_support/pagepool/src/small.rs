@@ -70,7 +70,10 @@ pub(crate) struct Run {
     bump: u32,
     end: u32,
     size: u32,
-    cap: u32,
+    cap: u16,
+    /// Pages (bit k: page k) an idle cut gave back between used blocks: no block that starts there is linked (`extend`
+    /// links them again).
+    holes: u16,
     cls: u8,
     state: u8,
     lazy: bool,
@@ -627,7 +630,8 @@ unsafe fn format(r: *mut Run, c: usize, id: u64, lazy: bool, kind: u8) {
         (*r).bump = HDR as u32;
         (*r).end = HDR as u32 + cap * size;
         (*r).size = size;
-        (*r).cap = cap;
+        (*r).cap = cap as u16;
+        (*r).holes = 0;
         (*r).cls = c as u8;
         (*r).state = CUR;
         (*r).lazy = lazy;
@@ -640,10 +644,15 @@ unsafe fn format(r: *mut Run, c: usize, id: u64, lazy: bool, kind: u8) {
     }
 }
 
-/// Link never-used blocks: a page at a time on a fresh (maybe unfaulted) run, all on a warm one. False: none left.
+/// Link the blocks of a page a cut gave back, else never-used ones: a page at a time on a fresh (maybe unfaulted) run,
+/// all on a warm one. False: none left.
 unsafe fn extend(r: *mut Run) -> bool {
-    // SAFETY: our run; the blocks past `bump` are unused.
+    // SAFETY: our run; the blocks past `bump` are unused, those of a given page free and on no list.
     unsafe {
+        if (*r).holes != 0 {
+            cut::fill_hole(r);
+            return true;
+        }
         let (bump, end, size) = ((*r).bump, (*r).end, (*r).size);
         if bump >= end {
             return false;
@@ -1147,77 +1156,6 @@ pub(crate) fn tail_counts() -> (u64, u64, u64) {
 /// (cuts, their total ns, the longest, the ones the budget stopped, cuts by ns: bin 0 under 1 us, bin k under 2^k us).
 pub(crate) fn tail_times() -> (u64, u64, u64, u64, [u64; TAIL_BINS]) {
     (TAIL_CALLS.load(Relaxed), TAIL_NS.load(Relaxed), TAIL_MAX_NS.load(Relaxed), TAIL_STOPS.load(Relaxed), core::array::from_fn(|i| TAIL_HIST[i].load(Relaxed)))
-}
-
-/// Run `r`'s whole pages past its last used block back (`os::age_release`: a range with no page mapped goes with no
-/// call). The free blocks there leave the free list and `bump` comes back to the first block past the kept pages, the
-/// run lazy from here, so `extend` links them again a page at a time. A partial run keeps a free block (`find` takes one
-/// from it). With D4760's split on, a range still PMD-mapped is left for a later call once the purger has split its folio
-/// (MADV_COLD, ~0.1-1 ms, not on a session's thread), and one with no PMD mapping goes with no split call. The resident
-/// bytes given back, and whether the range was left for the purger's split.
-/// # Safety
-/// A run of this thread's heap, on its owner thread.
-unsafe fn cut_tail(r: *mut Run) -> (usize, bool) {
-    const PAGE: usize = 4096;
-    // SAFETY: the caller's: our run; its free blocks and the bytes past `bump` are no one's.
-    unsafe {
-        collect(r);
-        if (*r).used == 0 || !crate::owns(r as *const u8) {
-            return (0, false);
-        }
-        let (base, size) = (r as usize, (*r).size as usize);
-        let linked = ((*r).bump as usize - HDR) / size;
-        let mut free = [0u64; (RUN - HDR) / 8 / 64 + 1];
-        let mut b = (*r).free;
-        while b != 0 {
-            let i = (b - base - HDR) / size;
-            free[i / 64] |= 1 << (i % 64);
-            b = *(b as *const usize);
-        }
-        let mut last = linked;
-        while last > 0 && free[(last - 1) / 64] & (1 << ((last - 1) % 64)) != 0 {
-            last -= 1;
-        }
-        let keep = (HDR + last * size).next_multiple_of(PAGE);
-        if keep >= RUN {
-            return (0, false);
-        }
-        let out = (keep - HDR).div_ceil(size);
-        let mut head = 0usize;
-        let mut tail: *mut usize = &raw mut head;
-        let mut b = (*r).free;
-        while b != 0 {
-            let next = *(b as *const usize);
-            if (b - base - HDR) / size < out {
-                *tail = b;
-                tail = b as *mut usize;
-            }
-            b = next;
-        }
-        *tail = 0;
-        (*r).free = head;
-        (*r).bump = ((HDR + out * size) as u32).min((*r).bump);
-        (*r).lazy = true;
-        // D4760's split, where on: by the purger for a range still PMD-mapped, none where no page of it is
-        let huge = if crate::thp_partial() >= crate::THP_SPLIT { crate::present::huge_in(base + keep, RUN - keep) } else { Some(false) };
-        let deferred = huge == Some(true) && crate::purger::ask_split(base + keep);
-        let gone = if deferred { 0 } else { crate::os::age_release_with(base + keep, RUN - keep, huge != Some(false)).unwrap_or(0) };
-        if deferred {
-            TAIL_DEFERS.fetch_add(1, Relaxed);
-        }
-        if (*r).free == 0 && (*r).state == PARTIAL {
-            extend(r);
-        }
-        if gone > 0 {
-            TAIL_RUNS.fetch_add(1, Relaxed);
-            TAIL_BYTES.fetch_add(gone as u64, Relaxed);
-            crate::stats::RELEASES.fetch_add(1, Relaxed);
-            crate::stats::RELEASED_BYTES.fetch_add(gone as u64, Relaxed);
-            // pppress (present's overshoot fix): a tail of a run this thread owns, not free in the present sweep
-            crate::stats::RELEASED_LIVE.fetch_add(gone as u64, Relaxed);
-        }
-        (gone, deferred)
-    }
 }
 
 /// The session's idle point: this thread's current cache runs leave it (onto the cache lists) and its pending remote
