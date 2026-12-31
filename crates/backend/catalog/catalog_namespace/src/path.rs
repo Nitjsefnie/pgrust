@@ -351,7 +351,7 @@ pub(crate) fn spcache_oid_pool_len() -> usize {
 }
 
 pub(crate) fn recomputeNamespacePath() -> PgResult<()> {
-    recompute_path()?;
+    gravity_deps::suppressed(recompute_path)?; // its value, noted below, covers what it reads
     // D4010: what a lookup resolves depends on the path it walks (a Gravity lowering's reads hold under this one only)
     if gravity_deps::armed() {
         gravity_deps::note_setting(gravity_deps::SETTING_SEARCH_PATH, path_fingerprint());

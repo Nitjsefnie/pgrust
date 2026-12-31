@@ -61,9 +61,9 @@ fn install_fakes() {
             }))
         });
         syscache_seams::lookup_pg_namespace_oid_by_name::set(|nspname| {
-            Ok(NS_BY_NAME
-                .with(|m| m.borrow().get(nspname).copied())
-                .unwrap_or(InvalidOid))
+            gravity_deps::note_cat_list(37);
+            let oid = NS_BY_NAME.with(|m| m.borrow().get(nspname).copied());
+            Ok(oid.unwrap_or(InvalidOid))
         });
         syscache_seams::lookup_pg_class_relid_by_name::set(|relname, nsp| {
             Ok(RELS
@@ -179,8 +179,8 @@ fn search_path_resolution_and_caching() {
 
     crate::path::invalidate_search_path_cache();
     assign_search_path(Some("public, s1"));
-    let after_inval = fetch_search_path(ctx.mcx(), false).unwrap();
-    assert_eq!(after_inval.as_slice(), &[NS_PUBLIC]);
+    let (after_inval, read) = gravity_deps::recording(|| fetch_search_path(ctx.mcx(), false));
+    assert_eq!((after_inval.unwrap().as_slice(), read.len()), (&[NS_PUBLIC][..], 1), "its value");
 }
 
 #[test]
