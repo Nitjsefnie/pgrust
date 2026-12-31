@@ -79,8 +79,7 @@ struct Walk<'a> {
     late: Option<(usize, &'a dyn SourceMech, &'a Win)>,
 }
 
-/// The steps from `j` on over `row`, each through the next's continuation; the last hands the row to the end. `env.step`
-/// names the step lowering; `env.masked` holds only for the first step (a block's mask already passed the row).
+/// The steps from `j` (`env.step`) on over `row` to the end; `env.masked` (a block's mask passed the row) is the first's.
 fn chain<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, steps: &[mcx::PgBox<'_, dyn StepMech + '_>], j: usize, row: &RowVals, w: Walk<'_>, last: Next<'_, 'e>) -> Carry<'e> {
     crate::stack_check(); // D3832
     if let Some((_, src, win)) = w.fill.filter(|f| f.0 == j) {
@@ -105,11 +104,12 @@ fn chain<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, steps: &[mcx::P
         Some((s, rest)) => {
             env.step = Some(j);
             let t = super::jit::tag(b, env.jit_body, format_args!("s{j}"), s.mech_name());
-            // a step that hands several rows on reads its input row again after each: a push by the end gives the region back
-            // down to the row it met, no further (`Env::floor`), and the first such step pays the rest once it is through
+            // it reads its input row again after each: a push by the end gives the region back down to that row (`Env::floor`)
             let many = env.hir.hosted() && (s.expand().is_some() || s.flushes());
             let outermost = many && env.rewinds && env.floor.is_none();
+            let mut copies = crate::Copies::default();
             let c = s.lower(b, env, row, &mut |b, env, r| {
+                copies.one(b, env.node);
                 let masked = core::mem::replace(&mut env.masked, false);
                 let (was, sites) = (env.floor, env.hir.sites_lowered());
                 if many {

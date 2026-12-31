@@ -58,6 +58,25 @@ pub(crate) fn stack_check() {
     stack_depth_core::check_stack_depth_or_panic();
 }
 
+/// The blocks a program may hold when its steps are lowered over a row once more. A join that hands rows on at several places
+/// copies every step past it, so stacked ones multiply.
+const COPIED_BLOCKS_MAX: usize = 10_000;
+
+/// How often one step's continuation was lowered over a row.
+#[derive(Default)]
+pub(crate) struct Copies(usize);
+
+impl Copies {
+    /// The steps past the step are lowered once more: a copy of them in a program at its limit refuses the plan, which is
+    /// made again without the copying joins or runs by rows.
+    pub(crate) fn one(&mut self, b: &gravity_ir::builder::FunctionBuilder<'_>, node: i32) {
+        self.0 += 1;
+        if self.0 > 1 && b.num_blocks() > COPIED_BLOCKS_MAX {
+            refuse!(node, Reason::Shape { why: crate::admit::refusal::ShapeWhy("stacked joins whose copies of the steps past them pass a program's size") });
+        }
+    }
+}
+
 /// D3833: one nest level of the rescan walk's recursion (`Inner::walk`), held across it. Its frames are heavier on
 /// wasm32's engine stack than its shadow bytes say, so there it charges the guard `WASM_NEST_LEVEL_CHARGE` more.
 #[inline]

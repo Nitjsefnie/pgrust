@@ -72,7 +72,7 @@ impl Memo<'_> {
             let nw = b.load(Type::I64, rec, 16 * i as i32 + 8);
             let null = b.icmp(IntCond::Ne, nw, env.zero);
             vals.push_in((from_word(b, dw, ty), Some(null)));
-            out.push_in(Cell { life: CellLife { until: Until::Row, home: CellHome::FrameSlot }, at: At::Value(i as u16), null: Nullable::Maybe, ..*cell });
+            out.push_in(stored(cell, i));
         }
         RowVals { row: crate::cell::Row { cells: out }, vals, cols: mcx::to_vec_in(&cols[..], mcx), carry, next, at: j }
     }
@@ -200,10 +200,23 @@ impl StepMech for Fill<'_> {
         b.br(l_on, &[]);
         b.switch_to(l_on);
         env.store_word(b, c.pend, tag.unwrap_or(env.one));
-        let out = next(b, env, row);
+        let as_replayed = c.one_form.get().then(|| RowVals {
+            row: crate::cell::Row { cells: row.row.cells.iter().enumerate().map(|(i, x)| stored(x, i)).collect_in(env.mcx) },
+            vals: ds.iter().map(|&(d, null, _)| (d, Some(null))).collect_in(env.mcx),
+            cols: mcx::to_vec_in(&row.cols[..], env.mcx),
+            carry: row.carry.copy_in(env.mcx),
+            next: row.next,
+            at: row.at,
+        });
+        let out = next(b, env, as_replayed.as_ref().unwrap_or(row));
         env.store_word(b, c.pend, env.zero);
         out
     }
+}
+
+/// Cell `i` of a row at the Memoize as an entry holds it: its datum.
+fn stored(cell: &Cell, i: usize) -> Cell {
+    Cell { life: CellLife { until: Until::Row, home: CellHome::FrameSlot }, at: At::Value(i as u16), null: Nullable::Maybe, ..*cell }
 }
 
 /// memoize, gen M2 rows dict-0214 / dict-0219: a pgrc inner's dictionary (`Rep::Code`) and window (`PackedNum` `Window`)

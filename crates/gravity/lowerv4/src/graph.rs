@@ -277,33 +277,6 @@ impl<'g, 'p> Gx<'g, 'p> {
         }
     }
 
-    /// D3553 (B) / D3776: pipeline `k` stacks `FILL_SHARE_MIN_PROBES` NULL-filling joins or more (LEFT nests, LEFT / FULL
-    /// hash probes), each of which would lower the steps after it once more for its NULL-extended row (2^n copies). D3818: a
-    /// statement that writes or locks rows shares too: the shared block keeps the inner row in reach of the EvalPlanQual
-    /// redo with its NULL-extended flag as a run-time value (`Filled::At`), and the redo lowers its rest once past each
-    /// LEFT join (epq_ir.rs `run_on`). Not a MERGE: its NOT MATCHED row is a LEFT join's NULL-extended one, and its
-    /// MATCHED recheck reads the nest's outer row, which a fill does not hold (`FirstOuter::reaches`).
-    /// D3810: counted over the whole lowered chain of `k`'s graph pipeline, its embedded inners at every depth included: a
-    /// nest whose inner is itself a join (PG's bushy plan of stacked LEFT JOINs, Hibernate's eager fetch) runs the inner's
-    /// fills inside the outer's continuation, so the copies multiply across the levels as down one pipeline.
-    pub(crate) fn fills_share(&self, k: usize) -> bool {
-        fn fills(p: &PipelineNode<'_>) -> usize {
-            crate::stack_check();
-            p.ops.iter().map(|op| match op {
-                Op::Join(JoinDesc::Nest { jointype, inner, .. }) => usize::from(matches!(jointype, JoinType::JOIN_LEFT)) + fills(inner),
-                Op::Join(JoinDesc::Probe { jointype: JoinType::JOIN_LEFT | JoinType::JOIN_FULL, .. }) => 1,
-                Op::SubPlan(SubPlanDesc { form: SubForm::Nested { inner }, .. }) => fills(inner),
-                _ => 0,
-            }).sum()
-        }
-        let ps = self.pipelines();
-        let mut root = k;
-        while let Some(o) = ps.owner_of(root) {
-            root = o;
-        }
-        fills(&ps[root]) >= gravity_program::cost::compile::FILL_SHARE_MIN_PROBES && !ps.iter().any(|p| p.ops.iter().any(|op| matches!(op, Op::Write(w) if w.cmd == Cmd::Merge)))
-    }
-
     pub fn root_node(&self) -> i32 {
         self.graph.pipelines.get(self.graph.root as usize).map_or(0, |p| p.node_id)
     }

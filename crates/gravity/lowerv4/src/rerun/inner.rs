@@ -134,31 +134,8 @@ pub(crate) fn op_node(p: &PipelineNode<'_>, j: usize) -> i32 {
     p.node_ops.iter().rev().find(|n| n.first_op as usize <= j).map_or(p.node_id, |n| n.node_id)
 }
 
-/// D3776: op `i` of inner `ip` is a Memoize over one scan of filters and projections, every op past it a filter or
-/// projection. Its rows at every key are its child's (PG's logical cache mode compares the keys by their equality
-/// operators, which the child's index quals use too; binary mode hits only on equal images), so an owner that lowers its
-/// continuation once (nestloop/lower.rs `share`) may read the child at every re-open, where a hit's replay would be a
-/// second place the continuation is lowered.
-fn plain_memo(ip: &PipelineNode<'_>, i: usize) -> bool {
-    matches!(ip.source, Source::Index { .. } | Source::Range { .. }) && ip.ops.iter().enumerate().all(|(x, o)| x == i || matches!(o, Op::Filter(_) | Op::Project(_)))
-}
-
-/// A Memoize the inner reads through (`plain_memo`): its rows handed on as they come.
-struct Through;
-
-impl StepMech for Through {
-    fn lower<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, next: Next<'_, 'e>) -> Carry<'e> {
-        next(b, env, row)
-    }
-}
-
 /// The inner that op `j` of pipeline `k` embeds, made (its makers' refusals recorded per maker in the all-blockers mode).
 pub(crate) fn make<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> Inner<'g> {
-    make_through(px, k, j, false)
-}
-
-/// `make`; `through`: a `plain_memo` Memoize is read through (D3776).
-pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through: bool) -> Inner<'g> {
     let gx = px.gx;
     let mcx = px.mcx();
     let outer_node = op_node(&gx.pipelines()[k], j);
@@ -168,8 +145,6 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
     // filters, projections, a one-time gate, SubPlans, set functions, nested nests (their own kinds), rows A / B0's LIMIT and
     // probe; a keeping op refuses; with a Memoize (nest.memo) its row-at-a-time ops only (a replayed row runs those past it)
     let m = crate::ops::memoize::lower::at(ip);
-    let through = m.filter(|&i| through && plain_memo(ip, i));
-    let m = m.filter(|_| through.is_none());
     let union = crate::pipes::inner_union(gx, ik).filter(|u| u.0 == ik); // S2b: a union's emit streams its arms (nest/inner_arms.rs)
     let refill = m.is_none() && crate::rerun::union_arms::refill_of(gx, ik).is_some_and(|u| u.0 == ik); // S2r: the set refills it
     let kept = m.is_none() && crate::rerun::union_arms::kept_of(gx, ik).is_some_and(|u| u.0 == ik); // S2k: filled once (D3782)
@@ -200,7 +175,7 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
         shape(node, crate::rerun::spool::window_arm::W_INNER_LOUD);
     }
     // D1018: the ops the re-open runs again from their start (lifetime/nestloop.rs `reopens`)
-    let form = crate::lifetime::nestloop::InnerForm { memo: m, through, merge, arms: union.is_some() || refill || kept || once, win, sub: matches!(gx.pipelines()[k].ops.get(j), Some(Op::SubPlan(_))) };
+    let form = crate::lifetime::nestloop::InnerForm { memo: m, merge, arms: union.is_some() || refill || kept || once, win, sub: matches!(gx.pipelines()[k].ops.get(j), Some(Op::SubPlan(_))) };
     if !crate::lifetime::nestloop::reopens(gx, px.arena, (k, j), ik, ip, &form) {
         shape(node, INNER_BEYOND_FORMS);
     }
@@ -307,9 +282,6 @@ pub(crate) fn make_through<'g>(px: &mut Px<'g, '_>, k: usize, j: usize, through:
                 let n = op_node(ip, i);
                 if Some(i) == m {
                     return crate::ops::memoize::lower::make(px, (k, j), ik, (i, s), &mut memo);
-                }
-                if Some(i) == through {
-                    return mcx::pg_box_dyn!(mcx, Through => dyn StepMech + 'g);
                 }
                 diag::make(px, k, n, |px| (iface::kind_impl::<StepMaker>(&n, crate::graph::step_kind(&ip.ops[i])).0)(px, ik, i), diag::step)
             })
@@ -537,14 +509,24 @@ impl<'g> Inner<'g> {
         self.memo.is_some()
     }
 
-    /// D3776: `walk` hands rows on from its row loop only (no COPY row, Memoize replay, LIMIT, hash probe, streamed group,
-    /// or step acting at the input's end), so its owner's continuation is lowered at one place and a walk re-entered past
-    /// the row handed on (`skip` 1) resumes exactly after it. D3810: an expanding step that lowers its own continuation
+    /// D3776: `walk` hands rows on from its row loop only (`resumes_past`, and no Memoize replay), so its owner's continuation
+    /// is lowered at one place.
+    pub(crate) fn walks_once(&self) -> bool {
+        self.memo.is_none() && self.resumes_past()
+    }
+
+    /// The fill's rows of the inner's Memoize in the form its replay hands them on, for an owner whose continuation takes both.
+    pub(crate) fn one_form(&self) {
+        self.memo.iter().for_each(|(_, m)| m.core.one_form.set(true));
+    }
+
+    /// `walk` hands rows on from its row loop or a Memoize's replay only (no COPY row, LIMIT, hash probe, streamed group, or
+    /// step acting at the input's end), so a walk re-entered past the row handed on (`skip` 1) resumes exactly after it. D3810: an expanding step that lowers its own continuation
     /// once (`StepMech::hands_on_once`: a nest of a bushy plan) keeps that: the owner re-enters the inner row while one's
     /// offset is set (`skip` 0, as a resumed call does, nestloop/lower.rs `lower_shared`), and the step walks on. Not under
     /// EXPLAIN ANALYZE: a re-entered inner row would count its nodes' rows again.
-    pub(crate) fn walks_once(&self) -> bool {
-        self.memo.is_none() && self.limit.is_none() && !self.probe && self.copy.is_none() && self.held.is_none() && (self.expands.is_empty() || !crate::frame::instr::on() && self.expands.iter().all(|&(s, _)| self.steps.get(s).is_some_and(|st| st.hands_on_once()))) && !self.steps.iter().any(|s| s.flushes() || s.ends())
+    pub(crate) fn resumes_past(&self) -> bool {
+        self.limit.is_none() && !self.probe && self.copy.is_none() && self.held.is_none() && (self.expands.is_empty() || !crate::frame::instr::on() && self.expands.iter().all(|&(s, _)| self.steps.get(s).is_some_and(|st| st.hands_on_once()))) && !self.steps.iter().any(|s| s.flushes() || s.ends())
     }
 
     /// The inner's side swapped into `env`; returns the owner's, boxed. Out of line so no `Side` sits in its callers'
@@ -1024,7 +1006,9 @@ fn chain<'e>(b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, steps: &[PgBox<
         }
         Some((s, rest)) => {
             env.step = Some(j);
+            let mut copies = crate::Copies::default();
             let c = s.lower(b, env, row, &mut |b, env, r| {
+                copies.one(b, env.node);
                 let c = chain(b, env, rest, j + 1, r, &mut *last);
                 env.step = Some(j);
                 c

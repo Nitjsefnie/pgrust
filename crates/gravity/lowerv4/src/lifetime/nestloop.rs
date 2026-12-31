@@ -117,12 +117,10 @@ pub(crate) fn rearm_before_gates(gx: &crate::graph::Gx<'_, '_>, set: Option<usiz
     gated && set.is_some_and(|s| crate::rerun::sets::holds_asked(gx, s))
 }
 
-/// What a nest inner holds besides its ops, as rerun/inner.rs `make_through` reads it, for `reopens`.
+/// What a nest inner holds besides its ops, as rerun/inner.rs `make` reads it, for `reopens`.
 pub(crate) struct InnerForm {
-    /// The Memoize op the inner holds (nest.memo), unless it is read through (`through`).
+    /// The Memoize op the inner holds (nest.memo).
     pub memo: Option<usize>,
-    /// D3776: a Memoize read through (inner.rs `plain_memo`).
-    pub through: Option<usize>,
     /// D1483: a MergeAppend whose arms the owner's rerun set runs again at every re-open.
     pub merge: bool,
     /// A union the re-open streams (S2b), the set refills (S2r), filled once and kept (S2k, D3782) or filled once ahead of
@@ -145,7 +143,6 @@ pub(crate) struct InnerForm {
 pub(crate) fn reopens(gx: &crate::graph::Gx<'_, '_>, arena: ArenaRef, (k, j): (usize, usize), ik: usize, ip: &PipelineNode<'_>, form: &InnerForm) -> bool {
     let m = form.memo;
     ip.ops.iter().enumerate().all(|(i, op)| match m {
-        _ if Some(i) == form.through => true,
         None if i == 0 && matches!(op, Op::Join(JoinDesc::Drain { .. })) => true,
         _ if crate::frame::iface::limit_bounds(op).is_some() => m.is_none_or(|m| i < m),
         _ if matches!(op, Op::Append(gravity_decompose::ops::shared::append::AppendDesc::Merge { .. })) => i == 0 && form.merge,

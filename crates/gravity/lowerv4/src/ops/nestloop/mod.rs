@@ -2,5 +2,6 @@
 pub(crate) mod lower;
 pub(crate) mod param;
 pub(crate) mod premise;
+mod stacks;
 pub(crate) mod widen;
 pub mod strategies;

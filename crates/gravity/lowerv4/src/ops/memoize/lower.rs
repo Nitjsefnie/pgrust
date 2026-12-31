@@ -125,6 +125,8 @@ pub(crate) struct Core<'g> {
     armed: std::cell::Cell<bool>,
     /// The row at the Memoize as the fill first lowered it: each cell, its datum's IR type, and the column map.
     pub(crate) shape: RefCell<Option<(PgVec<'g, Cell>, PgVec<'g, Type>, PgVec<'g, Option<u16>>)>>,
+    /// The fill hands its row on in the replay's form (`Cell`s of `stored`): the owner's one continuation takes both.
+    pub(crate) one_form: std::cell::Cell<bool>,
 }
 
 /// The re-open and replay side, held by the inner.
@@ -240,7 +242,7 @@ fn make_parts<'g>(px: &mut Px<'g, '_>, (k, j): (usize, usize), ik: usize, m: usi
     let (state, pend, hit, pos) = (word(px, 0), word(px, 1), word(px, 2), word(px, 3));
     let purge = (*purge && rerun && !every).then(|| word(px, 4));
     let flags = if *binary { abi::MEMO_BINARY } else { 0 } | if *singlerow { abi::MEMO_SINGLEROW } else { 0 };
-    let core = Rc::new(Core { mcx: px.mcx(), node, h, keys: ks, flags, ex, state, pend, hit, pos, purge, every, armed: Default::default(), shape: RefCell::new(None) });
+    let core = Rc::new(Core { mcx: px.mcx(), node, h, keys: ks, flags, ex, state, pend, hit, pos, purge, every, armed: Default::default(), shape: RefCell::new(None), one_form: Default::default() });
     (Memo { core: core.clone() }, mcx::pg_box_dyn!(px.mcx(), Fill { core } => dyn StepMech + 'g))
 }
 

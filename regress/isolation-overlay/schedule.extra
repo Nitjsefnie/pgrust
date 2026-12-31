@@ -630,3 +630,4 @@ test: spilled-join-late-read
 test: write-in-with-raises
 test: record-types-of-sessions
 test: covering-index-order
+test: stacked-lookups
