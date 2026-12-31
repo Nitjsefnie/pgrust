@@ -1,0 +1,76 @@
+Parsed test spec with 1 sessions
+
+starting permutation: running frame volatile
+s1: NOTICE:  s 0 1
+s1: NOTICE:  s 0 1
+s1: NOTICE:  s 1 2
+s1: NOTICE:  s 1 2
+step running: select we_a(g) over w, we_a(g) over w + 1, we_a(g + 0) over w from generate_series(1, 2) g window w as (order by g);
+we_a|?column?|we_a
+----+--------+----
+   1|       2|   1
+   3|       4|   3
+(2 rows)
+
+s1: NOTICE:  s 0 1
+s1: NOTICE:  s 1 2
+step frame: select we_a(g) over w, we_a(g) over w, row_number() over w, row_number() over w from generate_series(1, 2) g window w as (order by g rows between 1 preceding and 1 following);
+we_a|we_a|row_number|row_number
+----+----+----------+----------
+   3|   3|         1|         1
+   3|   3|         2|         2
+(2 rows)
+
+s1: NOTICE:  v 1
+s1: NOTICE:  s 0 1
+s1: NOTICE:  v 1
+s1: NOTICE:  s 0 1
+s1: NOTICE:  v 2
+s1: NOTICE:  s 1 2
+s1: NOTICE:  v 2
+s1: NOTICE:  s 1 2
+step volatile: select we_a(we_v(g)) over w, we_a(we_v(g)) over w from generate_series(1, 2) g window w as (order by g);
+we_a|we_a
+----+----
+   1|   1
+   3|   3
+(2 rows)
+
+
+starting permutation: rows running frame volatile
+step rows: set pgrust.gravity_admit = 'shape';
+s1: NOTICE:  s 0 1
+s1: NOTICE:  s 0 1
+s1: NOTICE:  s 1 2
+s1: NOTICE:  s 1 2
+step running: select we_a(g) over w, we_a(g) over w + 1, we_a(g + 0) over w from generate_series(1, 2) g window w as (order by g);
+we_a|?column?|we_a
+----+--------+----
+   1|       2|   1
+   3|       4|   3
+(2 rows)
+
+s1: NOTICE:  s 0 1
+s1: NOTICE:  s 1 2
+step frame: select we_a(g) over w, we_a(g) over w, row_number() over w, row_number() over w from generate_series(1, 2) g window w as (order by g rows between 1 preceding and 1 following);
+we_a|we_a|row_number|row_number
+----+----+----------+----------
+   3|   3|         1|         1
+   3|   3|         2|         2
+(2 rows)
+
+s1: NOTICE:  v 1
+s1: NOTICE:  s 0 1
+s1: NOTICE:  v 1
+s1: NOTICE:  s 0 1
+s1: NOTICE:  v 2
+s1: NOTICE:  s 1 2
+s1: NOTICE:  v 2
+s1: NOTICE:  s 1 2
+step volatile: select we_a(we_v(g)) over w, we_a(we_v(g)) over w from generate_series(1, 2) g window w as (order by g);
+we_a|we_a
+----+----
+   1|   1
+   3|   3
+(2 rows)
+

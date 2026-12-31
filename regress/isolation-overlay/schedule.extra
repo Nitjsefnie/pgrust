@@ -636,4 +636,5 @@ test: refused-once
 test: planner-error-keeps-session
 test: limit-stops-partitions
 test: explain-wal
+test: window-equal-calls
 test: insert-error-order

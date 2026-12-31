@@ -25,13 +25,24 @@ pub fn exec_init_window_agg<'mcx>(
     let ps_ResultTupleSlot =
         estate.exec_init_extra_tuple_slot(Some(result_desc.clone()), TupleSlotKind::Virtual);
 
-    let mut wfuncs: PgVec<'mcx, (Node<'mcx>, &'mcx WindowFunc<'mcx>)> = PgVec::new_in(mcx);
+    let mut called: PgVec<'mcx, (Node<'mcx>, &'mcx WindowFunc<'mcx>)> = PgVec::new_in(mcx);
     for tle in node.plan.targetlist.iter() {
-        collect_window_funcs(tle, &mut wfuncs)?;
+        collect_window_funcs(tle, &mut called)?;
     }
-    // C dedups equal() non-volatile wfuncs onto one wfuncno; equal() has no
-    // WindowFunc arm yet, so duplicates each get their own slot (results
-    // identical, duplicated evaluation).
+    // equal calls without a volatile function share one computation, the first's
+    let mut wfuncs: PgVec<'mcx, (Node<'mcx>, &'mcx WindowFunc<'mcx>)> = PgVec::new_in(mcx);
+    let mut wfuncnos: PgVec<'mcx, (Node<'mcx>, u32)> = vec_with_capacity_in(mcx, called.len())?;
+    for &call in called.iter() {
+        let earlier = wfuncs.iter().position(|w| types_nodes::equal(w.0, call.0));
+        let at = match earlier {
+            Some(at) if !clauses::contain_volatile_functions(call.0)? => at,
+            _ => {
+                wfuncs.push(call);
+                wfuncs.len() - 1
+            }
+        };
+        wfuncnos.push((call.0, at as u32));
+    }
     let numfuncs = wfuncs.len();
     let mut default_frame = frameOptions == FRAMEOPTION_DEFAULTS;
     if default_frame {
@@ -46,7 +57,6 @@ pub fn exec_init_window_agg<'mcx>(
     let params = estate.param_bind();
 
     let mut perfunc: PgVec<'mcx, PerFuncData<'mcx>> = PgVec::new_in(mcx);
-    let mut wfuncnos: PgVec<'mcx, (Node<'mcx>, u32)> = vec_with_capacity_in(mcx, numfuncs)?;
     let mut agg_specs_args: PgVec<'mcx, NodeList<'mcx>> = PgVec::new_in(mcx);
     let mut agg_specs_filter: PgVec<'mcx, Option<Node<'mcx>>> = PgVec::new_in(mcx);
     let mut trans_init: PgVec<'mcx, NullableDatum> = PgVec::new_in(mcx);
@@ -97,7 +107,6 @@ pub fn exec_init_window_agg<'mcx>(
         }
         // ExecInitWindowAgg (nodeWindowAgg.c:2710): InvokeFunctionExecuteHook.
         ::objectaccess::InvokeFunctionExecuteHook(wfunc.winfnoid)?;
-        wfuncnos.push((wnode, wfuncno as u32));
 
         let mut argstates: PgVec<'mcx, PgBox<'mcx, ExprState<'mcx>>> = PgVec::new_in(mcx);
         let mut arg1_stable = false;
