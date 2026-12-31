@@ -59,7 +59,12 @@ fn min_password_length_cell_feeds_the_hook() {
 fn a_preloaded_module_checks_in_every_session() {
     init_seams();
     dfmgr::register_builtin_library(dfmgr::BuiltinLibraryEntry { name: LIBRARY, lookup, pg_init: None });
-    dfmgr::load_file("/lib/passwordcheck", false).unwrap();
+    let dir = std::env::temp_dir().join(format!("passwordcheck-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(LIBRARY);
+    std::fs::write(&file, "").unwrap();
+    dfmgr::load_file(file.to_str().unwrap(), false).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
     let preloaded = dfmgr::file_list_snapshot();
     let session = move || {
         let root = mcx::session_root("passwordcheck-test");

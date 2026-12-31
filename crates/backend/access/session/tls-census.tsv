@@ -1192,6 +1192,9 @@ backend/utils/misc/stack_depth_core/src/lib.rs	STACK_DEPTH_RLIMIT_CACHE	non-sess
 backend/utils/misc/stack_depth_core/src/lib.rs	THREAD_STACK_CEILING	non-session
 backend/utils/misc/stack_depth_core/src/lib.rs	WASM_ENGINE_CEILING	non-session	wasm32 only: the engine-derived half of THREAD_STACK_CEILING (D3812)
 backend/utils/misc/stack_depth_core/src/lib.rs	WASM_SHADOW_CEILING	non-session	wasm32 only: the shadow-room half of THREAD_STACK_CEILING (D3812)
+backend/utils/misc/stack_depth_core/src/memory.rs	LOOKED	non-session	how deep this thread's stack last asked for memory
+backend/utils/misc/stack_depth_core/src/memory.rs	SHORT_OF_MEMORY	non-session	that question's answer, for the error's text
+backend/utils/misc/stack_depth_core/src/tests.rs	MINE	non-session
 backend/utils/misc/superuser/src/lib.rs	LAST_ROLEID	non-session
 backend/utils/misc/superuser/src/lib.rs	LAST_ROLEID_IS_SUPER	non-session
 backend/utils/misc/superuser/src/lib.rs	ROLEID_CALLBACK_REGISTERED	non-session

@@ -32,8 +32,7 @@ pub(crate) fn past_looked(stack_depth: isize, stack_base_ptr: usize) -> bool {
         return true;
     }
     let deeper = stack_depth as usize > LOOKED.get();
-    // a quarter back: a depth that goes up and down at the edge is not looked at each time
-    LOOKED.set((stack_depth as usize).saturating_sub(LOOK_STEP / 4));
+    LOOKED.set(stack_depth as usize);
     let probe = MEMORY_PROBE.load(Relaxed);
     if !deeper || stack_depth < LOOK_FROM || probe.is_null() {
         return false;
