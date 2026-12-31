@@ -71,7 +71,7 @@ struct Loop<'g> {
     shape: core::cell::RefCell<Option<(PgVec<'g, Cell>, PgVec<'g, Type>, PgVec<'g, Option<u16>>)>>,
     /// D2157: the inner's eager-form Material filled at the first outer row (material's rerun/spool/lazy.rs).
     lazy: Option<crate::rerun::spool::lazy::Lazy>,
-    /// Construct C2: the licence of a loud fill (lazy.rs `declare`). Held, not read.
+    /// Construct C2: the licence of a loud fill (lazy.rs). Held, not read.
     #[allow(dead_code)]
     fill_ahead: Option<gravity_decompose::effects::Licence>,
     /// D2709: a streamed group follows, past filters and projections. It hands a group on when the next
