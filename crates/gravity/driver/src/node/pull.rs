@@ -32,7 +32,8 @@ pub(crate) enum PullPhase {
     Fresh,
     /// Stopped resumably after its budget: the call's resume word and claim, and the sites its call left live (kept out of
     /// every open's L8 sweep until the next pull resumes the call).
-    Parked { resume: i64, claim: MorselRange, fill: (usize, *mut u8), sites: Vec<i16> },
+    /// `stood`: the partition of a spilled join it stopped in (`Hold::stood`).
+    Parked { resume: i64, claim: MorselRange, fill: (usize, *mut u8), sites: Vec<i16>, stood: Option<raw::StandIns> },
     /// Ran to its end: every later pull answers `Pulled::Done` (sticky).
     Done,
     /// A pull raised: every later pull is an error by name.
@@ -50,6 +51,9 @@ pub(crate) struct Hold {
     sites: usize,
     /// The held call's `Node::pin_floor`.
     floor: usize,
+    /// The partition of a spilled join the held call reads in its build's place: `point_at` alone would point the rest of
+    /// its rows at the build, whose records are on disk.
+    stood: Option<raw::StandIns>,
 }
 
 /// D2344 / D2379: the arena chunks a nested run left, kept at its reattach. `hold` set `pinned` to the held call's
@@ -313,16 +317,20 @@ impl Node {
         let (resume, claim) = raw::resume_claim(self.inner.ctx);
         let sites: Vec<i16> = (0..self.program.sites.len()).filter(|&i| self.site_words_live(i) && !self.held_sites.contains(&(i as i16))).map(|i| i as i16).collect(); // alloc: Exec
         let fill = (self.inner.refill_off, self.inner.fill_base);
-        self.pull_of(last).phase = PullPhase::Parked { resume, claim, fill, sites };
+        let stood = self.inner.stand_ins(self.program.pipelines[last as usize].consumes.len());
+        self.pull_of(last).phase = PullPhase::Parked { resume, claim, fill, sites, stood };
     }
 
     /// M8 (RT-2f): the parked call of `last` back in the context for its resume; `false`: nothing parked (its first call).
     pub(crate) fn unpark_pull(&mut self, last: u16) -> Result<bool> {
         let ctx = self.inner.ctx;
         match core::mem::replace(&mut self.pull_of(last).phase, PullPhase::Fresh) {
-            PullPhase::Parked { resume, claim, fill, .. } => {
+            PullPhase::Parked { resume, claim, fill, stood, .. } => {
                 // its regions, its fill cursors, its resume word and claim back (the reader's call pointed them at its own)
                 let pointed = self.point_at(last as usize);
+                if let Some(s) = &stood {
+                    self.inner.stand_in(s);
+                }
                 (self.inner.refill_off, self.inner.fill_base) = fill;
                 raw::set_resume_claim(ctx, resume, claim);
                 let p = self.pull_of(last);
@@ -427,7 +435,7 @@ impl Node {
     pub(crate) fn hold(&mut self, q: usize) -> Hold {
         let ctx = self.inner.ctx;
         let (resume, claim) = raw::resume_claim(ctx);
-        let h = Hold { resume, claim, arena: raw::arena_window(ctx), scratch: (self.inner.scratch, self.inner.scratch_end), chunks: (self.inner.chunk_next, self.inner.pinned), fill: (self.inner.refill_off, self.inner.fill_base), sites: self.held_sites.len(), floor: self.pin_floor };
+        let h = Hold { resume, claim, arena: raw::arena_window(ctx), scratch: (self.inner.scratch, self.inner.scratch_end), chunks: (self.inner.chunk_next, self.inner.pinned), fill: (self.inner.refill_off, self.inner.fill_base), sites: self.held_sites.len(), floor: self.pin_floor, stood: self.inner.stand_ins(self.program.pipelines[q].consumes.len()) };
         self.inner.scratch = h.arena.0;
         self.inner.scratch_end = h.arena.1;
         self.inner.pinned = h.chunks.0;
@@ -530,6 +538,9 @@ impl Node {
             self.inner.chunks.iter_mut().take(to).skip(from).for_each(|c| c.pinned_by = by);
         }
         let pointed = self.point_at(q);
+        if let Some(s) = &h.stood {
+            self.inner.stand_in(s);
+        }
         (self.inner.refill_off, self.inner.fill_base) = h.fill;
         (self.inner.scratch, self.inner.scratch_end) = h.scratch;
         // D2344 / D2379: the pins the nested run took stay pinned (and a parked member's grown chunks with them): see `keep_nested`.

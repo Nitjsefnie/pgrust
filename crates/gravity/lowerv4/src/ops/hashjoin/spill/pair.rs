@@ -53,7 +53,8 @@ pub(crate) const M_ORIG: usize = 8;
 pub(crate) const M_KEPT: usize = 16;
 pub(crate) const M_OFFS: usize = 24;
 pub(crate) const M_NKEPT: usize = 32;
-pub(crate) const M_MORE: usize = 40;
+/// The table this one was copied from, in the word before its entries: the driver follows it (node/raw.rs `stand_in`).
+pub(crate) const M_MORE: usize = M_TABLE - 8;
 pub(crate) const M_PART: usize = 48;
 pub(crate) const M_HI: usize = 56;
 pub(crate) const M_SUB: usize = 64;
