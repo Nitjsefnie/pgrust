@@ -10,7 +10,15 @@ fn a_text_value_ends_at_its_first_zero_byte() {
     let mut node = WireNode::new();
     node.prepare(&p, None).unwrap();
     take_sent();
-    let texts: [&[u8]; 7] = [b"\0", b"\0x", b"x\0", b"abcdefgh\0", b"abc\0efghijkl", b"\x01\x80\xff\x7f\x01\x80\xff\x7f", b""];
+    let texts: [&[u8]; 7] = [
+        b"\0",
+        b"\0x",
+        b"x\0",
+        b"abcdefgh\0",
+        b"abc\0efghijkl",
+        b"\x01\x80\xff\x7f\x01\x80\xff\x7f",
+        b"",
+    ];
     for t in texts {
         let mut image = vec![((t.len() as u8 + 1) << 1) | 1];
         image.extend_from_slice(t);

@@ -50,7 +50,8 @@ impl Inner {
 
 impl Node {
     pub(crate) fn stood(&self, q: usize) -> Option<StandIns> {
-        self.inner.stand_ins(self.program.pipelines[q].consumes.len())
+        self.inner
+            .stand_ins(self.program.pipelines[q].consumes.len())
     }
 
     pub(crate) fn point_back(&mut self, q: usize, stood: &Option<StandIns>) -> Result<()> {

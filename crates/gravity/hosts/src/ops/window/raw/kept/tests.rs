@@ -57,7 +57,11 @@ fn repeated_values_are_stored_once() {
                 let own = text(r as u8, 1 + r as usize % 40);
                 assert_eq!((row[0], read(row[2], own.len())), (r, &own[..]), "row {r}");
                 assert_eq!(row[2], row[3], "row {r}'s second cell of one value");
-                assert_eq!(read(row[4], 8), (p / 2).to_le_bytes(), "row {r}'s fixed value");
+                assert_eq!(
+                    read(row[4], 8),
+                    (p / 2).to_le_bytes(),
+                    "row {r}'s fixed value"
+                );
                 if row[5] >> 8 & 0xff == 0 {
                     let shared = text((p + (p == 3) as u64 * r) as u8, 300);
                     assert_eq!(read(row[1], 304), shared, "row {r}'s repeated text");

@@ -36,10 +36,18 @@ impl Api {
             // SAFETY: each address is that of the ICU function whose C signature the type states.
             unsafe {
                 Some(Api {
-                    to_language_tag: std::mem::transmute::<*mut c_void, ToLanguageTag>(sym("uloc_toLanguageTag")?),
-                    get_language: std::mem::transmute::<*mut c_void, GetLanguage>(sym("uloc_getLanguage")?),
-                    count_available: std::mem::transmute::<*mut c_void, CountAvailable>(sym("uloc_countAvailable")?),
-                    get_available: std::mem::transmute::<*mut c_void, GetAvailable>(sym("uloc_getAvailable")?),
+                    to_language_tag: std::mem::transmute::<*mut c_void, ToLanguageTag>(sym(
+                        "uloc_toLanguageTag",
+                    )?),
+                    get_language: std::mem::transmute::<*mut c_void, GetLanguage>(sym(
+                        "uloc_getLanguage",
+                    )?),
+                    count_available: std::mem::transmute::<*mut c_void, CountAvailable>(sym(
+                        "uloc_countAvailable",
+                    )?),
+                    get_available: std::mem::transmute::<*mut c_void, GetAvailable>(sym(
+                        "uloc_getAvailable",
+                    )?),
                     error_name: std::mem::transmute::<*mut c_void, ErrorName>(sym("u_errorName")?),
                 })
             }
@@ -56,16 +64,23 @@ impl Api {
                 buf = vec![0u8; buf.len() * 2];
             } else if status > 0 {
                 // SAFETY: u_errorName returns a static string for every code.
-                return Err(unsafe { CStr::from_ptr((self.error_name)(status)) }.to_string_lossy().into_owned());
+                return Err(unsafe { CStr::from_ptr((self.error_name)(status)) }
+                    .to_string_lossy()
+                    .into_owned());
             } else {
-                return Ok(CStr::from_bytes_until_nul(&buf).unwrap_or_default().to_string_lossy().into_owned());
+                return Ok(CStr::from_bytes_until_nul(&buf)
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned());
             }
         }
     }
 
     fn language(&self, loc: &CStr) -> Result<String, String> {
         // SAFETY: ICU writes at most `n` bytes at `b`.
-        self.string(|b, n, st| unsafe { (self.get_language)(loc.as_ptr(), b, n, st); })
+        self.string(|b, n, st| unsafe {
+            (self.get_language)(loc.as_ptr(), b, n, st);
+        })
     }
 }
 
@@ -75,15 +90,23 @@ pub fn language_tag(locale: &str) -> Result<String, String> {
     let loc = CString::new(locale).map_err(|e| e.to_string())?;
     // SAFETY: ICU writes at most `n` bytes at `b`.
     let tag = api
-        .string(|b, n, st| unsafe { (api.to_language_tag)(loc.as_ptr(), b, n, 1, st); })
+        .string(|b, n, st| unsafe {
+            (api.to_language_tag)(loc.as_ptr(), b, n, 1, st);
+        })
         .map_err(|e| format!("could not convert locale name \"{locale}\" to language tag: {e}"))?;
     println!("Using language tag \"{tag}\" for ICU locale \"{locale}\".");
     let c_tag = CString::new(tag.as_str()).map_err(|e| e.to_string())?;
-    let lang = api.language(&c_tag).map_err(|e| format!("could not get language from locale \"{tag}\": {e}"))?;
+    let lang = api
+        .language(&c_tag)
+        .map_err(|e| format!("could not get language from locale \"{tag}\": {e}"))?;
     let known = ["", "root", "und"].contains(&lang.as_str())
         // SAFETY: an index below the count names a static string.
         || (0..unsafe { (api.count_available)() }).any(|i| api.language(unsafe { CStr::from_ptr((api.get_available)(i)) }).is_ok_and(|l| l == lang));
-    if known { Ok(tag) } else { Err(format!("locale \"{tag}\" has unknown language \"{lang}\"")) }
+    if known {
+        Ok(tag)
+    } else {
+        Err(format!("locale \"{tag}\" has unknown language \"{lang}\""))
+    }
 }
 
 #[cfg(test)]
@@ -93,12 +116,22 @@ mod tests {
     #[test]
     fn a_locale_becomes_its_language_tag() {
         if Api::load().is_none() {
-            assert_eq!(language_tag("en-US").unwrap_err(), "ICU is not supported in this build");
+            assert_eq!(
+                language_tag("en-US").unwrap_err(),
+                "ICU is not supported in this build"
+            );
             return;
         }
         assert_eq!(language_tag("en_US").unwrap(), "en-US");
-        assert_eq!(language_tag("und@colNumeric=yes;colStrength=secondary;colCaseLevel=yes").unwrap(), "und-u-kc-kn-ks-level2");
-        assert!(language_tag("xyzzy").unwrap_err().contains("has unknown language \"xyzzy\""));
-        assert!(language_tag("not a locale!").unwrap_err().contains("to language tag: U_ILLEGAL_ARGUMENT_ERROR"));
+        assert_eq!(
+            language_tag("und@colNumeric=yes;colStrength=secondary;colCaseLevel=yes").unwrap(),
+            "und-u-kc-kn-ks-level2"
+        );
+        assert!(language_tag("xyzzy")
+            .unwrap_err()
+            .contains("has unknown language \"xyzzy\""));
+        assert!(language_tag("not a locale!")
+            .unwrap_err()
+            .contains("to language tag: U_ILLEGAL_ARGUMENT_ERROR"));
     }
 }

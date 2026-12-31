@@ -7,7 +7,17 @@ fn a_by_value_constant_stays_out_of_the_code() {
     let cx = MemoryContext::new("emit-test");
     let m = cx.mcx();
     let code = |origin: i64| {
-        let e = funcexpr(m, 6177, TIMESTAMPOID, 0, &[interval_const(m, 0, 7, 0), scan_var(m, 1, TIMESTAMPOID), konst(m, TIMESTAMPOID, 8, true, Some(Datum::from_i64(origin)))]);
+        let e = funcexpr(
+            m,
+            6177,
+            TIMESTAMPOID,
+            0,
+            &[
+                interval_const(m, 0, 7, 0),
+                scan_var(m, 1, TIMESTAMPOID),
+                konst(m, TIMESTAMPOID, 8, true, Some(Datum::from_i64(origin))),
+            ],
+        );
         let c = Expr::compile(lists(), e, &PgCatalog, ParamBind::NONE).unwrap();
         let needs = c.param_needs(scratch()).unwrap().len();
         format!("{:?}", build(&c, 1, needs, false, false).unwrap().0)
