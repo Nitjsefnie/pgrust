@@ -1,4 +1,5 @@
 #![allow(unsafe_code)]
+mod keep;
 mod one_sort;
 pub use one_sort::*;
 use core::cell::Cell;
@@ -3235,16 +3236,6 @@ impl GrantPool {
         if mcx::ladder::on() || policy::gate_now() {
             mcx::ladder::note_free();
         }
-    }
-
-    /// D2845: `bytes` resident outside every statement (a level's mapped admission arena's kept prefix) held while the
-    /// returned hold lives: taken at once and never refused, past the capacity too (a hosted store's way, D1421), so
-    /// admission sees them. Counted in `kept` too: no statement's end frees them, so admission's short wait does not wait
-    /// on them (`held_by_statements`).
-    pub fn keep(&self, bytes: u64) -> Held {
-        self.held.fetch_add(bytes, Ordering::AcqRel);
-        self.kept.fetch_add(bytes, Ordering::AcqRel);
-        Held { charged: None, pool: bytes, kept: true, past: None, shown: None, gov: None, purse: None, small: 0 }
     }
 
     /// The one code path of every overdraft (`Overdraw`): `bytes` held at once, past the capacity too, never refused and never

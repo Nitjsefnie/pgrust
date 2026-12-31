@@ -205,12 +205,11 @@ impl Backend {
         if self.graph_arena.is_none() {
             self.graph_arena = Arena::try_new(admit::ARENA_BYTES);
             if self.graph_arena.is_some() {
-                self.graph_kept = crate::inputs::knobs::grant::admission_arena_kept();
                 ARENA_EXIT.with(|_| ()); // D656: armed once per thread; its Drop runs at the thread's end
             }
         }
         match &self.graph_arena {
-            Some(arena) => Ok(arena.handle()),
+            Some(arena) => Ok(crate::inputs::knobs::grant::keep_admission_arena(&mut self.graph_kept, arena.handle())),
             None => Err(admit::Refused { stage: "arena", what: GRAPH_ARENA_REFUSAL.into() }), // alloc: Cold
         }
     }

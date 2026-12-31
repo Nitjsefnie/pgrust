@@ -201,7 +201,7 @@ pub fn railed_pool(limit: u64, mapped: u64, reserve: u64, per_pooled: u64) -> (u
     (n, headroom.saturating_sub(n * OUTSIDE_ALLOWANCE).min(n * per_pooled).max(per_pooled))
 }
 
-/// A flat `arena::KEEP_BYTES` a level, the most a reset arena keeps, so a pool fitted inside B bounds the statements.
+/// Whether the pool holds what the admission arenas keep resident: one fitted inside B bounds the statements alone.
 pub fn keeps_arenas(railed: bool, explicit: bool, fitted: bool, cap: u64) -> bool {
     !railed && !explicit && !fitted && cap != 0
 }

@@ -219,7 +219,7 @@ impl ArenaRef {
         unsafe { *self.0.as_ptr() = w as u64 }
     }
 
-    fn charged_words(&self) -> usize {
+    pub fn charged_words(&self) -> usize {
         unsafe { *self.0.as_ptr().add(1) as usize }
     }
 

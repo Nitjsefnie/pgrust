@@ -5,7 +5,7 @@ use gravity_driver::mem::budget;
 use super::{Kind, Knob};
 
 pub static KNOBS: &[Knob] = &[
-    Knob { name: "pgrust.gravity_grant_pool_mb", kind: Kind::Custom, default: "derived (3/4 of RAM past shared_buffers, each mapped admission arena's resident 64 MiB held in it; the headroom split under an address-space rail)", doc: "the pool's capacity in MiB" },
+    Knob { name: "pgrust.gravity_grant_pool_mb", kind: Kind::Custom, default: "derived (3/4 of RAM past shared_buffers, what each mapped admission arena keeps resident held in it; the headroom split under an address-space rail)", doc: "the pool's capacity in MiB" },
     Knob { name: "PGRUST_GRAVITY_GRANT_POOL_MB", kind: Kind::Env, default: "unset", doc: "pgrust.gravity_grant_pool_mb from the server's environment, under the GUC (an e2e file's .env sizes the pool before the harness probe arms it: m4_d622; read once, when the pool arms)" },
     Knob { name: "pgrust.gravity_max_concurrent", kind: Kind::Custom, default: "derived (0 = no gate; 1..64 under a rail)", doc: "statements in flight through the pool; a serial, breakerless, single-pipeline program runs outside the pool on both protocols and is never counted (H16 (a): nothing to reserve, the premise guarded, XX000 on a region draw)" },
     Knob { name: "PGRUST_GRAVITY_MAX_CONCURRENT", kind: Kind::Env, default: "unset", doc: "pgrust.gravity_max_concurrent from the server's environment, under the GUC (an e2e file's .env gates the pool before the harness probe arms it: m4_d599 / m4_d601 / m4_d591; read once, when the pool arms)" },
@@ -46,20 +46,18 @@ pub(crate) fn exact_size() -> u8 {
 /// D2845 / D2861: a backend's admission arena (`admit::ARENA_BYTES` of address space), mapped at its level's first admission
 /// and kept until the session ends; each reset hands back every page past `arena::KEEP_BYTES`, so at most that much of it
 /// stays resident. The address-space rail keeps every admitting backend's mapping up front (a refused mapping is refused at
-/// map time); the derived memory pool holds a mapped arena's resident prefix while it is mapped (`admission_arena_kept`).
+/// map time); the derived memory pool holds what a mapped arena keeps resident while it is mapped (`keep_admission_arena`).
 const ADMISSION_ARENA: u64 = crate::admit::ARENA_BYTES as u64;
-const ADMISSION_KEPT: u64 = gravity_program::arena::KEEP_BYTES as u64;
 /// Set when the pool arms at the derived memory cap: an explicit capacity (the GUC, the environment) bounds statements
 /// alone, and a rail's already keeps the arenas whole.
 static KEEP_ARENAS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// The pool's hold on a level's admission arena, taken when exec's `Backend::graph_arena` maps it and given back with it.
-pub(crate) fn admission_arena_kept() -> gravity_driver::Held {
+/// The pool's hold on a level's admission arena: what its statements so far left resident, a few MiB in an ordinary session.
+pub(crate) fn keep_admission_arena(held: &mut gravity_driver::Held, arena: gravity_program::ArenaRef) -> gravity_program::ArenaRef {
     if KEEP_ARENAS.load(core::sync::atomic::Ordering::Relaxed) {
-        gravity_driver::POOL.keep(ADMISSION_KEPT)
-    } else {
-        gravity_driver::Held::NONE
+        gravity_driver::POOL.keep_up_to(held, (arena.charged_words() * 8).min(gravity_program::arena::KEEP_BYTES) as u64);
     }
+    arena
 }
 
 /// The backends that can run a served statement and so keep an admission arena: the connections (`max_connections`) and
@@ -1390,7 +1388,7 @@ mod tests {
     }
 
     /// D2845 / D2861: the rail keeps every admitting backend's admission arena (~1 GiB of address space) beside the slots'
-    /// stacks and the thread arenas; the derived memory pool holds a mapped arena's resident prefix (64 MiB) instead.
+    /// stacks and the thread arenas; the derived memory pool holds what a mapped arena keeps resident instead.
     #[test]
     fn the_admission_arena_counts_on_the_rail_it_loads() {
         const M: u64 = 1 << 20;
@@ -1398,8 +1396,7 @@ mod tests {
         use mempolicy::sizes::{keeps_arenas, rail_reserve};
         assert_eq!(rail_reserve(140, 116, 8 * M, 16, ADMISSION_ARENA), 140 * 8 * M + 128 * 64 * M + 116 * ADMISSION_ARENA);
         assert_eq!(rail_reserve(100, 100, 8 * M, 16, ADMISSION_ARENA), 100 * 8 * M + 100 * 64 * M + 100 * ADMISSION_ARENA, "under 8 thread arenas a CPU");
-        assert_eq!(ADMISSION_KEPT, 64 * M);
-        assert!(keeps_arenas(false, false, false, 22_844 * M), "the derived memory pool holds each mapped arena's resident prefix");
+        assert!(keeps_arenas(false, false, false, 22_844 * M), "the derived memory pool holds what each mapped arena keeps resident");
         assert!(!keeps_arenas(true, false, false, 4_000 * M), "a rail's pool keeps the arenas whole up front");
         assert!(!keeps_arenas(false, true, false, 256 * M), "an explicit capacity bounds statements alone");
         assert!(!keeps_arenas(false, false, true, 5_162 * M), "a pool R5 fitted inside B bounds statements alone");
