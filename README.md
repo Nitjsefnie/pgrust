@@ -35,7 +35,9 @@ one budget rules all memory.
 
 That is the whole change. The server opens the data the official PostgreSQL 18 image wrote, no dump and no conversion, and the
 official image can open it again afterwards. Do not leave out `PGDATA`: it is where that image keeps its data, and without it
-you get an empty database beside it. Stop one server before you start the other.
+you get an empty database beside it. Stop one server before you start the other, and before you go back convert
+[columnar tables](#columnar-tables): the official image shows them as empty. An official server as the standby of this one needs
+`max_worker_processes` set as high as here.
 
 Or start from nothing:
 
@@ -273,7 +275,18 @@ CREATE TABLE events (id bigint, kind text, val double precision, at timestamp)
   USING pgrcolumnar;
 ```
 
-Columnar tables follow transactions, are written to the WAL and replicate. They do not support `ON CONFLICT` and `MERGE`.
+Columnar tables follow transactions, are written to the WAL and replicate to other pgrust servers. They do not support
+primary keys, unique and exclusion constraints, `ON CONFLICT`, `MERGE`, BRIN indexes, columns of user-defined base types and
+`CREATE INDEX CONCURRENTLY`.
+
+**The official PostgreSQL cannot read them.** It opens such a table as an empty one, without an error, and a dump it writes holds
+none of its rows. Before you go back to it, run `ALTER TABLE events SET ACCESS METHOD heap` for each table this names in each
+database:
+
+```sql
+SELECT c.oid::regclass FROM pg_class c JOIN pg_am a ON a.oid = c.relam WHERE a.amname = 'pgrcolumnar';
+```
+
 Upstream reports ClickBench's queries on them up to 1,600 times faster than on PostgreSQL; that figure is upstream's and was not
 measured again here.
 
