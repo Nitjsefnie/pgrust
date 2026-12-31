@@ -198,7 +198,7 @@ fn fold_part(fns: &OwnerFns, pair: &RecordLayout, region: *mut u8, table_off: us
 fn own_by(d: &OwnerDesc, fns: &OwnerFns, rows: &[Row], pbits: u8, w: usize, bytes: usize, fill: Fill, through_fold: Option<usize>) -> (Vec<Vec<Group>>, Vec<i64>) {
     let (pair, acc) = (d.layout, d.acc);
     let p = fns.params.as_ptr();
-    assert!(bytes as u64 >= (fns.min_bytes)(p, w as u32, u64::MAX), "the region holds one of the w owners' floor");
+    assert!(bytes as u64 >= (fns.min_bytes)(p, w as u32, rows.len() as u64 * pair.size() as u64), "the region holds one of the w owners' floor");
     let mut flushed: BTreeMap<u32, Vec<Vec<u8>>> = BTreeMap::new();
     let mut regions: Vec<Vec<u64>> = (0..w).map(|_| vec![0u64; bytes / 8]).collect();
     let mut opened = Vec::new();
@@ -322,6 +322,20 @@ fn flush_round2(region: *mut u8, acc: &RecordLayout, out: &mut BTreeMap<u32, Vec
         }
     }
     t.reset_pool();
+}
+
+/// The planner's 12 million groups over a few pairs: the owner's least region opens, its round-2 table with no more
+/// partitions than the region holds the directory of, and the groups come out right.
+#[test]
+fn a_high_estimate_opens_the_least_region() {
+    let pair = pair_layout(false);
+    let data = rows(12, 0, 8, 5, 7);
+    let d = OwnerDesc::distinct(pair, OwnerDesc::accumulator_of(&pair, 1), 1, 12_649_337, ORDER_NONE, 0, [(REP_NONE, 0); MAX_REPS]);
+    let fns = owner_fns(&d, 3);
+    let bytes = (fns.min_bytes)(fns.params.as_ptr(), 1, 12 * pair.size() as u64).next_multiple_of(8) as usize;
+    assert!(bytes < 256 << 10, "a small region ({bytes})");
+    let (got, _) = own(&d, &fns, &data, 3, 1, bytes, fill_none);
+    assert_eq!(got.concat(), oracle(&data, false));
 }
 
 /// D584: a region with a domain the area does not fit takes the pair path, whose reduce flushes a full round-2 pool
