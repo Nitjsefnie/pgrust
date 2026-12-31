@@ -33,7 +33,7 @@ pub enum Mode {
     Graph,
 }
 
-/// `pgrust.gravity_admit`: `graph` (the default) = admit from the graph; `shape` = SELECTs by rows, every other statement refused by name. The GUC is an enum (`guc_tables`): only those two spellings reach here; a backend without GUCs takes the default.
+/// `pgrust.gravity_admit`: `graph` (the default) = admit from the graph; `shape` = SELECTs by rows, every other statement refused by name. The GUC is an enum (`guc_tables`): only those two spellings reach here; without GUCs: the default.
 pub fn mode() -> Mode {
     let v = &guc_tables::vars::pgrust_gravity_admit;
     if v.installed() && v.read() == guc_tables::consts::GRAVITY_ADMIT_SHAPE {

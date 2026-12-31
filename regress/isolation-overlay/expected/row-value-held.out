@@ -71,4 +71,13 @@ a|count|count|count
 (2 rows)
 
 step replan: create temp table r as select x, n from two left join (select writes() x) y on x < two.n + 9 and x <> 7; select count(*) from r; select count(*) from log; drop table r; truncate log;
-ERROR:  gravity: refused (graph: lower: lowerv4: Shape: a Material over a child other than one scan of filters and projections that can raise or differ per rescan (D1108) (node 5))
+count
+-----
+  120
+(1 row)
+
+count
+-----
+    3
+(1 row)
+

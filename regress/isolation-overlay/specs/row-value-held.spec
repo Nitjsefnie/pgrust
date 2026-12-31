@@ -1,5 +1,6 @@
 # What a FROM function or a VALUES row computed is the row's for as long as it is joined, however often the reader stops
-# inside it; and a statement whose only other plan runs a volatile call more often than its first one is refused (PostgreSQL: 120 and 3).
+# inside it; and a statement whose only other plan runs a volatile call more often than its first one runs
+# row by row, so that it calls it as often as PostgreSQL does (120 and 3).
 
 setup
 {

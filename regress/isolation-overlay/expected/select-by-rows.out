@@ -1,0 +1,222 @@
+Parsed test spec with 1 sessions
+
+starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets explain error current marked
+step first: select * from jr limit 3;
+   v|pad                                         
+----+--------------------------------------------
+5002|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx863 
+5001|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1726
+5000|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2589
+(3 rows)
+
+step all: select count(*), min(v), max(length(pad)) from (select * from jr) s;
+count|min|max
+-----+---+---
+ 5000|  1| 44
+(1 row)
+
+s1: WARNING:  5000 20850425361
+step loop: do $$ declare r record; n int := 0; s bigint := 0; begin for r in select * from jr loop n := n + 1; s := s + r.v * n; end loop; raise warning '% %', n, s; end $$;
+s1: WARNING:  5002
+step into: do $$ declare a int; begin select v into a from jr; raise warning '%', a; end $$;
+step function: select * from jf(5000) limit 3; select jf(10) limit 2;
+  jf
+----
+4999
+4998
+4997
+(3 rows)
+
+jf
+--
+ 9
+ 8
+(2 rows)
+
+step cursor: begin; declare c cursor for select * from jr; fetch 2 from c; move 100 in c; fetch 1 from c; commit;
+   v|pad                                         
+----+--------------------------------------------
+5002|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx863 
+5001|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1726
+(2 rows)
+
+   v|pad                                         
+----+--------------------------------------------
+4900|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx3838
+(1 row)
+
+step scroll: begin; declare c scroll cursor for select * from jr; fetch 2 from c; fetch backward 1 from c; fetch absolute 100 from c; commit;
+   v|pad                                         
+----+--------------------------------------------
+5002|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx863 
+5001|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1726
+(2 rows)
+
+   v|pad                                        
+----+-------------------------------------------
+5002|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx863
+(1 row)
+
+   v|pad                                         
+----+--------------------------------------------
+4903|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1249
+(1 row)
+
+step hold: begin; declare c cursor with hold for select * from jr; fetch 2 from c; commit; fetch 2 from c; close c;
+   v|pad                                         
+----+--------------------------------------------
+5002|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx863 
+5001|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1726
+(2 rows)
+
+   v|pad                                         
+----+--------------------------------------------
+5000|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2589
+4999|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx3452
+(2 rows)
+
+step kept: create temp table r as select * from jr; select count(*), sum(v) from r; drop table r;
+count|     sum
+-----+--------
+ 5000|12506242
+(1 row)
+
+step prepared: prepare q(int) as select * from jr where v < $1 limit 2; execute q(100); execute q(50); deallocate q;
+ v|pad                                         
+--+--------------------------------------------
+99|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx4617
+98|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx477 
+(2 rows)
+
+ v|pad                                         
+--+--------------------------------------------
+49|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2740
+48|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx3603
+(2 rows)
+
+step volatile: select v, random() < 2 from jr limit 2;
+   v|?column?
+----+--------
+5002|t       
+5001|t       
+(2 rows)
+
+step locks: select pr.v from pr join bu on bu.id = pr.id where bu.id % 2 < 2 and bu.id % 3 < 3 and bu.id % 4 < 4 and bu.id % 5 < 5 and bu.id % 6 < 6 order by pr.v using <# limit 2 for update of pr;
+   v
+----
+5002
+5001
+(2 rows)
+
+step shape: reset all; set pgrust.gravity_admit = shape;
+step group: select k, count(*), sum(id) filter (where id > 50), array_agg(id order by id desc) filter (where id < 20) from t group by grouping sets ((k), ()) order by 1;
+k|count|  sum|array_agg                                        
+-+-----+-----+-------------------------------------------------
+0|   28| 2646|{14,7}                                           
+1|   29| 2667|{15,8,1}                                         
+2|   29| 2739|{16,9,2}                                         
+3|   29| 2761|{17,10,3}                                        
+4|   29| 2783|{18,11,4}                                        
+5|   28| 2604|{19,12,5}                                        
+6|   28| 2625|{13,6}                                           
+ |  200|18825|{19,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1}
+(8 rows)
+
+step join: select t.id, u.k, (select max(x.id) from u x where x.k = t.k) from t left join u on u.id = t.id where t.id between 48 and 53 order by 1;
+id|k|max
+--+-+---
+48|3|   
+49|4| 50
+50|0| 46
+51| | 47
+52| | 48
+53| | 49
+(6 rows)
+
+step window: with w as materialized (select k, id from u) select k, row_number() over (order by k, id), sum(id) over (partition by k order by id rows 2 preceding) from w order by 1, 2 limit 6;
+k|row_number|sum
+-+----------+---
+0|         1|  5
+0|         2| 15
+0|         3| 30
+0|         4| 45
+0|         5| 60
+0|         6| 75
+(6 rows)
+
+step recursive: with recursive r(n) as (select 1 union all select n + 1 from r where n < 9) select sum(n) from r;
+sum
+---
+ 45
+(1 row)
+
+step setop: select k from u except select k from t where k > 2 union all select 9 order by 1;
+k
+-
+0
+1
+2
+9
+(4 rows)
+
+step sets: select g, unnest(array[g, g * 2]) from generate_series(1, 2) g, lateral (values (g)) v(x);
+g|unnest
+-+------
+1|     1
+1|     2
+2|     2
+2|     4
+(4 rows)
+
+step explain: explain (analyze, costs off, timing off, summary off, buffers off) with w as materialized (select k from u) select k, row_number() over (order by k) from w limit 5;
+QUERY PLAN                                                   
+-------------------------------------------------------------
+Limit (actual rows=5.00 loops=1)                             
+  CTE w                                                      
+    ->  Seq Scan on u (actual rows=50.00 loops=1)            
+  ->  WindowAgg (actual rows=5.00 loops=1)                   
+        Window: w1 AS (ORDER BY w.k ROWS UNBOUNDED PRECEDING)
+        Storage: Memory  Maximum Storage: 17kB               
+        ->  Sort (actual rows=5.00 loops=1)                  
+              Sort Key: w.k                                  
+              Sort Method: quicksort  Memory: 25kB           
+              ->  CTE Scan on w (actual rows=50.00 loops=1)  
+                    Storage: Memory  Maximum Storage: 18kB   
+(11 rows)
+
+step error: select 1 / (k - 3) from t order by id;
+ERROR:  division by zero
+step current: begin; declare c cursor for select id, k from t where id > 3; fetch 2 from c; reset pgrust.gravity_admit; update t set k = 100 where current of c returning id; fetch 1 from c; delete from t where current of c returning id; rollback;
+id|k
+--+-
+ 4|4
+ 5|5
+(2 rows)
+
+id
+--
+ 5
+(1 row)
+
+id|k
+--+-
+ 6|6
+(1 row)
+
+id
+--
+ 6
+(1 row)
+
+step marked: begin; set local pgrust.gravity_admit = shape; declare c cursor for select id, k from t where id > 3 for update; fetch 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback;
+id|k
+--+-
+ 4|4
+ 5|5
+(2 rows)
+
+id
+--
+ 5
+(1 row)
+

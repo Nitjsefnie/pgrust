@@ -616,3 +616,4 @@ test: outer-acts-before-key
 test: store-subquery
 test: lock-exists-range
 test: pulled-window-store
+test: select-by-rows
