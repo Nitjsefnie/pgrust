@@ -14,15 +14,30 @@ const CASES: &[(&str, &str)] = &[
 ];
 
 fn entry(name: &str, pg: &str) -> Entry {
-    let plan = std::fs::read_to_string(common::plans_dir().join(format!("{name}.plan"))).unwrap_or_else(|e| panic!("{name}.plan: {e}"));
+    entry_in(common::plans_dir(), name, pg)
+}
+
+fn entry_in(dir: std::path::PathBuf, name: &str, pg: &str) -> Entry {
+    let plan = std::fs::read_to_string(dir.join(format!("{name}.plan"))).unwrap_or_else(|e| panic!("{name}.plan: {e}"));
     Entry { name: name.to_owned(), plan, golden: Some(parse_case(name, pg).unwrap_or_else(|e| panic!("{e}"))) }
 }
 
 #[test]
 fn from_series_equal_pg_in_every_mode() {
+    assert_equal(CASES.iter().map(|&(name, pg)| entry(name, pg)));
+}
+
+/// The Result's one row is the input's end: the group still open is handed on after it.
+#[test]
+fn a_streamed_group_over_a_series_keeps_its_last_group() {
+    let sql = "sql: SELECT k, count(random()) FROM generate_series(1, 3) WITH ORDINALITY g(i, k) GROUP BY k\n[pg]\n1\t1\n2\t1\n3\t1\n";
+    assert_equal([entry_in(common::manifest_dir().join("tests/group"), "once-source", sql)]);
+}
+
+fn assert_equal(entries: impl IntoIterator<Item = Entry>) {
     let mut bad = Vec::new();
-    for &(name, pg) in CASES {
-        let e = entry(name, pg);
+    for e in entries {
+        let name = &e.name;
         for mode in MODES {
             match run_fixture(&e.plan, mode) {
                 Some(Ok(got)) => bad.extend(check(&e, mode, &got).err()),

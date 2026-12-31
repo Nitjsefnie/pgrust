@@ -278,10 +278,9 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
     // EXPLAIN ANALYZE: an end whose `out` is the rows it took is counted at the write-backs, where every row it takes
     // passes one: not under a step that holds rows back (its flush hands them on past the last) nor a once source
     instr::by_out(m.end.out_counts_rows() && !once && !m.steps.iter().any(|s| s.flushes()));
-    // a stop inside an expanding step's row resumes into that row (its offset word), so a once source under one keeps its
-    // window on resume instead of finishing at once
-    // D3289: so does a step's stop AT its row (`StepMech::reentry`)
-    let resumable = !once || m.steps.iter().any(|s| s.expand().is_some() || s.reentry().is_some());
+    // a stop inside an expanding step's row, AT a step's row (`StepMech::reentry`) or among the rows a step held back
+    // resumes there, so a once source under one keeps its window on resume instead of finishing at once
+    let resumable = !once || m.steps.iter().any(|s| s.expand().is_some() || s.reentry().is_some() || s.flushes());
     let f = pb.declare_func(name, &[Type::Ptr], &[Type::I64]);
     let mut b = pb.define(f);
     let x = stop::exits(&mut b);
@@ -512,7 +511,8 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
     };
     // D2580: the count reached, once written back, flushes the holding steps after the step met (`Env::full`), else is done
     let l_full_then = if env.full_from.is_some() { b.create_block(&[]) } else { x.l_done };
-    let ends = (if once { x.l_done } else { l_loop }, l_full_then);
+    let l_after = if once && flushes { stop::input_end(&mut b, l_end) } else if once { x.l_done } else { l_loop };
+    let ends = (l_after, l_full_then);
     match m.site {
         Some(k) => stop::define_exits(&mut b, &mut env, &x, ends, WriteBack::Site(k), &mut finish),
         None => {

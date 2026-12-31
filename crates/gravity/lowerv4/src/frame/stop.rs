@@ -213,6 +213,15 @@ pub fn write_back(b: &mut FunctionBuilder<'_>, ctx: Value, k: usize, out: Value,
     b.store(ctx, s_off + site::CURSOR as i32, cur32);
 }
 
+/// The block after a once source's row under a step that holds rows back: its input's end, which flushes them (`l_end`).
+pub fn input_end(b: &mut FunctionBuilder<'_>, l_end: Block) -> Block {
+    let l = b.create_block(&[]);
+    b.switch_to(l);
+    let from = b.iconst(Type::I64, -1);
+    b.br(l_end, &[from]);
+    l
+}
+
 /// How a function writes its position back: a site's cursor, or the source's own (a breaker's emit).
 pub enum WriteBack<'a> {
     Site(usize),
