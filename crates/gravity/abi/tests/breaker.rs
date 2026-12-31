@@ -1491,7 +1491,7 @@ fn a_cleared_run_is_never_sealed() {
 /// arm run's fixed bits.
 #[test]
 fn dr6_one_partition_rule() {
-    use gravity_abi::breaker::{directory_bits, opened_bits, partition_bits, PARTITION_SLICE};
+    use gravity_abi::breaker::{opened_bits, partition_bits, PARTITION_SLICE};
     let old = |rows: u64, record: u64| -> u8 {
         if rows == 0 {
             return 4;
@@ -1508,8 +1508,6 @@ fn dr6_one_partition_rule() {
     assert_eq!(partition_bits(1 << 20, 64, 2 << 20), 5, "a larger slice, fewer partitions");
     assert_eq!((opened_bits(3, 0, false), opened_bits(3, 7, false), opened_bits(3, 8, false), opened_bits(9, 8, false)), (3, 3, 6, 9));
     assert_eq!((opened_bits(3, 1, true), opened_bits(11, 16, true)), (6, 6), "an arm run opens at ARM_RUN_PBITS");
-    assert_eq!([192 << 10, 191 << 10, 4096, 0].map(|r| directory_bits(11, r)), [11, 10, 5, 3], "a directory takes an eighth of its region at most");
-    assert_eq!(directory_bits(4, 1 << 20), 4);
 }
 
 /// DR-6 step 2: the run-time bind. `machine_bits` re-cuts the reference bits to a machine slice exactly as

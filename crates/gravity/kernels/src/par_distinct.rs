@@ -230,7 +230,7 @@ unsafe fn owner_open(params: *const u64, owner: *mut u8, bytes: usize) -> i64 {
     }
     let r2 = owner.add(round2_off);
     core::ptr::write_bytes(r2, 0, 64);
-    T1::at(r2, &LAYOUT2, gravity_abi::breaker::directory_bits(bits.max(3), quarter as u64), (quarter as u32 / 2).min(ROUND2_T1_BYTES), quarter as u32);
+    T1::at(r2, &LAYOUT2, gravity_abi::directory::directory_bits(bits.max(3), quarter as u64), (quarter as u32 / 2).min(ROUND2_T1_BYTES), quarter as u32);
     *(owner as *mut OwnerTop) = OwnerTop { len: 0, n: 0, table_off: table_off as u32, worst: 0, round2_off: round2_off as u32, resume: 0, total: 0, groups: 0, records: 0, thr: 0, key_lo: gravity_abi::breaker::KEY_LO_NONE, key_hi: gravity_abi::breaker::KEY_HI_NONE, cell: core::cell::UnsafeCell::new([]) };
     table_off as i64
 }

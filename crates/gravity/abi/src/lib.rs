@@ -6,6 +6,7 @@ pub mod ahead;
 pub mod breaker;
 pub mod buildrows;
 pub mod ctx;
+pub mod directory;
 pub mod hash;
 pub mod host;
 pub mod key;

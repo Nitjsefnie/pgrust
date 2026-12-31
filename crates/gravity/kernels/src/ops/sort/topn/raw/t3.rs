@@ -308,7 +308,7 @@ pub(in crate::ops::sort::topn) unsafe fn distinct_open(params: *const u64, owner
         *(owner as *mut OwnerTop) = OwnerTop { len: 0, n: 0, table_off: list_off as u32, worst: 0, round2_off: 0, resume: 0, total: 0, groups: 0, records: 0, thr: 0, key_lo: gravity_abi::breaker::KEY_LO_NONE, key_hi: gravity_abi::breaker::KEY_HI_NONE, cell: core::cell::UnsafeCell::new([]) };
         return list_off as i64;
     }
-    let pbits2 = gravity_abi::breaker::directory_bits(crate::table::params::spill_bits(pl.groups, acc.size()), r2_bytes as u64);
+    let pbits2 = gravity_abi::directory::directory_bits(crate::table::params::spill_bits(pl.groups, acc.size()), r2_bytes as u64);
     let r2 = owner.add(round2_off);
     core::ptr::write_bytes(r2, 0, 64);
     // the hot table: two slots per expected group in the pair mode (every partition touches most groups),

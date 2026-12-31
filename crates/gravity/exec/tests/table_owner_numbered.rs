@@ -1,7 +1,10 @@
-use crate::t_table_owner_dense::{own_flagged, Flagged, Group};
-use gravity_abi::breaker::{KeyKind, RecordLayout, SlotKind};
+use crate::t_table_owner_dense::{
+    fill_none, oracle, own, own_flagged, pair_layout, rows, Flagged, Group,
+};
+use gravity_abi::breaker::{KeyKind, RecordLayout, SlotKind, ORDER_NONE};
 use gravity_abi::hash::KeyHash;
-use gravity_exec::table::owner::bind;
+use gravity_exec::table::owner::{bind, owner_fns};
+use gravity_kernels::dict::reps::{MAX_REPS, REP_NONE};
 use gravity_kernels::table::names::{group_number, names_stride, names_words};
 use gravity_program::{GroupNames, OwnerDesc, ACC_SLOT_BASE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,4 +83,18 @@ fn numbered_pairs_answer_their_groups_words() {
         got.sort();
         assert_eq!(got, all, "width {w}");
     }
+}
+
+/// The planner's 12 million groups over a few pairs: the owner's least region opens, its round-2 table with no more
+/// partitions than the region holds the directory of, and the groups come out right.
+#[test]
+fn a_high_estimate_opens_the_least_region() {
+    let pair = pair_layout(false);
+    let data = rows(12, 0, 8, 5, 7);
+    let d = OwnerDesc::distinct(pair, OwnerDesc::accumulator_of(&pair, 1), 1, 12_649_337, ORDER_NONE, 0, [(REP_NONE, 0); MAX_REPS]);
+    let fns = owner_fns(&d, 3);
+    let bytes = (fns.min_bytes)(fns.params.as_ptr(), 1, 12 * pair.size() as u64).next_multiple_of(8) as usize;
+    assert!(bytes < 256 << 10, "a small region ({bytes})");
+    let (got, _) = own(&d, &fns, &data, 3, 1, bytes, fill_none);
+    assert_eq!(got.concat(), oracle(&data, false));
 }

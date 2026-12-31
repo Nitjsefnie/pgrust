@@ -801,7 +801,7 @@ unsafe fn distinct_open(params: *const u64, owner: *mut u8, bytes: usize) -> i64
     let r2 = owner.add(r2_off);
     core::ptr::write_bytes(r2, 0, 64);
     let r2_bytes = (r2_end - r2_off) as u32;
-    let pbits2 = gravity_abi::breaker::directory_bits(gravity_kernels::table::params::spill_bits(groups, acc.size()), r2_bytes as u64);
+    let pbits2 = gravity_abi::directory::directory_bits(gravity_kernels::table::params::spill_bits(groups, acc.size()), r2_bytes as u64);
     // the hot table: two slots per estimated group, at most a quarter of its region; the dense round only appends
     let want = if dense_off != table_off { 4096 } else { (2 * groups * acc.size() as u64).clamp(ROUND2_T1_BYTES, ROUND2_T1_MAX).next_power_of_two() as u32 };
     T1::at(r2, &acc, pbits2, want.min(r2_bytes / 4), r2_bytes);

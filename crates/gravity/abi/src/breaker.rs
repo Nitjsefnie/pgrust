@@ -3043,16 +3043,6 @@ pub const fn partition_bits(rows: u64, record: u64, slice: u64) -> u8 {
     }
 }
 
-/// The most partition bits, at most `bits`, whose directory (12 bytes a partition) takes an eighth of a `region`-byte
-/// region or less: a group estimate alone opened more partitions than a small region has bytes for.
-pub const fn directory_bits(bits: u8, region: u64) -> u8 {
-    let mut b = bits;
-    while b > PARTITION_MIN_BITS && 12u64 << b > region / 8 {
-        b -= 1;
-    }
-    b
-}
-
 /// DR-6: the bits a phase-1 table opens with: an arm run's `ctx::ARM_RUN_PBITS` (every arm partitions alike, D393b),
 /// else `bits` floored at `PARTITION_WIDE_MIN_BITS` at width 8 or more. Every open reads it.
 pub const fn opened_bits(bits: u8, width: u16, arm_run: bool) -> u8 {

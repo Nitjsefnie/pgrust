@@ -29,7 +29,7 @@ fn lcg(s: &mut u64) -> u64 {
 }
 
 /// `n` rows over `span` group keys from `lo` (skewed: a third of the rows in the first eight keys), `dom` arguments.
-fn rows(n: usize, lo: i64, span: u64, dom: u64, seed: u64) -> Vec<Row> {
+pub(crate) fn rows(n: usize, lo: i64, span: u64, dom: u64, seed: u64) -> Vec<Row> {
     let mut s = seed;
     (0..n)
         .map(|_| {
@@ -43,7 +43,7 @@ fn rows(n: usize, lo: i64, span: u64, dom: u64, seed: u64) -> Vec<Row> {
 /// A group as the accumulator holds it: the key, the pairs, then the riding slots as `i128`s (an average as its sum and its count).
 pub(crate) type Group = (i64, i64, Vec<i128>);
 
-fn oracle(rows: &[Row], slots: bool) -> Vec<Group> {
+pub(crate) fn oracle(rows: &[Row], slots: bool) -> Vec<Group> {
     let mut seen = std::collections::BTreeSet::new();
     let mut m: BTreeMap<i64, (i64, i64, i64, i128, i64)> = BTreeMap::new();
     for r in rows {
@@ -84,14 +84,14 @@ fn read(r: Rec<'_>) -> Group {
     (r.key(0) as i64, r.count(ACC_PAIRS as usize), slots)
 }
 
-fn pair_layout(slots: bool) -> RecordLayout {
+pub(crate) fn pair_layout(slots: bool) -> RecordLayout {
     if slots { RecordLayout::new_nn(&[KeyKind::I32, KeyKind::I32], &[SlotKind::Count, SlotKind::SumI64, SlotKind::AvgI128]) } else { RecordLayout::new_nn(&[KeyKind::I32, KeyKind::I32], &[]) }
 }
 
 /// The pair's riding slots filled from a row.
 type Fill = fn(&Rec<'_>, &Row);
 
-fn fill_none(_: &Rec<'_>, _: &Row) {}
+pub(crate) fn fill_none(_: &Rec<'_>, _: &Row) {}
 
 fn fill_count_sum_avg(rec: &Rec<'_>, r: &Row) {
     rec.add_count(0, 1);
@@ -144,7 +144,7 @@ fn desc(slots: bool, count: bool) -> OwnerDesc {
 /// The two rounds over `w` owners as the driver runs them: round-1 partition `p` (the pair hash) folded into a pair
 /// table and reduced by owner `p % w`, every owner's round closed, round-2 partition `q` (the group hash) folded
 /// from every owner's round-2 buffers and reduced by owner `q % w`; per owner its kept records or its runs.
-fn own(d: &OwnerDesc, fns: &OwnerFns, rows: &[Row], pbits: u8, w: usize, bytes: usize, fill: Fill) -> (Vec<Vec<Group>>, Vec<i64>) {
+pub(crate) fn own(d: &OwnerDesc, fns: &OwnerFns, rows: &[Row], pbits: u8, w: usize, bytes: usize, fill: Fill) -> (Vec<Vec<Group>>, Vec<i64>) {
     own_by(d, fns, rows, pbits, w, bytes, fill, None)
 }
 
@@ -322,20 +322,6 @@ fn flush_round2(region: *mut u8, acc: &RecordLayout, out: &mut BTreeMap<u32, Vec
         }
     }
     t.reset_pool();
-}
-
-/// The planner's 12 million groups over a few pairs: the owner's least region opens, its round-2 table with no more
-/// partitions than the region holds the directory of, and the groups come out right.
-#[test]
-fn a_high_estimate_opens_the_least_region() {
-    let pair = pair_layout(false);
-    let data = rows(12, 0, 8, 5, 7);
-    let d = OwnerDesc::distinct(pair, OwnerDesc::accumulator_of(&pair, 1), 1, 12_649_337, ORDER_NONE, 0, [(REP_NONE, 0); MAX_REPS]);
-    let fns = owner_fns(&d, 3);
-    let bytes = (fns.min_bytes)(fns.params.as_ptr(), 1, 12 * pair.size() as u64).next_multiple_of(8) as usize;
-    assert!(bytes < 256 << 10, "a small region ({bytes})");
-    let (got, _) = own(&d, &fns, &data, 3, 1, bytes, fill_none);
-    assert_eq!(got.concat(), oracle(&data, false));
 }
 
 /// D584: a region with a domain the area does not fit takes the pair path, whose reduce flushes a full round-2 pool
