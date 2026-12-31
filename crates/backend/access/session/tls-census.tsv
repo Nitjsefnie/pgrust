@@ -498,6 +498,7 @@ backend/nodes/params/src/tests.rs	OUT	non-session
 backend/optimizer/plan/planner/src/agg_algebra.rs	FORCED_IN_TEST	non-session
 backend/optimizer/plan/planner/src/jsonb_stats.rs	INDEX_CACHE	non-session
 backend/optimizer/plan/planner/src/predtest.rs	OPR_PROOF_CACHE	non-session
+backend/optimizer/plan/planner/src/replan_found.rs	FOUND	non-session
 backend/parser/gram_core/src/tests.rs	CTX	non-session
 backend/parser/gram_core/src/tests_dump.rs	CTX	non-session
 backend/parser/parse_expr/src/lib.rs	TRANSFORM_NULL_EQUALS	non-session
@@ -1710,6 +1711,7 @@ _support/mcx/src/governor.rs	SET	non-session	the feature refuse-nth: the limit L
 backend/access/common/heaptuple/src/shape.rs	SEEN	non-session	the row-shape stamps this thread has seen in the process's record, a cache
 backend/access/pgrcolumnar/pgrc_am/src/session.rs	OWN_ROWS	non-session	row IDs of the part rows the transaction wrote, cleared with PUBLISH_CIDS
 backend/libpq/pqcomm/src/tests.rs	WRITE_ALLOCATES	non-session	test
+backend/optimizer/plan/planner/src/tests/replan.rs	ASKED	non-session	test
 backend/optimizer/plan/planner/src/tests/replan.rs	REFUSES	non-session	test
 backend/postmaster/launch_backend/src/tests.rs	EXIT_CALLBACK_RAN	non-session	test
 backend/storage/lmgr/lock/src/tests.rs	INTERRUPTED	non-session	test

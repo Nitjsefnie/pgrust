@@ -1,0 +1,16 @@
+Parsed test spec with 1 sessions
+
+starting permutation: memory
+step memory: 
+ SELECT n, rpo_memory(w) IS NOT NULL AS first, rpo_memory(w) < 6 * rpo_memory(r) AS second FROM (VALUES
+  ('exists', 'DELETE FROM rpo_t t WHERE EXISTS (SELECT 1 FROM rpo_p p WHERE p.a = t.a AND EXISTS (SELECT 1 FROM rpo_s s WHERE p.n ILIKE s.p)) RETURNING 1',
+   'SELECT 1 FROM rpo_t t WHERE EXISTS (SELECT 1 FROM rpo_p p WHERE p.a = t.a AND EXISTS (SELECT 1 FROM rpo_s s WHERE p.n ILIKE s.p))'),
+  ('pairs', 'DELETE FROM rpo_t t USING unnest(ARRAY[''p1'', ''p2''], ARRAY[1, 2]) d(n, b), rpo_p p WHERE p.n = d.n AND t.a = p.a AND t.b = d.b',
+   'SELECT 1 FROM rpo_t t, unnest(ARRAY[''p1'', ''p2''], ARRAY[1, 2]) d(n, b), rpo_p p WHERE p.n = d.n AND t.a = p.a AND t.b = d.b')) v(n, w, r);
+
+n     |first|second
+------+-----+------
+exists|t    |t     
+pairs |t    |t     
+(2 rows)
+

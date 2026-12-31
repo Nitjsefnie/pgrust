@@ -4,6 +4,9 @@
 //! AS), a write as well as a read: nothing has run yet, and any plan of a query is an answer PostgreSQL could give
 //! (the order of rows without an ORDER BY is the plan's, there too).
 
+#[path = "replan_found.rs"]
+pub(crate) mod found;
+
 use gravity_entry_seams::Fit;
 use mcx::Mcx;
 use types_error::PgResult;
@@ -16,7 +19,9 @@ use types_portal::ParamListHandle;
 /// back on (`METHODS`). Each steers the planner away from a node family whose shapes the lowering may refuse. `RIGHT_SEMI`
 /// is no setting of the server's: the planner proposes no right semi join, whose rows carry its probe side's columns only
 /// in some places (a write's or a row lock's junk among them); the plain semi join is always proposed beside it.
-const SETTINGS: &[(bool, &[(&str, &str)])] = &[
+type Set = (bool, &'static [(&'static str, &'static str)]);
+
+const SETTINGS: &[Set] = &[
     (false, &[(RIGHT_SEMI, "off")]),
     (false, &[(RIGHT_SEMI, "off"), ("enable_nestloop", "off")]),
     (false, &[("enable_material", "off")]),
@@ -117,46 +122,36 @@ fn repeats_volatile(n: Node<'_>, inner: bool) -> PgResult<bool> {
 }
 
 /// The cheapest admitted plan of `q` under `SETTINGS`, with a recheck if `RECHECK_WORTH` allows it; `first` when none is
-/// better, so a refused statement ends in its first refusal.
+/// better, so a refused statement ends in its first refusal. A query planned again and again is searched for once in a while
+/// alone (`found`).
 #[cold]
 #[inline(never)]
 fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, fit: Fit, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
+    let key = found::key(q, query_string);
+    let under = |set| under(mcx, q, set, query_string, cursor_options, bound_params);
+    let repeated = repeats(&first)?;
+    if let Some(set) = found::recall(key, fit, cost(&first)) {
+        let Some(at) = set else { return Ok(first) };
+        let plan = under(&SETTINGS[at])?;
+        let fits = match gravity_entry_seams::plan_fit::call(&plan, bound_params)? {
+            Fit::Served => true,
+            Fit::Unrechecked => fit == Fit::Refused,
+            Fit::Refused => false,
+        };
+        if fits && cost(&plan) <= limit(fit, &first) && (repeated || !repeats(&plan)?) {
+            return Ok(taken(plan, &SETTINGS[at]));
+        }
+    }
     let mut plans = Vec::new(); // alloc: Cold
-    for set in SETTINGS {
-        let input = mcx::leak_in(mcx::alloc_in(mcx, copyfuncs::copy_query(mcx, q)?)?);
-        let nest = guc::NewGUCNestLevel();
-        let proposed = Proposed;
-        let entered = (|| -> PgResult<()> {
-            let on = METHODS.iter().filter(|_| set.0).map(|&n| (n, "on"));
-            for (name, value) in on.chain(set.1.iter().copied()) {
-                if name == RIGHT_SEMI {
-                    crate::gucs::set_right_semi(false);
-                    continue;
-                }
-                guc::set_config_option(name, Some(value), types_guc::PGC_USERSET, types_guc::PGC_S_SESSION, guc::GUC_ACTION_SAVE, true, types_error::ERROR, false)?;
-            }
-            Ok(())
-        })();
-        let planned = entered.and_then(|()| crate::standard_planner(mcx, input, query_string, cursor_options, bound_params));
-        drop(proposed);
-        guc::AtEOXact_GUC(false, nest);
-        plans.push((planned?, set));
+    for (at, set) in SETTINGS.iter().enumerate() {
+        plans.push((under(set)?, at));
     }
     plans.sort_by(|a, b| cost(&a.0).total_cmp(&cost(&b.0)));
     // a setting that changed nothing gives a plan again: the same cost, not asked twice
     let mut asked = vec![cost(&first)]; // alloc: Cold
-    let repeats = |p: &PlannedStmt<'_>| -> PgResult<bool> {
-        for t in p.planTree.into_iter().chain(p.subplans.iter().flatten()) {
-            if repeats_volatile(t, false)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    let repeated = repeats(&first)?;
-    let mut limit = if fit == Fit::Unrechecked { cost(&first) * RECHECK_WORTH } else { f64::INFINITY };
+    let mut limit = limit(fit, &first);
     let mut best = None;
-    for (plan, set) in plans {
+    for (plan, at) in plans {
         if cost(&plan) > limit {
             break;
         }
@@ -169,22 +164,65 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, fit: F
             Fit::Unrechecked if limit.is_finite() => {}
             Fit::Unrechecked => {
                 limit = cost(&plan) * RECHECK_WORTH;
-                best = Some((plan, set));
+                best = Some((plan, at));
             }
             Fit::Served => {
-                best = Some((plan, set));
+                best = Some((plan, at));
                 break;
             }
         }
     }
-    if let Some((plan, set)) = best {
-        let mut named: Vec<String> = set.1.iter().map(|(n, v)| format!("{n}={v}")).collect(); // alloc: Cold
-        if set.0 {
-            named.insert(0, "plan methods at their defaults".to_string()); // alloc: Cold
+    found::keep(key, fit, cost(&first), best.as_ref().map(|b| b.1));
+    Ok(match best {
+        Some((plan, at)) => taken(plan, &SETTINGS[at]),
+        None => first,
+    })
+}
+
+/// The cost a plan may have in place of `first`.
+fn limit(fit: Fit, first: &PlannedStmt<'_>) -> f64 {
+    if fit == Fit::Unrechecked { cost(first) * RECHECK_WORTH } else { f64::INFINITY }
+}
+
+/// Whether some tree of `p` runs a volatile call again for each outer row.
+fn repeats(p: &PlannedStmt<'_>) -> PgResult<bool> {
+    for t in p.planTree.into_iter().chain(p.subplans.iter().flatten()) {
+        if repeats_volatile(t, false)? {
+            return Ok(true);
         }
-        gravity_entry_seams::note_replanned::call(&named.join(" "));
-        backend_status_seams::pgstat_report_plan_id::call(plan.planId, false);
-        return Ok(plan);
     }
-    Ok(first)
+    Ok(false)
+}
+
+/// `q` planned under `set`, the settings back after.
+fn under<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, set: &Set, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
+    let input = mcx::leak_in(mcx::alloc_in(mcx, copyfuncs::copy_query(mcx, q)?)?);
+    let nest = guc::NewGUCNestLevel();
+    let proposed = Proposed;
+    let entered = (|| -> PgResult<()> {
+        let on = METHODS.iter().filter(|_| set.0).map(|&n| (n, "on"));
+        for (name, value) in on.chain(set.1.iter().copied()) {
+            if name == RIGHT_SEMI {
+                crate::gucs::set_right_semi(false);
+                continue;
+            }
+            guc::set_config_option(name, Some(value), types_guc::PGC_USERSET, types_guc::PGC_S_SESSION, guc::GUC_ACTION_SAVE, true, types_error::ERROR, false)?;
+        }
+        Ok(())
+    })();
+    let planned = entered.and_then(|()| crate::standard_planner(mcx, input, query_string, cursor_options, bound_params));
+    drop(proposed);
+    guc::AtEOXact_GUC(false, nest);
+    planned
+}
+
+/// `plan`, the statement's, made under `set`.
+fn taken<'mcx>(plan: PlannedStmt<'mcx>, set: &Set) -> PlannedStmt<'mcx> {
+    let mut named: Vec<String> = set.1.iter().map(|(n, v)| format!("{n}={v}")).collect(); // alloc: Cold
+    if set.0 {
+        named.insert(0, "plan methods at their defaults".to_string()); // alloc: Cold
+    }
+    gravity_entry_seams::note_replanned::call(&named.join(" "));
+    backend_status_seams::pgstat_report_plan_id::call(plan.planId, false);
+    plan
 }

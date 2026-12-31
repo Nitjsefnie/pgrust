@@ -1,0 +1,1 @@
+backend/optimizer/plan/planner/src/replan_found.rs	FOUND	pgport	key:query text, fit and cost of the first plan	cache	which setting of replan.rs gave a query its plan; 64 places, one outcome each, searched again after 32 uses

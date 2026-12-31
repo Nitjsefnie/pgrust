@@ -11,6 +11,7 @@ fn a_refused_plan_is_planned_again() {
     // on this thread the engine refuses 1: merge joins, 2: nested loops too, 3: every plan; it rechecks
     // no merge join at 4, and refuses hash joins too at 5
     thread_local!(static REFUSES: Cell<u8> = const { Cell::new(0) });
+    thread_local!(static ASKED: Cell<usize> = const { Cell::new(0) });
     let _guc = super::GUC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let cx = cx();
     let mcx = cx.mcx();
@@ -34,6 +35,7 @@ fn a_refused_plan_is_planned_again() {
     miscinit::SetUserIdAndSecContext(10, 0);
     gravity_entry_seams::note_replanned::set(|_| {});
     gravity_entry_seams::plan_fit::set(|p, _| {
+        ASKED.set(ASKED.get() + 1);
         let (level, top) = (REFUSES.get(), p.planTree.unwrap());
         let merge = top.as_merge_join().is_some();
         Ok(match level {
@@ -70,6 +72,13 @@ fn a_refused_plan_is_planned_again() {
     assert!(
         crate::gucs::enable_mergejoin() && crate::gucs::right_semi(),
         "the settings held only while it planned"
+    );
+    ASKED.set(0);
+    assert!(plan().as_hash_join().is_some());
+    assert_eq!(
+        ASKED.get(),
+        2,
+        "the first plan, then the one known to be taken"
     );
     // the join under a subquery that is the query's only relation
     let q = leak_q(
@@ -114,16 +123,19 @@ fn a_refused_plan_is_planned_again() {
         "every method back on but the merge join, not {:?}",
         p.node_tag()
     );
+    crate::replan::found::forget();
     REFUSES.set(3);
     assert!(
         plan().as_merge_join().is_some(),
         "none admitted: the first plan"
     );
+    crate::replan::found::forget();
     REFUSES.set(4);
     assert!(
         plan().as_hash_join().is_some(),
         "a plan that rechecks its rows"
     );
+    crate::replan::found::forget();
     REFUSES.set(5);
     assert!(
         plan().as_merge_join().is_some(),
