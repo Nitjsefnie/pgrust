@@ -3,7 +3,7 @@
 use core::cmp::Ordering;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use gravity_abi::ahead::RunsAhead;
+use gravity_abi::ahead::{Rows, RunsAhead};
 use memledger::{ChargedVec, Kind, Owner};
 use pgsync::Mutex;
 
@@ -12,6 +12,9 @@ use crate::mem::fence::{Fences, FENCE};
 use crate::mem::runcodec::record_len;
 use crate::node::Inner;
 use crate::{Error, Result};
+
+mod window;
+use window::{Lain, Left};
 
 const PART: u64 = 1 << 20;
 /// Each part reads a fence too much of a run.
@@ -200,6 +203,9 @@ impl Plan {
         );
         let Part { src, out, .. } = part;
         let mut of: Vec<(usize, usize)> = Vec::with_capacity(self.nruns as usize); // alloc: Exec
+                                                                                   // per range of `of` the rows a window there goes on with
+        let mut lefts: Vec<Option<Left<'_>>> = Vec::with_capacity(self.nruns as usize); // alloc: Exec
+        let mut len = 0;
         let mut rows: Vec<(usize, usize, u64)> = Vec::new(); // alloc: Exec
         src.with_vec(|v| v.clear());
         for run in 0..self.nruns {
@@ -207,6 +213,25 @@ impl Plan {
             let lo = first.map_or(0, |at| self.fence_from(run, at).saturating_sub(1));
             let hi = past.map_or(f.len(), |at| self.fence_from(run, at));
             if hi == 0 {
+                continue;
+            }
+            if let Some(lain) = Lain::of(self.table(), self.slot, run) {
+                let before = |cut| move |rec: &[u8], row| self.cmp(rec, run, row, cut).is_lt();
+                let from = first.map_or(Ok(0), |cut| lain.place(lo, before(cut)))?;
+                let to = past.map_or(Ok(f.rows()), |cut| lain.place(hi - 1, before(cut)))?;
+                if to > from {
+                    let (at, room) = (src.len(), lain.window() / 8);
+                    src.with_vec(|v| {
+                        if v.capacity() < at + room {
+                            v.reserve_exact((self.nruns - run) as usize * room);
+                            // alloc: Exec charged s.owner
+                        }
+                        v.resize(at + room, 0); // alloc: Exec charged s.owner
+                    });
+                    of.push((at, at)); // alloc: Exec
+                    len += (to - from) as usize * f.shape().head as usize / 8;
+                    lefts.push(Some(lain.rows(lo, from, to)?)); // alloc: Exec
+                }
                 continue;
             }
             let base = f.raw_at(lo);
@@ -251,26 +276,42 @@ impl Plan {
             });
             if to > from {
                 of.push((at, src.len())); // alloc: Exec
+                lefts.push(None); // alloc: Exec
+                len += src.len() - at;
             }
         }
-        let base = src.as_ptr();
-        // SAFETY: `of` lies in `src`; the merge writes as many words.
+        let base = src.with_vec(|v| v.as_mut_ptr());
+        let mut torn = None;
+        // SAFETY: `of` lies in `src`, a window's room at its own range's start; the merge writes `len` words, the rows
+        // of every source.
         unsafe {
-            let mut srcs: Vec<(*const u8, *const u8)> = of
-                .iter()
-                .map(|&(a, b)| (base.add(a) as *const u8, base.add(b) as *const u8))
-                .collect(); // alloc: Exec
-            out.with_vec(|v| {
+            let mut more = |i: usize| {
+                let left = lefts[i].as_mut()?;
+                let rows = left.fill(base.add(of[i].0) as *mut u8);
+                rows.unwrap_or_else(|e| {
+                    torn = Some(e);
+                    None
+                })
+            };
+            let laid =
+                |&(a, b): &(usize, usize)| (base.add(a) as *const u8, base.add(b) as *const u8);
+            let mut srcs: Vec<Rows> = of.iter().map(laid).collect(); // alloc: Exec
+            for (i, s) in srcs.iter_mut().enumerate() {
+                *s = more(i).unwrap_or(*s);
+            }
+            let ok = out.with_vec(|v| {
                 v.clear();
-                let len = of.iter().map(|r| r.1 - r.0).sum();
                 v.reserve_exact(len); // alloc: Exec charged s.owner
-                let ok =
-                    (self.order.merge)(self.tbl.as_ptr(), &mut srcs, v.as_mut_ptr() as *mut u8);
+                let to = v.as_mut_ptr() as *mut u8;
+                let ok = (self.order.merge)(self.tbl.as_ptr(), &mut srcs, to, &mut more);
                 v.set_len(if ok { len } else { 0 });
                 ok
-            })
-            .then_some(())
-            .ok_or_else(|| Error::host("gravity: runs ahead: a merge compare failed"))
+            });
+            match torn {
+                Some(e) => Err(e),
+                None if ok => Ok(()),
+                None => Err(Error::host("gravity: runs ahead: a merge compare failed")),
+            }
         }
     }
 }

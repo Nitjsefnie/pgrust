@@ -1,4 +1,4 @@
-use super::Records;
+use super::{Fences, Records};
 use crate::{Error, Result};
 
 impl Records {
@@ -27,5 +27,17 @@ impl Records {
             left = &mut left[n..];
         }
         Ok(())
+    }
+}
+
+impl Fences {
+    /// Where the coded run goes on after fence `i`'s record: a block's offset, and the raw bytes of it before.
+    pub(crate) fn resume(&self, i: usize) -> (u64, usize) {
+        (self.at[i].at, self.at[i].skip as usize)
+    }
+
+    /// Whether the run's blocks hold its records as they are, all of one length.
+    pub(crate) fn plain(&self) -> bool {
+        !self.compact && self.shape.var.is_none()
     }
 }

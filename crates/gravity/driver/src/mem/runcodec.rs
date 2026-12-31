@@ -38,7 +38,7 @@ const CODED: usize = HDR + lz4_flex::block::get_maximum_output_size(BLOCK);
 
 mod coding;
 mod packed;
-pub(crate) use coding::Blocks;
+pub(crate) use coding::{Blocks, Lying};
 use coding::{coding, Coding};
 
 /// `raw` (at most `BLOCK` bytes) appended to `out` as one block, LZ4-compressed when `compress` and it shrinks.

@@ -3,7 +3,7 @@
 use core::cmp::Ordering;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use gravity_abi::ahead::RunsAhead;
+use gravity_abi::ahead::{More, Rows, RunsAhead};
 use gravity_abi::breaker::{SortRun, SORTRUN_HDR, TABLE_SORT};
 use gravity_driver::{
     install_spill_factory, runs_ahead, Error, RunReader, SpillTable, END_FAN_OUT,
@@ -21,20 +21,25 @@ unsafe fn cmp(tbl: *const u32, a: *const u8, b: *const u8) -> Ordering {
 /// The most bytes one part merged.
 static PART: AtomicUsize = AtomicUsize::new(0);
 
-unsafe fn merge(tbl: *const u32, srcs: &mut [(*const u8, *const u8)], mut out: *mut u8) -> bool {
-    let bytes = srcs.iter().map(|s| s.1.offset_from(s.0) as usize).sum();
-    PART.fetch_max(bytes, Relaxed);
+unsafe fn merge(tbl: *const u32, srcs: &mut [Rows], first: *mut u8, more: &mut More<'_>) -> bool {
+    let mut out = first;
     while let Some(i) = (0..srcs.len())
         .filter(|&i| srcs[i].0 < srcs[i].1)
         .min_by(|&a, &b| cmp(tbl, srcs[a].0, srcs[b].0).then(a.cmp(&b)))
     {
         core::ptr::copy_nonoverlapping(srcs[i].0, out, ROW);
         (srcs[i].0, out) = (srcs[i].0.add(ROW), out.add(ROW));
+        if srcs[i].0 == srcs[i].1 {
+            srcs[i] = more(i).unwrap_or(srcs[i]);
+        }
     }
+    PART.fetch_max(out.offset_from(first) as usize, Relaxed);
     true
 }
 
-unsafe fn refuses(_: *const u32, _: &mut [(*const u8, *const u8)], _: *mut u8) -> bool {
+type Merge = unsafe fn(*const u32, &mut [Rows], *mut u8, &mut More<'_>) -> bool;
+
+unsafe fn refuses(_: *const u32, _: &mut [Rows], _: *mut u8, _: &mut More<'_>) -> bool {
     false
 }
 
@@ -45,6 +50,11 @@ fn fan(_: usize, n: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
 
 /// `runs[r]` the keys of run r in order, put by worker `r % workers + 1`; `hold` bytes of them in memory.
 fn table_held(runs: &[Vec<u64>], workers: usize, hold: u64) -> SpillTable {
+    table_times(runs, workers, hold, 1)
+}
+
+/// `table_held`, each row's place times `odd`.
+fn table_times(runs: &[Vec<u64>], workers: usize, hold: u64, odd: u64) -> SpillTable {
     install_spill_factory(&MEM_SPILL);
     let _ = END_FAN_OUT.set(fan);
     let mut t = SpillTable::with_slots(1);
@@ -59,7 +69,8 @@ fn table_held(runs: &[Vec<u64>], workers: usize, hold: u64) -> SpillTable {
             run.clear();
             for (i, &k) in runs[r].iter().enumerate() {
                 let row = run.push() as *mut u64;
-                (*row, *row.add(1)) = (k, (token as u64) << 32 | i as u64);
+                let place = (token as u64) << 32 | i as u64;
+                (*row, *row.add(1)) = (k, place.wrapping_mul(odd));
             }
             t.run_put(0, r % workers + 1, buf.as_mut_ptr() as *mut u8)
                 .unwrap();
@@ -72,10 +83,7 @@ fn table(runs: &[Vec<u64>], workers: usize) -> SpillTable {
     table_held(runs, workers, 0)
 }
 
-fn open(
-    t: &SpillTable,
-    merge: unsafe fn(*const u32, &mut [(*const u8, *const u8)], *mut u8) -> bool,
-) -> Option<Box<dyn RunReader>> {
+fn open(t: &SpillTable, merge: Merge) -> Option<Box<dyn RunReader>> {
     let tbl = Box::new([ROW as u32]); // gone before the first read, as a kernel's frame between two fetches
     unsafe {
         runs_ahead(
@@ -146,6 +154,28 @@ fn every_row_comes_once_in_the_order_of_key_run_and_row() {
     }
 }
 
+/// Rows of two random words do not pack: their blocks lie as they are.
+#[test]
+fn runs_that_do_not_pack_are_merged_from_memory_too() {
+    const ODD: u64 = 0x9E37_79B9_7F4A_7C15;
+    let back = (0..6).fold(1u64, |b, _| {
+        b.wrapping_mul(2u64.wrapping_sub(ODD.wrapping_mul(b)))
+    });
+    let mut wide = runs(u32::MAX as u64);
+    wide.iter_mut()
+        .flatten()
+        .for_each(|k| *k = *k << 33 | k.wrapping_mul(ODD) >> 31);
+    let t = table_times(&wide, 3, 1 << 30, ODD);
+    assert!(t.held_bytes(0) > 280_000 * ROW as u64, "stored");
+    let mut got = drain(&mut *open(&t, merge).expect("parts"));
+    got.iter_mut().for_each(|r| r.1 = r.1.wrapping_mul(back));
+    assert_eq!(got.len(), 280_000);
+    assert!(
+        got.windows(2).all(|w| w[0] < w[1]),
+        "a row out of its place"
+    );
+}
+
 #[test]
 fn a_failed_compare_and_a_cancel_end_the_read() {
     let t = table(&runs(1000), 3);
@@ -167,20 +197,18 @@ fn few_rows_and_one_workers_runs_are_read_one_by_one() {
     assert!(open(&table(&runs(1000), 1), merge).is_none(), "one worker");
 }
 
-/// A worker holds the rows of its own part alone, not those up to the fences around it in every run.
-#[test]
-fn a_part_takes_no_room_for_its_neighbours_rows() {
+/// What three workers hold to merge 70 runs of 64 KiB, `hold` bytes of the runs in memory.
+fn held_to_merge(hold: u64) -> i64 {
     const PROC: u32 = 4072;
-    let held = std::thread::spawn(|| {
+    std::thread::spawn(move || {
         memledger::bind_backend(PROC, 9000 + PROC);
         memledger::statement_begin();
         let stmt = memledger::charge::context().0;
         let o = memledger::charge::op_begin(stmt, memledger::Kind::Sort as u32, 0);
-        // 70 runs of 64 KiB
         let runs: Vec<Vec<u64>> = (0..70u64)
             .map(|r| (0..4096).map(|i| i * 70 + r).collect())
             .collect();
-        let mut t = table(&runs, 3);
+        let mut t = table_held(&runs, 3, hold);
         t.set_owner(0, Some(o));
         let before = memledger::charge::usage(o).held;
         let mut r = open(&t, merge).expect("parts");
@@ -195,8 +223,22 @@ fn a_part_takes_no_room_for_its_neighbours_rows() {
         held
     })
     .join()
-    .unwrap();
+    .unwrap()
+}
+
+/// A worker holds the rows of its own part alone, not those up to the fences around it in every run.
+#[test]
+fn a_part_takes_no_room_for_its_neighbours_rows() {
+    let held = held_to_merge(0);
     // three workers, each a part and its merged copy
     let most = 3 * (2 << 20) * 5 / 4;
     assert!(held > 3 << 20 && held <= most, "{held} of {most}");
+}
+
+/// The rows of runs in memory are unpacked as they are merged, a window of each run at a time.
+#[test]
+fn runs_in_memory_are_merged_without_a_copy_of_a_part() {
+    let held = held_to_merge(1 << 30);
+    let most = 3 * (1 << 20) * 5 / 4;
+    assert!(held > 2 << 20 && held <= most, "{held} of {most}");
 }

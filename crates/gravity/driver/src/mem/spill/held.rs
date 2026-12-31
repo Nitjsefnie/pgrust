@@ -4,7 +4,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use memledger::{ChargedVec, Kind, Owner};
 use pgsync::Mutex;
 
-use super::{MemFile, MemReader, RunReader, SpillFile, SpillTable, Stream, MAX_RUNS};
+use super::{Chain, MemFile, MemReader, RunReader, SpillFile, SpillTable, Stream, MAX_RUNS};
 use crate::mem::grant::{give_back, POOL};
 use crate::{Error, Result};
 
@@ -128,6 +128,20 @@ impl Hold {
         let most = run.room.0;
         run.room.cut(run.bytes.bytes);
         self.held.fetch_sub(most - run.room.0, Relaxed);
+    }
+}
+
+impl Chain {
+    /// Run `i`'s coded bytes from `off` to the end of their extent, in memory.
+    pub(super) fn held_from(&self, i: u32, mut off: u64) -> Option<&[u8]> {
+        let k = self.held.binary_search_by_key(&i, |h| h.0).ok()?;
+        for b in self.held[k].1.bytes.slices(0) {
+            match b.get(off as usize..) {
+                Some(rest) if !rest.is_empty() => return Some(rest),
+                _ => off -= b.len() as u64,
+            }
+        }
+        None
     }
 }
 

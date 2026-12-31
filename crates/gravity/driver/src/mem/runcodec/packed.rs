@@ -178,16 +178,32 @@ struct Read {
 
 /// What `pack` packed, into `dst` whole.
 pub(super) fn unpack(enc: &[u8], dst: &mut [u8]) -> Result<()> {
+    unpack_at(enc, dst.len(), 0, dst)
+}
+
+/// Of the `raw` bytes `pack` packed those from `from` on, whole rows, into `dst`.
+pub(super) fn unpack_at(enc: &[u8], raw: usize, from: usize, dst: &mut [u8]) -> Result<()> {
     let stride = enc
         .get(..HEAD)
         .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
-    let reads = (1..=COLS).contains(&stride) && dst.len().is_multiple_of(8 * stride);
-    let read = reads.then(|| unrolled!(stride, unpack_rows(enc, stride, dst)));
+    let rows = |n: usize| n.is_multiple_of(8 * stride);
+    let reads = (1..=COLS).contains(&stride)
+        && rows(raw)
+        && rows(from)
+        && rows(dst.len())
+        && from + dst.len() <= raw;
+    let read = reads.then(|| unrolled!(stride, unpack_rows(enc, stride, raw, from, dst)));
     read.flatten()
         .ok_or_else(|| Error::host("gravity: spill: a sort run's packed block does not read"))
 }
 
-fn unpack_rows<const S: usize>(enc: &[u8], stride: usize, dst: &mut [u8]) -> Option<()> {
+fn unpack_rows<const S: usize>(
+    enc: &[u8],
+    stride: usize,
+    raw: usize,
+    from: usize,
+    dst: &mut [u8],
+) -> Option<()> {
     let stride = if S == 0 { stride } else { S };
     let n = enc[2] as usize;
     let (head, body) = enc.split_at_checked(HEAD + 8 * stride + COL * n)?;
@@ -216,9 +232,10 @@ fn unpack_rows<const S: usize>(enc: &[u8], stride: usize, dst: &mut [u8]) -> Opt
         };
     }
     let (cols, size) = (&cols[..n], bits.div_ceil(8));
-    if body.len() != dst.len() / (8 * stride) * size + TAIL {
+    if body.len() != raw / (8 * stride) * size + TAIL {
         return None;
     }
+    let body = &body[from / (8 * stride) * size..];
     let mut words = [0u64; COLS];
     for (i, to) in dst.chunks_exact_mut(8 * stride).enumerate() {
         let row = &body[i * size..][..size + TAIL];

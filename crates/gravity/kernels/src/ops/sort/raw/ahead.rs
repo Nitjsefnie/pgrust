@@ -1,7 +1,7 @@
 //! The emit's merge over one reader of every put run (`SPILL_RUN_AHEAD`), its rows merged by the pool's threads.
 use core::cmp::Ordering;
 
-use gravity_abi::ahead::RunsAhead;
+use gravity_abi::ahead::{More, Rows, RunsAhead};
 use gravity_abi::program::SPILL_RUN_AHEAD;
 use gravity_abi::status::ERROR;
 use gravity_abi::Ctx;
@@ -65,18 +65,22 @@ unsafe fn order(tbl: *const u32, a: *const u8, b: *const u8) -> Ordering {
     RowCmp::of(tbl).cmp(a, b)
 }
 
-/// `RunsAhead::merge` by a tree of losers over the ranges' heads.
-unsafe fn merge(tbl: *const u32, srcs: &mut [(*const u8, *const u8)], mut out: *mut u8) -> bool {
+/// `RunsAhead::merge` by a tree of losers over the sources' heads.
+unsafe fn merge(tbl: *const u32, srcs: &mut [Rows], mut out: *mut u8, more: &mut More<'_>) -> bool {
     let (rc, rb, k) = (RowCmp::of(tbl), tbl_shape(tbl).0, srcs.len());
     let rec_off = var_shape(tbl).map(|v| v.rec_off);
     if k < 2 {
-        for &mut (a, end) in srcs {
-            core::ptr::copy_nonoverlapping(a, out, end.offset_from(a) as usize);
+        let mut rows = srcs.first().copied();
+        while let Some((a, end)) = rows {
+            let n = end.offset_from(a) as usize;
+            core::ptr::copy_nonoverlapping(a, out, n);
+            out = out.add(n);
+            rows = more(0);
         }
         return true;
     }
     CMP_ERR.with(|c| c.set(false));
-    let head = |s: &(*const u8, *const u8)| {
+    let head = |s: &Rows| {
         if s.0 < s.1 {
             rc.lead(s.0)
         } else {
@@ -84,9 +88,7 @@ unsafe fn merge(tbl: *const u32, srcs: &mut [(*const u8, *const u8)], mut out: *
         }
     };
     let mut heads: Vec<[u64; 4]> = srcs.iter().map(head).collect(); // alloc: Exec
-    let less = |srcs: &[(*const u8, *const u8)], heads: &[[u64; 4]], a: usize, b: usize| match heads
-        [a]
-        .cmp(&heads[b])
+    let less = |srcs: &[Rows], heads: &[[u64; 4]], a: usize, b: usize| match heads[a].cmp(&heads[b])
     {
         Ordering::Equal => match (srcs[a].0 < srcs[a].1, srcs[b].0 < srcs[b].1) {
             (true, true) => rc.cmp(srcs[a].0, srcs[b].0).then(a.cmp(&b)).is_lt(),
@@ -115,6 +117,9 @@ unsafe fn merge(tbl: *const u32, srcs: &mut [(*const u8, *const u8)], mut out: *
         core::ptr::copy_nonoverlapping(row, out, n);
         out = out.add(n);
         srcs[w].0 = row.add(n);
+        if srcs[w].0 >= srcs[w].1 {
+            srcs[w] = more(w).unwrap_or(srcs[w]);
+        }
         heads[w] = head(&srcs[w]);
         let (mut cur, mut node) = (w, (w + k) / 2);
         while node > 0 {
