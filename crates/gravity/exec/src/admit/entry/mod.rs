@@ -1589,7 +1589,8 @@ fn executor_finish(h: QueryDescHandle) -> PgResult<()> {
 fn finish_entry(h: QueryDescHandle) -> PgResult<()> {
     with_desc(h, |qd| match qd.state {
         State::Serving => {
-            let r = crate::ops::modifytable::after_query::finish(qd.serve.as_ref().expect("serving").cmd, qd.eflags & EXEC_FLAG_SKIP_TRIGGERS != 0).and_then(|_| finish_pin(qd));
+            let held = run::finish_counted(qd.serve.as_deref_mut().expect("serving"));
+            let r = held.and_then(|()| crate::ops::modifytable::after_query::finish(qd.serve.as_ref().expect("serving").cmd, qd.eflags & EXEC_FLAG_SKIP_TRIGGERS != 0)).and_then(|_| finish_pin(qd));
             // D3381: the statement's trigger counts, its AFTER events fired (ExplainPrintTriggers reads them next)
             if let Some(t) = qd.trig_level.take() {
                 qd.triggers = trigger::instr::take(t);

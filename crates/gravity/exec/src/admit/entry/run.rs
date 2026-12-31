@@ -1059,6 +1059,17 @@ pub(super) fn usage_accum(serve: &mut Serve, b0: &(types_core::instrument::Buffe
     instrument::wal_usage_add(&mut serve.walusage, &wal);
 }
 
+/// The rows an EXPLAIN ANALYZE's write holds back for its end, written ahead of `after_query::finish` and counted to the run.
+pub(super) fn finish_counted(serve: &mut Serve) -> PgResult<()> {
+    if serve.report.is_none() || serve.cmd == Cmd::Select {
+        return Ok(());
+    }
+    let b0 = usage_snapshot();
+    gravity_hosts::ops::modifytable::trigger_stmt::finish_am()?;
+    usage_accum(serve, &b0);
+    Ok(())
+}
+
 /// D3620: EXPLAIN ANALYZE's usage snapshot, boxed out of line, so `executor_run`'s frame (on every nested
 /// statement's stack path) does not hold the counters, not even as the box's staging copy.
 #[inline(never)]

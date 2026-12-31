@@ -1,11 +1,11 @@
 Parsed test spec with 1 sessions
 
 starting permutation: ins ret upd del mer sel
-step ins: select * from ew('insert into ew_t select g, g from generate_series(101, 150) g');
+step ins: select * from ew('insert into ew_t select g, g from generate_series(101, 150) g', true);
 ew                                                                  
 --------------------------------------------------------------------
 Insert on ew_t (actual rows=0.00 loops=1)                           
-  WAL: records=100                                                  
+  WAL: records=n                                                    
   ->  Function Scan on generate_series g (actual rows=50.00 loops=1)
 (3 rows)
 

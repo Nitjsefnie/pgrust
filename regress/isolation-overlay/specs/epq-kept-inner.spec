@@ -23,9 +23,9 @@ session s2
 step nohash { set enable_hashjoin = off; set enable_mergejoin = off; }
 step nomat { set enable_material = off; set enable_memoize = off; }
 step agg { with u as (update ek_t set n = ek_t.n + s.v from (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*) select * from u order by id; }
-step plain { update ek_t set n = ek_t.n + 1 from (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*; }
-step del { delete from ek_t using (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*; }
-step rows { update ek_t set n = ek_t.n + s.v from (select v from ek_c, (select k g, sum(v) v from ek_d group by k) x where ek_c.z = 3 and x.g = 3) s where ek_t.k in (select k from ek_d where v < 4) returning ek_t.*; }
+step plain { with u as (update ek_t set n = ek_t.n + 1 from (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*) select * from u order by id; }
+step del { with u as (delete from ek_t using (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*) select * from u order by id; }
+step rows { with u as (update ek_t set n = ek_t.n + s.v from (select v from ek_c, (select k g, sum(v) v from ek_d group by k) x where ek_c.z = 3 and x.g = 3) s where ek_t.k in (select k from ek_d where v < 4) returning ek_t.*) select * from u order by id; }
 step lock { select t.* from ek_t t, (select max(z) v from ek_c where k = 1) s where t.k in (select k from ek_d where v < 3) order by id for update of t; }
 step see { select * from ek_t order by id; }
 

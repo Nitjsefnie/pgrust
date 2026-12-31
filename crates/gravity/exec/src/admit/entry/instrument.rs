@@ -338,6 +338,17 @@ fn node_pipes(cells: &[(i32, u8)], id: i32) -> impl Iterator<Item = u16> + '_ {
     cells.windows(2).filter(move |w| w[0] == (id, 7) && w[1].1 == 8).map(|w| w[1].0 as u16)
 }
 
+/// In a plan of one ModifyTable, which shares its pipeline with the nodes below it: `Some(true)` for it and the nodes above
+/// it, which have the statement's WAL, `Some(false)` for those below. `None`: the node's pipelines tell.
+fn one_write(mcx: mcx::Mcx<'_>, pstmt: &PlannedStmt<'_>, id: i32) -> Option<bool> {
+    let write = gravity_decompose::explain::sole_write(pstmt)?;
+    let under = |of, id| gravity_decompose::explain::subtree(mcx, pstmt, of).contains(&id);
+    if under(id, write) {
+        return Some(true);
+    }
+    under(write, id).then_some(false)
+}
+
 /// A served EXPLAIN ANALYZE's node as PostgreSQL's Instrumentation, so the printer takes PostgreSQL's one road for it:
 /// rows and loops where the run counts them (`gravity_node`); its time off its pipelines' runs on the run's clock (start
 /// and end since the run began, inclusive of the pipelines that ran before, as a node's time includes its children's;
@@ -373,7 +384,12 @@ fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
     if root && s.bufusage != types_core::instrument::BufferUsage::default() {
         bufusage = s.bufusage;
     }
-    let walusage = if root && s.walusage != types_core::instrument::WalUsage::default() { s.walusage } else { wal_usage(&buf) };
+    let walusage = match one_write(cx.mcx(), pstmt, id) {
+        Some(true) => s.walusage,
+        Some(false) => Default::default(),
+        None if root && s.walusage != Default::default() => s.walusage,
+        None => wal_usage(&buf),
+    };
     let filtered = |c: u8| cells.iter().zip(s.instr.iter()).filter(|(x, _)| x.0 == id && x.1 == c).map(|(_, &v)| v).sum::<u64>() as f64;
     // D3814: a synthetic Materialize's node, whose quals ran once at its fill (lowerv4 `Ctr::SpoolRead`): its Rows Removed
     // are not PostgreSQL's per-rescan ones, so absent

@@ -27,7 +27,7 @@ id|k|n
 
 starting permutation: change plain c1 see
 step change: update ek_t set k = (k + 1) % 4 where id in (1, 2, 3);
-step plain: update ek_t set n = ek_t.n + 1 from (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*; <waiting ...>
+step plain: with u as (update ek_t set n = ek_t.n + 1 from (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*) select * from u order by id; <waiting ...>
 step c1: commit;
 step plain: <... completed>
 id|k|n
@@ -52,7 +52,7 @@ id|k|n
 
 starting permutation: change del c1 see
 step change: update ek_t set k = (k + 1) % 4 where id in (1, 2, 3);
-step del: delete from ek_t using (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*; <waiting ...>
+step del: with u as (delete from ek_t using (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*) select * from u order by id; <waiting ...>
 step c1: commit;
 step del: <... completed>
 id|k|n
@@ -75,7 +75,7 @@ id|k|n
 
 starting permutation: change rows c1 see
 step change: update ek_t set k = (k + 1) % 4 where id in (1, 2, 3);
-step rows: update ek_t set n = ek_t.n + s.v from (select v from ek_c, (select k g, sum(v) v from ek_d group by k) x where ek_c.z = 3 and x.g = 3) s where ek_t.k in (select k from ek_d where v < 4) returning ek_t.*; <waiting ...>
+step rows: with u as (update ek_t set n = ek_t.n + s.v from (select v from ek_c, (select k g, sum(v) v from ek_d group by k) x where ek_c.z = 3 and x.g = 3) s where ek_t.k in (select k from ek_d where v < 4) returning ek_t.*) select * from u order by id; <waiting ...>
 step c1: commit;
 step rows: <... completed>
 id|k| n
@@ -153,13 +153,13 @@ id|k|n
 starting permutation: nohash change del c1 see
 step nohash: set enable_hashjoin = off; set enable_mergejoin = off;
 step change: update ek_t set k = (k + 1) % 4 where id in (1, 2, 3);
-step del: delete from ek_t using (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*; <waiting ...>
+step del: with u as (delete from ek_t using (select max(z) v from ek_c where k = 1) s where ek_t.k in (select k from ek_d where v < 3) returning ek_t.*) select * from u order by id; <waiting ...>
 step c1: commit;
 step del: <... completed>
 id|k|n
 --+-+-
- 6|2|0
  5|1|0
+ 6|2|0
 (2 rows)
 
 step see: select * from ek_t order by id;
@@ -205,14 +205,14 @@ starting permutation: nohash nomat change rows c1 see
 step nohash: set enable_hashjoin = off; set enable_mergejoin = off;
 step nomat: set enable_material = off; set enable_memoize = off;
 step change: update ek_t set k = (k + 1) % 4 where id in (1, 2, 3);
-step rows: update ek_t set n = ek_t.n + s.v from (select v from ek_c, (select k g, sum(v) v from ek_d group by k) x where ek_c.z = 3 and x.g = 3) s where ek_t.k in (select k from ek_d where v < 4) returning ek_t.*; <waiting ...>
+step rows: with u as (update ek_t set n = ek_t.n + s.v from (select v from ek_c, (select k g, sum(v) v from ek_d group by k) x where ek_c.z = 3 and x.g = 3) s where ek_t.k in (select k from ek_d where v < 4) returning ek_t.*) select * from u order by id; <waiting ...>
 step c1: commit;
 step rows: <... completed>
 id|k| n
 --+-+--
- 7|3|21
- 6|2|21
  5|1|21
+ 6|2|21
+ 7|3|21
 (3 rows)
 
 step see: select * from ek_t order by id;
