@@ -53,7 +53,7 @@ impl<'mcx> ModifyNode<'mcx> {
     }
 
     /// `ExecGetTriggerOldSlot`.
-    fn trigger_old(&mut self, estate: &mut EStateData<'mcx>, id: RelId) -> ExecSlotId {
+    pub(super) fn trigger_old(&mut self, estate: &mut EStateData<'mcx>, id: RelId) -> ExecSlotId {
         let r = self.r_mut(id);
         *r.trigger_old
             .get_or_insert_with(|| table_slot(estate, &r.rel))
@@ -189,6 +189,13 @@ impl<'mcx> ModifyNode<'mcx> {
         if !self.fires(id, |t| t.trig_delete_before_row) {
             return Ok(Before::Write);
         }
+        if self.r(id).is_foreign() {
+            let old = self.old_foreign(estate, id, target)?;
+            return Ok(match self.fire_delete(estate, id, old, false)? {
+                true => Before::Write,
+                false => Before::Stop(TM_Result::TM_Ok),
+            });
+        }
         let Target::Tid(tid) = target else {
             return Ok(Before::Write);
         };
@@ -216,6 +223,14 @@ impl<'mcx> ModifyNode<'mcx> {
     ) -> PgResult<Before> {
         if !self.fires(id, |t| t.trig_update_before_row) {
             return Ok(Before::Write);
+        }
+        if self.r(id).is_foreign() {
+            self.resolve_updated(estate, id)?;
+            let old = self.old_foreign(estate, id, target)?;
+            return Ok(match self.fire_update(estate, id, old, new, false)? {
+                true => Before::Write,
+                false => Before::Stop(TM_Result::TM_Ok),
+            });
         }
         let Target::Tid(tid) = target else {
             return Ok(Before::Write);
@@ -251,6 +266,9 @@ impl<'mcx> ModifyNode<'mcx> {
         slot: ExecSlotId,
         recheck: &[Oid],
     ) -> PgResult<()> {
+        if self.r(id).is_foreign() {
+            return self.after_foreign(estate, id, None, Some(slot));
+        }
         let capture = self.capture.take();
         let fires = self.fires(id, |t| t.trig_insert_after_row);
         let tid = estate.slot(slot).base().tts_tid;
@@ -337,6 +355,9 @@ impl<'mcx> ModifyNode<'mcx> {
         target: &Target<'mcx>,
         moving: bool,
     ) -> PgResult<()> {
+        if self.r(id).is_foreign() {
+            return self.after_foreign(estate, id, Some(target), None);
+        }
         let (Target::Tid(tid), fires) = (*target, self.fires(id, |t| t.trig_delete_after_row))
         else {
             return Ok(());
@@ -393,6 +414,9 @@ impl<'mcx> ModifyNode<'mcx> {
         slot: ExecSlotId,
         recheck: &[Oid],
     ) -> PgResult<()> {
+        if self.r(id).is_foreign() {
+            return self.after_foreign(estate, id, Some(target), Some(slot));
+        }
         let conflict = self.plan.operation == CmdType::CMD_INSERT;
         let capture = match conflict {
             true => &self.conflict_capture,

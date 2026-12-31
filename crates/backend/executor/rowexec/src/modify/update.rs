@@ -47,6 +47,10 @@ impl<'mcx> ModifyNode<'mcx> {
             if !self.instead_of_update(estate, id, target, slot)? {
                 return Ok(None);
             }
+        } else if self.r(id).is_foreign() {
+            if !self.write_foreign(estate, id, CmdType::CMD_UPDATE, slot, row.plan)? {
+                return Ok(None);
+            }
         } else {
             let mut tid = target.tid();
             loop {

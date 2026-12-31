@@ -52,6 +52,7 @@ pub fn next<'mcx>(
             return Ok(returning);
         }
     }
+    mt.flush_foreign(estate)?;
     // a column table takes single rows in bulk, and the triggers must see them
     for r in mt.every() {
         if ::tableam_vocab::is_pgrcolumnar_am_oid(r.rel.rd_rel.relam) {
@@ -75,6 +76,12 @@ impl<'mcx> ModifyNode<'mcx> {
             let slot = self.inserted_row(estate, id, row.plan)?;
             return Ok(self.insert(estate, id, slot, row)?.returning);
         }
+        if self.rels.iter().any(|r| r.direct) {
+            let id = self.relation_of(estate, row.plan)?.expect("no MERGE");
+            if self.r(id).direct {
+                return self.returning_direct(estate, id, row.plan).map(Some);
+            }
+        }
         self.set_recheck_row(estate, row.plan);
         let target = match self.relation_of(estate, row.plan)? {
             Some(id) => self.target_of(estate, id, row.plan)?.map(|t| (id, t)),
@@ -95,6 +102,7 @@ impl<'mcx> ModifyNode<'mcx> {
         let old = self.r(id).old.expect("projected");
         match &target {
             Target::Whole(whole) => whole.store(estate, old)?,
+            Target::Absent => return Err(internal("wholerow is NULL")),
             Target::Tid(tid) => {
                 self.guard(id, *tid, true)?;
                 self.fetch(estate, id, *tid, old, "failed to fetch tuple being updated")?;
@@ -145,10 +153,14 @@ impl<'mcx> ModifyNode<'mcx> {
     ) -> PgResult<Option<Target<'mcx>>> {
         let r = self.r(id);
         let kind = r.rel.rd_rel.relkind;
+        let of = if r.is_foreign() { r.rel.rd_id } else { 0 };
         let table = matches!(
             kind,
             RELKIND_RELATION | RELKIND_MATVIEW | RELKIND_PARTITIONED_TABLE
         );
+        if r.rowid == 0 && r.is_foreign() {
+            return Ok(Some(Target::Absent));
+        }
         let mut null = false;
         let column = i32::from(r.rowid);
         let value = ::exectuples::slot_getattr(estate.slot_mut(plan), column, &mut null);
@@ -164,7 +176,7 @@ impl<'mcx> ModifyNode<'mcx> {
             Target::Tid(unsafe { *(value.as_usize() as *const ItemPointerData) })
         } else {
             // SAFETY: a composite value of the plan's row, which stays until the next is asked for.
-            Target::Whole(unsafe { Whole::new(row_mcx(estate), value)? })
+            Target::Whole(unsafe { Whole::new(row_mcx(estate), value, of)? })
         }))
     }
 }

@@ -1,4 +1,4 @@
-//! nodeModifyTable.c, without foreign tables.
+//! nodeModifyTable.c.
 
 mod checks;
 mod columns;
@@ -6,6 +6,7 @@ mod conflict;
 mod cross;
 mod delete;
 mod errors;
+mod foreign;
 mod init;
 mod init_merge;
 mod insert;

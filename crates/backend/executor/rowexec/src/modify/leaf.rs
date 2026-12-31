@@ -96,6 +96,11 @@ impl<'mcx> ModifyNode<'mcx> {
         let id = match own {
             Some(i) => {
                 self.check_target(estate, RelId::Plan(i), CmdType::CMD_INSERT, None)?;
+                if self.rels[i].is_foreign() {
+                    // the wrapper refuses it: the UPDATE would come to the row again
+                    let none = NodeList::nil();
+                    self.begin_routed(estate, RelId::Plan(i), &none, &none, true)?;
+                }
                 RelId::Plan(i)
             }
             None => {
@@ -136,6 +141,10 @@ impl<'mcx> ModifyNode<'mcx> {
         };
         self.init_options(estate, id, at, &renumber)?;
         self.init_returning(estate, id, at, &renumber)?;
+        if self.r(id).is_foreign() {
+            let [returning, options] = self.foreign_lists(estate, at, &renumber)?;
+            self.begin_routed(estate, id, &returning, &options, false)?;
+        }
         if plan.onConflictAction == ::types_nodes::OnConflictAction::ONCONFLICT_NONE as u32 {
             return Ok(());
         }

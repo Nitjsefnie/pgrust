@@ -68,6 +68,24 @@ impl<'mcx> ModifyNode<'mcx> {
         state.is_some_and(|s| s.has_old())
     }
 
+    /// The RETURNING row for a row a Foreign Scan has written, which it left in the executor's state.
+    pub(super) fn returning_direct(
+        &mut self,
+        estate: &mut EStateData<'mcx>,
+        id: RelId,
+        plan: ExecSlotId,
+    ) -> PgResult<ExecSlotId> {
+        let row = estate.es_direct_returning_slot.take();
+        let row = row.ok_or_else(|| super::errors::internal("a direct write returned no row"))?;
+        estate.slot_mut(row).base_mut().tts_tableOid = self.r(id).rel.rd_id;
+        let command = self.plan.operation;
+        let (old, new) = match command {
+            CmdType::CMD_DELETE => (Some(row), None),
+            _ => (None, Some(row)),
+        };
+        self.returning(estate, id, command, old, new, plan)
+    }
+
     /// The RETURNING row of `id` for a row written: its old and new version where there is one, and the plan's row.
     pub(super) fn returning(
         &mut self,

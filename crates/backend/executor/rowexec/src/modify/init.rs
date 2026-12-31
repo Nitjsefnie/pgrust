@@ -84,6 +84,8 @@ impl<'mcx> ResultRel<'mcx> {
             arbiters: PgVec::new_in(mcx),
             conflict: None,
             actions: None,
+            foreign: None,
+            direct: false,
         })
     }
 
@@ -198,12 +200,19 @@ pub fn init<'mcx>(
         instr: None,
         merged: Merged::default(),
     };
+    mt.begin_foreign(estate, eflags)?;
     if plan.operation != CmdType::CMD_INSERT {
         for r in mt.rels.iter_mut() {
             let kind = r.rel.rd_rel.relkind;
             let (name, needed) = match kind {
                 RELKIND_RELATION | RELKIND_MATVIEW => ("ctid", true),
                 RELKIND_PARTITIONED_TABLE => ("ctid", false),
+                // a DELETE has it for its triggers alone
+                RELKIND_FOREIGN_TABLE => (
+                    "wholerow",
+                    plan.operation != CmdType::CMD_DELETE
+                        && !plan.fdwDirectModifyPlans.is_member(r.list as i32),
+                ),
                 _ => ("wholerow", true),
             };
             r.rowid = junk(list, name);
@@ -342,6 +351,13 @@ fn check_valid<'mcx>(
         }
         RELKIND_MATVIEW if ::matview_seams::matview_maintenance_is_enabled::call() => Ok(()),
         RELKIND_MATVIEW => Err(errors::cannot_change("materialized view", rel)),
+        RELKIND_FOREIGN_TABLE => {
+            let kind = ::foreigncmds_seams::get_fdw_routine_by_rel_id::call(mcx, rel.rd_id)?;
+            for &command in commands.iter() {
+                ::nodemodifytable::check_valid_foreign_result_rel(mcx, rel, command, kind)?;
+            }
+            Ok(())
+        }
         RELKIND_SEQUENCE => Err(errors::cannot_change("sequence", rel)),
         RELKIND_TOASTVALUE => Err(errors::cannot_change("TOAST relation", rel)),
         _ => Err(errors::cannot_change("relation", rel)),

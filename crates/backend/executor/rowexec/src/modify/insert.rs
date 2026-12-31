@@ -34,13 +34,21 @@ impl<'mcx> ModifyNode<'mcx> {
         materialize(estate, slot)?;
         let speculative = self.plan.onConflictAction != OnConflictAction::ONCONFLICT_NONE as u32;
         self.open_indexes(estate, id, speculative)?;
-        if self.fires(id, |t| t.trig_insert_before_row)
-            && !self.insert_triggers(estate, id, slot, false)?
-        {
+        let before = self.fires(id, |t| t.trig_insert_before_row);
+        if before {
+            // its function may look for the rows before this one
+            self.flush_foreign(estate)?;
+        }
+        if before && !self.insert_triggers(estate, id, slot, false)? {
             return Ok(Inserted::default());
         }
         let recheck = if self.fires(id, |t| t.trig_insert_instead_row) {
             if !self.insert_triggers(estate, id, slot, true)? {
+                return Ok(Inserted::default());
+            }
+            PgVec::new_in(estate.es_query_cxt)
+        } else if self.r(id).is_foreign() {
+            if !self.write_foreign(estate, id, CmdType::CMD_INSERT, slot, row.plan)? {
                 return Ok(Inserted::default());
             }
             PgVec::new_in(estate.es_query_cxt)

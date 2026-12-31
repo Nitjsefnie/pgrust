@@ -46,6 +46,7 @@ execscan = { workspace = true }
 nodefunctionscan = { workspace = true }
 nodetablefuncscan = { workspace = true }
 nodevaluesscan = { workspace = true }
+foreigncmds_seams = { workspace = true }
 nodeforeignscan = { workspace = true }
 nodectescan = { workspace = true }
 nodenamedtuplestorescan = { workspace = true }

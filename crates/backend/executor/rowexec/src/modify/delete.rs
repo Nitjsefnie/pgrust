@@ -32,7 +32,10 @@ impl<'mcx> ModifyNode<'mcx> {
         if self.r(id).returning.is_none() {
             return Ok(None);
         }
-        let slot = self.deleted_row(estate, id, target)?;
+        let slot = match self.r(id).is_foreign() {
+            true => self.returning_row(estate, id),
+            false => self.deleted_row(estate, id, target)?,
+        };
         let delete = CmdType::CMD_DELETE;
         let result = self.returning(estate, id, delete, Some(slot), None, row.plan)?;
         materialize(estate, result)?;
@@ -70,6 +73,7 @@ impl<'mcx> ModifyNode<'mcx> {
         let slot = self.returning_row(estate, id);
         match target {
             Target::Whole(whole) => whole.store(estate, slot)?,
+            Target::Absent => unreachable!("its wrapper returned it"),
             Target::Tid(tid) => {
                 let failure = "failed to fetch deleted tuple for DELETE RETURNING";
                 self.fetch(estate, id, *tid, slot, failure)?;
@@ -116,6 +120,15 @@ impl<'mcx> ModifyNode<'mcx> {
         }
         if self.fires(id, |t| t.trig_delete_instead_row) {
             return Ok(match self.instead_of_delete(estate, id, target)? {
+                true => Deleted::Done,
+                false => Deleted::Not(TM_Result::TM_Ok, None),
+            });
+        }
+        if self.r(id).is_foreign() {
+            let slot = self.returning_row(estate, id);
+            clear(estate, slot);
+            let done = self.write_foreign(estate, id, CmdType::CMD_DELETE, slot, row.plan)?;
+            return Ok(match done {
                 true => Deleted::Done,
                 false => Deleted::Not(TM_Result::TM_Ok, None),
             });

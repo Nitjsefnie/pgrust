@@ -35,18 +35,22 @@ pub enum RelId {
     Leaf(usize),
 }
 
-/// The old row of a write: a table's by its address, a view's whole.
+/// The old row of a write: a table's by its address, a view's or a foreign table's whole.
 #[derive(Clone, Copy)]
 pub enum Target<'mcx> {
     Tid(ItemPointerData),
     Whole(Whole<'mcx>),
+    /// A foreign table's, where nothing but its wrapper needs it.
+    Absent,
 }
 
 impl Target<'_> {
     pub fn tid(&self) -> ItemPointerData {
         match self {
             Target::Tid(tid) => *tid,
-            Target::Whole(_) => unreachable!("a view's row is written by its triggers alone"),
+            _ => unreachable!(
+                "a view's row is written by its triggers alone, a foreign one by its wrapper"
+            ),
         }
     }
 }
@@ -56,31 +60,34 @@ impl Target<'_> {
 pub struct Whole<'mcx> {
     image: *const u8,
     len: u32,
+    table: Oid,
     of: core::marker::PhantomData<&'mcx ()>,
 }
 
 impl<'mcx> Whole<'mcx> {
     /// # Safety
-    /// `value` is a live composite value, and stays it for as long as the row is used.
-    pub unsafe fn new(mcx: Mcx<'mcx>, value: ::datum::Datum) -> PgResult<Self> {
+    /// `value` is a live composite value, and stays it for as long as the row is used. `table`: 0 for a view, whose
+    /// triggers see no table's id.
+    pub unsafe fn new(mcx: Mcx<'mcx>, value: ::datum::Datum, table: Oid) -> PgResult<Self> {
         // SAFETY: as above.
         let header = unsafe { ::exectuples::datum_get_heap_tuple_header(mcx, value)? };
         Ok(Whole {
             image: header.cast(),
             // SAFETY: an aligned live header.
             len: unsafe { (*header).datum_length() },
+            table,
             of: core::marker::PhantomData,
         })
     }
 
-    /// `ExecForceStoreHeapTuple`. A view's triggers see no table's id.
+    /// `ExecForceStoreHeapTuple`.
     pub fn store(&self, estate: &mut EStateData<'mcx>, slot: ExecSlotId) -> PgResult<()> {
         let mcx = estate.es_query_cxt;
         let mut nowhere = ItemPointerData::default();
         ::types_tuple::itemptr::ItemPointerSetInvalid(&mut nowhere);
         // SAFETY: a live image of `len` bytes (`new`).
         let tuple = unsafe {
-            ::types_tuple::HeapTupleData::from_raw_parts(self.image, self.len, nowhere, 0)
+            ::types_tuple::HeapTupleData::from_raw_parts(self.image, self.len, nowhere, self.table)
         };
         ::exectuples::exec_force_store_heap_tuple(tuple, estate.slot_mut(slot), mcx)
     }
@@ -173,6 +180,9 @@ pub struct ResultRel<'mcx> {
     pub arbiters: PgVec<'mcx, Oid>,
     pub conflict: Option<ConflictSet<'mcx>>,
     pub actions: Option<Actions<'mcx>>,
+    pub foreign: Option<super::foreign::Foreign>,
+    /// `ri_usesFdwDirectModify`: its Foreign Scan writes the rows and hands on what RETURNING reads.
+    pub direct: bool,
 }
 
 /// `ModifyTableContext`.
@@ -419,6 +429,7 @@ pub fn end<'mcx>(mt: &mut ModifyNode<'mcx>, estate: &mut EStateData<'mcx>) -> Pg
         if let Some(indexes) = r.indexes.take() {
             ::execindexing::ExecCloseIndices(indexes)?;
         }
+        super::foreign::end(r)?;
     }
     mt.rels.clear();
     mt.leaves.clear();
