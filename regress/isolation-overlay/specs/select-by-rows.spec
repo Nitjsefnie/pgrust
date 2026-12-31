@@ -64,9 +64,10 @@ step explain { explain (analyze, costs off, timing off, summary off, buffers off
 step current { begin; declare c cursor for select id, k from t where id > 3; fetch 2 from c; reset pgrust.gravity_admit; update t set k = 100 where current of c returning id; fetch 1 from c; delete from t where current of c returning id; rollback; }
 step marked { begin; set local pgrust.gravity_admit = shape; declare c cursor for select id, k from t where id > 3 for update; fetch 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback; }
 step joined { begin; set local pgrust.gravity_admit = shape; declare c cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; fetch 1 from c; delete from t where current of c returning id; rollback; }
+step folds { create aggregate cat(text) (sfunc = textcat, stype = text); select k % 2 as k, sum(distinct id % 4), cat(s order by id) from t where id < 9 group by grouping sets ((k % 2), ()); drop aggregate cat(text); }
 step memo { set enable_hashjoin = off; set enable_mergejoin = off; select count(b.pad), sum(b.id) from t x join bu b on b.id = (select min(u.id) from u where u.k = x.k); reset enable_hashjoin; reset enable_mergejoin; }
 step scrolled { begin; set local pgrust.gravity_admit = shape; declare c scroll cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 5 from c; fetch backward 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback; }
 step gist { set enable_seqscan = off; set enable_bitmapscan = off; select lower(r) = repeat('7', 200)::numeric, upper(r) = repeat('8', 200)::numeric from gi where r && numrange(null, null); reset enable_seqscan; reset enable_bitmapscan; }
 step error { select 1 / (k - 3) from t order by id; }
 
-permutation first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets gist explain error current marked joined memo scrolled
+permutation first all loop into function cursor scroll hold kept prepared volatile locks folds shape group join window recursive setop sets gist explain error current marked joined memo scrolled

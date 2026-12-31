@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets gist explain error current marked joined memo scrolled
+starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks folds shape group join window recursive setop sets gist explain error current marked joined memo scrolled
 step first: select * from jr limit 3;
    v|pad                                         
 ----+--------------------------------------------
@@ -107,6 +107,14 @@ step locks: select pr.v from pr join bu on bu.id = pr.id where bu.id % 2 < 2 and
 5002
 5001
 (2 rows)
+
+step folds: create aggregate cat(text) (sfunc = textcat, stype = text); select k % 2 as k, sum(distinct id % 4), cat(s order by id) from t where id < 9 group by grouping sets ((k % 2), ()); drop aggregate cat(text);
+k|sum|cat             
+-+---+----------------
+0|  5|x2x4x6x7        
+1|  4|x1x3x5x8        
+ |  6|x1x2x3x4x5x6x7x8
+(3 rows)
 
 step shape: reset all; set pgrust.gravity_admit = shape;
 step group: select k, count(*), sum(id) filter (where id > 50), array_agg(id order by id desc) filter (where id < 20) from t group by grouping sets ((k), ()) order by 1;

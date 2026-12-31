@@ -107,7 +107,7 @@ pub(super) fn map_sets<'p>(b: &mut Builder<'p, '_>, a: &'p Agg<'p>) -> Result<Op
         if streams && i == 0 {
             // D1371 (v0.4 refusals): one group at a time over the Sort's run, in its key order (`arm_order`)
             keys::ordered(b, &child, &mut sh.keys[..nset], k, id, None)?;
-            let mut emit = super::stream(b, child, id, k, [None; 2], sh, GroupForm::Sorted, numgroups)?;
+            let mut emit = super::stream(b, child, id, k, [None; 2], sh, if form == GroupForm::Distinct { form } else { GroupForm::Sorted }, numgroups)?;
             crate::ops::filters(&mut emit, qual);
             crate::ops::project(&mut emit, tlist);
             let emit = crate::ops::list_subplans(b, &[tlist, qual], k, id, emit)?;
