@@ -6,11 +6,8 @@
 //! row of a LEFT or ANTI nest is handed on NULL-extended last. The other qual is the filter op after this one.
 //! The step's offset word keeps its place in the outer row across a stop, so a resumed call re-enters the row and never
 //! re-opens the inner: 0 fresh, 1 walking with no match, 2 walking after a match, 3 the final (NULL-extended) row handed
-//! on, 4 a single match handed on. The inner's cursor names the row handed on (nest/inner.rs), so a stop past it walks on
-//! and one inside it (a later expanding step's offset set, D688) re-enters it. The parameters are written again at every
-//! entry: a resumed call re-enters the same outer row, and a NestLoopParam is a Var of it (a volatile one refuses).
-//! A pgrc inner's dictionary and window cells are made site-free under the inner's site before the join qual reads them
-//! (`site_free`): the owner's continuation renders through its own site. A nest's pipeline runs serially (`StepMech::serial`) unless `widen` marks its inner site one a worker probes (D3014O nest.parallel) or finds its inner an eager spool filled whole ahead of the outer (D4532), and an instrumented one refuses. Owner M8-NEST.
+//! on, 4 a single match handed on. The inner's cursor names the row handed on: a stop past it walks on, one inside it (a
+//! later expanding step's offset set, D688) re-enters it.
 mod rows;
 mod shared;
 pub(crate) use rows::{joined, null_row};
@@ -67,30 +64,22 @@ struct Loop<'g> {
     inner: Inner<'g>,
     offset: i32,
     held: u8,
-    /// D1086: the inner holds an owner of its own (a nest, a SubPlan) whose re-opens may pass these parameters to a store:
-    /// a resumed row keeps their seen bits (params.rs `store_row`).
+    /// D1086: the inner holds a nest or a SubPlan: a resumed row keeps the parameters' seen bits.
     keep: bool,
     /// The inner's output cells, their values' types and columns as the first joined row carried them (its NULL-extended
     /// row's shape), made while lowering.
     shape: core::cell::RefCell<Option<(PgVec<'g, Cell>, PgVec<'g, Type>, PgVec<'g, Option<u16>>)>>,
     /// D2157: the inner's eager-form Material filled at the first outer row (material's rerun/spool/lazy.rs).
     lazy: Option<crate::rerun::spool::lazy::Lazy>,
-    /// Construct C2: the licence a loud fill the first-row wait cannot defer runs ahead in pipeline order under
-    /// (lazy.rs `declare`). Held, not read.
+    /// Construct C2: the licence of a loud fill (lazy.rs `declare`). Held, not read.
     #[allow(dead_code)]
     fill_ahead: Option<gravity_decompose::effects::Licence>,
-    /// D2709: a streamed sorted group (`Op::GroupRun`, ops/group/stream.rs) after the nest in its pipeline. It hands a group
-    /// on when the next group's first row comes, and a stop inside that hand-on resumes by re-entering the row (its `at`);
-    /// a joined row's `at` is its `next` (`joined`), so the stop cannot say so, and every stop the continuation makes is
-    /// inside such a hand-on: a resumed row re-enters the inner row it was at (PG's agg_retrieve_direct keeps that row as
-    /// the next group's first), never walks past it. Only filters, gates and projections between (no step keeping per-row
-    /// state, as a LIMIT's count, that a re-entered row would pass twice).
+    /// D2709: a streamed group follows, past filters and projections. It hands a group on when the next
+    /// group's first row comes, so a stop inside re-enters the inner row it was at and never walks past it.
     regroup: bool,
-    /// D3014O nest.parallel: the inner's site is a worker probe (`widen::mark`), or (D4532) the inner reads an eager spool
-    /// filled whole ahead of the outer (`widen::spool`), so the step does not keep its pipeline serial.
+    /// The inner's site is a worker probe, or its eager spool is filled ahead.
     wide: bool,
-    /// D3776: the nest lowers the steps after it once (`lower_shared`): for a LEFT one's matched and NULL-extended rows, and
-    /// for the rows of an inner Memoize's misses and hits.
+    /// D3776: the nest lowers the steps after it once (`lower_shared`).
     share: bool,
 }
 
@@ -311,9 +300,7 @@ impl StepMech for Loop<'_> {
         Some(Expand { kind: ExpandKind::Nest, offset: self.offset, held: self.held })
     }
 
-    /// D3810: a sharing nest lowers its continuation once (`lower_shared`); an INNER or SEMI nest once per place its
-    /// inner hands a row on (one when the inner walks once); an ANTI nest once, for its unmatched row. Not a nest before a
-    /// streamed group (`regroup`): its resumed row re-enters the inner row it handed on, which would hand it on again.
+    /// D3810. Not a nest before a streamed group (`regroup`): its resumed row re-enters the inner row it handed on.
     fn hands_on_once(&self) -> bool {
         !self.regroup && match self.jt {
             Jt::Left => self.share,
@@ -322,8 +309,7 @@ impl StepMech for Loop<'_> {
         }
     }
 
-    /// D3014O: a step `widen` marked (its inner a worker-probed btree site, or D4532's filled eager spool) runs on every
-    /// worker; any other stays serial.
+    /// A step `widen` marked runs on every worker.
     fn serial(&self) -> bool {
         !self.wide
     }

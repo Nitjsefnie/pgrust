@@ -1,4 +1,4 @@
-//! A nest whose steps after it are lowered once, for every place its rows come from.
+//! A nest whose steps after it are lowered once.
 use super::*;
 
 /// D3776: the shared rest's block, made at the matched row (`on_row_shared`): its parameters are the inner's values, their
@@ -78,11 +78,9 @@ impl<'g> Loop<'g> {
         (Carry::from_params(&p[..p.len() - 1], env.mcx), Some(p[p.len() - 1]))
     }
 
-    /// `lower` for a sharing nest (`share`, D3776). The steps after the nest are lowered once, in `Share::l_cont`,
-    /// which a matched row enters from the walk and the NULL-extended row from `l_fin`; a matched row's rest goes back to
-    /// the walk past its inner row (`skip` 1; a single match ends the outer row). `l_walk` takes a final flag, so the final
-    /// row re-entered after a stop comes through it too and `l_walk` stays the one header of that loop. An INNER or SEMI nest
-    /// has no final row: the flag is false in it.
+    /// `lower` for a sharing nest: `Share::l_cont` is entered by a matched row from the walk and by the NULL-extended row from
+    /// `l_fin`; its end goes back to the walk past the inner row (a single match ends the outer row). `l_walk` takes a final
+    /// flag, so it stays the one header of the loop for a final row re-entered after a stop too.
     #[inline(never)] // D3833: its frame stays out of `lower`'s, which every nest level of the walk's recursion holds
     pub(super) fn lower_shared<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, next: Next<'_, 'e>) -> Carry<'e> {
         if let Some(l) = self.lazy.as_ref() {

@@ -58,8 +58,7 @@ pub(crate) fn stack_check() {
     stack_depth_core::check_stack_depth_or_panic();
 }
 
-/// The blocks a program may hold when its steps are lowered over a row once more. A join that hands rows on at several places
-/// copies every step past it, so stacked ones multiply.
+/// The blocks past which a program lowers no steps over a row once more: stacked joins multiply such copies.
 const COPIED_BLOCKS_MAX: usize = 10_000;
 
 /// How often one step's continuation was lowered over a row.
@@ -67,8 +66,7 @@ const COPIED_BLOCKS_MAX: usize = 10_000;
 pub(crate) struct Copies(usize);
 
 impl Copies {
-    /// The steps past the step are lowered once more: a copy of them in a program at its limit refuses the plan, which is
-    /// made again without the copying joins or runs by rows.
+    /// A copy past the limit refuses the plan: it is made again without those joins, or runs by rows.
     pub(crate) fn one(&mut self, b: &gravity_ir::builder::FunctionBuilder<'_>, node: i32) {
         self.0 += 1;
         if self.0 > 1 && b.num_blocks() > COPIED_BLOCKS_MAX {

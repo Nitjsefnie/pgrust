@@ -125,7 +125,7 @@ pub(crate) struct Core<'g> {
     armed: std::cell::Cell<bool>,
     /// The row at the Memoize as the fill first lowered it: each cell, its datum's IR type, and the column map.
     pub(crate) shape: RefCell<Option<(PgVec<'g, Cell>, PgVec<'g, Type>, PgVec<'g, Option<u16>>)>>,
-    /// The fill hands its row on in the replay's form (`Cell`s of `stored`): the owner's one continuation takes both.
+    /// The fill hands its row on in the replay's form (`stored`).
     pub(crate) one_form: std::cell::Cell<bool>,
 }
 

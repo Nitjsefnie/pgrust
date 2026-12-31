@@ -1,8 +1,7 @@
-//! A phase-1 table's partitions against the region their directory lies in.
+//! Partitions a region has room for.
 use crate::breaker::PARTITION_MIN_BITS;
 
-/// The most partition bits, at most `bits`, whose directory (12 bytes a partition) takes an eighth of a `region`-byte
-/// region or less: a group estimate alone opened more partitions than a small region has bytes for.
+/// 12 directory bytes a partition.
 pub const fn directory_bits(bits: u8, region: u64) -> u8 {
     let mut b = bits;
     while b > PARTITION_MIN_BITS && 12u64 << b > region / 8 {

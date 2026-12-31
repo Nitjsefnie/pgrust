@@ -1,4 +1,4 @@
-//! Whether the joins that copy the steps past them stack up, so that they lower those once instead.
+//! Joins that copy the steps past them.
 use gravity_decompose::join::JoinDesc;
 use gravity_decompose::ops::shared::subplan::{SubForm, SubPlanDesc};
 use gravity_decompose::{Op, PipelineNode};
@@ -8,15 +8,7 @@ use types_nodes::jointype::JoinType;
 use crate::graph::Gx;
 
 impl Gx<'_, '_> {
-    /// D3553 (B) / D3776: pipeline `k` stacks `FILL_SHARE_MIN_PROBES` NULL-filling joins or more (LEFT nests, LEFT / FULL
-    /// hash probes), each of which would lower the steps after it once more for its NULL-extended row (2^n copies). D3818: a
-    /// statement that writes or locks rows shares too: the shared block keeps the inner row in reach of the EvalPlanQual
-    /// redo with its NULL-extended flag as a run-time value (`Filled::At`), and the redo lowers its rest once past each
-    /// LEFT join (epq_ir.rs `run_on`). Not a MERGE: its NOT MATCHED row is a LEFT join's NULL-extended one, and its
-    /// MATCHED recheck reads the nest's outer row, which a fill does not hold (`FirstOuter::reaches`).
-    /// D3810: counted over the whole lowered chain of `k`'s graph pipeline, its embedded inners at every depth included: a
-    /// nest whose inner is itself a join (PG's bushy plan of stacked LEFT JOINs, Hibernate's eager fetch) runs the inner's
-    /// fills inside the outer's continuation, so the copies multiply across the levels as down one pipeline.
+    /// NULL-filling joins: each lowers the steps past it once more.
     pub(crate) fn fills_share(&self, k: usize) -> bool {
         self.stacks(k, gravity_program::cost::compile::FILL_SHARE_MIN_PROBES, |op| match op {
             Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_LEFT, .. } | JoinDesc::Probe { jointype: JoinType::JOIN_LEFT | JoinType::JOIN_FULL, .. }) => true,
@@ -24,13 +16,12 @@ impl Gx<'_, '_> {
         })
     }
 
-    /// Pipeline `k` stacks two Memoizes or more, counted as `fills_share` counts: each hands rows on at two places (a miss's
-    /// and a hit's), and a LEFT nest over it at a third, so the nests over them lower the steps past them once.
+    /// Memoizes: each hands rows on at a miss and at a hit.
     pub(crate) fn memos_share(&self, k: usize) -> bool {
         self.stacks(k, 2, |op| matches!(op, Op::Join(JoinDesc::Memo { .. })))
     }
 
-    /// Whether `k`'s whole lowered chain holds `n` ops of `which` or more, in a statement that is no MERGE.
+    /// Whether `k`'s chain, its inners included, holds `n` of `which`; no MERGE.
     fn stacks(&self, k: usize, n: usize, which: fn(&Op<'_>) -> bool) -> bool {
         fn count(p: &PipelineNode<'_>, which: fn(&Op<'_>) -> bool) -> usize {
             crate::stack_check();

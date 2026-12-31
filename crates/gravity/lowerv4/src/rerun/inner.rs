@@ -509,19 +509,18 @@ impl<'g> Inner<'g> {
         self.memo.is_some()
     }
 
-    /// D3776: `walk` hands rows on from its row loop only (`resumes_past`, and no Memoize replay), so its owner's continuation
-    /// is lowered at one place.
+    /// `walk` hands rows on at one place.
     pub(crate) fn walks_once(&self) -> bool {
         self.memo.is_none() && self.resumes_past()
     }
 
-    /// The fill's rows of the inner's Memoize in the form its replay hands them on, for an owner whose continuation takes both.
+    /// The Memoize's fill hands on as its replay.
     pub(crate) fn one_form(&self) {
         self.memo.iter().for_each(|(_, m)| m.core.one_form.set(true));
     }
 
-    /// `walk` hands rows on from its row loop or a Memoize's replay only (no COPY row, LIMIT, hash probe, streamed group, or
-    /// step acting at the input's end), so a walk re-entered past the row handed on (`skip` 1) resumes exactly after it. D3810: an expanding step that lowers its own continuation
+    /// `walk` hands rows on from its row loop or a Memoize's replay only (no COPY row,
+    /// LIMIT, hash probe, streamed group), so one re-entered past that row (`skip` 1) resumes after it. D3810: an expanding step that lowers its own continuation
     /// once (`StepMech::hands_on_once`: a nest of a bushy plan) keeps that: the owner re-enters the inner row while one's
     /// offset is set (`skip` 0, as a resumed call does, nestloop/lower.rs `lower_shared`), and the step walks on. Not under
     /// EXPLAIN ANALYZE: a re-entered inner row would count its nodes' rows again.

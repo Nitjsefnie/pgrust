@@ -17,7 +17,7 @@ use gravity_program::{OwnerDesc, WordsDesc, ACC_PAIRS, ACC_SLOT_BASE};
 static RETRY_EST: AtomicUsize = AtomicUsize::new(0);
 static RETRIES: AtomicUsize = AtomicUsize::new(0);
 
-struct Row {
+pub(crate) struct Row {
     k: i64,
     x: i64,
     v: i64,
