@@ -16088,8 +16088,8 @@
     24406
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw.rs": [
-    7479,
-    22385
+    7451,
+    22376
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw/load.rs": [
     6410,
