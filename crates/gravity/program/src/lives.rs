@@ -2,6 +2,10 @@
 use gravity_abi::breaker::Budget;
 
 use crate::program::{Pipeline, Program};
+use crate::protos::{Proto, ProtoKind};
+
+/// Cte proto's bit: a write.
+pub const CTE_DRAINED: u64 = 1 << 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct LifeId(pub u16);
@@ -62,5 +66,12 @@ impl Program {
             Some(&l) => Some(l),
             None => self.producer_of_slot(k, slot).map(|i| LifeId(i as u16)),
         }
+    }
+
+    /// Whether a CTE run after the last pipeline may read what `q` made.
+    pub fn read_by_drain(&self, q: usize) -> bool {
+        let drained = |p: &Proto| p.kind == ProtoKind::Cte && p.arg & CTE_DRAINED != 0;
+        let protos = self.v4.as_deref().map_or(&[][..], |d| &d.protos);
+        self.last_consumer(q) + 1 >= self.pipelines.len() && protos.iter().any(drained)
     }
 }

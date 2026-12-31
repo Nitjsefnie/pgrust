@@ -109,8 +109,7 @@ const W_BUDGET: u16 = 0;
 const W_GOT: u16 = 1;
 const W_DONE: u16 = 2;
 
-/// The Cte proto's `arg` bit: a data-modifying CTE, drained to its end at the statement's end (exec v4/m8_cte.rs).
-const DRAIN: u64 = 1 << 32;
+use gravity_program::lives::CTE_DRAINED as DRAIN;
 
 fn shape(node: i32, why: &'static str) -> ! {
     crate::refuse!(node, Reason::Shape { why: ShapeWhy(why) })

@@ -127,3 +127,20 @@ id| v
  5|50
 (5 rows)
 
+
+starting permutation: unread seen
+step unread: with c as materialized (select id % 2 k, max(v) m from rw_o group by 1), u as (delete from rw_t using c where rw_t.id = c.k returning rw_t.id) select count(*) from rw_o;
+count
+-----
+    5
+(1 row)
+
+step seen: select * from rw_t order by id;
+id| v
+--+--
+ 2|20
+ 3|30
+ 4|40
+ 5|50
+(4 rows)
+

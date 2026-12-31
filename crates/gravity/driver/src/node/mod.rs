@@ -788,7 +788,7 @@ impl Node {
     /// last consumer in program order is a member, so `free_after` would free it after the member's first run.
     /// D1431: with `every` (a rerun member), a slot it consumes that is not live yet is kept too (a pulled producer's). A
     /// pulled set's last member (`skip_pulled`) keeps only the live ones. D3520: one whose producers ran ahead: none so
-    /// held.
+    /// held, but what the end's drain reads.
     pub(crate) fn defer_rerun(&mut self, m: usize, owners: &[usize], every: bool, share: Share, images: u32) -> Result<()> {
         let consumes: &'static [u8] = self.program.pipelines[m].consumes;
         let ahead = !every && self.program.v4.as_deref().is_some_and(|d| d.protos.iter().any(|x| x.pipeline as usize == m && gravity_program::protos::producers_ahead(x)));
@@ -796,7 +796,7 @@ impl Node {
             if !every && !self.slot_life.is_live(s) {
                 continue;
             }
-            if ahead &&self.program.producer_of_slot(m, s).is_some_and(|q| owners.iter().all(|&o| self.program.last_consumer(q) >= o)) {
+            if ahead && self.program.producer_of_slot(m, s).is_some_and(|q| !self.program.read_by_drain(q) && owners.iter().all(|&o| self.program.last_consumer(q) >= o)) {
                 continue;
             }
             self.slot_life.keep_consumed(s, every);
