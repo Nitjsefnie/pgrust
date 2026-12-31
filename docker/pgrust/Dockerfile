@@ -150,13 +150,13 @@ FROM scratch AS store
 COPY --from=build /store /
 
 FROM ${DEBIAN_IMAGE} AS runtime
-# libxml2, and the ICU it brings: the server loads both at run time, for the xml type and the ICU collations.
+# libxml2 and libicu76: the server loads both at run time, for the xml type and the ICU collations.
 # uid and gid 999: the official postgres image's, so a data volume moves between the two.
 RUN set -eux; \
     groupadd -r -g 999 postgres; \
     useradd -r -u 999 -g postgres -d /var/lib/postgresql -s /bin/bash postgres; \
     apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libre2-11 libstdc++6 libxml2 tzdata gosu locales; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libre2-11 libstdc++6 libxml2 libicu76 tzdata gosu locales; \
     localedef -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8; \
     rm -rf /var/lib/apt/lists/*; \
     mkdir -p /var/lib/postgresql/data /var/run/postgresql /docker-entrypoint-initdb.d; \
@@ -165,7 +165,8 @@ RUN set -eux; \
 COPY --from=build /out/bin /usr/local/pgrust/bin
 COPY --chmod=0755 docker/pgrust/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN for b in postgres initdb psql pg_isready; do ln -s /usr/local/pgrust/bin/$b /usr/local/bin/$b; done \
- && /usr/local/bin/postgres --version
+ && /usr/local/bin/postgres --version \
+ && ls /usr/lib/*/libicui18n.so.* /usr/lib/*/libxml2.so.*
 # random_page_cost, cpu_index_tuple_cost: the server's defaults are a spinning disk's page and a row that costs the same however
 # it is read. On an SSD or a cached database a page costs little more in random order, while a row fetched through an index
 # takes this engine about five times the work of a row of a table scan: a few files' rows come through the index, whole tables

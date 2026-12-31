@@ -3,10 +3,32 @@
 #   POSTGRES_PASSWORD (required unless POSTGRES_HOST_AUTH_METHOD=trust)
 #   POSTGRES_USER (default postgres), POSTGRES_DB (default $POSTGRES_USER)
 #   POSTGRES_INITDB_ARGS, POSTGRES_HOST_AUTH_METHOD (default scram-sha-256), PGDATA
+#   POSTGRES_PASSWORD_FILE, POSTGRES_USER_FILE, POSTGRES_DB_FILE, POSTGRES_INITDB_ARGS_FILE: the value read from a file
 #   /docker-entrypoint-initdb.d/*.sh|*.sql|*.sql.gz run once on first init.
 set -Eeo pipefail
 
 PGBIN=/usr/local/pgrust/bin
+
+# VAR from the file VAR_FILE names (a Docker or Compose secret), as the official image reads it
+file_env() {
+	local var="$1" file="$1_FILE"
+	if [ -n "${!var:-}" ] && [ -n "${!file:-}" ]; then
+		echo >&2 "error: both $var and $file are set (but are exclusive)"
+		exit 1
+	fi
+	if [ -n "${!file:-}" ]; then
+		local val
+		val="$(< "${!file}")"
+		export "$var"="$val"
+	fi
+	unset "$file"
+}
+
+# before the script runs again as the postgres user, who may not read the files
+if [ "${1:-}" = postgres ] || [ "${1:0:1}" = '-' ]; then
+	for v in POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB POSTGRES_INITDB_ARGS; do file_env "$v"; done
+fi
+
 : "${PGDATA:=/var/lib/postgresql/data}"
 : "${POSTGRES_USER:=postgres}"
 : "${POSTGRES_DB:=$POSTGRES_USER}"
@@ -92,7 +114,13 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
 		[ -e "$f" ] || continue
 		# shellcheck source=/dev/null
 		case "$f" in
-			*.sh)     echo "running $f"; . "$f" ;;
+			# an executable script is a program of its own: its `exit 0` ends it alone
+			*.sh)
+				if [ -x "$f" ]; then
+					echo "running $f"; "$f"
+				else
+					echo "sourcing $f"; . "$f"
+				fi ;;
 			*.sql)    echo "running $f"; "${psql_init[@]}" -d "$POSTGRES_DB" -f "$f" ;;
 			*.sql.gz) echo "running $f"; gunzip -c "$f" | "${psql_init[@]}" -d "$POSTGRES_DB" ;;
 			*)        echo "ignoring $f" ;;
