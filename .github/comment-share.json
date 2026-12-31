@@ -7448,8 +7448,8 @@
     38426
   ],
   "crates/backend/utils/misc/guc_tables/src/consts.rs": [
-    5034,
-    14033
+    5032,
+    14031
   ],
   "crates/backend/utils/misc/guc_tables/src/gather_fair.rs": [
     1131,
@@ -11524,8 +11524,8 @@
     4091
   ],
   "crates/gravity/exec/src/admit/entry/current_of.rs": [
-    8477,
-    24204
+    8457,
+    24180
   ],
   "crates/gravity/exec/src/admit/entry/current_of/written.rs": [
     522,
@@ -11536,16 +11536,16 @@
     5558
   ],
   "crates/gravity/exec/src/admit/entry/instrument.rs": [
-    18104,
-    48424
+    17784,
+    47578
   ],
   "crates/gravity/exec/src/admit/entry/keyed.rs": [
     1450,
     3143
   ],
   "crates/gravity/exec/src/admit/entry/mod.rs": [
-    36519,
-    83465
+    36156,
+    82672
   ],
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
@@ -11656,8 +11656,8 @@
     77237
   ],
   "crates/gravity/exec/src/inputs/knobs/lowerer.rs": [
-    1806,
-    6240
+    1800,
+    6230
   ],
   "crates/gravity/exec/src/inputs/knobs/mod.rs": [
     1234,
@@ -12112,8 +12112,8 @@
     1765
   ],
   "crates/gravity/exec/src/runner/execute.rs": [
-    15915,
-    38998
+    15762,
+    38708
   ],
   "crates/gravity/exec/src/runner/held.rs": [
     4650,
@@ -12184,8 +12184,8 @@
     13693
   ],
   "crates/gravity/exec/src/runner/portal.rs": [
-    16435,
-    36511
+    16430,
+    36680
   ],
   "crates/gravity/exec/src/runner/producers.rs": [
     13086,
