@@ -1,6 +1,6 @@
 //! Invariants:
 //! - All link/unlink/traversal happens under [`Pipe::lck`].
-//! - The registrant NEVER returns while its node is linked: it exits only
+//! - The registrant NEVER returns or unwinds while its node is linked: it exits only
 //!   after (a) it unlinked the node itself under the lock, or (b) it
 //!   observed `completed == true` — and a completer sets `completed` only
 //!   AFTER unlinking the node and never touches the node again afterwards
@@ -420,6 +420,9 @@ fn wake_walwriter() {
     }
 }
 
+mod linked;
+use linked::{self_unlink, Linked};
+
 pub enum FlushWaitOutcome {
     Completed,
     /// We have self-unlinked; the caller must retake its loop and contend for WALWriteLock ITSELF.
@@ -447,27 +450,15 @@ pub(crate) fn wait_for_flush(lsn: XLogRecPtr) -> FlushWaitOutcome {
     #[cfg(not(pgrust_sim))]
     let link_dropped = false;
 
-    if !link_dropped {
+    // a stop served inside the wait below unwinds this frame
+    let _linked = (!link_dropped).then(|| {
         // SAFETY: node is unlinked; lifetime invariants per module doc.
         PIPE.lck.with(|| unsafe { PIPE.link(node_ptr) });
-    }
+        Linked(&node)
+    });
     STATS.registered.fetch_add(1, Relaxed);
 
-    let try_self_unlink = || {
-        PIPE.lck.with(|| {
-            // SAFETY: under lck; unlink only if still linked. If a
-            // completer already collected us this returns false and
-            // `completed` is imminent.
-            unsafe {
-                if *node.linked.get() {
-                    PIPE.unlink(node_ptr);
-                    true
-                } else {
-                    false
-                }
-            }
-        })
-    };
+    let try_self_unlink = || self_unlink(&node);
 
     // Dekker fence: pairs with complete_up_to's post-publish fence.
     fence(SeqCst);
@@ -733,7 +724,9 @@ pub fn ticket_wait(ticket: &DeferredFlushTicket) -> FlushWaitOutcome {
 mod tests {
     use super::*;
 
-    fn mknode(lsn: u64, procno: ProcNumber) -> Box<FlushWaitNode> {
+    pub(super) static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub(super) fn mknode(lsn: u64, procno: ProcNumber) -> Box<FlushWaitNode> {
         Box::new(FlushWaitNode {
             lsn,
             procno,
@@ -745,7 +738,7 @@ mod tests {
         })
     }
 
-    fn collect_covered(flushed: u64) -> Vec<u64> {
+    pub(super) fn collect_covered(flushed: u64) -> Vec<u64> {
         let mut out = Vec::new();
         PIPE.lck.with(|| unsafe {
             let l = &*PIPE.list.get();
@@ -760,7 +753,7 @@ mod tests {
         out
     }
 
-    fn drain_all() {
+    pub(super) fn drain_all() {
         collect_covered(u64::MAX);
         assert_eq!(PIPE.min_pending.load(Relaxed), u64::MAX);
         assert_eq!(PIPE.max_pending.load(Relaxed), 0);
@@ -768,8 +761,7 @@ mod tests {
 
     #[test]
     fn ordered_link_and_covered_walk() {
-        static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = GATE.lock().unwrap();
+        let _g = LIST.lock().unwrap();
 
         drain_all();
         let (a, b, c, d) = (mknode(300, 3), mknode(100, 1), mknode(200, 2), mknode(150, 4));

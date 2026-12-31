@@ -38,13 +38,15 @@ use types_error::PgResult;
 
 use crate::MAXLISTEN;
 
+#[cfg(not(any(target_family = "wasm", pgrust_sim)))]
+mod forward;
+#[cfg(not(any(target_family = "wasm", pgrust_sim)))]
+use forward::{forward_signal, CHILD_PID, STOPPING};
+
 /// Write end of the status pipe in the supervised child; -1 unsupervised.
 static STATUS_FD: AtomicI32 = AtomicI32::new(-1);
 /// Child end of the handoff socket until the listen sockets are sent.
 static HANDOFF_FD: AtomicI32 = AtomicI32::new(-1);
-/// The live child's pid in the supervisor (0 between launches).
-#[cfg(not(any(target_family = "wasm", pgrust_sim)))]
-static CHILD_PID: AtomicI32 = AtomicI32::new(0);
 /// Set in a generation launched after a crash of the previous one.
 static CRASH_RESTART: AtomicBool = AtomicBool::new(false);
 /// Write end of the config pipe in the supervised child; -1 unsupervised.
@@ -254,7 +256,7 @@ pub fn supervise(argv: &[String]) -> PgResult<Vec<String>> {
             .map_or_else(|| (format!("server process (PID {pid})"), None), |(w, s)| (w, Some(s)));
         if libc::WIFEXITED(status) {
             let code = libc::WEXITSTATUS(status);
-            if report.restart_requested {
+            if report.restart_requested && !STOPPING.load(Ordering::Acquire) {
                 // The child logged C's whole cycle and its peers got 57P02.
                 pgsync::lock(&RESTART_REPORT).clear();
                 restart = true;
@@ -284,6 +286,12 @@ pub fn supervise(argv: &[String]) -> PgResult<Vec<String>> {
         }
         if !report.ready || report.startup_crashed {
             lines.push(CrashLine::new("shutting down due to startup process failure".into(), 3190, ""));
+            log_lines(&lines);
+            remove_leftovers(handoff_field(&handoff, 0));
+            std::process::exit(1);
+        }
+        if STOPPING.load(Ordering::Acquire) {
+            lines.push(CrashLine::new("abnormal database system shutdown".into(), 3143, "PostmasterStateMachine"));
             log_lines(&lines);
             remove_leftovers(handoff_field(&handoff, 0));
             std::process::exit(1);
@@ -899,17 +907,6 @@ fn drain(fd: i32, report: &mut ChildReport, pending: &mut Vec<u8>) {
             return;
         }
         report.feed(&buf[..n as usize], pending);
-    }
-}
-
-#[cfg(not(any(target_family = "wasm", pgrust_sim)))]
-extern "C" fn forward_signal(sig: libc::c_int) {
-    let pid = CHILD_PID.load(Ordering::Acquire);
-    if pid > 0 {
-        // SAFETY: kill(2) is async-signal-safe.
-        unsafe {
-            libc::kill(pid, sig);
-        }
     }
 }
 
