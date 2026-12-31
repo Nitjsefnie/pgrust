@@ -295,8 +295,8 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
 /// `ExecSlot::fell` set where the failed first run of `slot` left nothing that shows.
 #[cold]
 #[inline(never)]
-fn fall_to_rows(slot: &mut ExecSlot, pstmt: &PlannedStmt<'static>, mark: super::Mark) -> PgResult<()> {
-    if crate::admit::entry::rows::takes(pstmt) && mark.clean(pstmt) {
+fn fall_to_rows(slot: &mut ExecSlot, pstmt: Option<&'static PlannedStmt<'static>>, mark: super::Mark) -> PgResult<()> {
+    if pstmt.is_some_and(|p| crate::admit::entry::rows::takes(p) && mark.clean(p)) {
         mark.abandon(slot.cmd)?;
         let select = slot.cmd == Cmd::Select;
         slot.fell = Some(if select { snapmgr::RegisterSnapshot(slot.pins.snap.as_ref())? } else { None });

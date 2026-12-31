@@ -156,7 +156,7 @@ impl Mark {
 
     /// Whether nothing of `pstmt`'s run since shows: no row written or locked, no trigger fired, no VOLATILE call, no state
     /// left by user code. What it sent is the caller's to know.
-    pub fn clean(&self, pstmt: &types_nodes::plannodes::PlannedStmt<'_>) -> bool {
+    pub fn clean<'p>(&self, pstmt: &'p types_nodes::plannodes::PlannedStmt<'p>) -> bool {
         self.touched == gravity_driver::hostimpl::dml::touched() && self.pl.kept() && !crate::effects::plan_volatile(pstmt)
     }
 
