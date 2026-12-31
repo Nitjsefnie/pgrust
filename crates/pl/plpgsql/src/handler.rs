@@ -1836,7 +1836,7 @@ pub(crate) fn compute_trigger_promise(
             } else if ev & TRIGGER_EVENT_TIMINGMASK == TRIGGER_EVENT_INSTEAD {
                 "INSTEAD OF"
             } else {
-                panic!("unrecognized trigger execution time: not BEFORE, AFTER, or INSTEAD OF")
+                types_error::elog_error!("unrecognized trigger execution time: not BEFORE, AFTER, or INSTEAD OF")
             };
             (text_datum(mcx, s.as_bytes())?, false)
         }
@@ -1854,7 +1854,7 @@ pub(crate) fn compute_trigger_promise(
             } else if ev & TRIGGER_EVENT_OPMASK == TRIGGER_EVENT_TRUNCATE {
                 "TRUNCATE"
             } else {
-                panic!("unrecognized trigger action: not INSERT, DELETE, UPDATE, or TRUNCATE")
+                types_error::elog_error!("unrecognized trigger action: not INSERT, DELETE, UPDATE, or TRUNCATE")
             };
             (text_datum(mcx, s.as_bytes())?, false)
         }
@@ -1863,7 +1863,7 @@ pub(crate) fn compute_trigger_promise(
         PROMISE_TG_TABLE_SCHEMA => {
             let nsp = lsyscache::misc::get_namespace_name(mcx, rel.rd_rel.relnamespace)?
                 .unwrap_or_else(|| {
-                    panic!("cache lookup failed for namespace {}", rel.rd_rel.relnamespace)
+                    types_error::elog_error!("cache lookup failed for namespace {}", rel.rd_rel.relnamespace)
                 });
             (name_datum(mcx, nsp.as_str().as_bytes())?, false)
         }
@@ -1894,7 +1894,7 @@ pub(crate) fn compute_trigger_promise(
                 (Datum::null(), true)
             }
         }
-        other => panic!("unrecognized promise type: {other}"),
+        other => types_error::elog_error!("unrecognized promise type: {other}"),
     })
 }
 
@@ -2017,7 +2017,7 @@ fn plpgsql_exec_trigger(
     } else if TRIGGER_FIRED_BY_DELETE(ev) {
         bind_trigger_tuple(&mut rows, &mut old_rv, trigdata.tg_trigtuple, &tupdesc);
     } else {
-        panic!("unrecognized trigger action: not INSERT, DELETE, or UPDATE");
+        types_error::elog_error!("unrecognized trigger action: not INSERT, DELETE, or UPDATE");
     }
     estate.datums[func.new_varno as usize] = crate::exec::DatumVal::Rec(Some(new_rv));
     estate.datums[func.old_varno as usize] = crate::exec::DatumVal::Rec(Some(old_rv));

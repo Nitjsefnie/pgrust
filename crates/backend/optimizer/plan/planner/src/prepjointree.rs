@@ -2513,11 +2513,11 @@ fn get_nullingrels_recurse<'mcx>(
                     get_nullingrels_recurse(mcx, j.larg, &local, info)?;
                     get_nullingrels_recurse(mcx, j.rarg, upper_nullingrels, info)?;
                 }
-                other => panic!("get_nullingrels_recurse: unrecognized join type: {other:?}"),
+                other => types_error::elog_error!("get_nullingrels_recurse: unrecognized join type: {other:?}"),
             }
             Ok(())
         }
-        other => panic!("get_nullingrels_recurse: unrecognized node type: {other:?}"),
+        other => types_error::elog_error!("get_nullingrels_recurse: unrecognized node type: {other:?}"),
     }
 }
 
@@ -3759,7 +3759,7 @@ pub fn reduce_outer_joins<'mcx>(
         state1.contains_outer |= sub.contains_outer;
         state1.sub_states.push(sub);
     }
-    assert!(state1.contains_outer, "so where are the outer joins?");
+    types_error::elog_assert!(state1.contains_outer, "so where are the outer joins?");
 
     let mut state2 = RojPass2 {
         inner_reduced: types_nodes::Bitmapset::empty(),
@@ -3916,7 +3916,7 @@ fn reduce_outer_joins_pass2<'mcx>(
             }
         }
         types_nodes::JoinType::JOIN_SEMI | types_nodes::JoinType::JOIN_ANTI => {}
-        other => panic!(
+        other => types_error::elog_error!(
             "reduce_outer_joins_pass2 (prepjointree.c): unrecognized join type {other:?}"
         ),
     }

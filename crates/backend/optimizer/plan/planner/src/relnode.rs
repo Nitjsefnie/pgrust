@@ -33,7 +33,7 @@ pub fn setup_simple_rel_arrays<'mcx>(root: &mut PlannerInfo<'mcx>, nrtable: usiz
         }
         for i in 0..root.append_rel_list.len() {
             let child = root.append_rel_list[i].child_relid as usize;
-            assert!(root.append_rel_array[child].is_none(), "child relation already exists");
+            types_error::elog_assert!(root.append_rel_array[child].is_none(), "child relation already exists");
             let a = root.append_rel_list[i].clone();
             root.append_rel_array[child] = Some(a);
         }
@@ -64,7 +64,7 @@ pub fn find_base_rel_ignore_join(run: &crate::run::PlannerRun<'_>, relid: i32) -
             }
         }
     }
-    panic!("no relation entry for relid {relid} (find_base_rel_ignore_join)");
+    types_error::elog_error!("no relation entry for relid {relid} (find_base_rel_ignore_join)");
 }
 
 // build_simple_rel (relnode.c): a RELATION rel's userid is its
@@ -115,7 +115,7 @@ pub fn build_simple_rel<'mcx>(
     };
     let root = &mut run.root;
     assert!(relid > 0 && (relid as i32) < root.simple_rel_array_size);
-    assert!(root.simple_rel_array[relid as usize].is_none(), "rel {relid} already exists");
+    types_error::elog_assert!(root.simple_rel_array[relid as usize].is_none(), "rel {relid} already exists");
 
     let mcx = root.mcx;
     let mut rel = RelOptInfo::new(mcx);
@@ -192,7 +192,7 @@ pub fn build_simple_rel_child<'mcx>(
     };
     let root = &mut run.root;
     assert!(relid > 0 && (relid as i32) < root.simple_rel_array_size);
-    assert!(root.simple_rel_array[relid as usize].is_none(), "rel {relid} already exists");
+    types_error::elog_assert!(root.simple_rel_array[relid as usize].is_none(), "rel {relid} already exists");
 
     let mcx = root.mcx;
     let mut rel = RelOptInfo::new(mcx);

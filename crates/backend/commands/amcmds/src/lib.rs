@@ -182,7 +182,7 @@ fn lookup_am_handler_func(
     let expectedType = match amtype {
         AMTYPE_INDEX => INDEX_AM_HANDLEROID,
         AMTYPE_TABLE => TABLE_AM_HANDLEROID,
-        _ => panic!("unrecognized access method type \"{}\"", amtype as char),
+        _ => types_error::elog_error!("unrecognized access method type \"{}\"", amtype as char),
     };
 
     if lsyscache::get_func_rettype(handlerOid)? != expectedType {

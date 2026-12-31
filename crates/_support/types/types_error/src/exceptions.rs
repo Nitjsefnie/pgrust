@@ -52,3 +52,28 @@ macro_rules! always_true {
         cond
     }};
 }
+
+/// C's `elog(ERROR, ..)` in a function that returns no `PgResult`: the error unwinds to the statement's handler and the
+/// session goes on, where a panic ends it.
+#[macro_export]
+macro_rules! elog_error {
+    ($($arg:tt)*) => { $crate::exceptions::throw(::core::format_args!($($arg)*)) };
+}
+
+/// [`elog_error!`](crate::elog_error) unless the condition holds.
+#[macro_export]
+macro_rules! elog_assert {
+    ($cond:expr, $($arg:tt)*) => {
+        if !$cond {
+            $crate::elog_error!($($arg)*)
+        }
+    };
+}
+
+#[cfg(feature = "std")]
+#[cold]
+#[inline(never)]
+#[doc(hidden)]
+pub fn throw(message: core::fmt::Arguments<'_>) -> ! {
+    std::panic::panic_any(alloc::boxed::Box::new(crate::PgError::error(alloc::format!("{message}"))))
+}

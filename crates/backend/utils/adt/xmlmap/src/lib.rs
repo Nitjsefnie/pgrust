@@ -107,7 +107,7 @@ fn namespace_name(nspid: Oid) -> PgResult<String> {
 
 fn database_name() -> PgResult<String> {
     Ok(dbcommands::get_database_name(MyDatabaseId())?
-        .unwrap_or_else(|| panic!("database with OID {} does not exist", MyDatabaseId())))
+        .unwrap_or_else(|| types_error::elog_error!("database with OID {} does not exist", MyDatabaseId())))
 }
 
 fn query_to_oid_list(query: &str) -> PgResult<Vec<Oid>> {
@@ -406,7 +406,7 @@ pub fn query_to_xmlschema(
             .borrow()
             .tupDesc
             .clone()
-            .unwrap_or_else(|| panic!("SPI_cursor_open(\"{query}\") returned no tupdesc"));
+            .unwrap_or_else(|| types_error::elog_error!("SPI_cursor_open(\"{query}\") returned no tupdesc"));
         let result = map_sql_table_to_xmlschema(&td, InvalidOid, nulls, tableforest, targetns);
         spi::SPI_cursor_close(cursor)?;
         result

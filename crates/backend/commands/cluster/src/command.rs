@@ -391,7 +391,7 @@ pub fn mark_index_clustered<'mcx>(
             Some(false)
         } else if this_index == index_oid {
             if !get_bool(Anum_pg_index_indisvalid) {
-                panic!("cannot cluster on invalid index {index_oid}");
+                types_error::elog_error!("cannot cluster on invalid index {index_oid}");
             }
             Some(true)
         } else {

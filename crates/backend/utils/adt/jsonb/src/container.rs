@@ -223,7 +223,7 @@ pub fn array_length(c: &[u8]) -> Result<i32, &'static str> {
 
 /// C: getIthJsonbValueFromContainer.
 pub fn get_ith_value(c: &[u8], i: u32) -> Option<JsonbItem<'_>> {
-    assert!(container_is_array(c), "not a jsonb array");
+    types_error::elog_assert!(container_is_array(c), "not a jsonb array");
     let n = container_size(c);
     if i >= n {
         return None;

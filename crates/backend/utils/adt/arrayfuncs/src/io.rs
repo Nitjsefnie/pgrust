@@ -616,7 +616,7 @@ fn copy_byref_datum(mcx: Mcx<'_>, d: Datum, typlen: i32) -> PgResult<Datum> {
         // SAFETY: d is a live by-ref datum of its declared layout.
         -2 => unsafe { CStr::from_ptr(p.cast()) }.to_bytes_with_nul().len(),
         n if n > 0 => n as usize,
-        other => panic!("copy_byref_datum: unexpected typlen {other}"),
+        other => types_error::elog_error!("copy_byref_datum: unexpected typlen {other}"),
     };
     // SAFETY: size bytes readable per the datum layout above.
     let image = unsafe { core::slice::from_raw_parts(p, size) };

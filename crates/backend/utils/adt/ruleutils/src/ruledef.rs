@@ -45,7 +45,7 @@ pub(crate) fn req(td: &TupleDescData<'_>, tup: &HeapTupleData<'_>, attno: i32) -
     // SAFETY: pg_rewrite row read under its relation's descriptor; every
     // attno here is NOT NULL in pg_rewrite.
     let d = unsafe { types_tuple::heap_getattr(tup, attno, td, &mut isnull) };
-    assert!(!isnull, "unexpected null in pg_rewrite column {attno}");
+    types_error::elog_assert!(!isnull, "unexpected null in pg_rewrite column {attno}");
     d
 }
 

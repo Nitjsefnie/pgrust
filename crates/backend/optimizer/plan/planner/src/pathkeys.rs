@@ -26,7 +26,7 @@ pub fn get_sortgroupclause_expr<'mcx>(
             return tle.expr;
         }
     }
-    panic!("ORDER/GROUP BY expression not found in targetlist");
+    types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist");
 }
 
 // The _extended form with remove_redundant/remove_group_rtindex/
@@ -234,7 +234,7 @@ pub fn build_expression_pathkey<'mcx>(
     create_it: bool,
 ) -> PgResult<PgVec<'mcx, PathKey>> {
     let (opfamily, opcintype, cmptype) = lsyscache::amop::get_ordering_op_properties(opno)?
-        .unwrap_or_else(|| panic!("operator {opno} is not a valid ordering operator"));
+        .unwrap_or_else(|| types_error::elog_error!("operator {opno} is not a valid ordering operator"));
     let collation = expr_collation(expr);
     let cpathkey = make_pathkey_from_sortinfo(
         run,
@@ -264,7 +264,7 @@ pub fn make_pathkey_from_sortop<'mcx>(
     sortref: u32,
 ) -> PgResult<PathKey> {
     let (opfamily, opcintype, _cmptype) = lsyscache::amop::get_ordering_op_properties(ordering_op)?
-        .unwrap_or_else(|| panic!("operator {ordering_op} is not a valid ordering operator"));
+        .unwrap_or_else(|| types_error::elog_error!("operator {ordering_op} is not a valid ordering operator"));
     let collation = expr_collation(expr);
     Ok(make_pathkey_from_sortinfo(
         run,
@@ -289,7 +289,7 @@ pub(crate) fn make_byte_pathkey_for_sortclause<'mcx>(
 ) -> PgResult<PathKey> {
     let expr = get_sortgroupclause_expr(sortcl, tlist);
     let (opfamily, opcintype, _cmptype) = lsyscache::amop::get_ordering_op_properties(sortcl.sortop)?
-        .unwrap_or_else(|| panic!("operator {} is not a valid ordering operator", sortcl.sortop));
+        .unwrap_or_else(|| types_error::elog_error!("operator {} is not a valid ordering operator", sortcl.sortop));
     Ok(make_pathkey_from_sortinfo(
         run,
         expr,
@@ -653,7 +653,7 @@ pub fn convert_subquery_pathkeys<'mcx>(
     for desc in sub_pathkeys {
         let mut best_pathkey: Option<PathKey> = None;
         if desc.has_volatile {
-            assert!(desc.sortref != 0, "volatile EquivalenceClass has no sortref");
+            types_error::elog_assert!(desc.sortref != 0, "volatile EquivalenceClass has no sortref");
             let tle = subquery_tlist
                 .iter()
                 .find(|t| t.sortgroupref == desc.sortref)
@@ -745,7 +745,7 @@ pub fn make_canonical_pathkey(
     cmptype: i32,
     nulls_first: bool,
 ) -> PathKey {
-    assert!(
+    types_error::elog_assert!(
         run.root.ec_merging_done,
         "too soon to build canonical pathkeys"
     );
@@ -975,11 +975,11 @@ pub fn make_inner_pathkeys_for_merge<'mcx>(
         let (oeclass, ieclass) = mergeclause_outer_inner_ecs(run, rid);
         if oeclass != lastoeclass {
             let Some(&opk) = lop.next() else {
-                panic!("too few pathkeys for mergeclauses");
+                types_error::elog_error!("too few pathkeys for mergeclauses");
             };
             opathkey = Some(opk);
             lastoeclass = opk.pk_eclass;
-            assert!(
+            types_error::elog_assert!(
                 oeclass == lastoeclass,
                 "outer pathkeys do not match mergeclause"
             );
@@ -1285,7 +1285,7 @@ pub fn expr_collation(node: Node<'_>) -> u32 {
                         .subselect
                         .as_query()
                         .unwrap_or_else(|| {
-                            panic!("cannot get collation for untransformed sublink")
+                            types_error::elog_error!("cannot get collation for untransformed sublink")
                         })
                         .targetList
                         .first()

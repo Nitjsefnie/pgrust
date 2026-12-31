@@ -525,7 +525,7 @@ fn get_matching_partitions<'mcx>(
                 )?;
                 results[c.step_id as usize] = Some(res);
             }
-            other => panic!("invalid pruning step type: {other:?}"),
+            other => types_error::elog_error!("invalid pruning step type: {other:?}"),
         }
     }
     let final_result = results[num_steps - 1].as_ref().expect("final step evaluated");
@@ -686,7 +686,7 @@ fn perform_pruning_base_step_exec<'mcx>(
                 },
             )
         }
-        other => panic!("unexpected partition strategy: {}", other as char),
+        other => types_error::elog_error!("unexpected partition strategy: {}", other as char),
     };
     if let Some(e) = sup_err.into_inner() {
         return Err(e);

@@ -1091,7 +1091,7 @@ fn fetch_pg_index_fk_shape(indexoid: Oid) -> PgResult<PgIndexFkShape> {
     let get = |attno: i32| -> PgResult<(Datum, bool)> { SysCacheGetAttr(INDEXRELID, &tup, attno) };
     let req = |attno: i32| -> PgResult<Datum> {
         let (d, isnull) = get(attno)?;
-        assert!(
+        types_error::elog_assert!(
             !isnull,
             "unexpected null pg_index attr {attno} for {indexoid}"
         );
@@ -1426,7 +1426,7 @@ fn create_foreign_key_action_triggers<'mcx>(
         FKCONSTR_ACTION_CASCADE => F_RI_FKEY_CASCADE_DEL,
         FKCONSTR_ACTION_SETNULL => F_RI_FKEY_SETNULL_DEL,
         FKCONSTR_ACTION_SETDEFAULT => F_RI_FKEY_SETDEFAULT_DEL,
-        other => panic!("unrecognized FK action type: {other:?}"),
+        other => types_error::elog_error!("unrecognized FK action type: {other:?}"),
     };
     let delete_trig_oid = trigger::CreateTriggerInternal(
         mcx,
@@ -1452,7 +1452,7 @@ fn create_foreign_key_action_triggers<'mcx>(
         FKCONSTR_ACTION_CASCADE => F_RI_FKEY_CASCADE_UPD,
         FKCONSTR_ACTION_SETNULL => F_RI_FKEY_SETNULL_UPD,
         FKCONSTR_ACTION_SETDEFAULT => F_RI_FKEY_SETDEFAULT_UPD,
-        other => panic!("unrecognized FK action type: {other:?}"),
+        other => types_error::elog_error!("unrecognized FK action type: {other:?}"),
     };
     let update_trig_oid = trigger::CreateTriggerInternal(
         mcx,

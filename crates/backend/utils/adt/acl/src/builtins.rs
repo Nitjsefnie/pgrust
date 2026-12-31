@@ -1222,7 +1222,7 @@ pub(crate) fn convert_aclright_to_string(aclright: u64) -> &'static str {
         ACL_SET => "SET",
         ACL_ALTER_SYSTEM => "ALTER SYSTEM",
         ACL_MAINTAIN => "MAINTAIN",
-        _ => panic!("unrecognized aclright: {aclright}"),
+        _ => types_error::elog_error!("unrecognized aclright: {aclright}"),
     }
 }
 

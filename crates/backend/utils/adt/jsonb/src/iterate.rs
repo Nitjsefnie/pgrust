@@ -105,7 +105,7 @@ pub fn iterate_jsonb_values(
             WjbToken::Key => {
                 if flags & JTI_KEY != 0 {
                     let JsonbItem::String(s) = v else {
-                        panic!("unexpected jsonb type as object key");
+                        types_error::elog_error!("unexpected jsonb type as object key");
                     };
                     action(s)?;
                 }

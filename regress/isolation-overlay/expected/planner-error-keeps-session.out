@@ -1,0 +1,16 @@
+Parsed test spec with 1 sessions
+
+starting permutation: begin fails back
+step begin: SET application_name = 'kept'; BEGIN; INSERT INTO pe_t VALUES (21); SAVEPOINT s;
+step fails: 
+  SELECT count(*) FROM (SELECT FROM pe_f(1) x1(a) LEFT JOIN (SELECT id, CASE WHEN d IS DISTINCT FROM d THEN d END FROM pe_t) x2 ON x1.a=id
+    CROSS JOIN LATERAL (SELECT x2 a, x6 d FROM pe_t x5 JOIN pe_t x6 ON x5.id=x6.p JOIN pe_t x7 ON true JOIN pe_t x8 ON x5.id=x8.a) x4
+    GROUP BY ROLLUP(d, x4.a)) s;
+
+ERROR:  failed to build any 6-way joins
+step back: ROLLBACK TO s; SELECT count(*), current_setting('application_name') AS name FROM pe_t; COMMIT;
+count|name
+-----+----
+   21|kept
+(1 row)
+

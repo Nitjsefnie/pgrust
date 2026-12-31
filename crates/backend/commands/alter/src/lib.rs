@@ -111,7 +111,7 @@ fn report_name_conflict(class_id: Oid, name: &str) -> Box<PgError> {
         LanguageRelationId => format!("language \"{name}\" already exists"),
         PublicationRelationId => format!("publication \"{name}\" already exists"),
         SubscriptionRelationId => format!("subscription \"{name}\" already exists"),
-        other => panic!("report_name_conflict (alter.c): unsupported object class: {other}"),
+        other => types_error::elog_error!("report_name_conflict (alter.c): unsupported object class: {other}"),
     };
     dup_err(msg)
 }
@@ -129,7 +129,7 @@ fn report_namespace_conflict(
         TSDictionaryRelationId => "text search dictionary",
         TSTemplateRelationId => "text search template",
         TSConfigRelationId => "text search configuration",
-        other => panic!(
+        other => types_error::elog_error!(
             "report_namespace_conflict (alter.c): unsupported object class: {other}"
         ),
     };

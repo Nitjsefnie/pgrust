@@ -585,7 +585,7 @@ fn exec_jsp_node(ops: &[JspGinOp], pos: &mut usize, check: &[i8], ternary: bool)
             }
             res
         }
-        other => panic!("invalid jsonpath gin node type: {other}"),
+        other => types_error::elog_error!("invalid jsonpath gin node type: {other}"),
     }
 }
 

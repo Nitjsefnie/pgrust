@@ -1039,7 +1039,7 @@ pub fn transformCreateSchemaStmtElements<'mcx>(
                 triggers.lappend(mcx, element)?;
             }
             NodeTag::T_GrantStmt => grants.lappend(mcx, element)?,
-            other => panic!("unrecognized node type: {other:?}"),
+            other => types_error::elog_error!("unrecognized node type: {other:?}"),
         }
     }
     let mut result = sequences;
@@ -2107,7 +2107,7 @@ pub fn transformCreateStmt<'mcx>(
                     other => return Err(table_constraint_dispatch_error(other)),
                 }
             }
-            other => panic!("unrecognized node type in tableElts: {other:?}"),
+            other => types_error::elog_error!("unrecognized node type in tableElts: {other:?}"),
         }
     }
 
@@ -3052,7 +3052,7 @@ fn pg_index_vectors<'mcx>(
         let mut isnull = false;
         // SAFETY: fixed NOT NULL pg_index vector columns under its descriptor.
         let d = unsafe { types_tuple::heap_getattr(tup, attnum as i32, desc, &mut isnull) };
-        assert!(!isnull, "unexpected null pg_index attnum {attnum}");
+        types_error::elog_assert!(!isnull, "unexpected null pg_index attnum {attnum}");
         let p = d.as_usize() as *const u8;
         // SAFETY: NOT NULL varlena, live through the scan.
         unsafe { core::slice::from_raw_parts(p, types_tuple::varatt::varsize_any(p)) }

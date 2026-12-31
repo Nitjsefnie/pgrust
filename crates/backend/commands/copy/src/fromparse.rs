@@ -439,7 +439,7 @@ impl<'mcx, 's> CopyFromState<'mcx, 's> {
             (INPUT_BUF_SIZE + 1) as i32,
             false,
         )?;
-        panic!("encoding conversion failed without error");
+        types_error::elog_error!("encoding conversion failed without error");
     }
 
     // CopyLoadInputBuf.

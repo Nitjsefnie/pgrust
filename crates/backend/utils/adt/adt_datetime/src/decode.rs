@@ -1435,7 +1435,7 @@ pub fn DecodeDateTime<'a>(
                             *dtype = val;
                             // caller ignores tm for these dtype codes
                         }
-                        _ => panic!("unrecognized RESERV datetime token: {val}"),
+                        _ => types_error::elog_error!("unrecognized RESERV datetime token: {val}"),
                     },
 
                     MONTH => {

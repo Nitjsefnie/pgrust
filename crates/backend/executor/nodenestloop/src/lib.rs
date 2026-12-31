@@ -80,7 +80,7 @@ pub fn exec_init_nest_loop<'mcx>(
         node.join.jointype,
         JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI | JoinType::JOIN_ANTI
     ) {
-        panic!("unrecognized join type: {:?}", node.join.jointype);
+        types_error::elog_error!("unrecognized join type: {:?}", node.join.jointype);
     }
     let nl_fill_outer = matches!(
         node.join.jointype,

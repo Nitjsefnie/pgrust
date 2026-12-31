@@ -50,21 +50,21 @@ pub fn exec_index_build_scan_keys<'mcx>(
                     let var = leftop
                         .as_var()
                         .filter(|v| v.varno == INDEX_VAR)
-                        .unwrap_or_else(|| panic!("indexqual doesn't have key on left side"));
+                        .unwrap_or_else(|| types_error::elog_error!("indexqual doesn't have key on left side"));
                     let varattno = var.varattno;
                     if varattno < 1 || varattno as i32 > indnkeyatts {
-                        panic!("bogus RowCompare index qualification");
+                        types_error::elog_error!("bogus RowCompare index qualification");
                     }
                     let opfamily = index.rd_opfamily[varattno as usize - 1];
                     let (op_strategy, op_lefttype, op_righttype) =
                         lsyscache::get_op_opfamily_properties(rc.opnos.nth(i), opfamily, false)?;
                     if op_strategy != rc.cmptype {
-                        panic!("RowCompare index qualification contains wrong operator");
+                        types_error::elog_error!("RowCompare index qualification contains wrong operator");
                     }
                     // BTORDER_PROC: subkeys carry the 3-way comparison proc.
                     let opfuncid =
                         lsyscache::get_opfamily_proc(opfamily, op_lefttype, op_righttype, 1)?;
-                    assert!(
+                    types_error::elog_assert!(
                         opfuncid != 0,
                         "missing support function 1({op_lefttype},{op_righttype}) in opfamily {opfamily}"
                     );
@@ -139,10 +139,10 @@ pub fn exec_index_build_scan_keys<'mcx>(
                 let var = leftop
                     .as_var()
                     .filter(|v| v.varno == INDEX_VAR)
-                    .unwrap_or_else(|| panic!("indexqual doesn't have key on left side"));
+                    .unwrap_or_else(|| types_error::elog_error!("indexqual doesn't have key on left side"));
                 let varattno = var.varattno;
                 if varattno < 1 || varattno as i32 > indnkeyatts {
-                    panic!("bogus index qualification");
+                    types_error::elog_error!("bogus index qualification");
                 }
                 let opfamily = index.rd_opfamily[varattno as usize - 1];
                 let (op_strategy, _op_lefttype, op_righttype) =
@@ -198,7 +198,7 @@ pub fn exec_index_build_scan_keys<'mcx>(
                 } else {
                     // C elog: skip_nonnative_saop keeps non-native SAOPs off
                     // the plain/ordered scan paths that pass NULL here.
-                    panic!("ScalarArrayOpExpr index qual found where not allowed");
+                    types_error::elog_error!("ScalarArrayOpExpr index qual found where not allowed");
                 };
 
                 let mut key = ScanKeyData::empty();
@@ -220,7 +220,7 @@ pub fn exec_index_build_scan_keys<'mcx>(
                     .expect("NullTest.arg")
                     .as_var()
                     .filter(|v| v.varno == INDEX_VAR)
-                    .unwrap_or_else(|| panic!("NullTest indexqual has wrong key"));
+                    .unwrap_or_else(|| types_error::elog_error!("NullTest indexqual has wrong key"));
                 let flags = SK_ISNULL
                     | match nt.nulltesttype {
                         types_nodes::primnodes::NullTestType::IS_NULL => SK_SEARCHNULL,
@@ -235,7 +235,7 @@ pub fn exec_index_build_scan_keys<'mcx>(
                 scan_keys.push(key);
                 continue;
             }
-            tag => panic!("unsupported indexqual type: {tag:?}"),
+            tag => types_error::elog_error!("unsupported indexqual type: {tag:?}"),
         };
 
         let mut args = op.args.iter();
@@ -248,10 +248,10 @@ pub fn exec_index_build_scan_keys<'mcx>(
         let var = leftop
             .as_var()
             .filter(|v| v.varno == INDEX_VAR)
-            .unwrap_or_else(|| panic!("indexqual doesn't have key on left side"));
+            .unwrap_or_else(|| types_error::elog_error!("indexqual doesn't have key on left side"));
         let varattno = var.varattno;
         if varattno < 1 || varattno as i32 > indnkeyatts {
-            panic!("bogus index qualification");
+            types_error::elog_error!("bogus index qualification");
         }
 
         // Strategy lookup cross-checks that the operator matches the index

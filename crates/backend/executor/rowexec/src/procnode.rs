@@ -117,7 +117,7 @@ macro_rules! unported_nodes {
                     .with_sqlstate(ERRCODE_FEATURE_NOT_SUPPORTED),
                 ))
             })+
-            other => panic!("ExecInitNode: unrecognized node type: {other:?}"),
+            other => types_error::elog_error!("ExecInitNode: unrecognized node type: {other:?}"),
         }
     };
 }

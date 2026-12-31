@@ -278,7 +278,7 @@ fn recurse_pushdown_safe<'mcx>(
             }
             recurse_pushdown_safe(mcx, op.rarg.expect("setop rarg"), top, safety)
         }
-        other => panic!("recurse_pushdown_safe (allpaths.c): unrecognized node {other:?}"),
+        other => types_error::elog_error!("recurse_pushdown_safe (allpaths.c): unrecognized node {other:?}"),
     }
 }
 
@@ -353,13 +353,13 @@ fn compare_tlist_datatypes<'mcx>(
             continue;
         }
         let Some(ct) = col_iter.next() else {
-            panic!("wrong number of tlist entries")
+            types_error::elog_error!("wrong number of tlist entries")
         };
         if crate::costsize::expr_type_typmod(tle.expr).0 != ct {
             safety.unsafe_flags[tle.resno as usize] |= UNSAFE_TYPE_MISMATCH;
         }
     }
-    assert!(col_iter.next().is_none(), "wrong number of tlist entries");
+    types_error::elog_assert!(col_iter.next().is_none(), "wrong number of tlist entries");
 }
 
 fn target_is_in_all_partition_lists(tle: &TargetEntry<'_>, query: &Query<'_>) -> bool {
@@ -647,7 +647,7 @@ fn recurse_push_qual<'mcx>(
             recurse_push_qual(mcx, op.larg.expect("setop larg"), top, rte, rti, qual)?;
             recurse_push_qual(mcx, op.rarg.expect("setop rarg"), top, rte, rti, qual)
         }
-        other => panic!("recurse_push_qual (allpaths.c): unrecognized node {other:?}"),
+        other => types_error::elog_error!("recurse_push_qual (allpaths.c): unrecognized node {other:?}"),
     }
 }
 

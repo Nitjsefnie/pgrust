@@ -82,7 +82,7 @@ pub fn transformRuleStmt<'mcx>(
         CmdType::CMD_DELETE => {
             parse_relation::addNSItemToQuery(mcx, &mut pstate, oldnsitem, false, true, true)?;
         }
-        other => panic!("unrecognized event type: {other:?}"),
+        other => types_error::elog_error!("unrecognized event type: {other:?}"),
     }
 
     let where_clause = parse_clause::transformWhereClause(
@@ -189,7 +189,7 @@ pub fn transformRuleStmt<'mcx>(
                         return Err(invalid_object("ON DELETE rule cannot use NEW"));
                     }
                 }
-                other => panic!("unrecognized event type: {other:?}"),
+                other => types_error::elog_error!("unrecognized event type: {other:?}"),
             }
 
             if rewrite_manip::rangeTableEntry_used_list(&top_q.cteList, PRS2_OLD_VARNO, 0)?

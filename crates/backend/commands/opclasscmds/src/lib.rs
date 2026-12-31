@@ -445,7 +445,7 @@ pub fn DefineOpClass<'mcx>(mcx: Mcx<'mcx>, stmt: &CreateOpClassStmt<'mcx>) -> Pg
                 storageoid =
                     typename_type_id(mcx, item.storedtype.expect("STORAGE Typename"))?;
             }
-            other => panic!("unrecognized item type: {other}"),
+            other => types_error::elog_error!("unrecognized item type: {other}"),
         }
     }
 
@@ -728,7 +728,7 @@ fn AlterOpFamilyAdd<'mcx>(
                     "STORAGE cannot be specified in ALTER OPERATOR FAMILY".into(),
                 ));
             }
-            other => panic!("unrecognized item type: {other}"),
+            other => types_error::elog_error!("unrecognized item type: {other}"),
         }
     }
 
@@ -791,7 +791,7 @@ fn AlterOpFamilyDrop<'mcx>(
                 };
                 addFamilyMember(&mut procedures, member)?;
             }
-            other => panic!("unrecognized item type: {other}"),
+            other => types_error::elog_error!("unrecognized item type: {other}"),
         }
     }
 

@@ -113,7 +113,7 @@ pub(super) fn remove_cache_entry(node: &mut MemoizeState<'_>, ix: u32) {
         Ok(occ) => {
             occ.remove();
         }
-        Err(_) => panic!("could not find memoization table entry"),
+        Err(_) => types_error::elog_error!("could not find memoization table entry"),
     }
     // SAFETY: the key image is owned by this entry.
     unsafe {

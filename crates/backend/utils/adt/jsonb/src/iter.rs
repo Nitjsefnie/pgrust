@@ -59,7 +59,7 @@ impl<'a> Frame<'a> {
                 container_is_scalar(container),
             ),
             JB_FOBJECT => (IterState::ObjectStart, 4 + 8 * n_elems, false),
-            _ => panic!("unknown type of jsonb container"),
+            _ => types_error::elog_error!("unknown type of jsonb container"),
         };
         Frame {
             container,
@@ -129,7 +129,7 @@ impl<'a> Frame<'a> {
                     self.cur_data_offset,
                 );
                 if !matches!(val, JsonbItem::String(_)) {
-                    panic!("unexpected jsonb type as object key");
+                    types_error::elog_error!("unexpected jsonb type as object key");
                 }
                 self.state = IterState::ObjectValue;
                 Step::Emit(WjbToken::Key, val)

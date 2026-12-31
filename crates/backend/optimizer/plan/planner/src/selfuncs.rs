@@ -573,7 +573,7 @@ fn get_actual_variable_endpoint<'mcx>(
             exectuples::exec_clear_tuple(tableslot, mcx);
         }
         let Some(itup) = scan.xs_itup else {
-            panic!("no data returned for index-only scan");
+            types_error::elog_error!("no data returned for index-only scan");
         };
         if scan.xs_recheck {
             break;
@@ -585,7 +585,7 @@ fn get_actual_variable_endpoint<'mcx>(
         // next amgettuple/amendscan on this descriptor.
         let value =
             unsafe { nbtree::itup::index_getattr(itup.as_ptr(), 1, itupdesc, &mut isnull) };
-        assert!(!isnull, "found unexpected null value in index");
+        types_error::elog_assert!(!isnull, "found unexpected null value in index");
         // The probed by-ref datum points into the AM's BLCKSZ page-copy buffer
         // (nbtree currTuples, which xs_itup indexes into: xs_itup =
         // currTuples.as_ptr() + tupleOffset). Bound the copy to that buffer's
@@ -1582,7 +1582,7 @@ fn examine_expression_index_stats<'mcx>(
             if index.indexkeys[pos] != 0 {
                 continue;
             }
-            assert!(indexpr_item < index.indexprs.len(), "too few entries in indexprs list");
+            types_error::elog_assert!(indexpr_item < index.indexprs.len(), "too few entries in indexprs list");
             let mut indexkey = *run.root.expr_node(index.indexprs[indexpr_item]);
             indexpr_item += 1;
             if let Some(r) = indexkey.as_relabel_type() {
@@ -1801,7 +1801,7 @@ fn cte_roots<'a, 'mcx>(
         (root, up)
     } else {
         up.ancestor(levelsup)
-            .unwrap_or_else(|| panic!("bad levelsup for CTE \"{ctename}\""))
+            .unwrap_or_else(|| types_error::elog_error!("bad levelsup for CTE \"{ctename}\""))
     };
     // cte_list is SS_process_ctes' snapshot: a mid-preprocessing
     // ancestor (CTE cross-reference) has no sealed parse yet.
@@ -1811,13 +1811,13 @@ fn cte_roots<'a, 'mcx>(
         .position(|c| {
             c.as_common_table_expr().expect("cteList cell").ctename == Some(ctename)
         })
-        .unwrap_or_else(|| panic!("could not find CTE \"{ctename}\""));
-    assert!(
+        .unwrap_or_else(|| types_error::elog_error!("could not find CTE \"{ctename}\""));
+    types_error::elog_assert!(
         ndx < cteroot.cte_plan_ids.len(),
         "could not find plan for CTE \"{ctename}\""
     );
     let plan_id = cteroot.cte_plan_ids[ndx];
-    assert!(plan_id > 0, "no plan was made for CTE \"{ctename}\"");
+    types_error::elog_assert!(plan_id > 0, "no plan was made for CTE \"{ctename}\"");
     (cteroot, cte_up, &run.subroots[(plan_id - 1) as usize].root)
 }
 
@@ -1856,10 +1856,10 @@ fn examine_subroot_output<'mcx>(
         .iter()
         .find(|n| n.as_target_entry().expect("tlist cell").resno == varattno)
         .unwrap_or_else(|| {
-            panic!("subquery {} does not have attribute {varattno}", aliasname())
+            types_error::elog_error!("subquery {} does not have attribute {varattno}", aliasname())
         });
     let ste = ste_node.as_target_entry().unwrap();
-    assert!(!ste.resjunk, "subquery {} does not have attribute {varattno}", aliasname());
+    types_error::elog_assert!(!ste.resjunk, "subquery {} does not have attribute {varattno}", aliasname());
 
     // A single-column DISTINCT (or DISTINCT ON) / GROUP BY makes the output
     // unique, but its stats are no longer usable.
@@ -5614,7 +5614,7 @@ fn gincostestimate(
                             break;
                         }
                     }
-                    other => panic!("unsupported GIN indexqual type: {other:?}"),
+                    other => types_error::elog_error!("unsupported GIN indexqual type: {other:?}"),
                 }
             }
         }

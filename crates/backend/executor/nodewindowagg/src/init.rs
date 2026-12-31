@@ -73,7 +73,7 @@ pub fn exec_init_window_agg<'mcx>(
 
     for (wfuncno, &(wnode, wfunc)) in wfuncs.iter().enumerate() {
         if wfunc.winref != node.winref {
-            panic!(
+            types_error::elog_error!(
                 "WindowFunc with winref {} assigned to WindowAgg with winref {}",
                 wfunc.winref, node.winref
             );

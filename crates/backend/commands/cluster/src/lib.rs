@@ -637,7 +637,7 @@ fn delete_toast_dependency<'mcx>(mcx: Mcx<'mcx>, toastrelid: Oid) -> PgResult<()
         count += 1;
     }
     genam::systable_endscan(mcx, scan)?;
-    assert!(count == 1, "expected one dependency record for TOAST table, found {count}");
+    types_error::elog_assert!(count == 1, "expected one dependency record for TOAST table, found {count}");
     for tid in tids.iter() {
         catalog_indexing::CatalogTupleDelete(&dep_rel, tid)?;
     }

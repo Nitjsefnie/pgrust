@@ -543,7 +543,7 @@ fn fc_pg_get_object_address(
     }
 
     let objnode = objnode
-        .unwrap_or_else(|| panic!("unrecognized object type: {objtype:?}"));
+        .unwrap_or_else(|| types_error::elog_error!("unrecognized object type: {objtype:?}"));
 
     let (addr, relation) = crate::get_object_address(
         mcx,

@@ -857,7 +857,7 @@ pub fn ExplainNode<'mcx>(
             types_nodes::JoinType::JOIN_RIGHT_SEMI => "Right Semi",
             types_nodes::JoinType::JOIN_ANTI => "Anti",
             types_nodes::JoinType::JOIN_RIGHT_ANTI => "Right Anti",
-            other => panic!("unrecognized join type: {other:?}"),
+            other => types_error::elog_error!("unrecognized join type: {other:?}"),
         };
         if es.format == EXPLAIN_FORMAT_TEXT {
             if jt != types_nodes::JoinType::JOIN_INNER {

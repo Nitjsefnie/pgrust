@@ -72,7 +72,7 @@ impl Item {
                 left: u32::from_ne_bytes(raw[4..8].try_into().unwrap()),
             }),
             QI_VALSTOP => Item::ValStop,
-            other => panic!("unrecognized QueryItem type: {other}"),
+            other => types_error::elog_error!("unrecognized QueryItem type: {other}"),
         }
     }
 

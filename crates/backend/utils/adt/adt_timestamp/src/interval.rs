@@ -207,7 +207,7 @@ pub fn EncodeSpecialInterval(itv: &Interval, buf: &mut [u8]) -> usize {
     } else if itv.is_noend() {
         LATE
     } else {
-        panic!("invalid argument for EncodeSpecialInterval");
+        types_error::elog_error!("invalid argument for EncodeSpecialInterval");
     };
     buf[..s.len()].copy_from_slice(s);
     s.len()

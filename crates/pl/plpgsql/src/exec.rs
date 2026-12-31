@@ -235,7 +235,7 @@ impl RecSysAttrs {
             types_tuple::MinCommandIdAttributeNumber
             | types_tuple::MaxCommandIdAttributeNumber => Datum::from_u32(self.cmd),
             types_tuple::TableOidAttributeNumber => Datum::from_oid(self.tableoid),
-            other => panic!("invalid attnum: {other}"),
+            other => types_error::elog_error!("invalid attnum: {other}"),
         }
     }
 }
@@ -3991,7 +3991,7 @@ impl<'a> Estate<'a> {
                         GETDIAG_MESSAGE_TEXT => Some(e.message.clone()),
                         GETDIAG_TABLE_NAME => e.table_name.clone(),
                         GETDIAG_SCHEMA_NAME => e.schema_name.clone(),
-                        other => panic!("unrecognized diagnostic item kind: {other}"),
+                        other => types_error::elog_error!("unrecognized diagnostic item kind: {other}"),
                     };
                     self.exec_assign_c_string(item.target, s.as_deref())?;
                 }
@@ -5899,7 +5899,7 @@ impl<'a> Estate<'a> {
                     }
                     err_schema = Some(extval);
                 }
-                _ => panic!("unrecognized raise option: {}", opt.opt_type),
+                _ => types_error::elog_error!("unrecognized raise option: {}", opt.opt_type),
             }
         }
 
@@ -6188,7 +6188,7 @@ impl<'a> Estate<'a> {
         .map_err(|e| spi_ctx_err(e, &expr.query, expr.parse_mode))?;
         drop(frame);
         if rc < 0 {
-            panic!(
+            types_error::elog_error!(
                 "SPI_execute_plan_extended failed executing query \"{}\": rc {rc}",
                 expr.query
             );
@@ -6554,7 +6554,7 @@ impl<'a> Estate<'a> {
                     "EXECUTE of transaction commands is not implemented".to_string(),
                 ));
             }
-            other => panic!(
+            other => types_error::elog_error!(
                 "SPI_execute_extended failed executing query \"{querystr}\": rc {other}"
             ),
         }
@@ -7310,7 +7310,7 @@ fn fetch_direction_of(direction: i32) -> types_portal::FetchDirection {
         FETCH_BACKWARD => types_portal::FetchDirection::FETCH_BACKWARD,
         FETCH_ABSOLUTE => types_portal::FetchDirection::FETCH_ABSOLUTE,
         FETCH_RELATIVE => types_portal::FetchDirection::FETCH_RELATIVE,
-        other => panic!("unrecognized fetch direction: {other}"),
+        other => types_error::elog_error!("unrecognized fetch direction: {other}"),
     }
 }
 
@@ -7859,7 +7859,7 @@ pub(crate) mod cfi_tests {
         let (reltype, colname) = match oid {
             COMP_OLD_REL => (COMP_OLD, "f1"),
             COMP_NEW_REL => (COMP_NEW, "f0"),
-            other => panic!("unexpected relation_open({other})"),
+            other => types_error::elog_error!("unexpected relation_open({other})"),
         };
         let mut a = types_tuple::FormData_pg_attribute::default();
         a.attname.namestrcpy(colname);

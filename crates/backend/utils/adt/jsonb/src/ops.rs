@@ -17,7 +17,7 @@ pub fn equals_scalar(a: &JsonbItem<'_>, b: &JsonbItem<'_>) -> bool {
             adt_numeric::numeric_eq(Num::from_payload(&x[4..]), Num::from_payload(&y[4..]))
         }
         (JsonbItem::Bool(x), JsonbItem::Bool(y)) => x == y,
-        _ => panic!("jsonb scalar type mismatch"),
+        _ => types_error::elog_error!("jsonb scalar type mismatch"),
     }
 }
 
@@ -33,7 +33,7 @@ fn compare_scalar(a: &JsonbItem<'_>, b: &JsonbItem<'_>) -> PgResult<i32> {
             Num::from_payload(&y[4..]),
         )),
         (JsonbItem::Bool(x), JsonbItem::Bool(y)) => Ok((x > y) as i32 - (x < y) as i32),
-        _ => panic!("jsonb scalar type mismatch"),
+        _ => types_error::elog_error!("jsonb scalar type mismatch"),
     }
 }
 
@@ -80,7 +80,7 @@ fn compare_step(
                         *res = if na > nb { 1 } else { -1 };
                     }
                 }
-                (JsonbItem::Binary(_), _) => panic!("unexpected jbvBinary value"),
+                (JsonbItem::Binary(_), _) => types_error::elog_error!("unexpected jbvBinary value"),
                 _ => *res = compare_scalar(va, vb)?,
             }
         } else {
@@ -303,7 +303,7 @@ pub fn deep_contains(
                 }
             }
         }
-        _ => panic!("invalid jsonb container type"),
+        _ => types_error::elog_error!("invalid jsonb container type"),
     }
 }
 
@@ -369,7 +369,7 @@ pub fn hash_scalar_value(v: &JsonbItem<'_>, hash: &mut u32) {
         JsonbItem::Numeric(image) => hash_numeric(image),
         JsonbItem::Bool(true) => 0x02,
         JsonbItem::Bool(false) => 0x04,
-        _ => panic!("invalid jsonb scalar type"),
+        _ => types_error::elog_error!("invalid jsonb scalar type"),
     };
     *hash = hash.rotate_left(1) ^ tmp;
 }
@@ -396,7 +396,7 @@ pub fn hash_scalar_value_extended(v: &JsonbItem<'_>, hash: &mut u64, seed: u64) 
                 0x04
             }
         }
-        _ => panic!("invalid jsonb scalar type"),
+        _ => types_error::elog_error!("invalid jsonb scalar type"),
     };
     *hash = rotate_high_and_low_32bits(*hash) ^ tmp;
 }

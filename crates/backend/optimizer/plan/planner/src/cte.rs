@@ -55,7 +55,7 @@ pub fn ss_process_ctes<'mcx>(run: &mut PlannerRun<'mcx>, parse: &Query<'mcx>) ->
         let tlist = crate::pathkeys::extract_subquery_tlist(run, best_path);
         run.pop_root_to_subroot();
         if !run.root.plan_params.is_empty() {
-            panic!("SS_process_ctes (subselect.c): unexpected outer reference in CTE query");
+            types_error::elog_error!("SS_process_ctes (subselect.c): unexpected outer reference in CTE query");
         }
 
         let (first_col_type, first_col_typmod, first_col_collation) =
@@ -350,12 +350,12 @@ pub fn set_worktable_pathlist(run: &mut PlannerRun<'_>, rel: RelId, rti: usize) 
     debug_assert!(rte.self_reference);
     let ctename = rte.ctename.expect("CTE RTE has ctename");
     let levelsup = rte.ctelevelsup as usize;
-    assert!(levelsup > 0, "bad levelsup for CTE \"{ctename}\"");
+    types_error::elog_assert!(levelsup > 0, "bad levelsup for CTE \"{ctename}\"");
     let up = levelsup - 1;
     let (wt_param, nr_path) = if up == 0 {
         (run.root.wt_param_id, run.root.non_recursive_path)
     } else {
-        assert!(
+        types_error::elog_assert!(
             up <= run.suspended_roots.len(),
             "bad levelsup for CTE \"{ctename}\""
         );
@@ -363,9 +363,9 @@ pub fn set_worktable_pathlist(run: &mut PlannerRun<'_>, rel: RelId, rti: usize) 
             &run.suspended_roots[run.suspended_roots.len() - up].root;
         (cteroot.wt_param_id, cteroot.non_recursive_path)
     };
-    assert!(wt_param >= 0, "could not find param ID for CTE \"{ctename}\"");
+    types_error::elog_assert!(wt_param >= 0, "could not find param ID for CTE \"{ctename}\"");
     let nr_rows = {
-        let pid = nr_path.unwrap_or_else(|| panic!("could not find path for CTE \"{ctename}\""));
+        let pid = nr_path.unwrap_or_else(|| types_error::elog_error!("could not find path for CTE \"{ctename}\""));
         if up == 0 {
             run.root.path(pid).base().rows
         } else {
@@ -390,7 +390,7 @@ fn resolve_cte_plan(run: &PlannerRun<'_>, rte: &RangeTblEntry<'_>) -> (i32, i32)
     let cteroot: &PlannerInfo<'_> = if levelsup == 0 {
         &run.root
     } else {
-        assert!(
+        types_error::elog_assert!(
             levelsup <= run.suspended_roots.len(),
             "bad levelsup for CTE \"{ctename}\""
         );
@@ -402,13 +402,13 @@ fn resolve_cte_plan(run: &PlannerRun<'_>, rte: &RangeTblEntry<'_>) -> (i32, i32)
         .position(|c| {
             c.as_common_table_expr().expect("cteList cell").ctename == Some(ctename)
         })
-        .unwrap_or_else(|| panic!("could not find CTE \"{ctename}\""));
-    assert!(
+        .unwrap_or_else(|| types_error::elog_error!("could not find CTE \"{ctename}\""));
+    types_error::elog_assert!(
         ndx < cteroot.cte_plan_ids.len(),
         "could not find plan for CTE \"{ctename}\""
     );
     let plan_id = cteroot.cte_plan_ids[ndx];
-    assert!(plan_id > 0, "no plan was made for CTE \"{ctename}\"");
+    types_error::elog_assert!(plan_id > 0, "no plan was made for CTE \"{ctename}\"");
 
     let cte_param = cteroot
         .init_plans
@@ -420,7 +420,7 @@ fn resolve_cte_plan(run: &PlannerRun<'_>, rte: &RangeTblEntry<'_>) -> (i32, i32)
                 .expect("init_plans holds SubPlan nodes");
             (sp.plan_id == plan_id).then(|| sp.setParam.nth(0))
         })
-        .unwrap_or_else(|| panic!("could not find plan for CTE \"{ctename}\""));
+        .unwrap_or_else(|| types_error::elog_error!("could not find plan for CTE \"{ctename}\""));
     (plan_id, cte_param)
 }
 

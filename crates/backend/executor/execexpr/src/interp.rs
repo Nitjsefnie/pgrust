@@ -786,7 +786,7 @@ fn run_program<'mcx>(
                     types_core::INT2OID => Datum::from_i16(newval as i16),
                     types_core::INT4OID => Datum::from_i32(newval as i32),
                     types_core::INT8OID => Datum::from_i64(newval),
-                    other => panic!("unsupported sequence type {other}"),
+                    other => types_error::elog_error!("unsupported sequence type {other}"),
                 };
                 write_out(*out, d, false);
             }
@@ -2585,7 +2585,7 @@ fn eval_json_constructor(
             }
         }
         JC::JSCTOR_JSON_OBJECTAGG | JC::JSCTOR_JSON_ARRAYAGG | JC::JSCTOR_JSON_SERIALIZE => {
-            panic!(
+            types_error::elog_error!(
                 "invalid JsonConstructorExpr type {:?} in EEOP_JSON_CONSTRUCTOR",
                 jc.ctor_type
             )
@@ -2640,7 +2640,7 @@ fn json_value_item_cstring<'m>(
     use ::adt_formatting::ParsedDatetime;
     use ::adt_jsonpath_exec::JbV;
     match item {
-        JbV::Null => panic!("unexpected jbvNull in ExecGetJsonValueItemString"),
+        JbV::Null => types_error::elog_error!("unexpected jbvNull in ExecGetJsonValueItemString"),
         JbV::String(s) => cstring_in(mcx, s),
         JbV::Numeric(img) => {
             let mut buf = alloc::vec::Vec::new();
@@ -2884,7 +2884,7 @@ fn eval_json_expr_path(
             }
         }
         JsonExprOp::JSON_TABLE_OP => {
-            panic!("unrecognized SQL/JSON expression op {op:?} in EEOP_JSONEXPR_PATH")
+            types_error::elog_error!("unrecognized SQL/JSON expression op {op:?} in EEOP_JSONEXPR_PATH")
         }
     }
 
@@ -4605,9 +4605,9 @@ fn step_merge_support_func(
         Some(CmdType::CMD_INSERT) => b"INSERT",
         Some(CmdType::CMD_UPDATE) => b"UPDATE",
         Some(CmdType::CMD_DELETE) => b"DELETE",
-        Some(CmdType::CMD_NOTHING) => panic!("unexpected merge action: DO NOTHING"),
-        Some(other) => panic!("unrecognized commandType: {}", other as i32),
-        None => panic!("no merge action in progress"),
+        Some(CmdType::CMD_NOTHING) => types_error::elog_error!("unexpected merge action: DO NOTHING"),
+        Some(other) => types_error::elog_error!("unrecognized commandType: {}", other as i32),
+        None => types_error::elog_error!("no merge action in progress"),
     };
     // SAFETY: compile-allocated 12-byte 8-aligned image slot owned by this
     // step; a 10-byte 4-byte-header text varlena is written per eval.

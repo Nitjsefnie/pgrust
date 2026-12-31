@@ -342,7 +342,7 @@ pub(crate) fn MergeAttributes<'mcx>(
         for &(idx, parent_attno) in inherited_defaults.iter() {
             let adbin = pg_attrdef::GetAttrDefaultBin(mcx, parent, parent_attno)?
                 .unwrap_or_else(|| {
-                    panic!(
+                    types_error::elog_error!(
                         "default expression not found for attribute {parent_attno} of relation \"{relname}\""
                     )
                 });

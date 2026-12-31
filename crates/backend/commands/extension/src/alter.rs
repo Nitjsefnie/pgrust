@@ -118,7 +118,7 @@ pub fn ExecAlterExtensionStmt<'mcx>(
                 }
                 d_new_version = Some(defel);
             }
-            other => panic!("unrecognized option: {other}"),
+            other => types_error::elog_error!("unrecognized option: {other}"),
         }
     }
 

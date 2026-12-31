@@ -586,7 +586,7 @@ pub(crate) fn transformPartitionBound<'mcx>(
             result.modulus = spec.modulus;
             result.remainder = spec.remainder;
         }
-        other => panic!("unexpected partition strategy: {}", other as char),
+        other => types_error::elog_error!("unexpected partition strategy: {}", other as char),
     }
     Ok(result.seal())
 }

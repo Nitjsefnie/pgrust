@@ -315,7 +315,7 @@ pub fn ExecuteGrantStmt<'mcx>(mcx: Mcx<'mcx>, stmt: &GrantStmt<'_>) -> PgResult<
             objects_in_schema_to_oids(mcx, stmt.objtype, &stmt.objects)?
         }
         // ACL_TARGET_DEFAULTS is routed via AlterDefaultPrivileges, never here.
-        other => panic!("unrecognized GrantStmt.targtype: {}", other as i32),
+        other => types_error::elog_error!("unrecognized GrantStmt.targtype: {}", other as i32),
     };
 
     let mut grantees: PgVec<'_, Oid> = mcx::vec_with_capacity_in(mcx, stmt.grantees.len())?;
@@ -348,7 +348,7 @@ pub fn ExecuteGrantStmt<'mcx>(mcx: Mcx<'mcx>, stmt: &GrantStmt<'_>) -> PgResult<
         ObjectType::OBJECT_FDW => (ACL_ALL_RIGHTS_FDW, "foreign-data wrapper"),
         ObjectType::OBJECT_FOREIGN_SERVER => (ACL_ALL_RIGHTS_FOREIGN_SERVER, "foreign server"),
         ObjectType::OBJECT_PARAMETER_ACL => (ACL_ALL_RIGHTS_PARAMETER_ACL, "parameter"),
-        other => panic!(
+        other => types_error::elog_error!(
             "ExecuteGrantStmt (aclchk.c): unrecognized objtype {}",
             other as i32
         ),
@@ -709,7 +709,7 @@ fn objects_in_schema_to_oids<'mcx>(
                 genam::systable_endscan(mcx, scan)?;
                 rel.close(AccessShareLock)?;
             }
-            other => panic!("unrecognized GrantStmt.objtype: {}", other as i32),
+            other => types_error::elog_error!("unrecognized GrantStmt.objtype: {}", other as i32),
         }
     }
     Ok(objects)

@@ -985,7 +985,7 @@ fn check_when_var(
                 }
             }
         }
-        _ => panic!("trigger WHEN condition cannot contain references to other relations"),
+        _ => types_error::elog_error!("trigger WHEN condition cannot contain references to other relations"),
     }
     Ok(())
 }

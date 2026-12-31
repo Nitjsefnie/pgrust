@@ -2260,7 +2260,7 @@ fn fix_indexqual_operand<'mcx>(
                 return Node::mk(mcx, newvar);
             }
         }
-        panic!("index key does not match expected index column");
+        types_error::elog_error!("index key does not match expected index column");
     }
     let mut pos = 0usize;
     for i in 0..indexcol as usize {
@@ -2285,7 +2285,7 @@ fn fix_indexqual_operand<'mcx>(
             0,
         );
     }
-    panic!("index key does not match expected index column");
+    types_error::elog_error!("index key does not match expected index column");
 }
 
 // create_projection_plan (createplan.c).
@@ -2741,7 +2741,7 @@ fn create_group_plan<'mcx>(run: &mut PlannerRun<'mcx>, path_id: PathId) -> PgRes
         let tle_node = subplan_tlist
             .iter()
             .find(|n| n.as_target_entry().expect("tlist cell").ressortgroupref == sgref)
-            .unwrap_or_else(|| panic!("ORDER/GROUP BY expression not found in targetlist"));
+            .unwrap_or_else(|| types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist"));
         let tle = tle_node.as_target_entry().unwrap();
         grp_col_idx.push(tle.resno);
         grp_operators.push(eqop);
@@ -2807,7 +2807,7 @@ fn create_agg_plan<'mcx>(run: &mut PlannerRun<'mcx>, path_id: PathId) -> PgResul
                 let tle_node = subplan_tlist
             .iter()
             .find(|n| n.as_target_entry().expect("tlist cell").ressortgroupref == sgref)
-            .unwrap_or_else(|| panic!("ORDER/GROUP BY expression not found in targetlist"));
+            .unwrap_or_else(|| types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist"));
         let tle = tle_node.as_target_entry().unwrap();
         grp_col_idx.push(tle.resno);
         grp_operators.push(eqop);
@@ -3125,7 +3125,7 @@ fn sortgroupref_tle<'mcx>(sgref: u32, tlist: &NodeList<'mcx>) -> &'mcx TargetEnt
     tlist
         .iter()
         .find(|n| n.as_target_entry().expect("tlist cell").ressortgroupref == sgref)
-        .unwrap_or_else(|| panic!("ORDER/GROUP BY expression not found in targetlist"))
+        .unwrap_or_else(|| types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist"))
         .as_target_entry()
         .unwrap()
 }
@@ -3163,7 +3163,7 @@ fn make_sort_from_groupcols<'mcx>(
         let tle = sub_tlist
             .iter()
             .find(|n| n.as_target_entry().expect("tlist cell").resno == grp_col_idx[i])
-            .unwrap_or_else(|| panic!("could not retrieve tle for sort-from-groupcols"))
+            .unwrap_or_else(|| types_error::elog_error!("could not retrieve tle for sort-from-groupcols"))
             .as_target_entry()
             .unwrap();
         sort_col_idx.push(tle.resno);
@@ -3390,7 +3390,7 @@ fn create_windowagg_plan<'mcx>(run: &mut PlannerRun<'mcx>, path_id: PathId) -> P
                     n.as_target_entry().expect("tlist cell").ressortgroupref
                         == sgc.tleSortGroupRef
                 })
-                .unwrap_or_else(|| panic!("ORDER/GROUP BY expression not found in targetlist"));
+                .unwrap_or_else(|| types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist"));
             let tle = tle_node.as_target_entry().unwrap();
             idx.push(tle.resno);
             ops.push(sgc.eqop);
@@ -4164,7 +4164,7 @@ fn create_limit_plan<'mcx>(
                 .iter()
                 .map(|n| n.as_target_entry().expect("tlist cell"))
                 .find(|tle| tle.ressortgroupref == sgc.tleSortGroupRef)
-                .unwrap_or_else(|| panic!("ORDER/GROUP BY expression not found in targetlist"));
+                .unwrap_or_else(|| types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist"));
             idx.push(tle.resno);
             ops.push(sgc.eqop);
             colls.push(expr_collation(tle.expr));
@@ -5043,12 +5043,12 @@ fn create_mergejoin_plan<'mcx>(
         debug_assert!(oeclass.is_some() && ieclass.is_some());
 
         if oeclass != opeclass {
-            assert!(lop < outerpathkeys.len(), "outer pathkeys do not match mergeclauses");
+            types_error::elog_assert!(lop < outerpathkeys.len(), "outer pathkeys do not match mergeclauses");
             let opk = outerpathkeys[lop];
             lop += 1;
             opathkey = Some(opk);
             opeclass = opk.pk_eclass;
-            assert!(oeclass == opeclass, "outer pathkeys do not match mergeclauses");
+            types_error::elog_assert!(oeclass == opeclass, "outer pathkeys do not match mergeclauses");
         }
 
         let mut ipathkey: Option<types_pathnodes::PathKey> = None;
@@ -5071,7 +5071,7 @@ fn create_mergejoin_plan<'mcx>(
                     break;
                 }
             }
-            assert!(ieclass == ipeclass, "inner pathkeys do not match mergeclauses");
+            types_error::elog_assert!(ieclass == ipeclass, "inner pathkeys do not match mergeclauses");
         }
 
         let opk = opathkey.unwrap();

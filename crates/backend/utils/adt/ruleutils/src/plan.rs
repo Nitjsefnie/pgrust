@@ -188,7 +188,7 @@ fn find_recursive_union<'mcx>(
             }
         }
     }
-    panic!(
+    types_error::elog_error!(
         "could not find RecursiveUnion for WorkTableScan with wtParam {}",
         wts.wtParam
     )
@@ -253,7 +253,7 @@ pub(crate) fn resolve_special_varno<'mcx>(
 
     if var.varno == types_nodes::primnodes::OUTER_VAR && ps.outer_tlist.is_some() {
         let tle = get_tle_by_resno(ps.outer_tlist.unwrap(), var.varattno)
-            .unwrap_or_else(|| panic!("bogus varattno for OUTER_VAR var: {}", var.varattno));
+            .unwrap_or_else(|| types_error::elog_error!("bogus varattno for OUTER_VAR var: {}", var.varattno));
         // Descending to an Append/MergeAppend first child: union apprelids
         // into appendparents for every Var in the resolved subexpression.
         let node_apprelids = match ps.plan {
@@ -282,7 +282,7 @@ pub(crate) fn resolve_special_varno<'mcx>(
     }
     if var.varno == types_nodes::primnodes::INNER_VAR && ps.inner_tlist.is_some() {
         let tle = get_tle_by_resno(ps.inner_tlist.unwrap(), var.varattno)
-            .unwrap_or_else(|| panic!("bogus varattno for INNER_VAR var: {}", var.varattno));
+            .unwrap_or_else(|| types_error::elog_error!("bogus varattno for INNER_VAR var: {}", var.varattno));
         let inner = ps.inner_plan.unwrap();
         drop(ps);
         let save = push_child_plan(&dpns, inner);
@@ -292,12 +292,12 @@ pub(crate) fn resolve_special_varno<'mcx>(
     }
     if var.varno == types_nodes::primnodes::INDEX_VAR && ps.index_tlist.is_some() {
         let tle = get_tle_by_resno(ps.index_tlist.unwrap(), var.varattno)
-            .unwrap_or_else(|| panic!("bogus varattno for INDEX_VAR var: {}", var.varattno));
+            .unwrap_or_else(|| types_error::elog_error!("bogus varattno for INDEX_VAR var: {}", var.varattno));
         drop(ps);
         return resolve_special_varno(tle.expr, ctx, callback);
     }
     if var.varno < 1 || var.varno as usize > dpns.rtable.len() {
-        panic!("bogus varno: {}", var.varno);
+        types_error::elog_error!("bogus varno: {}", var.varno);
     }
     drop(ps);
     callback(node, ctx)
@@ -356,7 +356,7 @@ pub(crate) fn find_param_referent<'mcx>(
                                 return Some((arg, dpns, j));
                             }
                         }
-                        panic!("SubPlan cannot be outermost ancestor");
+                        types_error::elog_error!("SubPlan cannot be outermost ancestor");
                     }
                 }
             }
@@ -443,7 +443,7 @@ pub(crate) fn inner_plan_drilldown<'mcx>(
     }
     let tle = get_tle_by_resno(ps.inner_tlist.expect("inner_plan implies inner_tlist"), attnum)
         .unwrap_or_else(|| {
-            panic!(
+            types_error::elog_error!(
                 "invalid attnum {attnum} for relation \"{}\"",
                 rte.eref.and_then(|e| e.aliasname).unwrap_or("")
             )

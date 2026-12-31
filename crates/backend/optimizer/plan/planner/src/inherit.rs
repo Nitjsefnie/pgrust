@@ -658,7 +658,7 @@ pub fn adjust_appendrel_attrs_multi<'mcx>(
                                 m.child_relid as i32,
                                 &snap.leaf_result_relids,
                             ) {
-                                assert!(
+                                types_error::elog_assert!(
                                     leaf_relid == 0,
                                     "cannot translate to multiple leaf relids"
                                 );
@@ -729,7 +729,7 @@ pub fn adjust_appendrel_attrs_multi<'mcx>(
                                 == types_nodes::primnodes::VarReturningType::VAR_RETURNING_DEFAULT,
                             "failed to apply returningtype to a non-Var"
                         );
-                        assert!(
+                        types_error::elog_assert!(
                             v.varnullingrels.is_empty(),
                             "failed to apply nullingrels to a non-Var"
                         );

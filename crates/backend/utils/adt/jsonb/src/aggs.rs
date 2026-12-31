@@ -310,7 +310,7 @@ fn jsonb_object_agg_transfn_worker(
                         ..
                     }
                 ) {
-                    panic!("unexpected structure for key");
+                    types_error::elog_error!("unexpected structure for key");
                 }
             }
             WjbToken::Elem => {
@@ -325,7 +325,7 @@ fn jsonb_object_agg_transfn_worker(
                 }
             }
             WjbToken::EndArray => {}
-            _ => panic!("unexpected structure for key"),
+            _ => types_error::elog_error!("unexpected structure for key"),
         }
     }
 

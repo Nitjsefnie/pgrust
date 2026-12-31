@@ -422,7 +422,7 @@ fn get_relation_by_qualified_name<'mcx>(
                 return Err(wrong("a foreign table"));
             }
         }
-        other => panic!("unrecognized object type: {other:?}"),
+        other => types_error::elog_error!("unrecognized object type: {other:?}"),
     }
     address.objectId = rel.rd_id;
     Ok((address, Some(rel)))
@@ -809,7 +809,7 @@ fn get_object_address_relobject<'mcx>(
                 None => InvalidOid,
             },
         ),
-        other => panic!("unrecognized object type: {other:?}"),
+        other => types_error::elog_error!("unrecognized object type: {other:?}"),
     };
     let address = ObjectAddress::set(classId, objectId);
     if !OidIsValid(address.objectId) {
@@ -1245,7 +1245,7 @@ fn get_object_address_opf_member<'mcx>(
             AccessMethodProcedureRelationId,
             "function",
         ),
-        other => panic!("unrecognized object type: {other:?}"),
+        other => types_error::elog_error!("unrecognized object type: {other:?}"),
     };
     let oid = cache_syscache::GetSysCacheOid(
         cacheid,
@@ -1864,7 +1864,7 @@ pub fn check_object_ownership<'mcx>(
                 aclchk::aclcheck_error(aclchk::ACLCHECK_NOT_OWNER, objtype, name)?;
             }
         }
-        other => panic!("check_object_ownership: unsupported object type: {other:?}"),
+        other => types_error::elog_error!("check_object_ownership: unsupported object type: {other:?}"),
     }
     Ok(())
 }

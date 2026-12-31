@@ -42,7 +42,7 @@ pub(crate) fn transformMergeStmt<'mcx>(
             CmdType::CMD_UPDATE => ACL_UPDATE,
             CmdType::CMD_DELETE => ACL_DELETE,
             CmdType::CMD_NOTHING => ACL_SELECT,
-            other => panic!("unknown action in MERGE WHEN clause: {other:?}"),
+            other => types_error::elog_error!("unknown action in MERGE WHEN clause: {other:?}"),
         };
         let kind = mwc.matchKind as usize;
         if is_terminal[kind] {
@@ -188,7 +188,7 @@ pub(crate) fn transformMergeStmt<'mcx>(
                 action_tlist = transformUpdateTargetList(mcx, pstate, &mwc.targetList)?;
             }
             CmdType::CMD_DELETE | CmdType::CMD_NOTHING => {}
-            other => panic!("unknown action in MERGE WHEN clause: {other:?}"),
+            other => types_error::elog_error!("unknown action in MERGE WHEN clause: {other:?}"),
         }
 
         let action = Node::mk(

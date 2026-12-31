@@ -518,7 +518,7 @@ pub fn fc_int8_accum_inv(_flinfo: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) ->
             crate::aggregates::do_numeric_discard(&mut *state, agg_mcx, img.num())?
         };
         if !ok {
-            panic!("do_numeric_discard failed unexpectedly");
+            types_error::elog_error!("do_numeric_discard failed unexpectedly");
         }
     }
     Ok(Datum::from_usize(state as usize))

@@ -782,7 +782,7 @@ pub fn DefineRelation<'mcx>(
                     let adbin =
                         pg_attrdef::GetAttrDefaultBin(mcx, parent_oid, (i + 1) as AttrNumber)?
                             .unwrap_or_else(|| {
-                                panic!("default expression not found for attribute {}", i + 1)
+                                types_error::elog_error!("default expression not found for attribute {}", i + 1)
                             });
                     let raw = readfuncs::stringToNode(mcx, &adbin)?;
                     let (expr, found_whole_row) = rewrite_manip::map_variable_attnos(

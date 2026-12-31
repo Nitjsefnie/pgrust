@@ -271,7 +271,7 @@ pub fn AlterDomain<'mcx>(
             &stmt.typeName,
             stmt.name.expect("constraint name"),
         ),
-        other => panic!("unrecognized alter domain type: {other}"),
+        other => types_error::elog_error!("unrecognized alter domain type: {other}"),
     }
 }
 
@@ -629,7 +629,7 @@ fn AlterDomainValidateConstraint<'mcx>(
     let conbin_datum = unsafe {
         types_tuple::heap_getattr(tup, Anum_pg_constraint_conbin as i32, desc, &mut isnull)
     };
-    assert!(!isnull, "null conbin for constraint \"{constr_name}\"");
+    types_error::elog_assert!(!isnull, "null conbin for constraint \"{constr_name}\"");
     let p = conbin_datum.as_usize() as *const u8;
     // SAFETY: live text varlena image through its extent.
     let image = unsafe { core::slice::from_raw_parts(p, types_tuple::varatt::varsize_any(p)) };

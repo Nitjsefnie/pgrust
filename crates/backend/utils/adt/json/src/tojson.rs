@@ -277,7 +277,7 @@ pub fn json_encode_datetime_tz(
                 )
             }
         }
-        other => panic!("unknown jsonb value datetime type oid {other}"),
+        other => types_error::elog_error!("unknown jsonb value datetime type oid {other}"),
     };
     Ok(len)
 }
@@ -369,7 +369,7 @@ pub fn datum_to_json_internal(
             let image = unsafe { types_fmgr::datum_varlena_packed(d, mcx)? };
             result.append_bytes(image.data())
         }
-        Jsonb | Null => panic!("datum_to_json_internal: unexpected category"),
+        Jsonb | Null => types_error::elog_error!("datum_to_json_internal: unexpected category"),
         Other => {
             if matches!(cat.outfuncoid, F_TEXTOUT | F_VARCHAROUT | F_BPCHAROUT) {
                 let image = detoast_datum(mcx, val)?;

@@ -442,13 +442,13 @@ pub fn slot_getmissingattrs(base: &mut SlotBase<'_>, start_attnum: i32, last_att
 #[cold]
 #[inline(never)]
 fn invalid_attnum(attnum: i32) -> ! {
-    panic!("invalid attribute number {attnum}")
+    types_error::elog_error!("invalid attribute number {attnum}")
 }
 
 #[cold]
 #[inline(never)]
 fn virtual_getsomeattrs() -> ! {
-    panic!("getsomeattrs is not required to be called on a virtual tuple table slot")
+    types_error::elog_error!("getsomeattrs is not required to be called on a virtual tuple table slot")
 }
 
 // The missing-attr pad leaves at entry: a call after the walk would pin

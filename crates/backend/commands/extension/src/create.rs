@@ -382,7 +382,7 @@ pub fn CreateExtension<'mcx>(
                 d_cascade = Some(defel);
                 cascade = explain::defGetBoolean(defel)?;
             }
-            other => panic!("unrecognized option: {other}"),
+            other => types_error::elog_error!("unrecognized option: {other}"),
         }
     }
 

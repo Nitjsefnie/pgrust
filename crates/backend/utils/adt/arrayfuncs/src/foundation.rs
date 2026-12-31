@@ -164,7 +164,7 @@ pub fn varsize_any(p: *const u8) -> usize {
                 1 => 8,          // VARTAG_INDIRECT
                 2 | 3 => 8,      // VARTAG_EXPANDED_RO/RW
                 18 => 16,        // VARTAG_ONDISK
-                other => panic!("unrecognized TOAST vartag {other}"),
+                other => types_error::elog_error!("unrecognized TOAST vartag {other}"),
             }
         } else if b0 & 0x01 != 0 {
             (b0 as usize >> 1) & 0x7F

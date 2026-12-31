@@ -174,7 +174,7 @@ pub fn process_equivalence<'mcx>(
             ec.ec_max_security = ec.ec_max_security.max(security_level);
         }
         (Some(e1), Some(e2)) => {
-            assert!(!run.root.ec_merging_done, "too late to merge equivalence classes");
+            types_error::elog_assert!(!run.root.ec_merging_done, "too late to merge equivalence classes");
             let (members2, sources2, derives2, relids2, has_const2, min2, max2) = {
                 let ec = run.root.ec_mut(e2);
                 (
@@ -665,7 +665,7 @@ pub fn get_eclass_for_sort_expr<'mcx>(
     }
 
     let has_volatile = clauses::contain_volatile_functions(expr)?;
-    assert!(!(has_volatile && sortref == 0), "volatile EquivalenceClass has no sortref");
+    types_error::elog_assert!(!(has_volatile && sortref == 0), "volatile EquivalenceClass has no sortref");
 
     let mut ec = EquivalenceClass::new(mcx);
     ec.ec_opfamilies = opfamilies;

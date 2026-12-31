@@ -186,7 +186,7 @@ pub fn CheckIndexCompatible<'mcx>(
     };
     let notnull = |anum: i32| -> PgResult<Datum> {
         let (d, isnull) = SysCacheGetAttr(INDEXRELID, &tup, anum)?;
-        assert!(!isnull, "unexpected NULL pg_index column {anum}");
+        types_error::elog_assert!(!isnull, "unexpected NULL pg_index column {anum}");
         Ok(d)
     };
     let (_, pred_null) = SysCacheGetAttr(INDEXRELID, &tup, Anum_pg_index_indpred)?;

@@ -216,7 +216,7 @@ pub fn add_generated_extra_updated_cols<'mcx>(
                 .find(|d| d.adnum == (i + 1) as i16)
                 .and_then(|d| d.adbin.as_ref())
                 .unwrap_or_else(|| {
-                    panic!(
+                    types_error::elog_error!(
                         "no generation expression found for column number {} of table \"{}\"",
                         i + 1,
                         String::from_utf8_lossy(rel.rd_rel.relname.name_str())
@@ -301,7 +301,7 @@ fn exec_compute_stored_generated_impl<'mcx, const ROW: bool>(
                 .find(|d| d.adnum == (i + 1) as i16)
                 .and_then(|d| d.adbin.as_ref())
                 .unwrap_or_else(|| {
-                    panic!(
+                    types_error::elog_error!(
                         "no generation expression found for column number {} of table \"{}\"",
                         i + 1,
                         String::from_utf8_lossy(rel.rd_rel.relname.name_str())
@@ -661,7 +661,7 @@ fn build_generation_expression<'mcx>(
         .find(|d| d.adnum == attrno as i16)
         .and_then(|d| d.adbin.as_ref())
         .unwrap_or_else(|| {
-            panic!(
+            types_error::elog_error!(
                 "no generation expression found for column number {} of table \"{}\"",
                 attrno,
                 String::from_utf8_lossy(rel.rd_rel.relname.name_str())

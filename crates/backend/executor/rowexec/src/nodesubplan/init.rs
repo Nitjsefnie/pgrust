@@ -43,7 +43,7 @@ pub(crate) fn exec_init_sub_plan_expr<'mcx>(
         .es_subplanstates
         .get((subplan.plan_id - 1) as usize)
         .unwrap_or_else(|| {
-            panic!(
+            types_error::elog_error!(
                 "subplan \"{}\" was not initialized",
                 subplan.plan_name.unwrap_or("?")
             )

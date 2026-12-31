@@ -231,7 +231,7 @@ pub(super) fn examine_quals<'mcx>(
         // the BTORDER_PROC shim (live via mj_compare's per-tuple mcx).
         let (op_strategy, lefttype, righttype) =
             lsyscache::amop::get_op_opfamily_properties(op.opno, opfamily, false)?;
-        assert!(
+        types_error::elog_assert!(
             op_strategy == lsyscache::COMPARE_EQ,
             "cannot merge using non-equality operator {}",
             op.opno

@@ -166,7 +166,7 @@ fn infix<'mcx>(
                         out.v.extend_from_slice(b" <-> ");
                     }
                 }
-                other => panic!("unrecognized operator type: {other}"),
+                other => types_error::elog_error!("unrecognized operator type: {other}"),
             }
             out.v.extend_from_slice(&nrm.v);
             if need_paren {

@@ -1872,7 +1872,7 @@ fn distribute_qual_to_rels<'mcx>(
                 return Ok(());
             }
         }
-        panic!("failed to postpone qual containing lateral reference");
+        types_error::elog_error!("failed to postpone qual containing lateral reference");
     }
     assert!(
         crate::relnode::relids_is_unset(ojscope) || relids_is_subset(&relids, ojscope),

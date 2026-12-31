@@ -160,7 +160,7 @@ impl<'a, 'mcx> NodeWalker<'mcx> for PullVarattnos<'a, 'mcx> {
             return Ok(false);
         }
         if node.node_tag() == NodeTag::T_Query {
-            panic!("pull_varattnos: unexpected unplanned Query subtree");
+            types_error::elog_error!("pull_varattnos: unexpected unplanned Query subtree");
         }
         expression_tree_walker(node, self)
     }
@@ -1068,7 +1068,7 @@ fn alias_relid_set<'mcx>(
                 }
             }
             let jtnode =
-                jtnode.unwrap_or_else(|| panic!("could not find join node {rti}"));
+                jtnode.unwrap_or_else(|| types_error::elog_error!("could not find join node {rti}"));
             join_relids_no_inner(mcx, jtnode, &mut out)?;
         } else {
             out.add_member(mcx, rti)?;
@@ -1386,7 +1386,7 @@ fn adjust_standard_join_alias_expression<'mcx>(
             }
             Ok(())
         }
-        t => panic!("adjust_standard_join_alias_expression: unexpected {t:?}"),
+        t => types_error::elog_error!("adjust_standard_join_alias_expression: unexpected {t:?}"),
     }
 }
 

@@ -141,13 +141,13 @@ pub fn AggregateCreate<'mcx>(
     let mut fnArgs = [InvalidOid; FUNC_MAX_ARGS];
 
     if a.agg_name.is_empty() {
-        panic!("no aggregate name supplied");
+        types_error::elog_error!("no aggregate name supplied");
     }
     if a.transfn_name.is_nil() {
-        panic!("aggregate must have a transition function");
+        types_error::elog_error!("aggregate must have a transition function");
     }
     if numDirectArgs < 0 || numDirectArgs > numArgs {
-        panic!("incorrect number of direct arguments for aggregate");
+        types_error::elog_error!("incorrect number of direct arguments for aggregate");
     }
     if numArgs > FUNC_MAX_ARGS as i32 - 1 {
         return Err(err(

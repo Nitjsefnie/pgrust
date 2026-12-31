@@ -91,7 +91,7 @@ fn get_json_encoding_const<'mcx>(mcx: Mcx<'mcx>, format: &JsonFormat) -> PgResul
         JsonEncoding::JS_ENC_UTF16 => "UTF16",
         JsonEncoding::JS_ENC_UTF32 => "UTF32",
         JsonEncoding::JS_ENC_UTF8 => "UTF8",
-        other => panic!("invalid JSON encoding: {}", other as i32),
+        other => types_error::elog_error!("invalid JSON encoding: {}", other as i32),
     };
     let mut block = [0u8; 64];
     block[..enc.len()].copy_from_slice(enc.as_bytes());

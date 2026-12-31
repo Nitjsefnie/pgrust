@@ -264,7 +264,7 @@ pub fn ts_phrase_execute<'mcx>(
                     ))
                 }
             }
-            other => panic!("unrecognized operator: {other}"),
+            other => types_error::elog_error!("unrecognized operator: {other}"),
         },
     }
 }
@@ -330,7 +330,7 @@ fn ts_execute_recurse<'mcx>(
                     }
                 }
             }),
-            other => panic!("unrecognized operator: {other}"),
+            other => types_error::elog_error!("unrecognized operator: {other}"),
         },
     }
 }
@@ -465,7 +465,7 @@ fn ts_execute_locations_recurse<'mcx>(
                 }
                 Ok(false)
             }
-            other => panic!("unrecognized operator: {other}"),
+            other => types_error::elog_error!("unrecognized operator: {other}"),
         },
     }
 }

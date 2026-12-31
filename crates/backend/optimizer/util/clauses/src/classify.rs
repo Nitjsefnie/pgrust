@@ -810,7 +810,7 @@ impl<'mcx> NodeWalker<'mcx> for FindWindowFuncs<'_, 'mcx> {
     fn visit(&mut self, node: Node<'mcx>) -> PgResult<bool> {
         if node.node_tag() == NodeTag::T_WindowFunc {
             let winref = node.as_window_func().unwrap().winref;
-            assert!(
+            types_error::elog_assert!(
                 winref <= self.lists.max_win_ref,
                 "WindowFunc contains out-of-range winref {winref}"
             );
@@ -1158,8 +1158,7 @@ pub type MultiBitmapset<'mcx> = mcx::PgVec<'mcx, Bitmapset<'mcx>>;
 #[cold]
 #[inline(never)]
 fn negative_mbms_index() -> ! {
-    // C divergence: elog(ERROR, "negative multibitmapset member index not allowed").
-    panic!("negative multibitmapset member index not allowed");
+    types_error::elog_error!("negative multibitmapset member index not allowed");
 }
 
 pub fn mbms_add_member<'mcx>(

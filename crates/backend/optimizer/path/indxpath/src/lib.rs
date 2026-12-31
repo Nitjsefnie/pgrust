@@ -1031,7 +1031,7 @@ fn expand_indexqual_rowcompare<'mcx>(
         op_strategy = match op_strategy {
             s if s == BTLessStrategyNumber as i32 => BTLessEqualStrategyNumber as i32,
             s if s == BTGreaterStrategyNumber as i32 => BTGreaterEqualStrategyNumber as i32,
-            other => panic!("unexpected strategy number {other}"),
+            other => types_error::elog_error!("unexpected strategy number {other}"),
         };
         let mut ops = PgVec::new_in(mcx);
         for k in 0..matching_cols {
@@ -2132,7 +2132,7 @@ impl<'mcx> nodes_core::NodeWalker<'mcx> for CollectVarattnos<'_, '_> {
             }
             return Ok(false);
         }
-        assert!(
+        types_error::elog_assert!(
             node.node_tag() != NodeTag::T_Query,
             "pull_varattnos: unexpected unplanned Query subtree"
         );

@@ -248,7 +248,7 @@ fn epq_markrestore_noop(estate: &EStateData<'_>, scanrelid: u32, what: &str) -> 
         .expect("EPQ active with installed relsubs");
     let idx = (scanrelid - 1) as usize;
     if subs.relsubs_slot[idx].is_some() || subs.relsubs_rowmark[idx].is_some() {
-        assert!(
+        types_error::elog_assert!(
             subs.relsubs_done[idx],
             "unexpected {what} call in EPQ recheck"
         );

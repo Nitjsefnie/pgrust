@@ -85,7 +85,7 @@ fn recurse_set_operations<'mcx>(
         let child_tlist = run.processed_tlist();
         let idx = run.pop_root_to_rel_subroot();
         run.root.rel_mut(rel).subroot_idx = Some(idx);
-        assert!(
+        types_error::elog_assert!(
             run.root.plan_params.is_empty(),
             "unexpected outer reference in set operation subquery"
         );
@@ -148,7 +148,7 @@ fn recurse_set_operations<'mcx>(
         postprocess_setop_rel(run, rel)?;
         Ok((rel, tlist, trivial))
     } else {
-        panic!("recurse_set_operations (prepunion.c): unrecognized node {:?}", set_op.node_tag());
+        types_error::elog_error!("recurse_set_operations (prepunion.c): unrecognized node {:?}", set_op.node_tag());
     }
 }
 
@@ -559,7 +559,7 @@ fn generate_recursion_path<'mcx>(
     refnames_tlist: &NodeList<'mcx>,
 ) -> PgResult<(RelId, NodeList<'mcx>)> {
     let mcx = run.mcx;
-    assert!(op.op == SetOperation::SETOP_UNION, "only UNION queries can be recursive");
+    types_error::elog_assert!(op.op == SetOperation::SETOP_UNION, "only UNION queries can be recursive");
     debug_assert!(run.root.wt_param_id >= 0);
 
     let (lrel, lpath_tlist, ltrivial) = recurse_set_operations(
@@ -745,7 +745,7 @@ fn generate_nonunion_paths<'mcx>(
         (SetOperation::SETOP_INTERSECT, true) => SETOPCMD_INTERSECT_ALL,
         (SetOperation::SETOP_EXCEPT, false) => SETOPCMD_EXCEPT,
         (SetOperation::SETOP_EXCEPT, true) => SETOPCMD_EXCEPT_ALL,
-        (other, _) => panic!("unrecognized set op: {other:?}"),
+        (other, _) => types_error::elog_error!("unrecognized set op: {other:?}"),
     };
 
     if can_hash {

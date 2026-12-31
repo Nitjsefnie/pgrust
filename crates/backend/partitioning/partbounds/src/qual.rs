@@ -67,7 +67,7 @@ pub fn get_qual_from_partbound<'mcx>(
             assert!(spec.strategy == PARTITION_STRATEGY_RANGE || spec.is_default);
             get_qual_for_range(mcx, key, part_oids, spec, false)
         }
-        other => panic!("unexpected partition strategy: {}", other as char),
+        other => types_error::elog_error!("unexpected partition strategy: {}", other as char),
     }
 }
 
@@ -124,7 +124,7 @@ fn make_key_var<'mcx>(mcx: Mcx<'mcx>, key: &PartitionKeyData, i: usize) -> PgRes
             .partexprs
             .iter()
             .nth(exprno)
-            .unwrap_or_else(|| panic!("wrong number of partition key expressions"));
+            .unwrap_or_else(|| types_error::elog_error!("wrong number of partition key expressions"));
         // copyObject: qual trees outlive this call and must not alias the
         // cache's partexprs.
         return copyfuncs::copy_object(mcx, expr);
@@ -315,7 +315,7 @@ fn make_partition_op_expr<'mcx>(
             };
             make_opclause(mcx, operoid, arg1, a2, key.partcollation[keynum])
         }
-        other => panic!("make_partition_op_expr: unexpected strategy {}", other as char),
+        other => types_error::elog_error!("make_partition_op_expr: unexpected strategy {}", other as char),
     }
 }
 
@@ -537,7 +537,7 @@ unsafe fn detoast_text_to_str<'mcx>(mcx: ::mcx::Mcx<'mcx>, p: *const u8) -> &'mc
 
 pub fn read_boundspec<'mcx>(mcx: Mcx<'mcx>, relid: Oid) -> PgResult<&'mcx PartitionBoundSpec<'mcx>> {
     Ok(read_boundspec_opt(mcx, relid)?
-        .unwrap_or_else(|| panic!("missing relpartbound for relation {relid}")))
+        .unwrap_or_else(|| types_error::elog_error!("missing relpartbound for relation {relid}")))
 }
 
 // partbounds.c:4317 `elog(ERROR, "cache lookup failed for relation %u")` on
@@ -573,7 +573,7 @@ pub fn read_boundspec_opt<'mcx>(
     cache_syscache::ReleaseSysCache(tuple);
     Ok(Some(
         node.as_variant::<PartitionBoundSpec>()
-            .unwrap_or_else(|| panic!("expected PartitionBoundSpec")),
+            .unwrap_or_else(|| types_error::elog_error!("expected PartitionBoundSpec")),
     ))
 }
 

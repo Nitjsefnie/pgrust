@@ -112,7 +112,7 @@ where
         PARTITION_STRATEGY_RANGE => {
             merge_range_bounds(mcx, partnatts, cmp, outer, inner, jointype)
         }
-        other => panic!("partition_bounds_merge: unexpected strategy {}", other as char),
+        other => types_error::elog_error!("partition_bounds_merge: unexpected strategy {}", other as char),
     }
 }
 
@@ -1117,7 +1117,7 @@ fn get_merged_range_bounds<'a, 'm>(
             *merged_lb = if lb_cmpval < 0 { *outer_lb } else { *inner_lb };
             *merged_ub = if ub_cmpval > 0 { *outer_ub } else { *inner_ub };
         }
-        other => panic!("unrecognized join type: {other}"),
+        other => types_error::elog_error!("unrecognized join type: {other}"),
     }
 }
 

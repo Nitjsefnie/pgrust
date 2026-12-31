@@ -29,7 +29,7 @@ pub(crate) fn scan_domain_check_constraints<'mcx>(
         let conname = crate::name_from(tup, crate::req(td, tup, Anum_pg_constraint_conname)?);
         let (conbin, isnull) = crate::getattr(td, tup, Anum_pg_constraint_conbin);
         if isnull {
-            panic!(
+            types_error::elog_error!(
                 "domain constraint \"{}\" has NULL conbin",
                 String::from_utf8_lossy(conname.name_str())
             );

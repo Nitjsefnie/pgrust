@@ -508,7 +508,7 @@ fn set_path_rec<'mcx>(
             }
             ps.push(r, v)
         }
-        _ => panic!("unrecognized iterator result: {r:?}"),
+        _ => types_error::elog_error!("unrecognized iterator result: {r:?}"),
     }
 }
 

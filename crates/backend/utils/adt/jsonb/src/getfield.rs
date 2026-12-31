@@ -33,7 +33,7 @@ pub fn value_as_text<'mcx>(
             jsonb_to_cstring_into(mcx, &mut out, c, c.len() + 4)?;
             varlena::cstring_to_text(mcx, out.as_bytes()).map(Some)
         }
-        _ => panic!("unrecognized jsonb type"),
+        _ => types_error::elog_error!("unrecognized jsonb type"),
     }
 }
 

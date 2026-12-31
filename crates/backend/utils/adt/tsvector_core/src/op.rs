@@ -438,7 +438,7 @@ pub fn tsquery_requires_match(q: TsQueryRef<'_>, idx: usize) -> PgResult<bool> {
                 tsquery_requires_match(q, idx + opr.left as usize)?
                     && tsquery_requires_match(q, idx + 1)?
             }
-            other => panic!("unrecognized operator: {other}"),
+            other => types_error::elog_error!("unrecognized operator: {other}"),
         },
     })
 }

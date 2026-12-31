@@ -189,7 +189,7 @@ impl<'mcx> JsonTableExecContext<'mcx> {
             *right = r;
             Ok(ix)
         } else {
-            panic!("invalid JsonTablePlan {:?}", plan.node_tag());
+            types_error::elog_error!("invalid JsonTablePlan {:?}", plan.node_tag());
         }
     }
 

@@ -442,7 +442,7 @@ fn populate_scalar(
                 JsonbItem::Binary(c) => {
                     crate::io::jsonb_to_cstring_into(mcx, &mut buf, c, c.len() + 4)?
                 }
-                other => panic!("unrecognized jsonb type: {}", other.type_ord()),
+                other => types_error::elog_error!("unrecognized jsonb type: {}", other.type_ord()),
             }
         }
     }
@@ -1318,7 +1318,7 @@ fn jsonb_unquote<'r>(mcx: Mcx<'r>, payload: &[u8]) -> PgResult<PgVec<'r, u8>> {
             mcx::vec_append_bytes(&mut v, b"null")?;
             Ok(v)
         }
-        Some(other) => panic!("unrecognized jsonb value type {}", other.type_ord()),
+        Some(other) => types_error::elog_error!("unrecognized jsonb value type {}", other.type_ord()),
         None => {
             let mut out = StringInfo::new_in(mcx)?;
             crate::io::jsonb_to_cstring_into(mcx, &mut out, payload, payload.len() + 4)?;

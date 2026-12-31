@@ -114,7 +114,7 @@ fn gimme_gene(state: &mut GeqoState, edge: Edge, edge_table: &[Edge]) -> Gene {
             minimum_edges = unused;
             minimum_count = 1;
         } else if minimum_count == -1 {
-            panic!("minimum_count not set");
+            types_error::elog_error!("minimum_count not set");
         } else if unused == minimum_edges {
             minimum_count += 1;
         }
@@ -131,7 +131,7 @@ fn gimme_gene(state: &mut GeqoState, edge: Edge, edge_table: &[Edge]) -> Gene {
             }
         }
     }
-    panic!("neither shared nor minimum number nor random edge found");
+    types_error::elog_error!("neither shared nor minimum number nor random edge found");
 }
 
 // Pick a replacement city when the tour hits a dead end.
@@ -188,5 +188,5 @@ fn edge_failure(
             }
         }
     }
-    panic!("no edge found");
+    types_error::elog_error!("no edge found");
 }

@@ -333,7 +333,7 @@ impl<'mcx> JsonbBuildState<'mcx> {
                 match &parent.val {
                     JsonbValue::Array { .. } => self.push_elem(val)?,
                     JsonbValue::Object { .. } => self.push_value(val),
-                    _ => panic!("invalid jsonb container type"),
+                    _ => types_error::elog_error!("invalid jsonb container type"),
                 }
                 Ok(None)
             }
@@ -580,7 +580,7 @@ fn convert_scalar(
         }
         JsonbValue::Bool(true) => *header = JENTRY_ISBOOL_TRUE,
         JsonbValue::Bool(false) => *header = JENTRY_ISBOOL_FALSE,
-        _ => panic!("invalid jsonb scalar type"),
+        _ => types_error::elog_error!("invalid jsonb scalar type"),
     }
     Ok(())
 }

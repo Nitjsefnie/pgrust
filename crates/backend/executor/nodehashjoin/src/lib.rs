@@ -281,7 +281,7 @@ where
                 }
                 node.hj_JoinState = HJ_NEED_NEW_OUTER;
             }
-            other => panic!("ExecHashJoin (nodeHashjoin.c): unrecognized state {other}"),
+            other => types_error::elog_error!("ExecHashJoin (nodeHashjoin.c): unrecognized state {other}"),
         }
     }
 }
@@ -347,7 +347,7 @@ fn new_batch<'mcx>(
         .take();
     if let Some(mut inner_file) = inner_file {
         if inner_file.seek(0, 0, ::fd::buffile::SEEK_SET)? != 0 {
-            panic!("could not rewind hash-join temporary file");
+            types_error::elog_error!("could not rewind hash-join temporary file");
         }
         let hslot = hash_state.hash_tuple_slot;
         let ecxt = hash_state.ps_ExprContext;
@@ -376,7 +376,7 @@ fn new_batch<'mcx>(
     let table = hash_state.table.as_mut().expect("hash table built");
     if let Some(f) = table.outer_batch_file[curbatch as usize].as_mut() {
         if f.seek(0, 0, ::fd::buffile::SEEK_SET)? != 0 {
-            panic!("could not rewind hash-join temporary file");
+            types_error::elog_error!("could not rewind hash-join temporary file");
         }
     }
     Ok(true)

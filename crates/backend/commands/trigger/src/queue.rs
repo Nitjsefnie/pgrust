@@ -639,7 +639,7 @@ fn stmt_cmd_type(op: u32) -> CmdType {
         TRIGGER_EVENT_INSERT => CmdType::CMD_INSERT,
         TRIGGER_EVENT_UPDATE => CmdType::CMD_UPDATE,
         TRIGGER_EVENT_DELETE => CmdType::CMD_DELETE,
-        other => panic!("stmt_cmd_type: unexpected trigger event {other:#x}"),
+        other => types_error::elog_error!("stmt_cmd_type: unexpected trigger event {other:#x}"),
     }
 }
 

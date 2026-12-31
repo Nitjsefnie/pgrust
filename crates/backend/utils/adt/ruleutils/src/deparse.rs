@@ -726,7 +726,7 @@ pub(crate) fn get_rule_expr<'mcx>(
                     ctx.buf.push_str(" TO ");
                     get_range_partbound_string(&spec.upperdatums, ctx)?;
                 }
-                other => panic!("unrecognized partition strategy: {other}"),
+                other => types_error::elog_error!("unrecognized partition strategy: {other}"),
             }
             Ok(())
         }
@@ -876,7 +876,7 @@ fn get_json_constructor<'mcx>(
         JC::JSCTOR_JSON_PARSE => "JSON",
         JC::JSCTOR_JSON_SCALAR => "JSON_SCALAR",
         JC::JSCTOR_JSON_SERIALIZE => "JSON_SERIALIZE",
-        other => panic!("invalid JsonConstructorType {other:?}"),
+        other => types_error::elog_error!("invalid JsonConstructorType {other:?}"),
     };
     ctx.buf.push_str(funcname);
     ctx.buf.push('(');
@@ -910,7 +910,7 @@ fn get_json_agg_constructor<'mcx>(
             // swapped and re-enters get_json_constructor; the Rust deparses
             // the unchanged ctor against the resolved func directly.
             if node.as_aggref().is_none() && node.as_window_func().is_none() {
-                panic!("JSON aggregate constructor does not point to an Aggref or WindowFunc");
+                types_error::elog_error!("JSON aggregate constructor does not point to an Aggref or WindowFunc");
             }
             get_json_agg_constructor_func(ctor, node, ctx, funcname, is_json_objectagg)
         });
@@ -929,7 +929,7 @@ fn get_json_agg_constructor_func<'mcx>(
 ) -> PgResult<()> {
     let Some(aggref) = func.as_aggref() else {
         let Some(wfunc) = func.as_window_func() else {
-            panic!("invalid JsonConstructorExpr underlying node type: {:?}", func.node_tag());
+            types_error::elog_error!("invalid JsonConstructorExpr underlying node type: {:?}", func.node_tag());
         };
         return get_windowfunc_expr_helper(wfunc, ctx, Some((ctor, funcname, is_json_objectagg)));
     };
@@ -1030,7 +1030,7 @@ fn get_json_expr<'mcx>(
         JSON_EXISTS_OP => "JSON_EXISTS(",
         JSON_QUERY_OP => "JSON_QUERY(",
         JSON_VALUE_OP => "JSON_VALUE(",
-        JSON_TABLE_OP => panic!("unrecognized JsonExpr op"),
+        JSON_TABLE_OP => types_error::elog_error!("unrecognized JsonExpr op"),
     });
     get_rule_expr(jexpr.formatted_expr.expect("formatted_expr"), ctx, showimplicit)?;
     ctx.buf.push_str(", ");
@@ -1342,7 +1342,7 @@ pub(crate) fn get_variable<'mcx>(
 ) -> PgResult<Option<String>> {
     let netlevelsup = (var.varlevelsup + levelsup) as usize;
     if netlevelsup >= ctx.namespaces.len() {
-        panic!("bogus varlevelsup: {} offset {levelsup}", var.varlevelsup);
+        types_error::elog_error!("bogus varlevelsup: {} offset {levelsup}", var.varlevelsup);
     }
     let dpns = Rc::clone(&ctx.namespaces[netlevelsup]);
     let plan_active = dpns.plan.borrow().plan.is_some();
@@ -1409,7 +1409,7 @@ pub(crate) fn get_variable<'mcx>(
 
     if rte.rtekind == RTEKind::RTE_JOIN && rte.alias.is_none() {
         if rte.joinaliasvars.is_nil() {
-            panic!("cannot decompile join alias var in plan tree");
+            types_error::elog_error!("cannot decompile join alias var in plan tree");
         }
         if attnum > 0 {
             let aliasvar = rte.joinaliasvars.nth(attnum as usize - 1);
@@ -2143,13 +2143,13 @@ fn get_windowfunc_expr_helper<'mcx>(
                 }
             }
         }
-        panic!("could not find window clause for winref {}", wfunc.winref);
+        types_error::elog_error!("could not find window clause for winref {}", wfunc.winref);
     };
     let wc = wclauses
         .iter()
         .map(|n| n.as_window_clause().expect("windowClause entry"))
         .find(|wc| wc.winref == wfunc.winref)
-        .unwrap_or_else(|| panic!("could not find window clause for winref {}", wfunc.winref));
+        .unwrap_or_else(|| types_error::elog_error!("could not find window clause for winref {}", wfunc.winref));
     match wc.name {
         Some(name) => ctx.buf.push_str(&quote_identifier(name)),
         None => {
@@ -2950,7 +2950,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
 
     let netlevelsup = (var.varlevelsup + levelsup) as usize;
     if netlevelsup >= ctx.namespaces.len() {
-        panic!("bogus varlevelsup: {} offset {levelsup}", var.varlevelsup);
+        types_error::elog_error!("bogus varlevelsup: {} offset {levelsup}", var.varlevelsup);
     }
     let dpns = Rc::clone(&ctx.namespaces[netlevelsup]);
     let plan_active = dpns.plan.borrow().plan.is_some();
@@ -2966,7 +2966,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
         let ps = dpns.plan.borrow();
         if varno == types_nodes::primnodes::OUTER_VAR && ps.outer_tlist.is_some() {
             let tle = crate::plan::get_tle_by_resno(ps.outer_tlist.unwrap(), varattno)
-                .unwrap_or_else(|| panic!("bogus varattno for OUTER_VAR var: {varattno}"));
+                .unwrap_or_else(|| types_error::elog_error!("bogus varattno for OUTER_VAR var: {varattno}"));
             debug_assert!(netlevelsup == 0);
             let outer = ps.outer_plan.unwrap();
             drop(ps);
@@ -2977,7 +2977,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
         }
         if varno == types_nodes::primnodes::INNER_VAR && ps.inner_tlist.is_some() {
             let tle = crate::plan::get_tle_by_resno(ps.inner_tlist.unwrap(), varattno)
-                .unwrap_or_else(|| panic!("bogus varattno for INNER_VAR var: {varattno}"));
+                .unwrap_or_else(|| types_error::elog_error!("bogus varattno for INNER_VAR var: {varattno}"));
             debug_assert!(netlevelsup == 0);
             let inner = ps.inner_plan.unwrap();
             drop(ps);
@@ -2988,12 +2988,12 @@ pub(crate) fn get_name_for_var_field<'mcx>(
         }
         if varno == types_nodes::primnodes::INDEX_VAR && ps.index_tlist.is_some() {
             let tle = crate::plan::get_tle_by_resno(ps.index_tlist.unwrap(), varattno)
-                .unwrap_or_else(|| panic!("bogus varattno for INDEX_VAR var: {varattno}"));
+                .unwrap_or_else(|| types_error::elog_error!("bogus varattno for INDEX_VAR var: {varattno}"));
             debug_assert!(netlevelsup == 0);
             drop(ps);
             return get_name_for_var_field(tle.expr, fieldno, levelsup, ctx);
         }
-        panic!("bogus varno: {varno}");
+        types_error::elog_error!("bogus varno: {varno}");
     };
 
     if attnum == 0 {
@@ -3011,7 +3011,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
                     .find(|tle| tle.resno == attnum);
                 let ste = match ste {
                     Some(s) if !s.resjunk => s,
-                    _ => panic!(
+                    _ => types_error::elog_error!(
                         "subquery {} does not have attribute {attnum}",
                         rte.eref.and_then(|e| e.aliasname).unwrap_or("")
                     ),
@@ -3041,7 +3041,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
                     ps.inner_tlist.expect("inner_plan implies inner_tlist"),
                     attnum,
                 )
-                .unwrap_or_else(|| panic!("bogus varattno for subquery var: {attnum}"));
+                .unwrap_or_else(|| types_error::elog_error!("bogus varattno for subquery var: {attnum}"));
                 debug_assert!(netlevelsup == 0);
                 let inner = ps.inner_plan.unwrap();
                 drop(ps);
@@ -3053,7 +3053,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
         }
         RTEKind::RTE_JOIN => {
             if rte.joinaliasvars.is_nil() {
-                panic!("cannot decompile join alias var in plan tree");
+                types_error::elog_error!("cannot decompile join alias var in plan tree");
             }
             debug_assert!(attnum > 0 && attnum as usize <= rte.joinaliasvars.len());
             expr = rte.joinaliasvars.nth(attnum as usize - 1);
@@ -3089,7 +3089,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
                     .find(|tle| tle.resno == attnum);
                 let ste = match ste {
                     Some(s) if !s.resjunk => s,
-                    _ => panic!(
+                    _ => types_error::elog_error!(
                         "CTE {} does not have attribute {attnum}",
                         rte.eref.and_then(|e| e.aliasname).unwrap_or("")
                     ),
@@ -3119,7 +3119,7 @@ pub(crate) fn get_name_for_var_field<'mcx>(
                     ps.inner_tlist.expect("inner_plan implies inner_tlist"),
                     attnum,
                 )
-                .unwrap_or_else(|| panic!("bogus varattno for subquery var: {attnum}"));
+                .unwrap_or_else(|| types_error::elog_error!("bogus varattno for subquery var: {attnum}"));
                 debug_assert!(netlevelsup == 0);
                 let inner = ps.inner_plan.unwrap();
                 drop(ps);

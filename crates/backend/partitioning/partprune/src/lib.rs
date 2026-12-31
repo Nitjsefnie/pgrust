@@ -351,7 +351,7 @@ pub fn get_matching_list_bounds<'mcx, B: BoundInfo>(
             }
             maxoff = off;
         }
-        other => panic!("invalid strategy number {other}"),
+        other => types_error::elog_error!("invalid strategy number {other}"),
     }
 
     debug_assert!(minoff >= 0 && maxoff >= 0);
@@ -483,7 +483,7 @@ pub fn get_matching_range_bounds<'mcx, B: BoundInfo>(
                 maxoff = off + 1;
             }
         }
-        other => panic!("invalid strategy number {other}"),
+        other => types_error::elog_error!("invalid strategy number {other}"),
     }
 
     debug_assert!(minoff >= 0 && minoff <= boundinfo.ndatums());
@@ -539,7 +539,7 @@ pub fn perform_pruning_combine_step<'mcx, B: BoundInfo>(
     match combine_op {
         PARTPRUNE_COMBINE_UNION => {
             for sid in source_stepids {
-                assert!(sid < step_id, "invalid pruning combine step argument");
+                types_error::elog_assert!(sid < step_id, "invalid pruning combine step argument");
                 let sr = step_results[sid as usize]
                     .as_ref()
                     .expect("source step evaluated before combine step");
@@ -551,7 +551,7 @@ pub fn perform_pruning_combine_step<'mcx, B: BoundInfo>(
         PARTPRUNE_COMBINE_INTERSECT => {
             let mut firststep = true;
             for sid in source_stepids {
-                assert!(sid < step_id, "invalid pruning combine step argument");
+                types_error::elog_assert!(sid < step_id, "invalid pruning combine step argument");
                 let sr = step_results[sid as usize]
                     .as_ref()
                     .expect("source step evaluated before combine step");

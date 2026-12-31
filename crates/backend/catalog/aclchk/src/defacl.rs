@@ -308,7 +308,7 @@ fn SetDefaultACL<'mcx>(mcx: Mcx<'mcx>, iacls: &InternalDefaultACL<'_>) -> PgResu
             ObjectType::OBJECT_TYPE => AclObjectType::Type,
             ObjectType::OBJECT_SCHEMA => AclObjectType::Schema,
             ObjectType::OBJECT_LARGEOBJECT => AclObjectType::LargeObject,
-            other => panic!("SetDefaultACL: unrecognized object type {}", other as i32),
+            other => types_error::elog_error!("SetDefaultACL: unrecognized object type {}", other as i32),
         };
         adt_acl::aclcopy(mcx, acldefault(objtype, iacls.roleid).as_slice())?
     } else {
@@ -364,7 +364,7 @@ fn SetDefaultACL<'mcx>(mcx: Mcx<'mcx>, iacls: &InternalDefaultACL<'_>) -> PgResu
             }
             DEFACLOBJ_LARGEOBJECT
         }
-        other => panic!("SetDefaultACL: unrecognized object type {}", other as i32),
+        other => types_error::elog_error!("SetDefaultACL: unrecognized object type {}", other as i32),
     };
 
     let tuple = SearchSysCache3(

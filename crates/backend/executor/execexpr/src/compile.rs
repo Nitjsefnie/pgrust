@@ -2905,7 +2905,7 @@ pub(crate) fn init_expr_rec<'mcx>(
             {
                 // C ExecInitExprRec: must be under a CMD_MERGE ModifyTableState.
                 if !state.allow_merge_support {
-                    panic!("MergeSupportFunc found in non-merge plan node");
+                    types_error::elog_error!("MergeSupportFunc found in non-merge plan node");
                 }
                 let cell = merge_action_cell(state, mcx)?;
                 // 10-byte text image ("INSERT"/"UPDATE"/"DELETE"), 8-aligned.
@@ -3713,7 +3713,7 @@ fn init_subscripting_ref<'mcx>(
     let nupper = sbsref.refupperindexpr.len();
     let nlower = sbsref.reflowerindexpr.len();
     assert!(nupper <= MAXDIM && nlower <= MAXDIM, "too many subscripts");
-    assert!(
+    types_error::elog_assert!(
         nlower == 0 || nupper == nlower,
         "upper and lower index lists are not same length"
     );
@@ -3884,7 +3884,7 @@ fn init_jsonb_subscripting_ref<'mcx>(
     let sbsref = node.as_subscripting_ref().unwrap();
     let is_assignment = sbsref.refassgnexpr.is_some();
     let nupper = sbsref.refupperindexpr.len();
-    assert!(
+    types_error::elog_assert!(
         sbsref.reflowerindexpr.len() == 0,
         "jsonb subscript does not support slices"
     );

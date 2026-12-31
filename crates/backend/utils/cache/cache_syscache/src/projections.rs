@@ -2886,7 +2886,7 @@ fn pg_proc_result_arrays<'mcx>(
         None => None,
         Some(img) => {
             let (ndim, hasnull, nelems, off) = flat_array_meta(&img);
-            assert!(ndim == 1 && !hasnull, "proallargtypes is not a 1-D Oid array or it contains nulls");
+            types_error::elog_assert!(ndim == 1 && !hasnull, "proallargtypes is not a 1-D Oid array or it contains nulls");
             let mut v: PgVec<'mcx, Oid> = mcx::vec_with_capacity_in(mcx, nelems)?;
             for i in 0..nelems {
                 v.push(Oid::from_ne_bytes(img[off + 4 * i..off + 4 * i + 4].try_into().unwrap()));
@@ -2898,7 +2898,7 @@ fn pg_proc_result_arrays<'mcx>(
         None => None,
         Some(img) => {
             let (ndim, hasnull, nelems, off) = flat_array_meta(&img);
-            assert!(ndim == 1 && !hasnull, "proargmodes is not a 1-D char array or it contains nulls");
+            types_error::elog_assert!(ndim == 1 && !hasnull, "proargmodes is not a 1-D char array or it contains nulls");
             let mut v: PgVec<'mcx, i8> = mcx::vec_with_capacity_in(mcx, nelems)?;
             for i in 0..nelems {
                 v.push(img[off + i] as i8);
@@ -2910,7 +2910,7 @@ fn pg_proc_result_arrays<'mcx>(
         None => None,
         Some(img) => {
             let (ndim, hasnull, nelems, mut off) = flat_array_meta(&img);
-            assert!(ndim == 1 && !hasnull, "proargnames is not a 1-D text array or it contains nulls");
+            types_error::elog_assert!(ndim == 1 && !hasnull, "proargnames is not a 1-D text array or it contains nulls");
             let mut v: PgVec<'mcx, PgString<'mcx>> = PgVec::new_in(mcx);
             v.try_reserve_exact(nelems).map_err(|_| mcx.oom(nelems))?;
             for _ in 0..nelems {

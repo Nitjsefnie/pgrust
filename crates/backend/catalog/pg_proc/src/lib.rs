@@ -307,18 +307,18 @@ pub fn ProcedureCreateWithTransforms<'mcx>(
             match m {
                 PROARGMODE_IN | PROARGMODE_INOUT => {
                     if variadicType != InvalidOid {
-                        panic!("variadic parameter must be last");
+                        types_error::elog_error!("variadic parameter must be last");
                     }
                 }
                 PROARGMODE_OUT => {
                     if variadicType != InvalidOid && a.prokind == PROKIND_PROCEDURE {
-                        panic!("variadic parameter must be last");
+                        types_error::elog_error!("variadic parameter must be last");
                     }
                 }
                 PROARGMODE_TABLE => {}
                 PROARGMODE_VARIADIC => {
                     if variadicType != InvalidOid {
-                        panic!("variadic parameter must be last");
+                        types_error::elog_error!("variadic parameter must be last");
                     }
                     variadicType = match allParams[i] {
                         ANYOID => ANYOID,
@@ -327,13 +327,13 @@ pub fn ProcedureCreateWithTransforms<'mcx>(
                         t => {
                             let elem = lsyscache::get_element_type(t)?;
                             if elem == InvalidOid {
-                                panic!("variadic parameter is not an array");
+                                types_error::elog_error!("variadic parameter is not an array");
                             }
                             elem
                         }
                     };
                 }
-                _ => panic!("invalid parameter mode '{}'", m as u8 as char),
+                _ => types_error::elog_error!("invalid parameter mode '{}'", m as u8 as char),
             }
         }
     }

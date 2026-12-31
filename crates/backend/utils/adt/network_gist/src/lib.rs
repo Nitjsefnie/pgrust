@@ -324,7 +324,7 @@ pub fn consistent_checked(
 // registered strategies; behavior unchanged.
 pub fn consistent_internal(key: GkRef<'_>, query: InetRef<'_>, strategy: u16, leaf: bool) -> bool {
     consistent_checked(key, query, strategy, leaf)
-        .unwrap_or_else(|| panic!("unknown strategy for inet GiST"))
+        .unwrap_or_else(|| types_error::elog_error!("unknown strategy for inet GiST"))
 }
 
 

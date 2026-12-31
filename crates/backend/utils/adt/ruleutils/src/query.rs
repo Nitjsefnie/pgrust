@@ -1081,15 +1081,15 @@ fn get_insert_query_def<'mcx>(
     for n in query.rtable.iter() {
         let rte = n.as_range_tbl_entry().expect("rtable entry");
         if rte.rtekind == RTEKind::RTE_SUBQUERY {
-            assert!(select_rte.is_none(), "too many subquery RTEs in INSERT");
+            types_error::elog_assert!(select_rte.is_none(), "too many subquery RTEs in INSERT");
             select_rte = Some(rte);
         }
         if rte.rtekind == RTEKind::RTE_VALUES {
-            assert!(values_rte.is_none(), "too many values RTEs in INSERT");
+            types_error::elog_assert!(values_rte.is_none(), "too many values RTEs in INSERT");
             values_rte = Some(rte);
         }
     }
-    assert!(
+    types_error::elog_assert!(
         select_rte.is_none() || values_rte.is_none(),
         "both subquery and values RTEs in INSERT"
     );
@@ -1946,7 +1946,7 @@ fn get_setop_query<'mcx>(
             }
             Ok(())
         }
-        other => panic!("get_setop_query: unrecognized node type {other:?}"),
+        other => types_error::elog_error!("get_setop_query: unrecognized node type {other:?}"),
     }
 }
 
@@ -1960,7 +1960,7 @@ fn get_sortgroupref_tle<'mcx>(
             return tle;
         }
     }
-    panic!("ORDER/GROUP BY expression not found in targetlist");
+    types_error::elog_error!("ORDER/GROUP BY expression not found in targetlist");
 }
 
 fn get_tablesample_def<'mcx>(
@@ -2362,7 +2362,7 @@ fn get_from_clause_item<'mcx>(
                     PRETTYINDENT_STD,
                     PRETTYINDENT_JOIN,
                 ),
-                other => panic!("unrecognized join type: {other:?}"),
+                other => types_error::elog_error!("unrecognized join type: {other:?}"),
             }
 
             if need_paren_on_right {
@@ -2417,7 +2417,7 @@ fn get_from_clause_item<'mcx>(
             }
             Ok(())
         }
-        other => panic!("get_from_clause_item: unrecognized node type {other:?}"),
+        other => types_error::elog_error!("get_from_clause_item: unrecognized node type {other:?}"),
     }
 }
 

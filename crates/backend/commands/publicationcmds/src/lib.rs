@@ -289,7 +289,7 @@ pub fn ObjectsInPublicationToOids<'mcx>(
                     schemas.push(schemaid);
                 }
             }
-            other => panic!("invalid publication object type {other:?}"),
+            other => types_error::elog_error!("invalid publication object type {other:?}"),
         }
     }
     Ok((rels, schemas))

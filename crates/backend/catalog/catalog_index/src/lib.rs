@@ -280,7 +280,7 @@ fn ConstructTupleDescriptor<'mcx>(
         let colname = indexColNames[i];
         if atnum != 0 {
             if atnum < 0 || atnum as i32 > natts {
-                panic!("invalid column number {atnum}");
+                types_error::elog_error!("invalid column number {atnum}");
             }
             let from = *heapTupDesc.attr(atnum as usize - 1);
             let to = indexTupDesc.attr_mut(i);
@@ -343,7 +343,7 @@ fn ConstructTupleDescriptor<'mcx>(
                 let atttypid = indexTupDesc.attr(i).atttypid;
                 keyType = lsyscache::get_base_element_type(atttypid)?;
                 if keyType == InvalidOid {
-                    panic!("could not get element type of array type {atttypid}");
+                    types_error::elog_error!("could not get element type of array type {atttypid}");
                 }
             }
         }
@@ -863,7 +863,7 @@ pub fn index_create<'mcx>(
             } else if indexInfo.ii_HasExclusion {
                 pg_constraint::CONSTRAINT_EXCLUSION
             } else {
-                panic!("constraint must be PRIMARY, UNIQUE or EXCLUDE");
+                types_error::elog_error!("constraint must be PRIMARY, UNIQUE or EXCLUDE");
             };
             constraintId = index_constraint_create(
                 mcx,
@@ -1043,7 +1043,7 @@ pub fn index_constraint_create<'mcx>(
     if !indexInfo.ii_Expressions.is_nil()
         && constraintType != pg_constraint::CONSTRAINT_EXCLUSION
     {
-        panic!("constraints cannot have index expressions");
+        types_error::elog_error!("constraints cannot have index expressions");
     }
     if constr_flags & INDEX_CONSTR_CREATE_REMOVE_OLD_DEPS != 0 {
         pg_depend::deleteDependencyRecordsForClass(

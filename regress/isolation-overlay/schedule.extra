@@ -633,3 +633,4 @@ test: covering-index-order
 test: stacked-lookups
 test: pgrc-own-handler
 test: refused-once
+test: planner-error-keeps-session

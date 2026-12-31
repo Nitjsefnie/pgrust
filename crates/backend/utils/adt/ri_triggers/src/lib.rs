@@ -875,7 +875,7 @@ fn ri_set<'mcx>(
         (RI_TRIGTYPE_UPDATE, false) => RI_PLAN_SETDEFAULT_ONUPDATE,
         (RI_TRIGTYPE_DELETE, true) => RI_PLAN_SETNULL_ONDELETE,
         (RI_TRIGTYPE_DELETE, false) => RI_PLAN_SETDEFAULT_ONDELETE,
-        _ => panic!("invalid tgkind passed to ri_set"),
+        _ => types_error::elog_error!("invalid tgkind passed to ri_set"),
     };
     let qkey = ri_build_query_key(&riinfo, queryno);
     let qplan = match ri_FetchPreparedPlan(&qkey) {
@@ -887,7 +887,7 @@ fn ri_set<'mcx>(
                     (riinfo.ndelsetcols, &riinfo.confdelsetcols)
                 }
                 RI_TRIGTYPE_DELETE => (riinfo.nkeys, &riinfo.fk_attnums),
-                _ => panic!("invalid tgkind passed to ri_set"),
+                _ => types_error::elog_error!("invalid tgkind passed to ri_set"),
             };
             let mut querybuf = PgString::new_in(mcx);
             let mut queryoids = [InvalidOid; RI_MAX_NUMKEYS];
@@ -1208,7 +1208,7 @@ pub fn RI_Initial_Check<'mcx>(
     let spi_result =
         spi::SPI_execute_snapshot(qplan, &[], &[], Some(snap), None, true, false, 1)?;
     if spi_result != spi::SPI_OK_SELECT {
-        panic!("SPI_execute_snapshot returned {spi_result}");
+        types_error::elog_error!("SPI_execute_snapshot returned {spi_result}");
     }
 
     if spi::SPI_processed() > 0 {
@@ -1350,7 +1350,7 @@ pub fn RI_PartitionRemove_Check<'mcx>(
     let spi_result =
         spi::SPI_execute_snapshot(qplan, &[], &[], Some(snap), None, true, false, 1)?;
     if spi_result != spi::SPI_OK_SELECT {
-        panic!("SPI_execute_snapshot returned {spi_result}");
+        types_error::elog_error!("SPI_execute_snapshot returned {spi_result}");
     }
 
     if spi::SPI_processed() > 0 {
@@ -1516,7 +1516,7 @@ fn ri_LoadConstraintInfo(constraint_oid: Oid) -> PgResult<Rc<RiConstraintInfo>> 
         .ok_or_else(|| cache_lookup_failed("constraint", constraint_oid))?;
     let req = |attno: i32| -> PgResult<Datum> {
         let (d, isnull) = SysCacheGetAttr(CONSTROID, &tup, attno)?;
-        assert!(!isnull, "unexpected null pg_constraint attr {attno}");
+        types_error::elog_assert!(!isnull, "unexpected null pg_constraint attr {attno}");
         Ok(d)
     };
     // ri_triggers.c:2301 elog(ERROR, "constraint %u is not a foreign key constraint").

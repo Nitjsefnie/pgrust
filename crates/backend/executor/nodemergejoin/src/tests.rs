@@ -247,9 +247,11 @@ fn run_right_join(outer_rows: Vec<i32>, inner_rows: Vec<i32>) -> Vec<(Option<i32
 // C has no RIGHT_SEMI merge-join arm (joinpath.c refuses to build one);
 // ExecInitMergeJoin's switch default elogs "unrecognized join type".
 #[test]
-#[should_panic(expected = "unrecognized join type")]
 fn right_semi_is_unrecognized_like_c() {
-    let _ = run_join(JoinType::JOIN_RIGHT_SEMI, vec![Some(1)], vec![Some(1)]);
+    let run = || run_join(JoinType::JOIN_RIGHT_SEMI, vec![Some(1)], vec![Some(1)]);
+    let e = types_error::pg_error_from_panic(std::panic::catch_unwind(run).unwrap_err());
+    let e = e.expect("an error, no panic");
+    assert!(e.message().starts_with("unrecognized join type"));
 }
 
 // C gold (18.3): `select * from o right join i on a=b` with o empty, i=(1),(2) fills every inner

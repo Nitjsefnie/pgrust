@@ -281,7 +281,7 @@ pub fn index_concurrently_create_copy<'mcx>(
                 &keys,
             )?;
             let tup = genam::systable_getnext(mcx, &mut scan)?.unwrap_or_else(|| {
-                panic!(
+                types_error::elog_error!(
                     "cache lookup failed for attribute {} of relation {oldIndexId}",
                     i + 1
                 )
@@ -609,7 +609,7 @@ pub fn index_concurrently_swap<'mcx>(
                     &key,
                 )?;
                 let tup = genam::systable_getnext(mcx, &mut scan)?.unwrap_or_else(|| {
-                    panic!("could not find tuple for constraint {constraintOid}")
+                    types_error::elog_error!("could not find tuple for constraint {constraintOid}")
                 });
                 let (conindid, _) = getattr_null(
                     tup,

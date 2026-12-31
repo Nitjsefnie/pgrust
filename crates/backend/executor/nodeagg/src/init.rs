@@ -287,12 +287,12 @@ fn check_plan(node: &Agg<'_>, has_grouping_sets: bool) {
         && node.aggstrategy != AGG_SORTED
         && node.aggstrategy != AGG_MIXED
     {
-        panic!(
+        types_error::elog_error!(
             "ExecInitAgg (nodeAgg.c): aggstrategy {} cannot happen",
             node.aggstrategy
         );
     }
-    assert!(
+    types_error::elog_assert!(
         node.aggstrategy != AGG_MIXED || has_grouping_sets,
         "ExecInitAgg (nodeAgg.c): AGG_MIXED outside grouping sets cannot happen"
     );
@@ -308,7 +308,7 @@ fn check_plan(node: &Agg<'_>, has_grouping_sets: bool) {
         "ExecInitAgg (nodeAgg.c): partial aggregation under grouping sets cannot happen"
     );
     if node.aggstrategy == AGG_PLAIN && node.numCols != 0 {
-        panic!("ExecInitAgg (nodeAgg.c): AGG_PLAIN with grouping columns cannot happen");
+        types_error::elog_error!("ExecInitAgg (nodeAgg.c): AGG_PLAIN with grouping columns cannot happen");
     }
 }
 

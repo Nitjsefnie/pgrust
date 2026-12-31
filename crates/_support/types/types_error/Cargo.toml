@@ -9,4 +9,5 @@ name = "types_error"
 path = "src/lib.rs"
 
 [features]
+default = ["std"]
 std = []

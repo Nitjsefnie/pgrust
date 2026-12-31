@@ -733,7 +733,7 @@ pub(crate) fn preprocess_groupclause<'mcx>(
                     n.as_sort_group_clause().expect("groupClause cell").tleSortGroupRef
                         == r as u32
                 })
-                .unwrap_or_else(|| panic!("ORDER/GROUP BY expression not found in list"));
+                .unwrap_or_else(|| types_error::elog_error!("ORDER/GROUP BY expression not found in list"));
             new_groupclause.push(cl);
         }
         let mut ids: mcx::PgVec<'mcx, types_pathnodes::NodeId> = mcx::PgVec::new_in(mcx);
@@ -3820,7 +3820,7 @@ fn postprocess_setop_tlist<'mcx>(
             .expect("setop tlist longer than parse tlist")
             .as_target_entry()
             .expect("tlist cell");
-        assert!(!orig_tle.resjunk, "resjunk output columns are not implemented");
+        types_error::elog_assert!(!orig_tle.resjunk, "resjunk output columns are not implemented");
         debug_assert_eq!(new_tle.resno, orig_tle.resno);
         out.lappend(
             mcx,
@@ -3838,7 +3838,7 @@ fn postprocess_setop_tlist<'mcx>(
             )?,
         )?;
     }
-    assert!(orig.next().is_none(), "resjunk output columns are not implemented");
+    types_error::elog_assert!(orig.next().is_none(), "resjunk output columns are not implemented");
     Ok(mcx::leak_in(mcx::alloc_in(mcx, out)?))
 }
 

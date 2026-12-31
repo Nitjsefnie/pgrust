@@ -271,7 +271,7 @@ pub fn DefineDomain<'mcx>(
     let mut default_expr_node: Option<types_nodes::Node<'mcx>> = None;
     for cnode in stmt.constraints.iter() {
         if cnode.node_tag() != NodeTag::T_Constraint {
-            panic!("unrecognized node type: {:?}", cnode.node_tag());
+            types_error::elog_error!("unrecognized node type: {:?}", cnode.node_tag());
         }
         let constr = cnode.as_variant::<Constraint>().expect("Constraint");
         match constr.contype {

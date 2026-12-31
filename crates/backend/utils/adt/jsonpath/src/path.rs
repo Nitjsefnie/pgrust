@@ -672,7 +672,7 @@ pub fn jsp_init_by_buffer(base: &[u8], pos: i32) -> JsonPathItem<'_> {
             content.like_regex.pattern_pos = p as i32;
         }
         ItemType::Subscript => {
-            panic!("unrecognized jsonpath item type: {}", typ as i32);
+            types_error::elog_error!("unrecognized jsonpath item type: {}", typ as i32);
         }
     }
 
@@ -811,7 +811,7 @@ fn operation_name(typ: ItemType) -> &'static str {
         ItemType::TimeTz => "time_tz",
         ItemType::Timestamp => "timestamp",
         ItemType::TimestampTz => "timestamp_tz",
-        _ => panic!("unrecognized jsonpath item type: {}", typ as i32),
+        _ => types_error::elog_error!("unrecognized jsonpath item type: {}", typ as i32),
     }
 }
 

@@ -1406,7 +1406,7 @@ pub fn fc_pg_timezone_abbrevs_abbrevs(
             let off = crate::DetermineTimeZoneAbbrevOffsetTS(now, tp.token_bytes(), &tzp, &mut isdst)?;
             (-(off as i64), isdst != 0)
         }
-        other => panic!("unrecognized timezone type {other}"),
+        other => types_error::elog_error!("unrecognized timezone type {other}"),
     };
 
     // Upcase (inverse of ParseDateTime's downcasing).

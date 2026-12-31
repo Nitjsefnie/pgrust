@@ -146,7 +146,7 @@ pub(crate) fn parse_json_into<'mcx>(
     match result {
         JsonError::Success => Ok(()),
         JsonError::SemActionFailed => {
-            panic!("JSON semantic action function did not provide error information")
+            types_error::elog_error!("JSON semantic action function did not provide error information")
         }
         err => {
             adt_json::errsave_parse_error(err, &lex.lex, None)?;
@@ -179,7 +179,7 @@ pub fn jsonb_from_cstring<'mcx>(
             // C: json_errsave_error — the action must have recorded a soft error.
             match &escontext {
                 Some(esc) if esc.error_occurred() => return Ok(None),
-                _ => panic!("JSON semantic action function did not provide error information"),
+                _ => types_error::elog_error!("JSON semantic action function did not provide error information"),
             }
         }
         err => {
@@ -239,7 +239,7 @@ fn put_escaped_value(
         }
         JsonbItem::Bool(true) => out.append_bytes(b"true"),
         JsonbItem::Bool(false) => out.append_bytes(b"false"),
-        _ => panic!("unknown jsonb scalar type"),
+        _ => types_error::elog_error!("unknown jsonb scalar type"),
     }
 }
 
@@ -370,7 +370,7 @@ fn jsonb_to_cstring_worker<'mcx>(
                 out.append_byte(b'}')?;
                 first = false;
             }
-            WjbToken::Value => panic!("unknown jsonb iterator token type"),
+            WjbToken::Value => types_error::elog_error!("unknown jsonb iterator token type"),
         }
         use_indent = indent;
     }
@@ -413,9 +413,9 @@ pub fn container_type_name(c: &[u8]) -> &'static str {
         Some(JsonbItem::String(_)) => "string",
         Some(JsonbItem::Numeric(_)) => "number",
         Some(JsonbItem::Bool(_)) => "boolean",
-        Some(_) => panic!("unexpected jsonb scalar type"),
+        Some(_) => types_error::elog_error!("unexpected jsonb scalar type"),
         None if container_is_array(c) => "array",
         None if container_is_object(c) => "object",
-        None => panic!("invalid jsonb container type: 0x{:08x}", container_header(c)),
+        None => types_error::elog_error!("invalid jsonb container type: 0x{:08x}", container_header(c)),
     }
 }

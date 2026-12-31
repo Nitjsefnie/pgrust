@@ -97,7 +97,7 @@ pub fn get_object_property_data(class_id: Oid) -> &'static ObjectPropertyType {
     OBJECT_PROPERTY
         .iter()
         .find(|p| p.class_oid == class_id)
-        .unwrap_or_else(|| panic!("unrecognized class ID: {class_id}"))
+        .unwrap_or_else(|| types_error::elog_error!("unrecognized class ID: {class_id}"))
 }
 
 pub fn is_objectclass_supported(class_id: Oid) -> bool {

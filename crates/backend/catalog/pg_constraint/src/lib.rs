@@ -551,7 +551,7 @@ pub fn constraint_conbin<'mcx>(mcx: Mcx<'mcx>, con_id: Oid) -> PgResult<mcx::PgS
     let d = unsafe {
         types_tuple::heap_getattr(tup, Anum_pg_constraint_conbin as i32, con_rel.descr(), &mut isnull)
     };
-    assert!(!isnull, "null conbin for constraint {con_id}");
+    types_error::elog_assert!(!isnull, "null conbin for constraint {con_id}");
     let p = d.as_usize() as *const u8;
     // SAFETY: live varlena image through its extent.
     let image = unsafe { core::slice::from_raw_parts(p, types_tuple::varatt::varsize_any(p)) };

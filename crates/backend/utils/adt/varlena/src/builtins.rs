@@ -680,7 +680,7 @@ pub fn fc_string_agg_deserialize(
     // SAFETY: deserial is only ever invoked with a live AggStateNode context
     // (matches C's Assert(AggCheckCallContext(fcinfo, NULL))).
     let Some(agg_mcx) = (unsafe { fcinfo.agg_context() }) else {
-        panic!("aggregate function called in non-aggregate context");
+        types_error::elog_error!("aggregate function called in non-aggregate context");
     };
     let state = crate::string_agg::string_agg_deserialize(agg_mcx, sstate.data())?;
     Ok(Datum::from_usize(state as usize))

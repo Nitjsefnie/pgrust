@@ -606,7 +606,7 @@ fn convert_testexpr_mutator<'mcx>(
     if let Some(p) = node.as_param() {
         if p.paramkind == ParamKind::PARAM_SUBLINK {
             let id = p.paramid;
-            assert!(
+            types_error::elog_assert!(
                 id >= 1 && (id as usize) <= subst.len(),
                 "unexpected PARAM_SUBLINK ID: {id}"
             );
@@ -2098,7 +2098,7 @@ fn finalize_plan<'mcx>(
 
     // A parallel-aware scan depends on the parent Gather's rescan Param.
     if base.parallel_aware {
-        assert!(gather_param >= 0, "parallel-aware plan node is not below a Gather");
+        types_error::elog_assert!(gather_param >= 0, "parallel-aware plan node is not below a Gather");
         paramids.add_member(mcx, gather_param)?;
     }
 
@@ -2434,7 +2434,7 @@ fn finalize_plan<'mcx>(
         paramids.del_member(locally_added_param);
     }
 
-    assert!(
+    types_error::elog_assert!(
         paramids.is_subset(&valid),
         "plan should not reference subplan's variable"
     );
