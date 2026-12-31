@@ -356,6 +356,12 @@ pub(crate) fn arms_read(gx: &Gx<'_, '_>, e: usize) -> bool {
     pulls && !others && rule && fit()
 }
 
+/// The arms union emit `e` pulls itself (`arms_read`).
+pub(crate) fn own_arms(gx: &Gx<'_, '_>, e: usize) -> Option<Vec<usize>> {
+    let (slot, _) = union_of(&gx.pipelines()[e])?;
+    arms_read(gx, e).then(|| crate::rerun::union_join_arms::feeds(gx, e, slot))
+}
+
 /// A settled union's emit `p` stops at a LIMIT of its own pipeline.
 fn limited(p: &PipelineNode<'_>) -> bool {
     p.ops.iter().any(|op| crate::graph::step_kind(op) == KindId::StepLimit)

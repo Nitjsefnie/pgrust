@@ -1,6 +1,31 @@
 //! The counters of an inner that an EXPLAIN ANALYZE reads.
 use super::*;
 
+/// Union arms `arms`, which pipeline `k` pulls inside its own function: their nodes but `k`'s `own`, at their boundaries.
+pub(crate) fn plan_arms(
+    gx: &crate::graph::Gx<'_, '_>,
+    k: usize,
+    arms: &[usize],
+    own: &[(i32, u16, bool)],
+) {
+    use crate::frame::instr;
+    for &kf in arms {
+        let fp = &gx.pipelines()[kf];
+        let body = &fp.ops[..fp.ops.len().saturating_sub(1)];
+        let nodes = fp.node_ops.iter();
+        let es = nodes
+            .filter(|n| !own.iter().any(|e| e.0 == n.node_id))
+            .map(|n| (n.node_id, n.first_op, n.producer_top))
+            .collect_in(gx.mcx);
+        if body.iter().any(|op| matches!(op, Op::Gate(_))) {
+            instr::uncounted(es.iter().map(|e| e.0));
+            continue;
+        }
+        let lead = body.iter().take_while(|op| matches!(op, Op::Filter(_)));
+        instr::plan_inner(instr::arm_key(kf), k, &es[..], body.len(), lead.count());
+    }
+}
+
 /// What EXPLAIN ANALYZE counts of an inner: its nodes at its boundaries, loops at each re-open, a union's arms as each opens.
 pub(super) fn instr_plan<'g>(
     gx: &crate::graph::Gx<'g, '_>,
@@ -20,13 +45,6 @@ pub(super) fn instr_plan<'g>(
         .iter()
         .map(|n| (n.node_id, n.first_op, n.producer_top))
         .collect_in(mcx);
-    let entries_of = |p: &PipelineNode<'_>| {
-        p.node_ops
-            .iter()
-            .filter(|n| !entries.iter().any(|e| e.0 == n.node_id))
-            .map(|n| (n.node_id, n.first_op, n.producer_top))
-            .collect_in(mcx)
-    };
     let arms: &[usize] = match union {
         Some(u) => &u.2,
         None => &[],
@@ -60,20 +78,7 @@ pub(super) fn instr_plan<'g>(
         .map(|&(n, op, top)| (n, step_of(op), top))
         .collect_in(mcx);
     instr::plan_inner(ik, k, &by_step[..], ip.ops.len() - gates.len(), lead);
-    for &kf in arms {
-        let fp = &gx.pipelines()[kf];
-        let body = fp.ops.len().saturating_sub(1);
-        let es = entries_of(fp);
-        if fp.ops[..body].iter().any(|op| matches!(op, Op::Gate(_))) {
-            instr::uncounted(es.iter().map(|e| e.0));
-            continue;
-        }
-        let lead = fp.ops[..body]
-            .iter()
-            .take_while(|op| matches!(op, Op::Filter(_)))
-            .count();
-        instr::plan_inner(instr::arm_key(kf), ik, &es[..], body, lead);
-    }
+    plan_arms(gx, ik, arms, &entries);
     let Some(split) = split else {
         return PgVec::new_in(mcx);
     };

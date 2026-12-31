@@ -17,6 +17,7 @@
 //! Owner M8-NEST.
 mod instr;
 use instr::instr_plan;
+pub(crate) use instr::plan_arms;
 
 use gravity_abi::ctx::site_off;
 use gravity_abi::site::site;
