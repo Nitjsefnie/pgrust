@@ -11708,8 +11708,8 @@
     1139
   ],
   "crates/gravity/exec/src/lib.rs": [
-    22086,
-    53636
+    21832,
+    53308
   ],
   "crates/gravity/exec/src/ops/agg/emit_runs.rs": [
     559,
@@ -12072,8 +12072,8 @@
     2853
   ],
   "crates/gravity/exec/src/raw.rs": [
-    765,
-    2070
+    752,
+    2057
   ],
   "crates/gravity/exec/src/receivers.rs": [
     2082,
@@ -12103,6 +12103,10 @@
     11198,
     25643
   ],
+  "crates/gravity/exec/src/runner/context.rs": [
+    1599,
+    4377
+  ],
   "crates/gravity/exec/src/runner/drive.rs": [
     23514,
     65051
@@ -12112,8 +12116,8 @@
     1765
   ],
   "crates/gravity/exec/src/runner/execute.rs": [
-    15762,
-    38708
+    15747,
+    38687
   ],
   "crates/gravity/exec/src/runner/held.rs": [
     4650,
@@ -12216,8 +12220,8 @@
     2280
   ],
   "crates/gravity/exec/src/shapes.rs": [
-    3580,
-    6491
+    3560,
+    6471
   ],
   "crates/gravity/exec/src/shapes/raw.rs": [
     1530,
