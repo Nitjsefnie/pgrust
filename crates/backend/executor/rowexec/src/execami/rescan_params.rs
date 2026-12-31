@@ -147,8 +147,8 @@ pub(crate) fn rescan_chg_forced_walk<'mcx>(
             // ExecReScanAgg (nodeAgg.c:4478-4500): a filled, never-spilled AGG_HASHED table is kept
             // when the outer subtree sees none of the changed params (its chgParam stays NULL) and
             // none of them feeds an aggregate argument (Agg.aggParams, subselect.c:2848).
-            let outer_plan = base.lefttree.expect("Agg outer plan");
-            let agg_plan = aps.agg.plan;
+            let agg_plan = aps.agg.plan; // `sorted_groups`' plan where it stands in for `base`
+            let outer_plan = agg_plan.plan.lefttree.expect("Agg outer plan");
             let outer_sees_chg =
                 chg.overlap(&outer_plan.as_plan().expect("plan-tree node").allParam);
             // nodes.h AggStrategy: AGG_HASHED (types_pathnodes is not a

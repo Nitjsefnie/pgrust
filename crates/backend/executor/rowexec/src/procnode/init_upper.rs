@@ -1,6 +1,11 @@
 //! ExecInitNode of the nodes over one child (execProcnode.c).
 
 use super::*;
+use ::types_nodes::list::NodeList;
+use ::types_nodes::plannodes::{Agg, Sort};
+
+/// nodes.h AggStrategy.
+const AGG_SORTED: u32 = 1;
 
 pub(crate) fn init_result<'mcx>(
     node: Node<'mcx>,
@@ -273,6 +278,69 @@ pub(crate) fn init_modify_table<'mcx>(
     Ok(PlanStateNode::ModifyTable(state))
 }
 
+/// The hashed grouping `agg` with a DISTINCT aggregate, a plan only the compiled engine has (planner `hashed_distinct_admitted`),
+/// as PostgreSQL's plan of it: the groups of a sorted input.
+fn sorted_groups<'mcx>(agg: &'mcx Agg<'mcx>, mcx: Mcx<'mcx>) -> PgResult<Option<Node<'mcx>>> {
+    if !agg.distinctHashed || agg.numCols == 0 {
+        return Ok(None);
+    }
+    let input = agg
+        .plan
+        .lefttree
+        .and_then(Node::as_plan)
+        .expect("an Agg has an outer plan");
+    let mut by = ::mcx::vec_with_capacity_in(mcx, agg.grpOperators.len())?;
+    for &eq in agg.grpOperators {
+        let lt = ::lsyscache::get_ordering_op_for_equality_op(eq, false)?;
+        if lt == ::types_core::InvalidOid {
+            return Err(Box::new(
+                PgError::error("could not implement GROUP BY")
+                    .with_sqlstate(ERRCODE_FEATURE_NOT_SUPPORTED)
+                    .with_detail("Some of the datatypes only support hashing, while others only support sorting."),
+            ));
+        }
+        by.push(lt);
+    }
+    let sort = Sort {
+        plan: Plan {
+            targetlist: input.targetlist.clone_in(mcx)?,
+            qual: NodeList::nil(),
+            lefttree: agg.plan.lefttree,
+            righttree: None,
+            initPlan: NodeList::nil(),
+            extParam: input.extParam.clone_in(mcx)?,
+            allParam: input.allParam.clone_in(mcx)?,
+            ..*input
+        },
+        numCols: agg.numCols,
+        sortColIdx: agg.grpColIdx,
+        sortOperators: by.leak(),
+        collations: agg.grpCollations,
+        nullsFirst: ::mcx::vec_from_elem_in(mcx, false, agg.grpColIdx.len()).leak(),
+        gravity_rewrite: None,
+    };
+    Ok(Some(Node::mk(
+        mcx,
+        Agg {
+            plan: Plan {
+                targetlist: agg.plan.targetlist.clone_in(mcx)?,
+                qual: agg.plan.qual.clone_in(mcx)?,
+                lefttree: Some(Node::mk(mcx, sort)?),
+                righttree: None,
+                initPlan: NodeList::nil(),
+                extParam: agg.plan.extParam.clone_in(mcx)?,
+                allParam: agg.plan.allParam.clone_in(mcx)?,
+                ..agg.plan
+            },
+            aggstrategy: AGG_SORTED,
+            aggParams: agg.aggParams.clone_in(mcx)?,
+            groupingSets: NodeList::nil(),
+            chain: NodeList::nil(),
+            ..*agg
+        },
+    )?))
+}
+
 pub(crate) fn init_agg<'mcx>(
     node: Node<'mcx>,
     estate: &mut EStateData<'mcx>,
@@ -281,8 +349,14 @@ pub(crate) fn init_agg<'mcx>(
     Ok({
         let mcx = estate.es_query_cxt;
         let agg_plan = node.as_agg().unwrap();
-        let outer = exec_init_node(agg_plan.plan.lefttree, estate, eflags)?
-            .unwrap_or_else(|| panic!("ExecInitAgg (nodeAgg.c): Agg without an outer plan"));
+        let sorted = sorted_groups(agg_plan, mcx)?;
+        let agg_plan = sorted.map_or(agg_plan, |n| n.as_agg().unwrap());
+        let outer = match (sorted, agg_plan.plan.lefttree) {
+            // the Sort is no node of the statement's plan: nothing counts it
+            (Some(_), Some(sort)) => Some(init_sort(sort, estate, eflags)?),
+            (_, input) => exec_init_node(input, estate, eflags)?,
+        }
+        .unwrap_or_else(|| panic!("ExecInitAgg (nodeAgg.c): Agg without an outer plan"));
         let desc = crate::exec_type_from_tl(&agg_plan.plan.targetlist)?;
         let outer_desc =
             outer.exec_get_result_type(agg_plan.plan.lefttree.unwrap().as_plan().unwrap())?;
