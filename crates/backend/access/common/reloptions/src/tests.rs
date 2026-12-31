@@ -119,6 +119,19 @@ fn transform_expands_short_header_old_image() {
     assert_eq!(opts.n_distinct_inherited, 5.0);
 }
 
+#[test]
+fn a_stored_attribute_version_is_no_option() {
+    let cx = MemoryContext::new("t");
+    let mcx = cx.mcx();
+    let set = |old: Option<&[u8]>, name, value: Option<&str>| {
+        let list = NodeList::make1(mcx, def(mcx, None, name, value)).unwrap();
+        transformRelOptions(mcx, old, &list, None, &[], false, value.is_none()).unwrap().unwrap()
+    };
+    let image = set(Some(&set(None, "pg_attver", Some("246960"))), "n_distinct", Some("50"));
+    assert_eq!(attribute_reloptions(mcx, Some(&image), true).unwrap().unwrap().n_distinct, 50.0);
+    assert_eq!(texts_of(&set(Some(&image), "n_distinct", None)), ["pg_attver=246960"]);
+}
+
 fn parse_heap_err(mcx: Mcx<'_>, defs: &NodeList<'_>) -> (String, Option<String>) {
     let res = transformRelOptions(mcx, None, defs, None, HEAP_RELOPT_NAMESPACES, true, false)
         .and_then(|img| heap_reloptions(mcx, RELKIND_RELATION, img.as_deref(), true));

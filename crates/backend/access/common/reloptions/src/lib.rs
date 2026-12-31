@@ -825,10 +825,9 @@ pub fn attribute_reloptions<'mcx>(
     options: Option<&[u8]>,
     validate: bool,
 ) -> PgResult<Option<AttributeOpts>> {
-    let values = parseRelOptions(mcx, options, validate, RELOPT_KIND_ATTRIBUTE)?;
-    if values.is_empty() {
-        return Ok(None);
-    }
+    // 18.7 keeps the attribute's version among them; never empty: the kind has options
+    let (kind, version) = (RELOPT_KIND_ATTRIBUTE, &["pg_attver"]);
+    let values = parse_rel_options_raw(mcx, options, validate, kind, version)?.0;
     let mut out = AttributeOpts { n_distinct: 0.0, n_distinct_inherited: 0.0 };
     for v in values.iter() {
         match v.def.name {
