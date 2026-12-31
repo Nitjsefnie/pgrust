@@ -12,7 +12,7 @@ use nodetablefuncscan::exec_init_table_func_scan;
 use tuplestore::Tuplestore;
 use types_error::PgResult;
 use types_nodes::bitmapset::Bitmapset;
-use types_nodes::plannodes::{FunctionScan, PlannedStmt};
+use types_nodes::plannodes::{FunctionScan, NamedTuplestoreScan, PlannedStmt, TableFuncScan};
 use types_nodes::Node;
 use types_portal::{ParamListHandle, QueryEnvHandle};
 use types_slot::EXEC_FLAG_REWIND;
@@ -47,18 +47,18 @@ pub(super) fn bind(es: &mut EStateData<'_>, pstmt: &'static PlannedStmt<'static>
 
 /// The node's `ExecInit*` over executor state `es` (store.rs `Run::start`): `bare`'s copy when it made one, else the
 /// plan's FunctionScan, TableFuncScan or NamedTuplestoreScan.
-pub(super) fn init<'m>(mcx: Mcx<'m>, es: &mut EStateData<'m>, plan: Node<'static>, bare: Option<&'m FunctionScan<'m>>) -> PgResult<Box<dyn Store<'static>>> {
-    let node: Box<dyn Store<'_> + '_> = unsafe {
-        if let Some(b) = bare {
-            Box::new(exec_init_function_scan(mcx, b, es, EXEC_FLAG_REWIND)?) // alloc: Exec
-        } else if let Some(f) = plan.as_function_scan() {
-            Box::new(exec_init_function_scan(mcx, &*(f as *const FunctionScan<'static>).cast(), es, EXEC_FLAG_REWIND)?) // alloc: Exec
-        } else if let Some(t) = plan.as_table_func_scan() {
-            Box::new(exec_init_table_func_scan(mcx, &*(t as *const types_nodes::plannodes::TableFuncScan<'static>).cast(), es)?) // alloc: Exec
-        } else {
-            let n = plan.as_named_tuplestore_scan().expect("ScanStore::new admits three kinds");
-            Box::new(exec_init_named_tuplestore_scan(mcx, &*(n as *const types_nodes::plannodes::NamedTuplestoreScan<'static>).cast(), es, EXEC_FLAG_REWIND)?) // alloc: Exec
-        }
+pub(super) fn init<'m>(mcx: Mcx<'m>, es: &mut EStateData<'m>, plan: Node<'static>, bare: Option<Node<'m>>) -> PgResult<Box<dyn Store<'static>>> {
+    // SAFETY: as in `bind`.
+    let (f, t, n) = match bare {
+        Some(b) => (b.as_function_scan(), b.as_table_func_scan(), b.as_named_tuplestore_scan()),
+        None => unsafe { (plan.as_function_scan().map(|x| &*(x as *const FunctionScan<'static>).cast()), plan.as_table_func_scan().map(|x| &*(x as *const TableFuncScan<'static>).cast()), plan.as_named_tuplestore_scan().map(|x| &*(x as *const NamedTuplestoreScan<'static>).cast())) },
+    };
+    let node: Box<dyn Store<'_> + '_> = if let Some(f) = f {
+        Box::new(exec_init_function_scan(mcx, f, es, EXEC_FLAG_REWIND)?) // alloc: Exec
+    } else if let Some(t) = t {
+        Box::new(exec_init_table_func_scan(mcx, t, es)?) // alloc: Exec
+    } else {
+        Box::new(exec_init_named_tuplestore_scan(mcx, n.expect("ScanStore::new admits three kinds"), es, EXEC_FLAG_REWIND)?) // alloc: Exec
     };
     // SAFETY: the node's data lives in the state's query context, which outlives it (`Drop for Run`).
     Ok(unsafe { core::mem::transmute::<Box<dyn Store<'_> + '_>, Box<dyn Store<'static>>>(node) })

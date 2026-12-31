@@ -63,7 +63,7 @@ pub(crate) fn shape(node: i32, why: &'static str) -> ! {
 }
 
 /// D1874's name: a SubPlan the ScanStore's own executor state would compile (it holds no SubPlan state).
-pub(crate) const CALL_SUBPLAN: &str = "a SubPlan in a store's call, the scan's qual or projection (the ScanStore's own executor state has none; D1874)";
+pub(crate) const CALL_SUBPLAN: &str = "a SubPlan in a store's call (the ScanStore's own executor state has none; D1874)";
 
 /// Face `Srf`'s compile-time state: the seen bits given out so far (`reopen`).
 #[derive(Default)]
@@ -206,20 +206,23 @@ fn make_named<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + '
     scan(px, k, *scanrelid as i32, types)
 }
 
-/// M8 L0-l: what the ScanStore evaluates in its own executor state: a store's calls (op `j`'s FROM functions, or the table
-/// function of the pipeline's source; a named tuplestore has none), then the scan node's own qual and projection (the
-/// filters and the projection decompose places after its row), which its `ExecInit*` compiles (D1034).
-pub(crate) fn calls<'g, 'p>(gx: &crate::graph::Gx<'g, 'p>, rt: &RowType) -> PgVec<'g, Node<'p>> {
+/// A store's own calls (op `j`'s FROM functions, the source's table function, none of a named tuplestore) and the first op after.
+fn own_calls<'g, 'p>(gx: &crate::graph::Gx<'g, 'p>, rt: &RowType) -> (PgVec<'g, Node<'p>>, usize) {
     let p = &gx.pipelines()[rt.k];
-    let (mut out, from): (PgVec<'g, Node<'p>>, usize) = match (p.ops.get(rt.j), &p.source) {
+    match (p.ops.get(rt.j), &p.source) {
         (Some(Op::Srf(d)), _) => (d.functions.iter().map(|f| f.node).collect_in(gx.mcx), rt.j + 1),
         (None, Source::TableFunc { func, .. }) => {
             let cols = [&func.colexprs, &func.coldefexprs, &func.colvalexprs].into_iter().flat_map(|l| l.iter().flatten());
             (func.docexpr.into_iter().chain(func.rowexpr).chain(func.passingvalexprs.iter()).chain(func.ns_uris.iter()).chain(cols).collect_in(gx.mcx), 0)
         }
         _ => (PgVec::new_in(gx.mcx), 0),
-    };
-    for op in p.ops.get(from..).unwrap_or_default() {
+    }
+}
+
+/// M8 L0-l: what the ScanStore's `ExecInit*` compiles (D1034): its own calls, then the scan node's qual and projection (the ops after its row).
+pub(crate) fn calls<'g, 'p>(gx: &crate::graph::Gx<'g, 'p>, rt: &RowType) -> PgVec<'g, Node<'p>> {
+    let (mut out, from) = own_calls(gx, rt);
+    for op in gx.pipelines()[rt.k].ops.get(from..).unwrap_or_default() {
         match op {
             Op::Filter(q) => out.push_in(*q),
             Op::Project(l) => return out.into_iter().chain(l.iter()).collect_in(gx.mcx),
@@ -232,23 +235,20 @@ pub(crate) fn calls<'g, 'p>(gx: &crate::graph::Gx<'g, 'p>, rt: &RowType) -> PgVe
 impl<'g> StoreRead<'g> {
     fn new(px: &mut Px<'g, '_>, rt: &RowType) -> StoreRead<'g> {
         // D1874: the ScanStore's ExecInit* compiles its calls, qual and projection in its own executor state, which holds no
-        // SubPlan state: a SubPlan there raises XX000 'SubPlan found with no parent plan' at the first open. A FROM function
-        // store's qual and projection are the pipeline's filters and projection, which serve a SubPlan: its node is
-        // initialized without them (hosts srf/store.rs `bare`), and its calls' SubPlans are the program's, their values
-        // passed at every open (srf/function_store.rs `fed`, which refuses by this name the ones it cannot feed); a table
-        // function's or a named tuplestore's still refuse here
+        // SubPlan state (XX000 'SubPlan found with no parent plan' at the first open). The qual and projection are the
+        // pipeline's ops too, which serve a SubPlan: a node with one is initialized without them (hosts srf/store.rs `bare`).
+        // A FROM function's calls are passed their SubPlans' values at every open (srf/function_store.rs `fed`, which refuses
+        // by this name those it cannot feed); a table function's own expressions refuse here
         let sub = |n: Node<'_>| { let mut s = false; expr::walk(n, &mut |x| { s |= matches!(x.node_tag(), NodeTag::T_SubPlan | NodeTag::T_AlternativeSubPlan); !s }); s };
-        if !matches!(px.gx.pipelines()[rt.k].ops.get(rt.j), Some(Op::Srf(_))) && calls(px.gx, rt).into_iter().any(sub) {
+        let (srf, (own, _)) = (matches!(px.gx.pipelines()[rt.k].ops.get(rt.j), Some(Op::Srf(_))), own_calls(px.gx, rt));
+        if !srf && own.iter().any(|&n| sub(n)) {
             shape(rt.node, CALL_SUBPLAN);
         }
-        // a FROM function store runs only its calls in that state: its qual and projection are the pipeline's filters and
-        // projection (D1874), which read the program's words, so only the calls' parameters are the store's to pass, as
-        // PG's ExecReScanFunctionScan re-calls on its funcparams alone (held-out scan-0201 / scan-0202: a hashed IN or
-        // EXISTS SubPlan in the qual or target list, whose test reads the SubPlan's own output parameter)
-        let store_calls = match px.gx.pipelines()[rt.k].ops.get(rt.j) {
-            Some(Op::Srf(d)) => d.functions.iter().map(|f| f.node).collect_in(px.mcx()),
-            _ => calls(px.gx, rt),
-        };
+        // such a node (a FROM function's always) runs only its calls in that state, so only their parameters are the store's
+        // to pass, as PG's ExecReScanFunctionScan re-calls on its funcparams alone (held-out scan-0201 / scan-0202: a hashed
+        // SubPlan's test in the qual or target list reads the SubPlan's own output parameter)
+        let all = calls(px.gx, rt);
+        let store_calls = if srf || all.iter().any(|&n| sub(n)) { own } else { all };
         let (pars, seen) = crate::lifetime::store::reopened(px, rt, &store_calls);
         let mut cols = PgVec::new_in(px.mcx());
         // a named tuplestore's dropped attribute (`make_named` types it 0: no attribute facts) holds no value and no

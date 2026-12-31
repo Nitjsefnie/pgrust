@@ -17,7 +17,7 @@ use nodenamedtuplestorescan::{exec_rescan_named_tuplestore_scan, NamedTuplestore
 use nodetablefuncscan::{exec_end_table_func_scan, exec_rescan_table_func_scan, exec_rescan_table_func_scan_chg, TableFuncScanState};
 use types_error::{PgError, PgResult, ERRCODE_DATATYPE_MISMATCH};
 use types_nodes::bitmapset::Bitmapset;
-use types_nodes::plannodes::{FunctionScan, Plan, PlannedStmt, Scan};
+use types_nodes::plannodes::{FunctionScan, NamedTuplestoreScan, Plan, PlannedStmt, Scan, TableFuncScan};
 use types_nodes::list::NodeList;
 use types_nodes::parsenodes::RangeTblFunction;
 use types_nodes::Node;
@@ -98,7 +98,7 @@ struct Run {
     stale: Option<bool>,
     state: Option<ExecutorState>,
     _cx: gravity_driver::mem::root::Root,
-    /// D1874: the node was initialized over a copy of the FunctionScan with no qual and no target list (`bare`)
+    /// D1874: the node was initialized over a copy of the plan node with no qual and no target list (`bare`)
     bare: bool,
 }
 
@@ -228,10 +228,7 @@ impl Run {
             es.es_param_subplans.extend(core::iter::repeat_n(None, m));
             pars.iter().for_each(|&(id, v, isnull)| lay(es, id, v, isnull));
             let mcx = es.es_query_cxt;
-            let bare = match plan.as_function_scan() {
-                Some(f) => bare(mcx, f, n as i32)?,
-                None => None,
-            };
+            let bare = bare(mcx, plan, n as i32)?;
             is_bare = bare.is_some();
             raw::init(mcx, es, plan, bare)
         });
@@ -313,22 +310,31 @@ fn sub(n: Node<'_>) -> bool {
     s
 }
 
-/// D1874: a copy of FunctionScan `f` in `mcx` (the state's query context, which outlives the node) with no qual and no
-/// target list when either or a call holds a SubPlan, else None. The qual and the projection are the reader's IR (the
-/// pipeline's filters and projection after the store), so the node needs neither, and this executor state holds no
-/// SubPlan state to compile one with (PG's 'SubPlan found with no parent plan'). A call's SubPlan is the program's: each
-/// is replaced by the exec param `base + plan_id - 1` (decompose `fed_params`; `base` the plan's own exec params), whose
-/// value the program evaluates on the step's row and passes before every rewind (`param`, `STORE_FEED`), and that id joins
-/// the call's funcparams, so a rewind that passes it recomputes the call (PG's ExecReScanFunctionScan on a changed param).
-fn bare<'m>(mcx: mcx::Mcx<'m>, f: &FunctionScan<'m>, base: i32) -> PgResult<Option<&'m FunctionScan<'m>>> {
-    let p = &f.scan.plan;
-    let calls = f.functions.iter().any(|r| r.as_range_tbl_function().and_then(|r| r.funcexpr).is_some_and(sub));
-    if !calls && !p.qual.iter().chain(p.targetlist.iter()).any(sub) {
+/// D1874: a copy of scan node `plan` in `mcx` (the state's query context, which outlives the node) with no qual and no
+/// target list when either, or a FROM function's call, holds a SubPlan, else None. The qual and the projection are the
+/// reader's IR (the pipeline's filters and projection after the store), so the node needs neither, and this executor
+/// state holds no SubPlan state to compile one with (PG's 'SubPlan found with no parent plan'). A call's SubPlan is the
+/// program's: each is replaced by the exec param `base + plan_id - 1` (decompose `fed_params`; `base` the plan's own exec
+/// params), whose value the program evaluates on the step's row and passes before every rewind (`param`, `STORE_FEED`),
+/// and that id joins the call's funcparams, so a rewind that passes it recomputes the call (PG's ExecReScanFunctionScan
+/// on a changed param).
+fn bare<'m>(mcx: mcx::Mcx<'m>, plan: Node<'m>, base: i32) -> PgResult<Option<Node<'m>>> {
+    let (f, t, n) = (plan.as_function_scan(), plan.as_table_func_scan(), plan.as_named_tuplestore_scan());
+    let Some(own) = f.map(|x| &x.scan).or(t.map(|x| &x.scan)).or(n.map(|x| &x.scan)) else { return Ok(None) };
+    let calls = f.is_some_and(|f| f.functions.iter().any(|r| r.as_range_tbl_function().and_then(|r| r.funcexpr).is_some_and(sub)));
+    if !calls && !own.plan.qual.iter().chain(own.plan.targetlist.iter()).any(sub) {
         return Ok(None);
     }
-    let plan = Plan { plan_node_id: p.plan_node_id, parallel_safe: p.parallel_safe, ..Default::default() };
-    let functions = if calls { fed(mcx, &f.functions, base)? } else { f.functions.clone_in(mcx)? };
-    mcx::alloc_leak_in(mcx, FunctionScan { scan: Scan { plan, scanrelid: f.scan.scanrelid }, functions, funcordinality: f.funcordinality }).map(Some)
+    let plan = Plan { plan_node_id: own.plan.plan_node_id, parallel_safe: own.plan.parallel_safe, ..Default::default() };
+    let scan = Scan { plan, scanrelid: own.scanrelid };
+    if let Some(f) = f {
+        let functions = if calls { fed(mcx, &f.functions, base)? } else { f.functions.clone_in(mcx)? };
+        return Node::mk(mcx, FunctionScan { scan, functions, funcordinality: f.funcordinality }).map(Some);
+    }
+    match t {
+        Some(t) => Node::mk(mcx, TableFuncScan { scan, tablefunc: t.tablefunc }).map(Some),
+        None => Node::mk(mcx, NamedTuplestoreScan { scan, enrname: n.and_then(|n| n.enrname) }).map(Some),
+    }
 }
 
 /// D1874: FROM functions `l` with each call's SubPlans replaced by their exec params (`bare`), each id in its funcparams.
