@@ -11,8 +11,9 @@
 #            earlier one from DIR and skips the training
 #   build    cargo build of postgres, initdb, psql and pg_isready
 #   store    with SCCACHE=1 the crates that build compiled or reused; `--build-context stored=DIR` gives it an earlier store
-#   runtime  debian:trixie-slim with the four binaries, their share/ directory and an entrypoint
-#            that honours the official postgres image's main environment variables
+#   client   the official postgres image, of which the runtime takes PostgreSQL's own programs
+#   runtime  debian:trixie-slim with the four binaries and their share/ directory, PostgreSQL's psql, pg_dump and other
+#            programs, and the official postgres image's entrypoint
 #
 # Build args:
 #   RUST_VERSION    must match rust-toolchain.toml
@@ -26,6 +27,7 @@
 # Native builds only: the image is built on a runner of its own architecture.
 
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+ARG POSTGRES_IMAGE=postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
 ARG PGO=0
 
 FROM ${DEBIAN_IMAGE} AS source
@@ -149,24 +151,53 @@ RUN --mount=type=cache,id=pgrust-cargo-registry,target=/usr/local/cargo/registry
 FROM scratch AS store
 COPY --from=build /store /
 
+# PostgreSQL's own programs, as people and scripts call them inside the container: all of the client package but pg_config
+# and pg_combinebackup, and of the server's those that work on a cluster at rest or start one.
+FROM ${POSTGRES_IMAGE} AS client
+RUN set -eux; \
+    mkdir -p /out/bin /out/lib; \
+    cd /usr/lib/postgresql/18/bin; \
+    cp clusterdb createdb createuser dropdb dropuser pg_amcheck pg_basebackup pg_dump pg_dumpall pg_isready pg_receivewal \
+        pg_recvlogical pg_restore pg_verifybackup psql reindexdb vacuumdb \
+        pg_archivecleanup pg_checksums pg_controldata pg_ctl pg_resetwal pg_waldump pgbench vacuumlo /out/bin/; \
+    cp /usr/share/doc/postgresql-client-18/copyright /out/bin/COPYRIGHT; \
+    cp -L /usr/lib/*/libpq.so.5 /out/lib/
+
 FROM ${DEBIAN_IMAGE} AS runtime
 # libxml2 and libicu76: the server loads both at run time, for the xml type and the ICU collations.
+# libreadline8t64 to libssl3t64: what PostgreSQL's programs are linked to. libnss-wrapper, xz-utils, zstd: the entrypoint's.
 # uid and gid 999: the official postgres image's, so a data volume moves between the two.
 RUN set -eux; \
     groupadd -r -g 999 postgres; \
     useradd -r -u 999 -g postgres -d /var/lib/postgresql -s /bin/bash postgres; \
     apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libre2-11 libstdc++6 libxml2 libicu76 tzdata gosu locales; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libre2-11 libstdc++6 libxml2 libicu76 tzdata gosu locales \
+        libreadline8t64 libldap2 liblz4-1 libxxhash0 libzstd1 zlib1g libgssapi-krb5-2 libssl3t64 \
+        libnss-wrapper xz-utils zstd; \
     localedef -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8; \
     rm -rf /var/lib/apt/lists/*; \
-    mkdir -p /var/lib/postgresql/data /var/run/postgresql /docker-entrypoint-initdb.d; \
+    mkdir -p /var/lib/postgresql /var/run/postgresql /docker-entrypoint-initdb.d; \
     chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql; \
+    chmod 1777 /var/lib/postgresql; \
     chmod 3777 /var/run/postgresql
 COPY --from=build /out/bin /usr/local/pgrust/bin
 COPY --chmod=0755 docker/pgrust/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN for b in postgres initdb psql pg_isready; do ln -s /usr/local/pgrust/bin/$b /usr/local/bin/$b; done \
- && /usr/local/bin/postgres --version \
- && ls /usr/lib/*/libicui18n.so.* /usr/lib/*/libxml2.so.*
+COPY --from=client /out/bin /usr/lib/postgresql/18/bin
+COPY --from=client /out/lib /usr/local/lib
+# pg_ctl starts the `postgres` beside it only when that answers -V with pg_ctl's own version, Debian's suffix included.
+RUN ldconfig; \
+    set -eux; \
+    cd /usr/lib/postgresql/18/bin; \
+    printf '#!/bin/sh\n[ "$*" != -V ] || exec echo "%s"\nexec /usr/local/pgrust/bin/postgres "$@"\n' \
+        "postgres$(pg_ctl=$(./pg_ctl --version); echo "${pg_ctl#pg_ctl}")" > postgres; \
+    chmod 755 postgres; \
+    ln -s /usr/local/pgrust/bin/postgres /usr/local/pgrust/bin/initdb /usr/local/bin/; \
+    ln -s /usr/local/pgrust/bin/initdb .; \
+    for b in *; do \
+        if [ -x "$b" ] && "./$b" --version && [ ! -e "/usr/local/bin/$b" ]; then ln -s "$PWD/$b" /usr/local/bin/; fi; \
+    done; \
+    ./pg_ctl --version; /usr/local/bin/postgres --version; \
+    ls /usr/lib/*/libicui18n.so.* /usr/lib/*/libxml2.so.*
 # random_page_cost, cpu_index_tuple_cost: the server's defaults are a spinning disk's page and a row that costs the same however
 # it is read. On an SSD or a cached database a page costs little more in random order, while a row fetched through an index
 # takes this engine about five times the work of a row of a table scan: a few files' rows come through the index, whole tables
@@ -184,14 +215,15 @@ RUN sed -i -e "s/^#listen_addresses = 'localhost'/listen_addresses = '*'        
 
 # RUST_MIN_STACK: the deep-recursion headroom the README asks for on threads; the entrypoint raises
 # the main thread's stack up to the container's hard RLIMIT_STACK.
-# PGHOST: pgrust's psql and pg_isready default to /tmp, the official image's clients to /var/run/postgresql.
+# PGHOST: the server's own connections (dblink, postgres_fdw) default to /tmp.
 # LANG: the official image's; initdb makes the cluster's databases in it, so text sorts the same in the two images.
 ENV PGDATA=/var/lib/postgresql/data \
     PGHOST=/var/run/postgresql \
     RUST_MIN_STACK=33554432 \
     LANG=en_US.utf8
 
-VOLUME /var/lib/postgresql/data
+# The folder over PGDATA, as in the official image: PGDATA is made at the first start, by whatever user runs it (`--user`).
+VOLUME /var/lib/postgresql
 STOPSIGNAL SIGINT
 EXPOSE 5432
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
