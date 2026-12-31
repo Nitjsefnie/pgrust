@@ -412,7 +412,7 @@ fn job_body(rel: &Relation<'_>, gen: &Arc<Generation>, job: &Job, renumber: Opti
         }
         // SB-10: a column's values average past the default grain's granule bytes, so the whole-part seal elects
         // the grain from every column: the row feed, which holds the part.
-        let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: compaction of \"{}\" ({} rows) needs a finer grain; the job holds its part", rel.name(), order.len())); // alloc: Cold
+        let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: compaction of \"{}\" ({} rows) needs a finer grain; the job holds its part", rel.name(), order.len())); // alloc: Cold
         for &(n, o) in &order {
             row_of(&mut g, &ins, n, o, &mut values, &mut isnull, interrupt)?;
             w.append(rel, &values, &isnull)?;

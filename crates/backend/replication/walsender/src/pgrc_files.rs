@@ -229,6 +229,7 @@ pub(crate) fn before_send(start: XLogRecPtr, end: XLogRecPtr, rqst: XLogRecPtr) 
                 .errhint(format!(
                     "Recovery from this client's WAL needs each file from another source. Connect with \"options=-c {STREAM_FILES_GUC}=on\" to receive them, or set pgrust.pgrc_parts_in_wal = bytes."
                 ))
+                .errhidestmt(true).errhidecontext(true)
                 .finish(loc("pgrc_before_send"));
         }
         return Ok(end);

@@ -935,7 +935,7 @@ pub(crate) fn catalog_publish(rel: &Relation<'_>, slot: crate::catalog::RelSlot,
     }
     let parts = manifest.parts.len();
     if legacy_parts > 0 {
-        let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: publish of \"{}\" gen {gen} wrote the legacy stats run of its base's {legacy_parts} parts (a generation written before P-1, stats from its sections file or its parts)", rel.name())); // alloc: Cold
+        let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: publish of \"{}\" gen {gen} wrote the legacy stats run of its base's {legacy_parts} parts (a generation written before P-1, stats from its sections file or its parts)", rel.name())); // alloc: Cold
     }
     let prev_gen = manifest.header.prev_gen;
     let g = crate::catalog::publish(slot, dir, manifest, stats, &crate::footer::fold_generation)?;

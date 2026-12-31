@@ -197,7 +197,7 @@ fn bgw_main(arg: u64) -> PgResult<()> {
     ATTRIBUTES.fetch_add(attrs, Ordering::Relaxed);
     CATALOG_BLOCKS.fetch_add(blocks, Ordering::Relaxed);
     MICROS.fetch_add(t0.elapsed_ns() / 1_000, Ordering::Relaxed);
-    let _ = elog::elog(LOG, format!("gravity: catalog pages warmed for database {db}: {rels} relations, {attrs} attributes, {cats} catalogs / {blocks} blocks, {lists} part lists, image {} MB, {} us", image >> 20, t0.elapsed_ns() / 1_000)); // alloc: Cold
+    let _ = elog::elog_own(LOG, format!("gravity: catalog pages warmed for database {db}: {rels} relations, {attrs} attributes, {cats} catalogs / {blocks} blocks, {lists} part lists, image {} MB, {} us", image >> 20, t0.elapsed_ns() / 1_000)); // alloc: Cold
     pass_on();
     Ok(())
 }
@@ -225,7 +225,7 @@ fn pass_on() {
 fn warm_code_cache() {
     let tc = MonoStamp::now();
     match gravity_backend::warm() {
-        Ok(()) => { let _ = elog::elog(LOG, format!("gravity: code cache warmed in {} us", tc.elapsed_ns() / 1_000)); } // alloc: Cold
+        Ok(()) => { let _ = elog::elog_own(LOG, format!("gravity: code cache warmed in {} us", tc.elapsed_ns() / 1_000)); } // alloc: Cold
         Err(e) => { let _ = elog::elog(WARNING, format!("gravity: code cache warm: {}", e.message())); } // alloc: Cold
     }
 }
@@ -250,7 +250,7 @@ fn list_and_chain(t0: MonoStamp) -> PgResult<()> {
     DATABASES.store(n, Ordering::Relaxed);
     *pgsync::lock(&DBS) = dbs.into_iter().map(|db| (db, Vec::new())).collect(); // alloc: Cold
     MICROS.fetch_add(t0.elapsed_ns() / 1_000, Ordering::Relaxed);
-    let _ = elog::elog(LOG, format!("gravity: process image warmed ({} MB), {n} databases to warm (no columnar relation), {} us", image >> 20, t0.elapsed_ns() / 1_000)); // alloc: Cold
+    let _ = elog::elog_own(LOG, format!("gravity: process image warmed ({} MB), {n} databases to warm (no columnar relation), {} us", image >> 20, t0.elapsed_ns() / 1_000)); // alloc: Cold
     if n == 0 {
         DONE.store(true, Ordering::Release);
     } else if bgworker::RegisterDynamicBackgroundWorker(worker(LISTED))?.is_none() {

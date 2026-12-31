@@ -35,7 +35,7 @@ fn rotator_main(arg: u64) -> PgResult<()> {
         Ok(false) => Ok(()),
         Err(e) if pgrc_am::ingest::is_deferral(&e) => Ok(()),
         Err(e) => {
-            let _ = elog::elog(LOG, format!("pgrcolumnar: the detached rotation of relation {relid} failed (the front worker rotates it): {}", e.message()));
+            let _ = elog::elog_own(LOG, format!("pgrcolumnar: the detached rotation of relation {relid} failed (the front worker rotates it): {}", e.message()));
             Ok(())
         }
     }

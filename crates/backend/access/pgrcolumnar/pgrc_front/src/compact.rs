@@ -174,7 +174,7 @@ pub fn renumber_step<'mcx>(_mcx: Mcx<'mcx>, rel: &Relation<'mcx>, cursor: &mut u
     if let Some(r) = (0..runs.len()).find(|&r| run_unit(r) == part_no) {
         let out = pgrc_am::runmerge::renumber_run(rel, &gen, r, base, pool, &|first| between_granules(rel, if first { pause } else { Duration::ZERO }, false, None))?;
         *cursor = out.next;
-        let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: run renumber of \"{}\": {} rows ({} dropped) into {} members from ID {base}", rel.name(), out.rows, out.dropped, out.members.len())); // alloc: Cold
+        let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: run renumber of \"{}\": {} rows ({} dropped) into {} members from ID {base}", rel.name(), out.rows, out.dropped, out.members.len())); // alloc: Cold
         return Ok(Some(Renumber::Rewrote(CompactOut { part_no: out.members.first().copied(), rows: out.rows, dropped: out.dropped, input_bytes: out.input_bytes, output_bytes: out.output_bytes })));
     }
     let job = Job { kind: pgrc_compact::policy::JobKind::DvRewrite, reason: Reason::Forced, inputs: vec![part_no] };
@@ -491,7 +491,7 @@ fn log_member(rel: &Relation<'_>, out: &pgrc_am::runmerge::MemberOut) {
         Some(to) => format!("member swap of \"{}\": part {} into part {to}", rel.name(), out.retired.first().copied().unwrap_or(0)),
         None => format!("member retire of \"{}\": parts {:?}", rel.name(), out.retired),
     };
-    let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: {what}: {} rows ({} dropped)", out.rows, out.dropped)); // alloc: Cold
+    let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: {what}: {} rows ({} dropped)", out.rows, out.dropped)); // alloc: Cold
 }
 
 fn log_run(rel: &Relation<'_>, what: &str, inputs: usize, out: &pgrc_am::runmerge::RunOut) {
@@ -499,7 +499,7 @@ fn log_run(rel: &Relation<'_>, what: &str, inputs: usize, out: &pgrc_am::runmerg
         Some(s) => format!("reverse {} {} {} bytes ({} frames, {} groups; spilled {} bytes)", out.rev.name(), out.rank.name(), out.rev_bytes, s.frames, s.groups, s.spilled),
         None => "no reverse".to_string(),
     };
-    let _ = elog::elog(
+    let _ = elog::elog_own(
         types_error::LOG,
         format!(
             "pgrcolumnar: {what} of \"{}\": {} rows ({} dropped) from {inputs} inputs into {} members, run {} level {}, {rev}",

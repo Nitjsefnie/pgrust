@@ -60,7 +60,7 @@ pub(crate) fn clamp_width(width: u16) -> u16 {
     let (bounded, why) = bound_width(width, threads, gravity_driver::MAX_WIDTH);
     if let Some(why) = why {
         if !NOTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: width clamped from {width} to {bounded} ({why})")).finish(types_error::ErrorLocation::new("gravity", 0, "width")); // alloc: Cold
+            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: width clamped from {width} to {bounded} ({why})")).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "width")); // alloc: Cold
         }
     }
     bounded

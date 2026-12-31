@@ -2903,7 +2903,7 @@ pub fn dir_of(slot: RelSlot) -> Option<String> {
 
 /// A server-log line (the hosts crate has no `elog` dependency).
 pub fn log(level_warning: bool, text: String) {
-    let _ = elog::elog(if level_warning { types_error::WARNING } else { types_error::LOG }, text);
+    let _ = elog::elog_own(if level_warning { types_error::WARNING } else { types_error::LOG }, text);
 }
 
 /// The catalog's census: `(relations, generations, parts held)`.

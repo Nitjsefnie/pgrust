@@ -314,7 +314,7 @@ pub fn note_debt_refused(err: &mut PgError) -> Option<String> {
     if cancelpoll::seen() || cancelpoll::interrupts::pending_abort() {
         return None;
     }
-    let _ = elog::ereport(types_error::LOG_SERVER_ONLY).errmsg(line.to_string()).finish(types_error::ErrorLocation::new("gravity", 0, "memory")); // alloc: Cold
+    let _ = elog::ereport(types_error::LOG_SERVER_ONLY).errmsg(line.to_string()).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "memory")); // alloc: Cold
     Some(line)
 }
 

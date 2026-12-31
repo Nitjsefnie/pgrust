@@ -29,7 +29,7 @@ pub fn install() {
 }
 
 fn log(msg: &str) {
-    let _ = elog::ereport(types_error::LOG).errmsg(msg.to_string()).finish(types_error::ErrorLocation::new("gravity", 0, "cost_host")); // alloc: Cold
+    let _ = elog::ereport(types_error::LOG).errmsg(msg.to_string()).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "cost_host")); // alloc: Cold
 }
 
 fn profile() -> Profile {

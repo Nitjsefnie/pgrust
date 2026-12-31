@@ -64,7 +64,7 @@ fn step_on<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, parent: &RelationData<'mc
             Some((_, out)) => {
                 (st.jobs, st.removed, st.steps) = (st.jobs + 1, st.removed + out.dropped, st.steps + 1);
                 if u64::from(st.steps) > 2 * (st.parts_before + st.sealed) + 2 {
-                    elog::elog(types_error::LOG, format!("pgrcolumnar: VACUUM FULL of \"{}\" stopped after {} compaction jobs", rel.name(), st.steps))?;
+                    elog::elog_own(types_error::LOG, format!("pgrcolumnar: VACUUM FULL of \"{}\" stopped after {} compaction jobs", rel.name(), st.steps))?;
                     next(st, VACUUM);
                 }
             }
@@ -72,7 +72,7 @@ fn step_on<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, parent: &RelationData<'mc
                 Some(out) => {
                     (st.jobs, st.removed, st.steps) = (st.jobs + 1, st.removed + out.dropped, st.steps + 1);
                     if u64::from(st.steps) > 2 * (st.parts_before + st.sealed) + 2 {
-                        elog::elog(types_error::LOG, format!("pgrcolumnar: VACUUM FULL of \"{}\" stopped after {} compaction jobs", rel.name(), st.steps))?;
+                        elog::elog_own(types_error::LOG, format!("pgrcolumnar: VACUUM FULL of \"{}\" stopped after {} compaction jobs", rel.name(), st.steps))?;
                         next(st, VACUUM);
                     }
                 }
@@ -102,7 +102,7 @@ fn step_on<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>, parent: &RelationData<'mc
                         (st.rewritten, st.removed) = (st.rewritten + 1, st.removed + out.dropped);
                     }
                     if u64::from(st.steps) > 2 * parts(rel)?.0 + 2 {
-                        elog::elog(types_error::LOG, format!("pgrcolumnar: VACUUM FULL of \"{}\" stopped its renumber after {} steps", rel.name(), st.steps))?;
+                        elog::elog_own(types_error::LOG, format!("pgrcolumnar: VACUUM FULL of \"{}\" stopped its renumber after {} steps", rel.name(), st.steps))?;
                         next(st, VACUUM);
                     }
                 }

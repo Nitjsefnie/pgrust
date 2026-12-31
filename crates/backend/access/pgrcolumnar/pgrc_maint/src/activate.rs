@@ -113,7 +113,7 @@ fn activator_main(arg: u64) -> PgResult<()> {
     let ok = match out {
         Ok(ok) => ok,
         Err(e) => {
-            let _ = elog::elog(LOG, format!("pgrcolumnar: the activation of relation {relid} failed (its inserter activates it): {}", e.message()));
+            let _ = elog::elog_own(LOG, format!("pgrcolumnar: the activation of relation {relid} failed (its inserter activates it): {}", e.message()));
             false
         }
     };

@@ -35,7 +35,7 @@ fn ident() -> Option<Ident> {
 static KEEPS: pgsync::OnceLock<bool> = pgsync::OnceLock::new();
 
 fn log(msg: String) {
-    let _ = elog::ereport(types_error::LOG).errmsg(msg).finish(types_error::ErrorLocation::new("gravity", 0, "feedback"));
+    let _ = elog::ereport(types_error::LOG).errmsg(msg).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "feedback"));
 }
 
 fn path() -> Option<String> {

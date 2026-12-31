@@ -177,7 +177,7 @@ pub fn restartpoint_temps() {
             Ok((removed, kept)) => {
                 for (name, fxid) in removed {
                     let msg = format!("pgrcolumnar: restartpoint removed {key}/{name} (writer fxid {fxid})");
-                    let _ = elog::elog(LOG, msg);
+                    let _ = elog::elog_own(LOG, msg);
                 }
                 kept.iter().for_each(|(path, e)| warn_sweep(path, e));
             }

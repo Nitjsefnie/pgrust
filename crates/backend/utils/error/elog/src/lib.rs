@@ -16,7 +16,7 @@ mod stack;
 mod syslog;
 
 pub use ::types_error::{ErrorLevel, PgError, PgResult, SoftErrorContext, SqlState};
-pub use builder::{elog, ereport, ErrorBuilder};
+pub use builder::{elog, elog_own, ereport, ErrorBuilder};
 pub use crit::CritSection;
 pub use errno::{PctM, PCT_M};
 

@@ -101,7 +101,7 @@ fn seal_mem(rel: &Relation<'_>, blocks: u64, wait: bool) -> PgResult<Option<crat
         }
         if t0.elapsed_ns() >= SEAL_MEM_WAIT_S * 1_000_000_000 {
             let msg = format!("pgrcolumnar: seal of \"{}\" ({est} bytes) waited {SEAL_MEM_WAIT_S} s for the seal memory budget ({} of {} in use); sealing over it", rel.name(), crate::maint::seal_mem_in_use(), crate::maint::seal_mem_budget());
-            elog::elog(types_error::LOG, msg)?;
+            elog::elog_own(types_error::LOG, msg)?;
             return Ok(Some(crate::maint::force_seal_mem(est)));
         }
         if latch_seams::wait_latch_my_latch::call(WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH, 10, PG_WAIT_EXTENSION) & WL_LATCH_SET != 0 {

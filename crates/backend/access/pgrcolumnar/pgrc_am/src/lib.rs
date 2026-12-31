@@ -196,7 +196,7 @@ pub fn write_error(e: pgrc_write::WriteError) -> Box<PgError> {
         // limit refuses it (then that error, as below, and no line)
         if *what == pgrc_write::par::LOAD_PAST_LINE {
             return Box::new(mcx::governor::refusal(what).unwrap_or_else(|| {
-                let _ = elog::elog(types_error::LOG_SERVER_ONLY, format!("gravity: memory: SPILL-DEBT LoadSealPastLine: {}", pgrc_write::par::LOAD_SEAL_PAST_LINE)); // alloc: Cold
+                let _ = elog::elog_own(types_error::LOG_SERVER_ONLY, format!("gravity: memory: SPILL-DEBT LoadSealPastLine: {}", pgrc_write::par::LOAD_SEAL_PAST_LINE)); // alloc: Cold
                 PgError::error("out of memory")
                     .with_sqlstate(types_error::ERRCODE_OUT_OF_MEMORY)
                     .with_detail(format!("The memory governor refused a {}.", pgrc_write::par::MEMORY_REFUSED)) // alloc: Cold
@@ -314,7 +314,7 @@ pub fn read_error(e: pgrc_read::ReadError) -> Box<PgError> {
 /// name, how many, and the bytes. A skipped structure is "not built"; readers fall back and results do not change.
 pub(crate) fn log_accel_skips() {
     for (what, count, bytes) in pgrc_format::take_accel_skips() {
-        let _ = elog::elog(
+        let _ = elog::elog_own(
             types_error::LOG,
             format!("pgrcolumnar: out of memory, skipped {count} {what} build(s) ({bytes} bytes); the data is read without it"), // alloc: Cold
         ); // alloc: Cold

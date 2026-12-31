@@ -511,7 +511,7 @@ fn merge_body(rel: &Relation<'_>, gen: &Arc<Generation>, parts: &[u32], pool: Op
             // the one `interrupt` is told decodes granules first (the pause knob: once a granule a member reads)
             let feed = ColumnFeed::new(gen, &ins, &fills, &order)?;
             if !w.seal_columns(rel, order.len() as u64, &mut |c, out| feed.fill(rel, &schemas, c, out, c == 0, interrupt))? {
-                let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: run merge of \"{}\": a member of {} rows needs a finer grain; the job holds it", rel.name(), order.len())); // alloc: Cold
+                let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: run merge of \"{}\": a member of {} rows needs a finer grain; the job holds it", rel.name(), order.len())); // alloc: Cold
                 let residency = read_residency(in_bytes);
                 let cursors = ins.iter().map(|i| crate::scan::PartCursors::new(&gen.parts[i.idx].part, residency)).collect();
                 let mut g = Granules { schemas: &schemas, ins: &ins, fills: &fills, hold_all: true, held: Vec::new(), cursors };
@@ -716,7 +716,7 @@ fn member_body(rel: &Relation<'_>, gen: &Arc<Generation>, part_no: u32, pool: Op
     let sealed = (|| -> PgResult<()> {
         let feed = ColumnFeed::new(gen, &ins, &fills, &order)?;
         if !w.seal_columns(rel, order.len() as u64, &mut |c, out| feed.fill(rel, &schemas, c, out, c == 0, interrupt))? {
-            let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: member swap of \"{}\": a member of {} rows needs a finer grain; the job holds it", rel.name(), order.len())); // alloc: Cold
+            let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: member swap of \"{}\": a member of {} rows needs a finer grain; the job holds it", rel.name(), order.len())); // alloc: Cold
             let cursors = vec![crate::scan::PartCursors::new(&gen.parts[i.idx].part, read_residency(i.rec.file_len))];
             let mut g = Granules { schemas: &schemas, ins: &ins, fills: &fills, hold_all: true, held: Vec::new(), cursors };
             let natts = rel.rd_att.natts as usize;
@@ -803,7 +803,7 @@ fn renumber_body(rel: &Relation<'_>, gen: &Arc<Generation>, r: usize, base: u64,
             let map = pgrc_compact::ident::renumbered(next, k).map_err(format_error)?;
             let feed = ColumnFeed::new(gen, &ins, &fills, &order)?;
             if !w.seal_columns(rel, k, &mut |c, out| feed.fill(rel, &schemas, c, out, c == 0, interrupt))? {
-                let _ = elog::elog(types_error::LOG, format!("pgrcolumnar: run renumber of \"{}\": a member of {k} rows needs a finer grain; the job holds it", rel.name())); // alloc: Cold
+                let _ = elog::elog_own(types_error::LOG, format!("pgrcolumnar: run renumber of \"{}\": a member of {k} rows needs a finer grain; the job holds it", rel.name())); // alloc: Cold
                 let cursors = ins.iter().map(|x| crate::scan::PartCursors::new(&gen.parts[x.idx].part, read_residency(x.rec.file_len))).collect();
                 let mut g = Granules { schemas: &schemas, ins: &ins, fills: &fills, hold_all: true, held: Vec::new(), cursors };
                 let natts = rel.rd_att.natts as usize;

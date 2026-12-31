@@ -425,3 +425,15 @@ pub fn elog(level: ErrorLevel, message: impl Into<String>) -> PgResult<()> {
             funcname: None,
         })
 }
+
+/// [`elog`] for a line of the server's own, which no statement asked for: it carries neither the client's statement
+/// nor its context, since either can hold a password.
+#[inline]
+#[track_caller]
+pub fn elog_own(level: ErrorLevel, message: impl Into<String>) -> PgResult<()> {
+    ereport(level)
+        .errmsg_internal(message)
+        .errhidestmt(true)
+        .errhidecontext(true)
+        .finish(ErrorLocation { filename: None, lineno: 0, funcname: None })
+}

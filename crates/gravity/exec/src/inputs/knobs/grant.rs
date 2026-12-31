@@ -179,12 +179,12 @@ pub(crate) fn arm_grant_pool() {
             gravity_driver::POOL.set_buffer(bytes);
         }
         if cap != 0 {
-            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant pool armed at {} MiB, {} statements in flight (memory limit {} MiB, mapped {} MiB, address-space limit {} MiB, kept for backends {} MiB, shared_buffers {} MiB, a statement's regions {} MiB + tables {} MiB, mode {:?}, small lane {} MiB)", cap >> 20, gate, mem >> 20, mapped >> 20, limit >> 20, reserve >> 20, shared >> 20, per_regions >> 20, granted_memory(granted_width()).bytes >> 20, grant_mode(), gravity_driver::POOL.reserve() >> 20)).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant pool armed at {} MiB, {} statements in flight (memory limit {} MiB, mapped {} MiB, address-space limit {} MiB, kept for backends {} MiB, shared_buffers {} MiB, a statement's regions {} MiB + tables {} MiB, mode {:?}, small lane {} MiB)", cap >> 20, gate, mem >> 20, mapped >> 20, limit >> 20, reserve >> 20, shared >> 20, per_regions >> 20, granted_memory(granted_width()).bytes >> 20, grant_mode(), gravity_driver::POOL.reserve() >> 20)).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
         }
         // memory step 5: B and its consumers beside the armed line (REPORT only; nothing under off)
         if grant_report() && budget::mode() != budget::Mode::Off {
             if let Some(b) = budget::snapshot() {
-                let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: memory budget: {} pool_today {} pool_armed {} explicit {}", b.line(), today_cap >> 20, cap >> 20, explicit.is_some())).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+                let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: memory budget: {} pool_today {} pool_armed {} explicit {}", b.line(), today_cap >> 20, cap >> 20, explicit.is_some())).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
             }
         }
     });
@@ -465,7 +465,7 @@ fn queued(program: &gravity_program::Program, pipelines: &[gravity_program::Pipe
         Ok(a) => a,
         Err(r) => {
             feedback_end(fb);
-            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant refused: the {} MiB floor needs {} MiB, pool held {} of {} MiB after {} ms", r.grant.bytes >> 20, r.need >> 20, r.held >> 20, r.capacity >> 20, r.waited_ms)).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant refused: the {} MiB floor needs {} MiB, pool held {} of {} MiB after {} ms", r.grant.bytes >> 20, r.need >> 20, r.held >> 20, r.capacity >> 20, r.waited_ms)).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
             return Err(crate::glue::pg_error(gravity_driver::Error::OutOfMemory { bytes: r.need, held: r.held, capacity: r.capacity, why: None }));
         }
     };
@@ -708,7 +708,7 @@ fn granted(a: gravity_driver::Reservation, estimate: u64, mode: GrantMode) -> Gr
     let pool = &gravity_driver::POOL;
     if a.grant != a.asked || a.waited_ms > 0 || a.how == gravity_driver::Admitted::Solo {
         let s = pool.stats();
-        let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant {} MiB of {} MiB asked after {} ms (pool held {} of {} MiB, in flight {}/{}, waits {}, sheds {}; {})", a.grant.bytes >> 20, a.asked.bytes >> 20, a.waited_ms, s.held >> 20, s.capacity >> 20, s.inflight, s.max_inflight, s.waits, s.sheds, a.how.name())).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+        let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant {} MiB of {} MiB asked after {} ms (pool held {} of {} MiB, in flight {}/{}, waits {}, sheds {}; {})", a.grant.bytes >> 20, a.asked.bytes >> 20, a.waited_ms, s.held >> 20, s.capacity >> 20, s.inflight, s.max_inflight, s.waits, s.sheds, a.how.name())).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
     }
     GrantLease::live(std::rc::Rc::new(a), estimate, mode) // alloc: Exec charged GrantLease::held
 }
@@ -839,7 +839,7 @@ fn note_overdraw(o: &Overdrawn, sites: usize) {
     if OVERDRAW_LOGGED.with(|l| l.replace(stmt)) == stmt {
         return;
     }
-    let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: D622 overdraw: {} of {sites} grant sites of a nested statement run at their floor past the pool ({} beside its caller's grant, {} with a floor past the pool's capacity; {} KiB)", o.caller + o.capacity, o.caller, o.capacity, o.bytes >> 10)).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+    let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: D622 overdraw: {} of {sites} grant sites of a nested statement run at their floor past the pool ({} beside its caller's grant, {} with a floor past the pool's capacity; {} KiB)", o.caller + o.capacity, o.caller, o.capacity, o.bytes >> 10)).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
 }
 
 /// A grant kept for `program`'s rerun at `width` (`Producers::into_kept`: a rewound portal's).
@@ -947,7 +947,7 @@ fn handed_lease(program: &gravity_program::Program, width: u16, narrow: bool) ->
         return Some(Ok((again, width)));
     }
     if narrow && width > reserved {
-        let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: D622 a nested cursor's fetch at width {width} runs at the width its grant was reserved for ({reserved}): the wider grant does not fit beside its caller's")).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+        let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: D622 a nested cursor's fetch at width {width} runs at the width its grant was reserved for ({reserved}): the wider grant does not fit beside its caller's")).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
         return Some(Ok((lease, reserved)));
     }
     drop(lease);
@@ -1247,7 +1247,7 @@ impl Drop for GrantLease {
             let d = gravity_driver::REGIONS.stats();
             let mapped = gravity_driver::mem::spill::mapped_past();
             let r = &self.res;
-            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant end: asked {} MiB granted {} MiB reserved {} MiB estimate {} KiB drawn {} KiB peak {} KiB grown {} KiB charged {} KiB charged_peak {} KiB borrowed {} KiB hosted {} KiB mode {:?} small {} (pool held {} of {} MiB, small lane {} of {} MiB, small admits {} fallbacks {} overflows {}, trims {}, borrows {}; depot {} regions {} KiB, {} maps {} takes; leases {} of {} KiB; mapped past the pool {} draws {} KiB; width {} narrowed {}; ceilings {} / {} KiB, {} admitted, {} in flight; draws exact {} grown {}; overdraw {}; owner pins given back {} KiB)", r.asked.bytes >> 20, r.grant.bytes >> 20, r.reserved >> 20, self.estimate >> 10, r.drawn() >> 10, r.resident_peak() >> 10, r.grown() >> 10, r.charged() >> 10, r.charged_peak() >> 10, r.borrowed() >> 10, r.hosted() >> 10, self.mode, r.small, s.held >> 20, s.capacity >> 20, s.small_held >> 20, s.reserve >> 20, s.small_admits, s.small_fallbacks, s.small_overflows, s.trims, s.borrows, d.entries, d.bytes >> 10, d.allocs, d.takes, n, live >> 10, mapped.0, mapped.1 >> 10, narrow.map_or_else(|| "as granted".to_string(), |(f, t)| format!("{f} -> {t}")), NARROWED.load(core::sync::atomic::Ordering::Relaxed), r.grant.sort_ceil >> 10, r.grant.hash_ceil >> 10, gravity_driver::mem::grant::running(), s.inflight, gravity_driver::mem::grow::draws().0, gravity_driver::mem::grow::draws().1, overdraws(), gravity_driver::OWN_PIN_GIVEN.load(core::sync::atomic::Ordering::Relaxed) >> 10)).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
+            let _ = elog::ereport(types_error::LOG).errmsg(format!("gravity: grant end: asked {} MiB granted {} MiB reserved {} MiB estimate {} KiB drawn {} KiB peak {} KiB grown {} KiB charged {} KiB charged_peak {} KiB borrowed {} KiB hosted {} KiB mode {:?} small {} (pool held {} of {} MiB, small lane {} of {} MiB, small admits {} fallbacks {} overflows {}, trims {}, borrows {}; depot {} regions {} KiB, {} maps {} takes; leases {} of {} KiB; mapped past the pool {} draws {} KiB; width {} narrowed {}; ceilings {} / {} KiB, {} admitted, {} in flight; draws exact {} grown {}; overdraw {}; owner pins given back {} KiB)", r.asked.bytes >> 20, r.grant.bytes >> 20, r.reserved >> 20, self.estimate >> 10, r.drawn() >> 10, r.resident_peak() >> 10, r.grown() >> 10, r.charged() >> 10, r.charged_peak() >> 10, r.borrowed() >> 10, r.hosted() >> 10, self.mode, r.small, s.held >> 20, s.capacity >> 20, s.small_held >> 20, s.reserve >> 20, s.small_admits, s.small_fallbacks, s.small_overflows, s.trims, s.borrows, d.entries, d.bytes >> 10, d.allocs, d.takes, n, live >> 10, mapped.0, mapped.1 >> 10, narrow.map_or_else(|| "as granted".to_string(), |(f, t)| format!("{f} -> {t}")), NARROWED.load(core::sync::atomic::Ordering::Relaxed), r.grant.sort_ceil >> 10, r.grant.hash_ceil >> 10, gravity_driver::mem::grant::running(), s.inflight, gravity_driver::mem::grow::draws().0, gravity_driver::mem::grow::draws().1, overdraws(), gravity_driver::OWN_PIN_GIVEN.load(core::sync::atomic::Ordering::Relaxed) >> 10)).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant")); // alloc: Cold
         }
     }
 }
@@ -1267,7 +1267,7 @@ fn report_feedback(l: &gravity_driver::mem::feedback::Live) {
             let _ = write!(s, "; slot {k} {name} start {} KiB {} peak {} KiB flags {} spread n {} min {} p50 {} p90 {} max {} KiB", l.start[k][r], if l.start[k][r] == 0 { "est" } else { l.source[k][r].name() }, l.peak[k][r], l.flags[k], sp[r].n, sp[r].min, sp[r].p50, sp[r].p90, sp[r].max); // alloc: Cold
         }
     }
-    let _ = elog::ereport(types_error::LOG).errmsg(s).finish(types_error::ErrorLocation::new("gravity", 0, "grant"));
+    let _ = elog::ereport(types_error::LOG).errmsg(s).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "grant"));
 }
 
 #[cfg(test)]

@@ -249,6 +249,7 @@ pub fn tick(sec: u64) {
             b.stopped = Some(cfg);
             let _ = elog::ereport(types_error::LOG)
                 .errmsg(format!("gravity: memory broker stopped after {STOP_AFTER} failed intervals; a configuration change re-arms it")) // alloc: Cold
+                .errhidestmt(true).errhidecontext(true)
                 .finish(types_error::ErrorLocation::new("gravity", 0, "membroker"));
         }
     }
@@ -302,7 +303,7 @@ pub fn tick(sec: u64) {
     }
     *pgsync::lock(&PUBLISHED) = Some(p);
     if report() {
-        let _ = elog::ereport(types_error::LOG).errmsg(line(&p)).finish(types_error::ErrorLocation::new("gravity", 0, "membroker"));
+        let _ = elog::ereport(types_error::LOG).errmsg(line(&p)).errhidestmt(true).errhidecontext(true).finish(types_error::ErrorLocation::new("gravity", 0, "membroker"));
     }
 }
 
