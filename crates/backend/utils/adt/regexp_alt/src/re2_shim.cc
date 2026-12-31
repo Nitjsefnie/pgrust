@@ -3,6 +3,9 @@
 // vintages; longest selects POSIX leftmost-longest matching, the mode the
 // auto-dispatch compatibility class is proven against.
 #include <re2/re2.h>
+#if __has_include(<absl/synchronization/mutex.h>)
+#include <absl/synchronization/mutex.h>
+#endif
 
 #include <cstring>
 #include <string>
@@ -12,6 +15,10 @@ extern "C" {
 
 void* pgr_re2_compile(const char* pat, int len, int literal, int longest, char* errbuf,
                       int errbuf_len) {
+#if __has_include(<absl/synchronization/mutex.h>)
+    // Debian's abseil has its deadlock detector on: RE2's first lock would fill a graph of 1 MiB, kept to the end.
+    absl::SetMutexDeadlockDetectionMode(absl::OnDeadlockCycle::kIgnore);
+#endif
     RE2::Options opts;
     opts.set_log_errors(false);
     opts.set_literal(literal != 0);
