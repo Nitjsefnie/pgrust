@@ -21,3 +21,6 @@ types_guc = { workspace = true }
 types_startup = { workspace = true }
 types_storage = { workspace = true }
 waitevent = { workspace = true }
+
+[dev-dependencies]
+ip = { workspace = true }

@@ -1809,6 +1809,7 @@ dependencies = [
  "dfmgr",
  "guc",
  "guc_tables",
+ "ip",
  "latch_seams",
  "postgres_seams",
  "timestamp_seams",

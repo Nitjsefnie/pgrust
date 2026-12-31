@@ -82,7 +82,7 @@ mod tests {
             CLOCK.fetch_add(ms.min(400) * 1000, Relaxed);
             0
         });
-        let raddr = types_startup::SockAddr::zeroed();
+        let raddr = ip::SockAddr::zeroed();
         let port = Port::new(&types_startup::ClientSocket { sock: -1, raddr });
         let waited = |status| {
             let from = CLOCK.load(Relaxed);
