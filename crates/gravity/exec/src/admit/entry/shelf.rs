@@ -172,8 +172,7 @@ pub(crate) fn put(cplan: CachedPlanHandle, pstmt: &PlannedStmt<'_>, serve: Box<S
 /// nesting) and every transaction's end (`AT_XACT_END`: a top-level statement exec's portal runner serves never reaches
 /// the entry's free): every shelved serve is dropped, so a statement leaves no entry context behind (m5_spi_memory); a
 /// kept serve lives only while the statement whose nested calls reuse it runs, or its transaction block. The dropped
-/// admissions' memo slots stay lent to their keys: each key's next execution admits once and gives its plan back into its
-/// own slot (exec `Backend::file_back`).
+/// admissions' memo slots are free again: each key's next execution admits once and files its plan afresh.
 pub(crate) fn end_of_statement() {
     if SHELF.with(|s| s.borrow().is_empty()) {
         return;

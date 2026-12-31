@@ -64,6 +64,8 @@ pub struct HostRegistry {
     charge_owner: crate::ops::scan::heap_source::HeldOwner,
     /// D3438: this backend's host state for a program filed without one (`Derive::owner`).
     owner: Option<Rc<dyn core::any::Any>>,
+    /// The context the recipes' closures lie in: after `recipes`.
+    pub keep: Option<Rc<dyn core::any::Any>>,
     /// D3615 (a): the largest rung recipe's source size, kept as recipes are pushed (`size_hint`, asked once per site, walked
     /// every recipe: 16 M steps per Node at 4000 partitions)
     rung_hint: usize,
@@ -74,10 +76,11 @@ pub struct HostRegistry {
 pub type Beside = (u32, Option<Rc<[CheckSpec]>>, MergeOps);
 
 impl HostRegistry {
+    #[allow(clippy::new_without_default)]
     pub fn new() -> HostRegistry {
         static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        HostRegistry { id, recipes: Vec::new(), next: 0, modified: None, checks: None, merge: MergeOps::NONE, modified_by_rel: Vec::new(), beside: Vec::new(), sample_seeds: memledger::ChargedVec::none(), charge_owner: None, owner: None, rung_hint: 0 } // alloc: Program
+        HostRegistry { id, recipes: Vec::new(), next: 0, modified: None, checks: None, merge: MergeOps::NONE, modified_by_rel: Vec::new(), beside: Vec::new(), sample_seeds: memledger::ChargedVec::none(), charge_owner: None, owner: None, keep: None, rung_hint: 0 } // alloc: Program
     }
 
     /// D3438: the host state a Node built from this registry runs its program over (the program's own when unset).
@@ -344,6 +347,10 @@ impl Derive for HostRegistry {
 
     fn owner(&self) -> Option<Rc<dyn core::any::Any>> {
         self.owner.clone()
+    }
+
+    fn keep(&self) -> Option<Rc<dyn core::any::Any>> {
+        self.keep.clone()
     }
 
     /// D3128: the index recipes' counter cells (`SiteRecipe::cells`), folded in registry order.

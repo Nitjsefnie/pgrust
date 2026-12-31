@@ -514,7 +514,10 @@ impl Backend {
                 let n = self.plans.len();
                 let from = self.victim % n;
                 // D3579: never a plan a live portal runs (`pinned`)
-                let i = (0..n).map(|k| (from + k) % n).find(|&i| self.plans[i].is_some() && !self.pinned(i))?;
+                let Some(i) = (0..n).map(|k| (from + k) % n).find(|&i| self.plans[i].is_some() && !self.pinned(i)) else {
+                    self.drop_admission(key, served);
+                    return None;
+                };
                 self.victim = i + 1;
                 if let Some(v) = self.plans[i].take() {
                     // D4081: the victim's own verdict only, never one naming its key's other slot
@@ -544,7 +547,6 @@ impl Backend {
         // D2663: its catalog reads moved: dropped with the Nodes parked under its key, as a failed run's admission, its
         // slot freed
         if Backend::catalog_stale(&served) {
-            self.unlend(key);
             return self.drop_admission(key, served);
         }
         match self.lookup(key) {
@@ -567,10 +569,7 @@ impl Backend {
     pub fn give_back_away(&mut self, key: PlanKey, served: Box<Admitted>) {
         match self.lookup(key) {
             Some(Verdict::Served(i)) if self.lent(i as usize, key) && !Backend::catalog_stale(&served) => self.file(i as usize, key, served),
-            _ => {
-                self.unlend(key);
-                self.drop_admission(key, served)
-            }
+            _ => self.drop_admission(key, served),
         }
     }
 
@@ -586,8 +585,8 @@ impl Backend {
         self.plans[i] = Some(Served { key, served });
     }
 
-    /// C3 S4c: `key`'s slot, lent to the execution giving back a plan the memo no longer takes (its catalog reads moved),
-    /// freed with its verdict; nothing when the slot is not lent for `key`.
+    /// C3 S4c: `key`'s slot, lent to an execution whose plan is dropped, freed with its verdict: a replanned statement's key
+    /// never comes back, and its slot would stay taken. Nothing when the slot is not lent for `key`.
     fn unlend(&mut self, key: PlanKey) {
         if let Some(Verdict::Served(i)) = self.memo.probe(key) {
             if self.lent(i as usize, key) {
@@ -599,8 +598,9 @@ impl Backend {
 
     /// D2190: an execution's admission dropped rather than filed back (its run failed, or another execution of the key
     /// filed first). A Node parked under the key may have been built over it (a recipe reading its parameter copy), so
-    /// the key's parked Nodes drop too: the next execution builds its Node over its own admission.
+    /// the key's parked Nodes drop too: the next execution builds its Node over its own admission. Its slot is free.
     pub fn drop_admission(&mut self, key: PlanKey, served: Box<Admitted>) {
+        self.unlend(key);
         self.entry.park().drop_for(key.handle);
         drop(served);
     }
@@ -835,10 +835,22 @@ pub fn init_seams() {
     gravity_hosts::dict::text_hosts::fp_seed_boot();
 }
 
+/// A2 entry 2: hosts' parallel btree leaf walk (bitmap_image.rs `getbitmap_wide`) over the installed pool, one claim per
+/// thread (each job walks the shared scan until it is done); the caller parks until every claim ran. `Ok(false)`: no pool.
+fn leaf_fan_out(width: u16, job: &gravity_hosts::ops::scan::bitmap_image::LeafJob<'_>) -> types_error::PgResult<bool> {
+    let Some(pool) = gravity_parallel::installed_pool() else { return Ok(false) };
+    let claims = gravity_parallel::PartitionRange::new(width as u64, 1);
+    let failed = |_: Box<types_error::PgError>| gravity_driver::Error::Host(std::borrow::Cow::Borrowed("a parallel index leaf walk failed"));
+    match pool.run(width, &claims, &|ord, _| job(ord).map_err(failed)) {
+        Ok(()) => Ok(true),
+        Err(f) => Err(crate::glue::pg_error(f.error)),
+    }
+}
+
 /// D1789: the plan memo's slot owners (a checked-out plan's slot is never given to another key).
 #[cfg(test)]
 #[allow(unsafe_code)]
-mod d1789_slot_owners {
+pub(crate) mod d1789_slot_owners {
     use super::*;
     use gravity_program::{Code, End, Generation, Handle, Layout, Pipeline, Reason, WritePlan};
 
@@ -876,12 +888,12 @@ mod d1789_slot_owners {
         assert!(k5000.values().all(|&n| n <= crate::admit::memo::WAYS));
     }
 
-    fn program() -> Arc<Program> {
+    pub(crate) fn program() -> Arc<Program> {
         let layout = Layout { nsites: 0, out_natts: 0, out_rows: 1, scratch_bytes: 0, exec_bytes: 0 };
         Arc::new(Program::with_pipelines(layout, &[], &[], WritePlan::SELECT, [(Pipeline::serial(-1, End::Sink, Reason::NoDrivingSite), Code::hand(nop))])) // alloc: Cold
     }
 
-    fn admitted(p: &Arc<Program>) -> Box<Admitted> {
+    pub(crate) fn admitted(p: &Arc<Program>) -> Box<Admitted> {
         let key_exprs = shapes::KeyExprs { stable: Vec::new().into_boxed_slice(), exprs: Vec::new(), acl_funcs: Vec::new(), filters: 0, rechecks: 0 }; // alloc: Cold
         Box::new(Admitted { shape: "d1789", program: p.clone(), registry: shapes::empty_registry(), key_exprs, nkparams: 0, keys: [shapes::KeySrc::Const(0); shapes::SHAPE_PARAMS], cmd: gravity_program::Cmd::Select, out_natts: 0, eval_at_execute: false, sort_keys: [0; 4], nsort: 0, walk: None, pstmt: None, graph: None, params: types_portal::ParamListHandle::NULL, query_env: types_portal::QueryEnvHandle::NULL, timezone: None, memo: Default::default(), keep: None, ident: None, roads: Default::default() }) // alloc: Cold
     }
@@ -1093,17 +1105,5 @@ mod d1789_slot_owners {
             assert!(b.entry.park().is_empty(), "{path}: no Node left parked under the key");
             assert_eq!(Arc::strong_count(&p), 1, "{path}: the admission dropped");
         }
-    }
-}
-
-/// A2 entry 2: hosts' parallel btree leaf walk (bitmap_image.rs `getbitmap_wide`) over the installed pool, one claim per
-/// thread (each job walks the shared scan until it is done); the caller parks until every claim ran. `Ok(false)`: no pool.
-fn leaf_fan_out(width: u16, job: &gravity_hosts::ops::scan::bitmap_image::LeafJob<'_>) -> types_error::PgResult<bool> {
-    let Some(pool) = gravity_parallel::installed_pool() else { return Ok(false) };
-    let claims = gravity_parallel::PartitionRange::new(width as u64, 1);
-    let failed = |_: Box<types_error::PgError>| gravity_driver::Error::Host(std::borrow::Cow::Borrowed("a parallel index leaf walk failed"));
-    match pool.run(width, &claims, &|ord, _| job(ord).map_err(failed)) {
-        Ok(()) => Ok(true),
-        Err(f) => Err(crate::glue::pg_error(f.error)),
     }
 }

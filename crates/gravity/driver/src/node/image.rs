@@ -10,6 +10,12 @@ pub fn program_images(program: &Program) -> bool {
     program.pipelines.iter().any(|p| p.owner.as_ref().is_some_and(|o| o.layout.slot_kinds().iter().any(|k| matches!(k, SlotKind::MinVar | SlotKind::MaxVar | SlotKind::NumSideMin | SlotKind::NumSideMax))))
 }
 
+/// D3957: a refused image arena (no SPILL-DEBT row).
+pub(crate) fn refused_arena(bytes: usize) -> crate::Error {
+    let pool = &crate::mem::grant::POOL;
+    crate::Error::OutOfMemory { bytes: bytes as u64, held: pool.held(), capacity: pool.capacity(), why: None }
+}
+
 pub(crate) const fn round8(n: usize) -> usize {
     n.div_ceil(8) * 8
 }

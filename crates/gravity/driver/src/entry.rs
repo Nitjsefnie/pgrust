@@ -716,9 +716,8 @@ impl Entry {
                 None
             }
             // A content key's Node holds nothing of its builder (`park_key` refuses rung, fetch and filtered or am-carrying
-            // index recipes; a one-index bitmap source drops its recheck qual at the unbind and takes the executing
-            // statement's at the bind) but its counter cells, the same ones (above); `Node::apply` rebinds every host per
-            // start. The fire witnesses that reuse.
+            // index recipes; a one-index bitmap source takes the executing statement's recheck qual at the bind) but its
+            // counter cells, the same ones (above); `Node::apply` rebinds every host per start. The fire witnesses it.
             Some(n) if n.builder != derive.identity() => {
                 fires::fire("park.content_other_admission");
                 Some(n)
@@ -763,6 +762,7 @@ impl Entry {
         end_lap(&mut t, 7);
         match key {
             Some(k) => {
+                node.keep = node.keep.take().filter(|_| !k.is_content());
                 self.park.put(k, node);
             }
             None => node.teardown(),

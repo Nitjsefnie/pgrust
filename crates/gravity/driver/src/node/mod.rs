@@ -69,6 +69,9 @@ pub trait Derive {
     fn owner(&self) -> Option<std::rc::Rc<dyn core::any::Any>> {
         None
     }
+    fn keep(&self) -> Option<std::rc::Rc<dyn core::any::Any>> {
+        None
+    }
     /// D3128: the counter cells this registry's recipes share with the template they were cloned from (an index-only
     /// walk's heap fetches, its run bound), folded, which a Node built from it keeps (`Node::cells`): its sources count
     /// into and read those cells, so a Node parked under a content key serves another registry only when that registry
@@ -434,18 +437,13 @@ pub struct Node {
     /// LAST: fields drop in declaration order, and every `ArenaBox` / `ArenaVec` above lives in
     /// this arena (`slots` runs `SlotRegion::drop` over its elements) — the arena frees after them.
     arena: Arena,
+    /// What the registry's recipes were bound in: the hosts above may hold closures there.
+    pub(crate) keep: Option<std::rc::Rc<dyn core::any::Any>>,
 }
 
 const CONTROL_SLACK: usize = 512;
 /// `Node::rerun_pins`' key bit of a kept member's pins (over any pipeline index, a set's own key).
 const KEPT_PINS: u32 = 1 << 16;
-
-/// D3957: an image arena of `bytes` the allocator or the kernel refused, as the statement's error (53200 at the glue). It
-/// names no SPILL-DEBT row: the arena is the program's control memory, built before any slot opens, never a breaker's region.
-pub(crate) fn refused_arena(bytes: usize) -> crate::Error {
-    let pool = &crate::mem::grant::POOL;
-    crate::Error::OutOfMemory { bytes: bytes as u64, held: pool.held(), capacity: pool.capacity(), why: None }
-}
 
 /// D1706: the binding a call's `Node::attach_raw` attached over, put back when the call ends.
 pub(crate) struct AttachBack(*mut Node, Option<NonNull<dyn Attached + 'static>>);
@@ -491,7 +489,7 @@ impl Node {
         let sched = crate::lives::Schedule::of_in(&program, a);
         let exec_mark = a.mark();
         let rels = inner.rels_read();
-        let mut node = Node { builder: derive.identity(), cells: derive.cells(), inner, widest_arena: 0, exec_regions: regions, program, owner, state: NodeState::Built, image_bytes, exec_mark, arena, workers: Vec::new(), rels, depot_key: None, depot_seen: 0, slots, slot_life, opened, producers, later_claim: false, sorts_revoked: (0, 0), rerun_pins: Vec::new(), pins_spare: Vec::new(), rerun_keep: None, ahead: usize::MAX, pin_floor: 0, pulls: Vec::new(), held_sites: Vec::new(), swept: core::cell::Cell::new(false), nested: 0, lane_depth: 0, handed: Vec::new(), late_rows: Vec::new(), counters: Counters::default(), spill, sched }; // alloc: Node
+        let mut node = Node { builder: derive.identity(), cells: derive.cells(), keep: derive.keep(), inner, widest_arena: 0, exec_regions: regions, program, owner, state: NodeState::Built, image_bytes, exec_mark, arena, workers: Vec::new(), rels, depot_key: None, depot_seen: 0, slots, slot_life, opened, producers, later_claim: false, sorts_revoked: (0, 0), rerun_pins: Vec::new(), pins_spare: Vec::new(), rerun_keep: None, ahead: usize::MAX, pin_floor: 0, pulls: Vec::new(), held_sites: Vec::new(), swept: core::cell::Cell::new(false), nested: 0, lane_depth: 0, handed: Vec::new(), late_rows: Vec::new(), counters: Counters::default(), spill, sched }; // alloc: Node
         node.inner.spill = &mut *node.spill as *mut SpillTable;
         node.inner.spill_index = 0;
         node
