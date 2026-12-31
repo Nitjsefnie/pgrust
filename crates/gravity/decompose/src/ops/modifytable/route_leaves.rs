@@ -21,9 +21,8 @@ pub fn leaves<'p>(b: &Builder<'p, '_>, route: Option<&RouteDesc>, cmd: Cmd) -> (
     (out, known)
 }
 
-/// A leaf that is a foreign table (foreign tables are not supported: no Foreign Scan, no foreign write): exec's admission
-/// raises 0A000 for a write this reason refuses (exec admit/removed.rs `leaf_refusal`), never a fallback.
-pub const FOREIGN_LEAF: &str = "a partition that is a foreign table (foreign tables are not supported)";
+/// A leaf that is a foreign table: whatever the plan, the write runs by rows.
+pub const FOREIGN_LEAF: &str = "a partition that is a foreign table";
 
 pub fn unservable(l: &LeafFact) -> Option<&'static str> {
     if l.foreign {

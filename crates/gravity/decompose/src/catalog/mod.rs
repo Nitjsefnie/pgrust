@@ -484,7 +484,7 @@ pub struct LeafFact {
     pub relid: u32,
     pub natts: i16,
     pub heap: bool,
-    /// A foreign table (relkind `f`): foreign tables are removed with the Foreign Scan (route_leaves `FOREIGN_LEAF`).
+    /// A foreign table (relkind `f`), which no compiled write takes rows into (route_leaves `FOREIGN_LEAF`).
     pub foreign: bool,
     /// D3622: a pgrcolumnar table (relkind `r`): its writer is the load lane's (COPY); a routed INSERT's host raises the
     /// pgrc trickle gate's 0A000 at the first row routed into it (lowerv4 write.route `leaf`).

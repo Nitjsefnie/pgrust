@@ -14,7 +14,7 @@ use ::types_nodes::nodes_enums::CmdType;
 use ::types_nodes::plannodes::PlannedStmt;
 use ::types_portal::{ParamListHandle, QueryEnvHandle};
 use ::types_scan::sdir::ScanDirection;
-use ::types_slot::{SlotData, EXEC_FLAG_BACKWARD, EXEC_FLAG_SKIP_TRIGGERS};
+use ::types_slot::{SlotData, EXEC_FLAG_BACKWARD, EXEC_FLAG_EXPLAIN_ONLY, EXEC_FLAG_SKIP_TRIGGERS};
 use ::types_tuple::TupleDescData;
 
 use crate::position::Position;
@@ -85,7 +85,8 @@ pub fn runs(pstmt: &PlannedStmt<'_>) -> bool {
 /// `standard_ExecutorStart`, of a plan `runs` allows.
 pub fn start(req: Request, mut eflags: i32) -> PgResult<RowRun> {
     let pstmt = req.pstmt;
-    if ::guc_tables::vars::XactReadOnly.read() || ::xact::IsInParallelMode() {
+    let explain = eflags & EXEC_FLAG_EXPLAIN_ONLY != 0;
+    if !explain && (::guc_tables::vars::XactReadOnly.read() || ::xact::IsInParallelMode()) {
         exec_check_xact_read_only(pstmt)?;
     }
     let mut output_cid: CommandId = 0;
@@ -103,7 +104,7 @@ pub fn start(req: Request, mut eflags: i32) -> PgResult<RowRun> {
         }
         other => return Err(unrecognized_operation(other)),
     }
-    let triggers = eflags & EXEC_FLAG_SKIP_TRIGGERS == 0;
+    let triggers = !explain && eflags & EXEC_FLAG_SKIP_TRIGGERS == 0;
     let snapshot = ::snapmgr::RegisterSnapshot(req.snapshot.as_ref())?;
     let crosscheck = ::snapmgr::RegisterSnapshot(req.crosscheck.as_ref())?;
     if triggers {

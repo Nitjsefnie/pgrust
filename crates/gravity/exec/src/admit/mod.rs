@@ -1422,8 +1422,8 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
             return bind(mcx, pstmt, params, key, &nodes, h, None, est, Timing { decompose: 0, key: 0, lower: 0, backend: 0, hit: true, front: true, ir: None, shared: false, tier: "-", unfiled: None, plan: (0, 0), ir_bytes: 0, salted: false }, out);
         }
     }
-    // D4600 (`lean`): the plan's removed families (a Foreign Scan, a Custom Scan, a foreign result relation) raise their
-    // 0A000 here, ahead of every other read (runner admission.rs `admit_either` no longer checks first). A front hit
+    // D4600 (`lean`): a plan no program runs (a Foreign Scan, a Custom Scan, a foreign result relation) is refused here,
+    // ahead of every other read (runner admission.rs `admit_either` no longer checks first). A front hit
     // needs no check: its variant was filed by an admission that passed it, and the front key holds every range-table
     // entry's relkind and the result relations, and refuses a Foreign Scan or a Custom Scan node (front.rs `plan` has no
     // arm for either), so a statement under the same front key passes it too.

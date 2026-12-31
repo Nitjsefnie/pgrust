@@ -238,7 +238,7 @@ pub fn plan_fit(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<gr
     }
     let _mark = Restore(admit::explain_only(true));
     match crate::with_backend(|b| admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true)).map(|a| a.map(|a| a.program.write.unrechecked))) {
-        Some(Ok(None)) if REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s)) && !r.borrow().contains(gravity_decompose::ops::subplan::MANY_INIT_PLANS)) => Ok(Fit::Refused),
+        Some(Ok(None)) if REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s)) && ![gravity_decompose::ops::subplan::MANY_INIT_PLANS, gravity_decompose::ops::modifytable::route_leaves::FOREIGN_LEAF].iter().any(|s| r.borrow().contains(s))) => Ok(Fit::Refused),
         Some(Ok(Some(true))) => Ok(Fit::Unrechecked),
         Some(Err(e)) if gravity_hosts::comes_once(&e) => Err(e),
         _ => Ok(Fit::Served),
@@ -404,10 +404,10 @@ pub(crate) fn counted_refused(a: &Admitted) -> bool {
 /// `admit_any`, which empties it.
 #[allow(clippy::too_many_arguments)]
 fn admit_either(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'static>, params: ParamListHandle, extended: bool, counted: bool, words: usize, out: &mut Option<Admitted>) -> PgResult<bool> {
-    // a Foreign Scan, a Custom Scan or a foreign result relation: the statement's 0A000, never lowered nor handed off.
+    // a Foreign Scan, a Custom Scan or a foreign result relation: never lowered nor handed off.
     // D4600 (`lean`): under the graph admission the check runs where a front hit does not answer it (admit `admit_in`:
     // on every road but a front hit), and again ahead of any refusal or error the admission ends in, so such a statement
-    // raises its 0A000 first, as here, and counts no admission
+    // is refused for it first, as here, and counts no admission
     let graph_mode = admit::mode() == admit::Mode::Graph;
     let late = graph_mode && admit::lean::on();
     if !late {
@@ -456,10 +456,6 @@ fn admit_either(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<
         init_raise(pstmt, params)?;
     }
     refusal_line(&why);
-    // a routed write through a foreign leaf: the same 0A000
-    if let Some(e) = admit::removed::leaf_refusal(&why) {
-        return Err(e);
-    }
     // D2926: a counted start's partial admission refused: the whole reader starts instead (entry `run_counted`)
     if !crate::admit::entry::counted_start(pstmt) {
         admit::hand_off(&why)?;

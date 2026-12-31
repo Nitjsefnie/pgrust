@@ -1,47 +1,29 @@
-//! Plan node families the server does not run: a Foreign Scan and a Custom Scan, and with them every write into a foreign
-//! table through a plan (an INSERT into one has no Foreign Scan: ModifyTable writes it through its FDW). exec's admission
-//! raises 0A000 for the first one `find` names (exec admit/removed.rs), before the plan is decomposed: never a refusal,
-//! never a fallback. The plan's nodes decide, not its range table: a foreign partition the planner pruned is in no node.
-use types_nodes::nodes_enums::CmdType;
+//! Plan nodes no compiled program runs: a Foreign Scan, a write into a foreign table (an INSERT into one has no Foreign
+//! Scan: ModifyTable writes it through its wrapper) and a Custom Scan. exec's admission asks before the plan is
+//! decomposed (exec admit/removed.rs). The plan's nodes decide, not its range table: a foreign partition the planner
+//! pruned is in no node.
 use types_nodes::parsenodes::{RTEKind, RangeTblEntry};
 use types_nodes::plannodes::PlannedStmt;
-use types_nodes::{Node, NodeTag};
+use types_nodes::NodeTag;
 
-/// What `find` names, with the foreign table it reads or writes (`relid` 0: none known, a join pushed down to the server
-/// with no foreign table in the range table).
+/// What `find` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removed {
-    /// A Foreign Scan that reads (`writes`: a direct modify, UPDATE / DELETE pushed down) foreign table `relid`.
-    ForeignScan { relid: u32, writes: bool },
-    /// A result relation that is a foreign table: the statement writes it through its FDW.
-    ForeignTarget { relid: u32 },
-    /// A Custom Scan.
+    /// A Foreign Scan, or a result relation that is a foreign table.
+    Foreign,
+    /// A Custom Scan, wherever it stands.
     CustomScan,
 }
 
-/// The first Foreign Scan or Custom Scan of the statement (its plan tree, then each subplan's, parents first), else its
-/// first result relation that is a foreign table.
+/// Whether the statement (its plan tree, each subplan's, its result relations) holds a Custom Scan, else a foreign table.
 pub fn find<'p>(stmt: &'p PlannedStmt<'p>) -> Option<Removed> {
-    let mut found = None;
-    crate::rerun::each_plan_node(stmt, &mut |n| {
-        if found.is_none() {
-            found = node(stmt, n);
-        }
+    let mut found = stmt.resultRelations.iter().any(|rti| rte(stmt, rti).is_some_and(foreign)).then_some(Removed::Foreign);
+    crate::rerun::each_plan_node(stmt, &mut |n| match n.node_tag() {
+        NodeTag::T_CustomScan => found = Some(Removed::CustomScan),
+        NodeTag::T_ForeignScan => found = found.or(Some(Removed::Foreign)),
+        _ => {}
     });
-    found.or_else(|| stmt.resultRelations.iter().find_map(|rti| rte(stmt, rti).filter(|r| foreign(r))).map(|r| Removed::ForeignTarget { relid: r.relid }))
-}
-
-fn node<'p>(stmt: &'p PlannedStmt<'p>, n: Node<'p>) -> Option<Removed> {
-    match n.node_tag() {
-        NodeTag::T_ForeignScan => {
-            let f = n.as_foreign_scan()?;
-            // a join pushed down to the server scans no one relation (scanrelid 0): the range table's first foreign table
-            let rel = rte(stmt, f.scan.scanrelid as i32).filter(|r| foreign(r)).or_else(|| stmt.rtable.iter().filter_map(|x| x.as_range_tbl_entry()).find(|r| foreign(r)));
-            Some(Removed::ForeignScan { relid: rel.map_or(0, |r| r.relid), writes: f.operation != CmdType::CMD_SELECT })
-        }
-        NodeTag::T_CustomScan => Some(Removed::CustomScan),
-        _ => None,
-    }
+    found
 }
 
 fn rte<'p>(stmt: &'p PlannedStmt<'p>, rti: i32) -> Option<&'p RangeTblEntry<'p>> {
@@ -60,8 +42,10 @@ fn foreign(r: &RangeTblEntry<'_>) -> bool {
 mod tests {
     use super::*;
     use mcx::Mcx;
+    use types_nodes::nodes_enums::CmdType;
+    use types_nodes::Node;
     use types_nodes::list::{IntList, NodeList, OptNodeList};
-    use types_nodes::plannodes::{ForeignScan, Plan, Scan, SeqScan};
+    use types_nodes::plannodes::{CustomScan, ForeignScan, Plan, Scan, SeqScan};
 
     /// A statement over range table [heap 16400, foreign 16401]: `plan`, `subplans`, result relations `results`.
     fn stmt<'a>(m: Mcx<'a>, plan: Node<'a>, subplans: &[Node<'a>], results: &[i32]) -> PlannedStmt<'a> {
@@ -81,7 +65,7 @@ mod tests {
         Scan { plan: Plan { plan_node_id: id, ..Default::default() }, scanrelid }
     }
 
-    /// A Foreign Scan in the plan tree or a subplan's, and a foreign result relation, are named; heap scans over a range
+    /// A Foreign Scan in the plan tree or a subplan's, and a foreign result relation, are named, and a Custom Scan before them; heap scans over a range
     /// table that holds a foreign table (a leaf the planner pruned) are not.
     #[test]
     fn foreign_scans_and_foreign_targets() {
@@ -90,9 +74,11 @@ mod tests {
         let seq = || Node::mk(m, SeqScan { scan: scan(1, 1), ..Default::default() }).unwrap();
         let fs = |op| Node::mk(m, ForeignScan { scan: scan(2, 2), operation: op, ..Default::default() }).unwrap();
         assert_eq!(run(stmt(m, seq(), &[], &[])), None, "a heap scan beside a pruned foreign leaf");
-        assert_eq!(run(stmt(m, fs(CmdType::CMD_SELECT), &[], &[])), Some(Removed::ForeignScan { relid: 16401, writes: false }));
-        assert_eq!(run(stmt(m, seq(), &[fs(CmdType::CMD_UPDATE)], &[])), Some(Removed::ForeignScan { relid: 16401, writes: true }), "a subplan's tree");
-        assert_eq!(run(stmt(m, seq(), &[], &[2])), Some(Removed::ForeignTarget { relid: 16401 }), "an INSERT into a foreign table");
+        assert_eq!(run(stmt(m, fs(CmdType::CMD_SELECT), &[], &[])), Some(Removed::Foreign));
+        assert_eq!(run(stmt(m, seq(), &[fs(CmdType::CMD_UPDATE)], &[])), Some(Removed::Foreign), "a subplan's tree");
+        assert_eq!(run(stmt(m, seq(), &[], &[2])), Some(Removed::Foreign), "an INSERT into a foreign table");
         assert_eq!(run(stmt(m, seq(), &[], &[1])), None, "an INSERT into a heap table");
+        let custom = Node::mk(m, CustomScan { scan: scan(3, 1), ..Default::default() }).unwrap();
+        assert_eq!(run(stmt(m, custom, &[fs(CmdType::CMD_SELECT)], &[2])), Some(Removed::CustomScan), "beside foreign tables");
     }
 }

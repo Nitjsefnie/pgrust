@@ -1,4 +1,4 @@
-//! The figures no statement of the entry has: per-worker ones, a foreign modify's.
+//! The figures no compiled statement has: per-worker ones, a foreign table's.
 
 use super::*;
 
@@ -17,9 +17,9 @@ pub(crate) fn query_desc_worker_agg_instrument(
     route(h, |_| None)
 }
 
-/// The FDW ModifyTable batch size (EXPLAIN ANALYZE's Batch Size): an entry statement runs no foreign modify.
-pub(crate) fn query_desc_fdw_batch_size(h: QueryDescHandle, _rti: u32) -> Option<i32> {
-    route(h, |_| None)
+/// The rows a foreign INSERT sends at once (EXPLAIN ANALYZE's Batch Size).
+pub(crate) fn query_desc_fdw_batch_size(h: QueryDescHandle, rti: u32) -> Option<i32> {
+    either(h, |rows| rows.batch_size(rti), |_| None)
 }
 
 pub(crate) fn query_desc_worker_sort_instrument(
@@ -52,11 +52,14 @@ pub(crate) fn query_desc_worker_incsort_instrument(
 
 pub(crate) fn query_desc_foreign_explain(
     h: QueryDescHandle,
-    _id: i32,
-    _flags: types_nodes::FdwExplainFlags,
-    _emit: &mut dyn FnMut(&str, types_nodes::FdwExplainProp<'_>) -> PgResult<()>,
+    id: i32,
+    flags: types_nodes::FdwExplainFlags,
+    emit: &mut dyn FnMut(&str, types_nodes::FdwExplainProp<'_>) -> PgResult<()>,
 ) -> PgResult<()> {
-    route(h, |_| Ok(()))
+    route(h, |qd| match qd.rows.as_mut() {
+        Some(rows) => rows.foreign_explain(id, flags, emit),
+        None => Ok(()),
+    })
 }
 
 pub(crate) fn cursor_capture_current(

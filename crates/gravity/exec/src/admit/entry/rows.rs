@@ -14,15 +14,13 @@ pub(super) fn falls(qd: &QueryDesc, eflags: i32, e: &types_error::PgError) -> bo
 }
 
 pub(super) fn may(qd: &QueryDesc, eflags: i32) -> bool {
-    refusal(
-        qd.plannedstmt().commandType,
-        eflags,
-        qd.snapshot.is_some(),
-        false,
-    )
-    .is_none()
-        && eflags & EXEC_FLAG_EXPLAIN_ONLY == 0
-        && takes(qd.plannedstmt())
+    // an EXPLAIN that runs nothing asks for no more than its start, with its parameters unbound or not
+    let eflags = match eflags & EXEC_FLAG_EXPLAIN_ONLY {
+        0 => eflags,
+        _ => eflags & !EXEC_FLAG_EXPLAIN_GENERIC,
+    };
+    let command = qd.plannedstmt().commandType;
+    refusal(command, eflags, qd.snapshot.is_some(), false).is_none() && takes(qd.plannedstmt())
 }
 
 /// Whether a run of `a` ends at a changed row (`WritePlan::unrechecked`) that READ COMMITTED reads again.
@@ -59,6 +57,10 @@ pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
         keyed::release(serve.home, serve.key, qd.cplan, qd.plannedstmt(), serve.a);
     }
     let pstmt = qd.plannedstmt();
+    if eflags & (EXEC_FLAG_EXPLAIN_ONLY | EXEC_FLAG_EXPLAIN_GENERIC) == EXEC_FLAG_EXPLAIN_ONLY {
+        let initial = crate::ops::append::prune::initial_results(pstmt, qd.params)?;
+        qd.prune = Some(Box::new(initial)); // alloc: Cold
+    }
     let named =
         qd.ident.is_some() || matches!(current_of::cursor(pstmt), current_of::Cursor::Identity);
     (qd.ident, qd.ident_held, qd.pinned, qd.shelf_ok) = (None, None, None, false);

@@ -20,7 +20,7 @@
 //!   gathered, and the admission keeps the empty folded / genp / deferred (and, unrecorded, reads) `bind` wrote;
 //! - the key salt (`gravity_decompose::admit::externs_salt`, a fold over the extern facts, deferred slots and
 //!   re-estimated rows in scope) of an admission that binds none of them: 0, not computed;
-//! - the removed families' check (`removed::check`, a plan walk) under the graph admission: not on a front hit, whose
+//! - the check for foreign tables and Custom Scans (`removed::check`, a plan walk) under the graph admission: not on a front hit, whose
 //!   key implies it passes (admit `admit_in`); first on every other road, and again ahead of any refusal or error.
 
 use core::hash::{BuildHasher, Hasher};

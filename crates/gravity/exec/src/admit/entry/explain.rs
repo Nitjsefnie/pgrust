@@ -28,8 +28,8 @@ const GENERIC_WHY: &str = "explain only: a generic plan whose parameters are unb
 /// The start of a desc under EXEC_FLAG_EXPLAIN_ONLY (`start_ours`).
 pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
     let pstmt = qd.plannedstmt();
-    // a Foreign Scan's, a foreign write's or a Custom Scan's EXPLAIN lines were its provider's (ExplainForeignScan /
-    // ExplainForeignModify / ExplainCustomScan): those node families are removed, so the EXPLAIN raises their 0A000
+    // a foreign table's lines are its wrapper's (ExplainForeignScan, ExplainForeignModify), which reads them from its node:
+    // refused here, the EXPLAIN starts the plan by rows
     crate::admit::removed::check(pstmt)?;
     crate::runner::start_gates::mark_output_cid(pstmt)?;
     let generic = eflags & EXEC_FLAG_EXPLAIN_GENERIC != 0;
