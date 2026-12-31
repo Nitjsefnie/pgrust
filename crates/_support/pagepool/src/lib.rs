@@ -31,6 +31,7 @@ mod stats;
 mod superpage;
 #[cfg(test)]
 mod tests;
+mod waits;
 mod warmres;
 
 #[cfg(target_family = "wasm")]
@@ -49,6 +50,7 @@ pub use shelf::{flush_shelf, low_warm};
 pub use span::{commit_to, give_span, grow_span, guard_past, shrink_span, span, span_at, Span};
 pub use state::{occupancy, Occupancy};
 pub use stats::{moved_in, os_big, set_line, stats, Stats};
+pub use waits::{thread_started, Passes};
 pub use warmres::{reserve_ask, reserve_bound, reserve_kept, reserve_on, reserve_probe, reserve_stats, set_reserve_budget, Reserve, POP_BINS, SIZES as RESERVE_SIZES};
 #[cfg(feature = "global")]
 pub use global::*;
@@ -786,19 +788,6 @@ pub fn idle_tails(resume: bool) -> (usize, bool) {
     }
     let _ = resume;
     (0, false)
-}
-
-/// A long-lived thread's start is over, or a pooled one has waited a while: each small run it took gives its whole pages
-/// past its last used block back to the OS (`idle_tails`'s cut, to its end, with no switch): a start takes a 64 KiB run in
-/// most size classes, whole where the pool had it warm, three times what it uses. Later takes back a page at a time.
-pub fn thread_started() {
-    #[cfg(all(feature = "global", not(target_family = "wasm")))]
-    if on() {
-        let mut more = small::give_idle_tails(false).1;
-        while more {
-            more = small::give_idle_tails(true).1;
-        }
-    }
 }
 
 /// pppress card 10: (`PGRUST_POOL_IDLE_TAIL` on, runs cut, resident bytes they gave back, tails left for a later slice

@@ -50,8 +50,9 @@ pub fn idle_loop(h: &IdleHooks) -> ! {
     // D4692: the trims and releases this loop runs give their cache runs back here (with cache_release_bg on, every
     // thread but this one and the page releaser leaves them to the releaser)
     allocarena::own::mark_inline_release_ok();
-    let mut done = 0u64;
+    let (mut done, mut passes) = (0u64, pagepool::Passes::default());
     loop {
+        passes.waits(false);
         let reclaiming = (h.reclaim_applies)();
         pgsync::thread::park_timeout(Duration::from_millis(mempolicy::keep::idle_period_ms(reclaiming, h.reclaim_tick_ms, (h.idle_ms)())));
         if reclaiming {
@@ -70,6 +71,7 @@ pub fn idle_loop(h: &IdleHooks) -> ! {
         (h.release_caches)();
         (h.idle_released)();
         done = last;
+        passes = Default::default();
     }
 }
 
@@ -77,7 +79,7 @@ pub fn idle_loop(h: &IdleHooks) -> ! {
 pub(super) fn resident_loop() {
     let step = mempolicy::watchdog::RESIDENCY_PRESSED_MS;
     let (mut since_residency, mut since_retained, mut at) = (0i64, 0i64, pg_clock::mono_ns());
-    let mut cut = false;
+    let mut passes = pagepool::Passes::default();
     loop {
         pgsync::thread::park_timeout(std::time::Duration::from_millis(step as u64));
         let now = pg_clock::mono_ns();
@@ -95,9 +97,7 @@ pub(super) fn resident_loop() {
             RESIDENCY_AT.store(WATCH_MS.load(Ordering::Relaxed).max(1), Ordering::Relaxed);
             RESIDENCY_PASSES.fetch_add(1, Ordering::Relaxed);
             mcx::governor::note_residency_read();
-            if !std::mem::replace(&mut cut, true) {
-                pagepool::thread_started();
-            }
+            passes.waits(false);
         }
         // unwind-ok: log-then-die
         since_retained = std::panic::catch_unwind(|| retained_tick(since_retained)).unwrap_or(0);

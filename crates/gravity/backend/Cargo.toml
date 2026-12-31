@@ -10,6 +10,7 @@ name = "gravity_backend"
 path = "src/lib.rs"
 
 [dependencies]
+pagepool = { workspace = true }
 # C7 runtime half: its leader-class thread-locals are declared through leader_tls!
 leader_tls = { workspace = true }
 pagegive = { workspace = true }

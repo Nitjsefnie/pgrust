@@ -9,6 +9,7 @@ name = "postmaster"
 path = "src/lib.rs"
 
 [dependencies]
+pagepool = { workspace = true }
 pagegive = { workspace = true }
 aio_core = { workspace = true }
 pg_clock = { workspace = true }

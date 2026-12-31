@@ -19,9 +19,9 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use core::time::Duration;
 
-/// The ring's bytes: about 250 lines of 1 KiB (the watchdog's lines are 0.1-0.7 KiB; an episode logs a handful).
-/// CHOSEN, not tuned: 256 KiB of .bss.
-pub const RING_BYTES: usize = 256 << 10;
+/// The ring's bytes, all of them resident: 90 of the watchdog's longest lines (0.1-0.7 KiB; an episode logs a handful).
+/// CHOSEN, not tuned.
+pub const RING_BYTES: usize = 64 << 10;
 /// The longest write the ring keeps (a longer one is cut to it, marked and counted: a condemned statement's report with
 /// its statement's text). CHOSEN: 16 KiB, past every watchdog line and past the syslogger's pipe chunk (PIPE_BUF).
 pub const WRITE_BYTES: usize = 16 << 10;
@@ -289,6 +289,7 @@ pub fn drain(wait: Duration) -> bool {
 /// waiters of `drain` told.
 fn run() {
     let mut out = [0u8; WRITE_BYTES];
+    pagepool::thread_started();
     loop {
         let n = {
             let mut r = pgsync::lock(&RING);

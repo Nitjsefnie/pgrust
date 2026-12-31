@@ -95,7 +95,7 @@ fn signals() {
 fn launcher_main(_: u64) -> PgResult<()> {
     signals();
     LAUNCHER_PROC.store(g::MyProcNumber(), pgsync::atomic::Ordering::Relaxed);
-    let mut swept = MonoStamp::now();
+    let (mut swept, mut passes) = (MonoStamp::now(), pagepool::Passes::default());
     loop {
         postgres_seams::check_for_interrupts::call()?;
         let mut dbs: Vec<(Oid, bool)> = maint::due_databases().into_iter().map(|d| (d, false)).collect();
@@ -124,6 +124,7 @@ fn launcher_main(_: u64) -> PgResult<()> {
             }
             pgrc_front::ledger::sweep_done(spent_ns / 1000);
         }
+        let worked = !(dbs.is_empty() && compacting.is_empty());
         for (db, sweep) in compacting.into_iter().filter(|_| compact_worker_on()) {
             start_compactor(db, sweep);
         }
@@ -139,11 +140,10 @@ fn launcher_main(_: u64) -> PgResult<()> {
                 pgsync::lock(&RUNNING).retain(|d| *d != db);
             }
         }
+        passes.waits(worked);
         let rc = latch::WaitLatch(g::MyLatch(), WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH, NAPTIME_MS, WAIT_EVENT_AUTOVACUUM_MAIN)?;
-        if rc & WL_LATCH_SET != 0 {
-            if let Some(l) = g::MyLatch() {
-                latch::ResetLatch(l);
-            }
+        if let Some(l) = g::MyLatch().filter(|_| rc & WL_LATCH_SET != 0) {
+            latch::ResetLatch(l);
         }
     }
 }

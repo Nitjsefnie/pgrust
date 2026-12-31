@@ -86,7 +86,10 @@ pub(crate) fn submit(program: Arc<Program>, entries: Arc<[Func]>, hold_ms: u64, 
 }
 
 fn worker() {
+    // how long it waits before it gives its free pages back
+    const CUT_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
     loop {
+        let mut cut = false;
         let job = {
             let mut q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -99,7 +102,18 @@ fn worker() {
                     q.running += 1;
                     break j;
                 }
-                q = WAKE.wait(q).unwrap_or_else(|e| e.into_inner());
+                if cut {
+                    q = WAKE.wait(q).unwrap_or_else(|e| e.into_inner());
+                    continue;
+                }
+                let (held, waited) = WAKE.wait_timeout(q, CUT_AFTER).unwrap_or_else(|e| e.into_inner());
+                q = held;
+                if waited.timed_out() && q.jobs.is_empty() {
+                    drop(q);
+                    pagepool::thread_started();
+                    cut = true;
+                    q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+                }
             }
         };
         let exit = run(job);

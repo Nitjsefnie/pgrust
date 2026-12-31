@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+pagepool = { workspace = true }
 bgworker = { workspace = true }
 elog = { workspace = true }
 injection_point = { workspace = true }

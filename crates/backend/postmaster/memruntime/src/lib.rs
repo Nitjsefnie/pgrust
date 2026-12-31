@@ -2940,7 +2940,7 @@ pub fn start(thread_init: impl FnOnce() + Send + 'static) {
             let mut broker_sec = 0u64;
             let mut limit_due = false;
             let mut since_decide = 0i64;
-            let mut cut = false;
+            let mut passes = pagepool::Passes::default();
             loop {
                 // C3: GOVERNOR_CADENCE_MS, down to 10 ms near the cancel line (`sample_period`)
                 // unwind-ok: log-then-die
@@ -3004,9 +3004,7 @@ pub fn start(thread_init: impl FnOnce() + Send + 'static) {
                         warn_line(&msg, &hint, "high_tick");
                     }
                 }));
-                if !std::mem::replace(&mut cut, true) {
-                    pagepool::thread_started();
-                }
+                passes.waits(false);
             }
         }));
 }

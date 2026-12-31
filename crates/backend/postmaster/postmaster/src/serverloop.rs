@@ -248,10 +248,10 @@ pub fn ServerLoop() -> PgResult<i32> {
     ConfigurePostmasterWaitSet(true)?;
     let mut last_lockfile_recheck_time = now_secs();
     let mut last_touch_time = last_lockfile_recheck_time;
-
     let mut events = [WaitEvent::default(); MAXLISTEN];
-
+    let mut passes = pagepool::Passes::default();
     loop {
+        passes.waits(false);
         let set = with_pm(|pm| pm.pm_wait_set).expect("pm_wait_set configured");
         let nevents = waiteventset::WaitEventSetWait(
             set,
