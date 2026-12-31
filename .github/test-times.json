@@ -398,7 +398,8 @@
         181.63,
         92.66,
         184.33,
-        194.85
+        194.85,
+        135.9
       ],
       "crates/backend/access/pgrcolumnar/pgrc_compact/Cargo.toml": [
         11.86,
@@ -2057,7 +2058,8 @@
         9.49,
         26.5,
         19.74,
-        26.45
+        26.45,
+        13.42
       ],
       "crates/backend/utils/adt/rangetypes_gist/Cargo.toml": [
         0.32
@@ -2612,7 +2614,8 @@
         1.31,
         3.99,
         7.05,
-        2.57
+        2.57,
+        6.54
       ],
       "crates/contrib/moddatetime/Cargo.toml": [
         0.15
@@ -2829,7 +2832,8 @@
       "crates/gravity/lowerv4_it/Cargo.toml": [
         56.75,
         73.11,
-        104.28
+        104.28,
+        102.6
       ],
       "crates/gravity/parallel/Cargo.toml": [
         13.64,
