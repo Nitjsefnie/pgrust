@@ -23,6 +23,7 @@ step lock { with c as materialized (select v + 1 v from rw_o) select * from rw_t
 step rec { with recursive c(v) as (select 11 union all select v + 10 from c where v < 50) select * from rw_t x where x.v % 10 = 0 or x.v in (select v from c) for update; }
 step upd { with c as materialized (select v + 1 v from rw_o) update rw_t x set v = v + 1000 where x.v % 10 = 0 or x.v in (select v from c) returning *; }
 step del { with c as materialized (select v + 1 v from rw_o) delete from rw_t x where x.v % 10 = 0 or x.v not in (select v from c) returning *; }
+step ini { with c as materialized (select v from rw_o), u as (update rw_t set v = v + (select count(*) from c) where id < 4 returning *) select * from u; }
 step rr { begin isolation level repeatable read; select count(*) from rw_o; }
 step c2 { commit; }
 step seen { select * from rw_t order by id; }
@@ -32,3 +33,4 @@ permutation b1 u1 rec c1
 permutation b1 u1 upd c1 seen
 permutation b1 u1 del c1 seen
 permutation b1 u1 rr upd c1 c2 seen
+permutation b1 u1 ini c1 seen

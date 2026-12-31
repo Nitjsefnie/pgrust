@@ -82,7 +82,7 @@ pub(crate) fn init_ctes(gx: &Gx<'_, '_>) -> Option<Vec<usize>> {
 /// RETURNING ..) INSERT INTO done SELECT * FROM d`): the InitPlans the IR recheck of a data-modifying CTE's UPDATE / DELETE
 /// (write op `j` of the CTE's pipeline `k`) arms for its redo: each non-CTE InitPlan attached at the write's ModifyTable
 /// node whose parameters the write's part reads, at an unconditional position (lock_init.rs `read_first`, the projections
-/// too), so every row reaching the write has run it once. PostgreSQL's EvalPlanQualStart initializes every subplan's tree
+/// too), so every row reaching the write has run it once, and that reads no CTE. PostgreSQL's EvalPlanQualStart initializes every subplan's tree
 /// afresh in the recheck's EState, the CTE's ModifyTable among them (ExecInitSubPlan arms the InitPlans attached there),
 /// so the write's first recheck runs such an InitPlan again where it reads it (a claim's LockRows locking again: its own
 /// lock is TM_Ok, a newer version rechecked), and a later recheck of the statement reads the value EvalPlanQualBegin
@@ -92,7 +92,8 @@ pub(crate) fn cte_write_armed<'g>(gx: &Gx<'g, '_>, k: usize, j: usize) -> PgVec<
     let ps = gx.pipelines();
     let Some(p) = ps.get(k).filter(|_| k < ps.len() && gx.cte_write(k)) else { return PgVec::new_in(gx.mcx) };
     let node = p.node_ops.iter().rev().find(|n| usize::from(n.first_op) <= j).map_or(p.node_id, |n| n.node_id);
-    let armed = |i: &gravity_decompose::InitPlan<'_>| !matches!(i.link, SubLink::Cte) && i.attach == node && write_may_read(p, j, i.params) && read_first(gx, p, j, i, true);
+    let armed = |i: &gravity_decompose::InitPlan<'_>| !matches!(i.link, SubLink::Cte) && i.attach == node && write_may_read(p, j, i.params) && read_first(gx, p, j, i, true)
+        && !reads_cte(gx, &gx.with_producers([i.pipeline as usize]));
     gx.graph.init_plans.iter().enumerate().filter(|(_, i)| armed(i)).map(|(x, _)| x).collect_in(gx.mcx)
 }
 
@@ -119,10 +120,14 @@ pub(crate) fn cte_write_recheck<'g>(px: &mut crate::frame::px::Px<'g, '_>, k: us
     Some((PgVec::new_in(mcx), arm, node as u32 + 1))
 }
 
-/// Whether one of the hashed sets of `sets` (with the producers only they read) is built at its first probe and one reads
-/// a CTE: such a build runs its members, and a CTE's store is none, so where that probe is the recheck's the store is gone.
+/// Whether one of `sets` is built at its first probe and one reads a CTE: where that probe is the recheck's, the store is gone.
 pub(crate) fn late_over_cte(gx: &Gx<'_, '_>, sets: &[usize]) -> bool {
+    sets.iter().any(|&q| crate::ops::subplan::hashed::on_demand(gx, q)) && reads_cte(gx, sets)
+}
+
+/// Whether one of the pipelines `of` reads a CTE's store: a recheck that runs them again finds it gone.
+fn reads_cte(gx: &Gx<'_, '_>, of: &[usize]) -> bool {
     let ps = gx.pipelines();
     let cte = |s: u8| gx.graph.init_plans.iter().any(|i| matches!(i.link, SubLink::Cte) && ps[i.pipeline as usize].desc.produces() == Some(s));
-    sets.iter().any(|&q| crate::ops::subplan::hashed::on_demand(gx, q)) && sets.iter().any(|&q| ps[q].desc.consumes.iter().any(|&s| cte(s)))
+    of.iter().any(|&q| ps[q].desc.consumes.iter().any(|&s| cte(s)))
 }

@@ -103,3 +103,27 @@ id| v
  5|50
 (5 rows)
 
+
+starting permutation: b1 u1 ini c1 seen
+step b1: begin;
+step u1: update rw_t set v = v + 1 where id < 3;
+step ini: with c as materialized (select v from rw_o), u as (update rw_t set v = v + (select count(*) from c) where id < 4 returning *) select * from u; <waiting ...>
+step c1: commit;
+step ini: <... completed>
+id| v
+--+--
+ 1|16
+ 2|26
+ 3|35
+(3 rows)
+
+step seen: select * from rw_t order by id;
+id| v
+--+--
+ 1|16
+ 2|26
+ 3|35
+ 4|40
+ 5|50
+(5 rows)
+
