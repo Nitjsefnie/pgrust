@@ -952,8 +952,8 @@
     16032
   ],
   "crates/_support/pagepool/src/lib.rs": [
-    15918,
-    34939
+    15628,
+    34519
   ],
   "crates/_support/pagepool/src/os.rs": [
     6797,
@@ -984,8 +984,8 @@
     5346
   ],
   "crates/_support/pagepool/src/small.rs": [
-    9324,
-    34154
+    8665,
+    32149
   ],
   "crates/_support/pagepool/src/small/cut.rs": [
     1049,
@@ -1010,6 +1010,10 @@
   "crates/_support/pagepool/src/sync.rs": [
     864,
     3553
+  ],
+  "crates/_support/pagepool/src/waits.rs": [
+    589,
+    1288
   ],
   "crates/_support/pagepool/src/warmres.rs": [
     5453,
@@ -1134,6 +1138,10 @@
   "crates/_support/pagepool/tests/huge_asks.rs": [
     300,
     1527
+  ],
+  "crates/_support/pagepool/tests/idle_holes.rs": [
+    582,
+    2846
   ],
   "crates/_support/pagepool/tests/idle_tails.rs": [
     1246,
@@ -5212,8 +5220,8 @@
     3778
   ],
   "crates/backend/postmaster/memruntime/src/memlog.rs": [
-    5729,
-    13969
+    5723,
+    13989
   ],
   "crates/backend/postmaster/memruntime/src/purge.rs": [
     12016,
