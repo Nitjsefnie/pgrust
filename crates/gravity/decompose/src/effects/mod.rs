@@ -32,7 +32,7 @@ pub use read::{agg_quiet, like_image_quiet, quiet_collated};
 /// asks for a call, a ScalarArrayOpExpr or a GREATEST / LEAST ("could not determine which collation" otherwise).
 pub use read::collation_set;
 /// ops/window.rs D1354: an expression acts (its VOLATILE reading), with no raise reading.
-pub use read::expr_acts;
+pub use read::{calls_volatile, expr_acts};
 /// D3816: the acting set's one answer to "a call acts" (F5's `Found::acts` and lowerv4's acting reading ask it).
 pub use read::call_acts;
 pub use read::{of_join, of_source};

@@ -780,7 +780,7 @@ pub fn map<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> Result<Open<
     let cx = crate::effects::Cx::new(b.stmt, b.facts, b.arena);
     let vol = move |n: Node<'p>| crate::effects::expr_acts(&cx, n);
     let mut funcs = ArenaVec::new_in(b.arena);
-    window_funcs_in(w, &mut funcs, &vol);
+    window_funcs_in(w, &mut funcs, &|n| crate::effects::calls_volatile(&cx, n));
     let natts = child.targetlist.len();
     let functions = functions(b, w, &funcs, frame, k, id)?;
     // D1486: one partition whose rows are all peers (`whole`), its keys none or each one value in every row (`fixed` below)

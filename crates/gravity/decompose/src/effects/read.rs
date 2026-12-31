@@ -21,6 +21,7 @@ use super::{Effects, Parallel, Volatility};
 use crate::catalog::Facts;
 use crate::effects::found::Found;
 use crate::catalog::typefacts::FIRST_NORMAL_OID;
+mod calls; pub use calls::calls_volatile;
 
 /// What every reader needs: a SubPlan reaches its plan through `stmt.subplans`, so the catalog alone cannot follow it.
 #[derive(Clone, Copy)]
@@ -286,8 +287,7 @@ impl super::SubEffects {
 }
 
 /// Expression `n` acts (a VOLATILE call, or one the catalog cannot answer; a SubPlan in it counts its plan): `of_expr`'s
-/// `acts` alone, with no raise reading. ops/window.rs's D1354 function list asks it: PostgreSQL gives each such window
-/// function its own entry (contain_volatile_functions in ExecInitWindowAgg's equal-function search).
+/// `acts` alone, with no raise reading.
 pub fn expr_acts<'p>(cx: &Cx<'_, 'p>, n: Node<'p>) -> bool {
     Effects::of_found(cx.walk(n)).acts
 }
