@@ -200,7 +200,7 @@
     "crates/backend/access/pgrcolumnar/pgrc_codec/src/tests/kernel_diff.rs": 853,
     "crates/backend/access/pgrcolumnar/pgrc_codec/src/tests/roundtrip.rs": 1087,
     "crates/backend/access/pgrcolumnar/pgrc_codec/src/verbhot.rs": 595,
-    "crates/backend/access/pgrcolumnar/pgrc_codec/src/wrapper.rs": 1062,
+    "crates/backend/access/pgrcolumnar/pgrc_codec/src/wrapper.rs": 1061,
     "crates/backend/access/pgrcolumnar/pgrc_colcache/tests/model.rs": 733,
     "crates/backend/access/pgrcolumnar/pgrc_colcache/tests/view_model.rs": 765,
     "crates/backend/access/pgrcolumnar/pgrc_compact/src/runs.rs": 675,
