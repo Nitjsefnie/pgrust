@@ -48,7 +48,9 @@ pub(crate) fn init_grouping_sets<'mcx>(
         match aggnode.aggstrategy {
             AGG_HASHED | AGG_MIXED => hashed_nodes.push(aggnode),
             AGG_SORTED | AGG_PLAIN => sorted_nodes.push(aggnode),
-            s => types_error::elog_error!("ExecInitAgg (nodeAgg.c): grouping-sets strategy {s} cannot happen"),
+            s => types_error::elog_error!(
+                "ExecInitAgg (nodeAgg.c): grouping-sets strategy {s} cannot happen"
+            ),
         }
         maxsets = maxsets.max(aggnode.groupingSets.len());
     }

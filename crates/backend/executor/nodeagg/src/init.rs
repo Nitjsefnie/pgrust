@@ -308,7 +308,9 @@ fn check_plan(node: &Agg<'_>, has_grouping_sets: bool) {
         "ExecInitAgg (nodeAgg.c): partial aggregation under grouping sets cannot happen"
     );
     if node.aggstrategy == AGG_PLAIN && node.numCols != 0 {
-        types_error::elog_error!("ExecInitAgg (nodeAgg.c): AGG_PLAIN with grouping columns cannot happen");
+        types_error::elog_error!(
+            "ExecInitAgg (nodeAgg.c): AGG_PLAIN with grouping columns cannot happen"
+        );
     }
 }
 

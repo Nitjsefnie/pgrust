@@ -281,7 +281,9 @@ where
                 }
                 node.hj_JoinState = HJ_NEED_NEW_OUTER;
             }
-            other => types_error::elog_error!("ExecHashJoin (nodeHashjoin.c): unrecognized state {other}"),
+            other => types_error::elog_error!(
+                "ExecHashJoin (nodeHashjoin.c): unrecognized state {other}"
+            ),
         }
     }
 }

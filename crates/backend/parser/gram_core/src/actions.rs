@@ -1008,7 +1008,9 @@ impl<'mcx> Parser<'mcx> {
                             }
                             coll_clause = Some(q);
                         }
-                        other => types_error::elog_error!("unexpected node type {other:?} in ColQualList"),
+                        other => types_error::elog_error!(
+                            "unexpected node type {other:?} in ColQualList"
+                        ),
                     }
                 }
                 let mut n = Node::build::<ColumnDef>(mcx)?;
@@ -1041,7 +1043,9 @@ impl<'mcx> Parser<'mcx> {
                             }
                             coll_clause = Some(q);
                         }
-                        other => types_error::elog_error!("unexpected node type {other:?} in ColQualList"),
+                        other => types_error::elog_error!(
+                            "unexpected node type {other:?} in ColQualList"
+                        ),
                     }
                 }
                 let mut n = Node::build::<ColumnDef>(mcx)?;
@@ -1133,7 +1137,9 @@ impl<'mcx> Parser<'mcx> {
                             }
                             coll_clause = Some(q);
                         }
-                        other => types_error::elog_error!("unexpected node type {other:?} in ColQualList"),
+                        other => types_error::elog_error!(
+                            "unexpected node type {other:?} in ColQualList"
+                        ),
                     }
                 }
                 let mut n = Node::build::<CreateDomainStmt>(mcx)?;

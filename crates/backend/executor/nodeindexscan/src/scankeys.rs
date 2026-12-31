@@ -50,7 +50,9 @@ pub fn exec_index_build_scan_keys<'mcx>(
                     let var = leftop
                         .as_var()
                         .filter(|v| v.varno == INDEX_VAR)
-                        .unwrap_or_else(|| types_error::elog_error!("indexqual doesn't have key on left side"));
+                        .unwrap_or_else(|| {
+                            types_error::elog_error!("indexqual doesn't have key on left side")
+                        });
                     let varattno = var.varattno;
                     if varattno < 1 || varattno as i32 > indnkeyatts {
                         types_error::elog_error!("bogus RowCompare index qualification");
@@ -59,7 +61,9 @@ pub fn exec_index_build_scan_keys<'mcx>(
                     let (op_strategy, op_lefttype, op_righttype) =
                         lsyscache::get_op_opfamily_properties(rc.opnos.nth(i), opfamily, false)?;
                     if op_strategy != rc.cmptype {
-                        types_error::elog_error!("RowCompare index qualification contains wrong operator");
+                        types_error::elog_error!(
+                            "RowCompare index qualification contains wrong operator"
+                        );
                     }
                     // BTORDER_PROC: subkeys carry the 3-way comparison proc.
                     let opfuncid =
@@ -139,7 +143,9 @@ pub fn exec_index_build_scan_keys<'mcx>(
                 let var = leftop
                     .as_var()
                     .filter(|v| v.varno == INDEX_VAR)
-                    .unwrap_or_else(|| types_error::elog_error!("indexqual doesn't have key on left side"));
+                    .unwrap_or_else(|| {
+                        types_error::elog_error!("indexqual doesn't have key on left side")
+                    });
                 let varattno = var.varattno;
                 if varattno < 1 || varattno as i32 > indnkeyatts {
                     types_error::elog_error!("bogus index qualification");
@@ -198,7 +204,9 @@ pub fn exec_index_build_scan_keys<'mcx>(
                 } else {
                     // C elog: skip_nonnative_saop keeps non-native SAOPs off
                     // the plain/ordered scan paths that pass NULL here.
-                    types_error::elog_error!("ScalarArrayOpExpr index qual found where not allowed");
+                    types_error::elog_error!(
+                        "ScalarArrayOpExpr index qual found where not allowed"
+                    );
                 };
 
                 let mut key = ScanKeyData::empty();
@@ -220,7 +228,9 @@ pub fn exec_index_build_scan_keys<'mcx>(
                     .expect("NullTest.arg")
                     .as_var()
                     .filter(|v| v.varno == INDEX_VAR)
-                    .unwrap_or_else(|| types_error::elog_error!("NullTest indexqual has wrong key"));
+                    .unwrap_or_else(|| {
+                        types_error::elog_error!("NullTest indexqual has wrong key")
+                    });
                 let flags = SK_ISNULL
                     | match nt.nulltesttype {
                         types_nodes::primnodes::NullTestType::IS_NULL => SK_SEARCHNULL,

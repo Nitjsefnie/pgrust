@@ -75,7 +75,8 @@ pub fn exec_init_window_agg<'mcx>(
         if wfunc.winref != node.winref {
             types_error::elog_error!(
                 "WindowFunc with winref {} assigned to WindowAgg with winref {}",
-                wfunc.winref, node.winref
+                wfunc.winref,
+                node.winref
             );
         }
         let aclresult = aclchk_seams::object_aclcheck::call(

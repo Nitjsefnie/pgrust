@@ -75,5 +75,7 @@ macro_rules! elog_assert {
 #[inline(never)]
 #[doc(hidden)]
 pub fn throw(message: core::fmt::Arguments<'_>) -> ! {
-    std::panic::panic_any(alloc::boxed::Box::new(crate::PgError::error(alloc::format!("{message}"))))
+    std::panic::panic_any(alloc::boxed::Box::new(crate::PgError::error(
+        alloc::format!("{message}"),
+    )))
 }

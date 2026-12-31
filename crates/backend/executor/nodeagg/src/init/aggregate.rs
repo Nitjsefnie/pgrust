@@ -74,7 +74,9 @@ pub(crate) fn init_aggregate<'mcx>(
     debug_assert!(shape.aggkind == aggref.aggkind);
     if (!aggref.aggorder.is_nil() || !aggref.aggdistinct.is_nil()) && node.aggstrategy == AGG_HASHED
     {
-        types_error::elog_error!("ExecInitAgg (nodeAgg.c): DISTINCT/ORDER BY under AGG_HASHED cannot happen");
+        types_error::elog_error!(
+            "ExecInitAgg (nodeAgg.c): DISTINCT/ORDER BY under AGG_HASHED cannot happen"
+        );
     }
     let transtype = aggref.aggtranstype;
     assert!(
