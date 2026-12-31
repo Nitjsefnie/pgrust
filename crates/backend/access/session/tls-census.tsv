@@ -1320,6 +1320,7 @@ gravity/dict/src/once.rs	TOKEN	non-session
 gravity/driver/src/ahead_trace.rs	ORIGIN	non-session	construct C2 (b): the run-ahead tracer's origin of the thread's pipeline runs
 gravity/driver/src/ahead_trace.rs	SENT	non-session	construct C2 R3: whether a row of the running statement left for its receiver
 gravity/driver/src/claimcut.rs	CLAIM	non-session	D3320: this thread's pool-claim cuts (offered, entered) and the range handed to it, each scoped to a claim
+gravity/driver/src/hostimpl/dml.rs	TOUCHED	non-session	a count that only moves: the thread's rows written or locked and BEFORE STATEMENT triggers fired
 gravity/driver/src/lib.rs	UNSUPPORTED_AT	non-session
 gravity/driver/src/lib.rs	AHEAD_AT	non-session
 gravity/driver/src/lib.rs	PIN_DEBT	non-session

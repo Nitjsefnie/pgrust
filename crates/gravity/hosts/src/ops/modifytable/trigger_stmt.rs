@@ -156,6 +156,7 @@ impl StmtTriggers {
         if !has || trigger::before_stmt_triggers_fired(rel.rd_id, event_op)? {
             return Ok(());
         }
+        gravity_driver::hostimpl::dml::touch();
         // another writer of the statement may have rows in already (a lazily bound CTE's writer)
         put_later()?;
         let tg_event = event_op | TRIGGER_EVENT_BEFORE;

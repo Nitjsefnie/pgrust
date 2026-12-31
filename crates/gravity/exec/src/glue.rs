@@ -344,6 +344,19 @@ mod tests {
 
     use super::{pg_error, stopped, unsupported_message};
 
+    /// What PostgreSQL's executor would not meet sends the statement to the one by rows; an error of its own stays.
+    #[test]
+    fn a_wall_is_the_pools_a_kernels_or_a_refusal() {
+        let pool = || Error::OutOfMemory { bytes: 64 << 20, held: 3 << 20, capacity: 4 << 20, why: None };
+        for e in [pool(), Error::Unsupported(gravity_abi::status::UNSUPPORTED_SPILL), Error::Refused("why".into())] {
+            assert!(crate::runner::walled(&pg_error(e)));
+        }
+        let limit = PgError::error("out of memory").with_sqlstate(types_error::ERRCODE_OUT_OF_MEMORY).with_detail("Failed on request of size 8 in memory context \"x\".");
+        assert!(!crate::runner::walled(&limit), "the session's own limit");
+        assert!(!crate::runner::walled(&pg_error(Error::Unsupported(gravity_abi::status::UNSUPPORTED_RECHECK))), "a retry is the client's");
+        assert!(!crate::runner::walled(&super::internal("gravity: a bug")));
+    }
+
     fn stash(msg: &str) {
         gravity_fn::stash_error(Box::new(PgError::error(msg.to_string()))); // alloc: Cold
     }

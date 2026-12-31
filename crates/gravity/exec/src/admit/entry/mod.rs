@@ -1447,7 +1447,8 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
         State::Serving => {
             // D2573: the PL state the run starts with; an error that left any behind (a PL/pgSQL function's open SPI
             // connection) never re-runs in plan order: it is the statement's
-            let pl = crate::runner::PlState::now();
+            let mark = crate::runner::Mark::now();
+            let pl = mark.pl;
             let r = run::executor_run(qd, direction, count, dest).or_else(|e| {
                 if !pl.kept() {
                     return Err(e);
@@ -1457,7 +1458,7 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
                         again = Some(first);
                         Ok(())
                     }
-                    Err(e) => rows::again(qd, unrechecked(qd, e), pl, direction, count, dest),
+                    Err(e) => rows::again(qd, unrechecked(qd, e), mark, direction, count, dest),
                 }
             });
             // D4131: a run that went on may have dropped an error held inside user code (a comparand evaluated at the open,

@@ -10,7 +10,7 @@ pub fn takes(pstmt: &PlannedStmt<'_>) -> bool {
 
 /// Whether the desc, whose start or first run was refused by `e`, starts by rows.
 pub(super) fn falls(qd: &QueryDesc, eflags: i32, e: &types_error::PgError) -> bool {
-    crate::runner::refusal_of(e).is_some() && may(qd, eflags)
+    crate::runner::walled(e) && may(qd, eflags)
 }
 
 pub(super) fn may(qd: &QueryDesc, eflags: i32) -> bool {
@@ -51,7 +51,7 @@ pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
     if let Some(serve) = qd.serve.take() {
         // the bracket the served start opened (`after_query::begin`): the rows' start opens its own
         if qd.eflags & EXEC_FLAG_SKIP_TRIGGERS == 0 {
-            after_query::end(serve.cmd)?;
+            after_query::abandon(serve.cmd)?;
         }
         if let Some(t) = qd.trig_level.take() {
             trigger::instr::take(t);
@@ -127,13 +127,21 @@ pub(super) fn instead(
     run(qd, direction, count, dest)
 }
 
-/// The served run's error `e`: a refusal met before a row went out runs the statement by rows, from its start, if
-/// nothing of it shows: no write, no VOLATILE call, no row lock, no state left by user code (`pl`).
+/// An admission's answer, a wall read as none where `rows`.
+pub fn admitted<T>(rows: bool, r: PgResult<Option<T>>) -> PgResult<Option<T>> {
+    match r {
+        Err(e) if rows && crate::runner::walled(&e) => Ok(None),
+        r => r,
+    }
+}
+
+/// The served run's error `e`: a wall (`runner::walled`) met before a row went out runs the statement by rows, from its
+/// start, if nothing of it shows (`Mark::clean`).
 #[inline(never)]
 pub(super) fn again(
     qd: &mut QueryDesc,
     e: Box<types_error::PgError>,
-    pl: crate::runner::PlState,
+    mark: crate::runner::Mark,
     direction: ScanDirection,
     count: u64,
     dest: &mut DestReceiver<'_>,
@@ -147,14 +155,9 @@ pub(super) fn again(
     }
     let untouched = !s.run.is_open() && !s.keys_done && !s.started;
     let unsent = !s.completion || matches!(dest, DestReceiver::CopyOut(st) if st.processed == 0);
-    let reads = pstmt.commandType == CmdType::CMD_SELECT && !pstmt.hasModifyingCTE;
-    let repeatable = || {
-        reads
-            && unsent
-            && pl.kept()
-            && pstmt.rowMarks.is_nil()
-            && !crate::effects::plan_volatile(pstmt)
-    };
+    // under an enclosing query's bracket (an RI action's) what the run filed is not told from that query's
+    let own = s.cmd == gravity_program::Cmd::Select || eflags & EXEC_FLAG_SKIP_TRIGGERS == 0;
+    let repeatable = || own && unsent && mark.clean(pstmt);
     if !untouched && !repeatable() {
         return Err(e);
     }

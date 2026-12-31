@@ -39,6 +39,9 @@ pub struct ExecSlot {
     pub(super) named: bool,
     /// The wire node is prepared for this run's program and formats (`step_slot`: at the run's first protocol Execute).
     pub(super) wired: bool,
+    /// The run met a wall (`walled`) before anything of it showed: the portal starts again by rows, a SELECT under the
+    /// snapshot it was bound with (registered here until then).
+    pub(super) fell: Option<Option<Rc<types_snapshot::SnapshotData<'static>>>>,
 }
 
 impl ExecSlot {
@@ -72,6 +75,7 @@ impl ExecSlot {
             desc: None,
             named: false,
             wired: false,
+            fell: None,
         }
     }
 

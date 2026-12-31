@@ -69,10 +69,22 @@ fn step(portal: &Portal<'static>, max_rows: i64, receiver: &mut DestReceiver<'_>
     }
     // D3547: the portal's own message borrows the level: its `send_away` leaves this portal at home
     let _stepping = Stepping::set(token);
+    let mut fell = None;
     let r = crate::with_backend(|b| -> PgResult<Option<Option<QueryCompletion>>> {
         let Some(idx) = slot_of(b, token) else { return Ok(None) };
-        step_slot(b, At::Home(idx), true, portal, &formats, params, owner, max_rows, receiver)
+        let r = step_slot(b, At::Home(idx), true, portal, &formats, params, owner, max_rows, receiver);
+        fell = b.execs[idx].as_mut().and_then(|s| s.fell.take());
+        if fell.is_some() { Ok(None) } else { r }
     });
+    if let Some(snap) = fell {
+        // the portal is PostgreSQL's from here: started as its Bind would have, then run by the caller (tcop)
+        super::portal::drop(portal);
+        portal.borrow_mut().status = types_portal::PORTAL_DEFINED;
+        let started = pquery::PortalStart(portal, params, 0, snap.clone());
+        snapmgr::UnregisterSnapshot(snap.as_ref());
+        started?;
+        return Ok(None);
+    }
     match r {
         Some(v) => v,
         None => Ok(None),
@@ -136,7 +148,9 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
     }
     let a = a.expect("admitted");
     // D4131: the PL state before the open and the step, for what a dropped held error's callee leaves (below)
-    let start = PlState::now();
+    let mark = super::Mark::now();
+    let start = mark.pl;
+    let (first, sent) = (!slot.active(), slot.wire.rows());
     let remote = matches!(receiver.mydest(), CommandDest::Remote | CommandDest::RemoteExecute | CommandDest::RemoteSimple);
     let fmts = if formats.is_empty() { None } else { Some(formats) };
     if !slot.active() {
@@ -211,6 +225,9 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         });
         snapmgr::PopActiveSnapshot()?;
         if let Err(e) = opened {
+            if remote && super::walled(&e) {
+                fall_to_rows(slot, a.pstmt, mark)?;
+            }
             release_run(slot, entry, home);
             return Err(e);
         }
@@ -266,10 +283,25 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         }
         Ok(None) => Ok(Some(None)),
         Err(e) => {
+            if remote && first && slot.wire.rows() == sent && super::walled(&e) {
+                fall_to_rows(slot, a.pstmt, mark)?;
+            }
             release_run(slot, entry, home);
             Err(e)
         }
     }
+}
+
+/// `ExecSlot::fell` set where the failed first run of `slot` left nothing that shows.
+#[cold]
+#[inline(never)]
+fn fall_to_rows(slot: &mut ExecSlot, pstmt: &PlannedStmt<'static>, mark: super::Mark) -> PgResult<()> {
+    if crate::admit::entry::rows::takes(pstmt) && mark.clean(pstmt) {
+        mark.abandon(slot.cmd)?;
+        let select = slot.cmd == Cmd::Select;
+        slot.fell = Some(if select { snapmgr::RegisterSnapshot(slot.pins.snap.as_ref())? } else { None });
+    }
+    Ok(())
 }
 
 /// One Execute's worth of a served run: up to `max_rows` rows to the receiver (all of them for FETCH_ALL). `Some(rows)` when the run has
@@ -613,7 +645,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         let rows = crate::admit::entry::rows::takes(pstmt_s);
         match crate::admit::unfiled(|| admit_any(b, mcx, pstmt_s, ParamListHandle::NULL, false, false, WORDS, &mut slot)) {
             // the portal's entry runs it by rows
-            Err(e) if rows && refusal_of(&e).is_some() => return Ok(None),
+            Err(e) if rows && super::walled(&e) => return Ok(None),
             r => r?,
         };
         let Some(a) = slot.as_mut() else {
@@ -691,8 +723,9 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         // Simple protocol: the server sends RowDescription before the rows (PostgreSQL's DrPrinttup startup does); extended Describe is separate.
         // v5 errorhold: a licensed SELECT keeps its RowDescription until its first row, so its plan-order run may replace it
         let rechecks = (remote || debug) && rechecks(a, pstmt_s);
-        // so does one a refusal met in the run sends to the portal, whose entry runs it by rows
-        let falls = rows && remote && pstmt_s.rowMarks.is_nil();
+        // so does one a wall met in the run (`walled`) sends to the portal, whose entry runs it by rows
+        // shortcut: the portal runs it compiled once more before that, to be named to it when the walls get common
+        let falls = rows && remote;
         if emits_rows(cmd, a.out_natts) && remote {
             wire.prepare(&a.program, None)?;
             if held {
@@ -706,7 +739,8 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         crate::phases::mark("rowdesc");
         // D2573: the PL state the run starts with, read where an error may go on: an error that left any behind never
         // re-runs in plan order, it is the statement's
-        let start = PlState::now();
+        let mark = super::Mark::now();
+        let start = mark.pl;
         let pl = rechecks.then_some(start);
         // D3134: standard_ExecutorRun's sendTuples (a SELECT, or a write with RETURNING) starts the receiver before any node runs
         let send = debug && (pstmt_s.commandType == CmdType::CMD_SELECT || pstmt_s.hasReturning);
@@ -777,8 +811,9 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
                 }
                 Err(e)
             }
-            Err(e) if falls && unsent && start.kept() && refusal_of(&e).is_some() && !crate::effects::plan_volatile(pstmt_s) => {
+            Err(e) if falls && (unsent || !emits_rows(cmd, a.out_natts)) && super::walled(&e) && mark.clean(pstmt_s) => {
                 wire.drop_held();
+                mark.abandon(cmd)?;
                 return Ok(None);
             }
             Err(e) if rechecks || falls => wire.flush_rowdesc().and(Err(e)),

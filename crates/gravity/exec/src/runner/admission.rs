@@ -285,6 +285,14 @@ pub fn refusal_of(e: &types_error::PgError) -> Option<&str> {
     (e.sqlstate() == types_error::ERRCODE_FEATURE_NOT_SUPPORTED).then_some(why)
 }
 
+/// Whether `e` is an end the compiled program came to and PostgreSQL's executor would not: a refusal, the grant pool's
+/// out of memory (PostgreSQL uses its files), an execution no kernel has. The statement by rows meets none of them.
+pub fn walled(e: &types_error::PgError) -> bool {
+    let pool = || e.sqlstate() == types_error::ERRCODE_OUT_OF_MEMORY && e.detail.as_deref().is_some_and(|d| d.contains(" in a Gravity "));
+    let kind = || e.sqlstate() == types_error::ERRCODE_INTERNAL_ERROR && e.message().starts_with("gravity: unsupported execution (");
+    refusal_of(e).is_some() || pool() || kind()
+}
+
 /// D1509: a run's error as the statement sees it: the spilled build's wall named (`spilled_build_error`), on every road.
 pub fn run_error(a: &Admitted, e: Box<types_error::PgError>) -> Box<types_error::PgError> {
     spilled_build_error(a, e)

@@ -70,6 +70,7 @@ unsafe fn write_in(ctx: *mut Ctx, op: u32, site: u64) -> i64 {
     let pos = (*s).pos;
     // D1687: only the program's own write counts its rows for the tag and stops for the runner's recheck
     let main = !n.writers.iter().any(|(s, _)| owns(*s, i));
+    touch();
     let Some(w) = writer_at!(n, i) else { return fail(n, Error::host("write host on a read-only program")) };
     let o = {
         let values = core::slice::from_raw_parts((*s).values.ptr(), d.natts());
@@ -173,6 +174,7 @@ unsafe fn lock_in(ctx: *mut Ctx, arg: u64) -> i64 {
             Err(e) => fail(n, e),
         };
     }
+    touch();
     match l.lock(pos) {
         Ok(o) => {
             let rpos = l.recheck_pos();

@@ -67,6 +67,17 @@ pub fn end(cmd: Cmd) -> PgResult<()> {
     finish(cmd, false)
 }
 
+/// The bracket `begin` opened closed for a run that wrote nothing and starts again: no trigger fires, what its writers
+/// filed at the level is forgotten.
+pub fn abandon(cmd: Cmd) -> PgResult<()> {
+    crate::runner::pgrc_statement_end();
+    if cmd != Cmd::Select {
+        gravity_hosts::ops::modifytable::trigger_stmt::begin();
+        trigger::AfterTriggerEndQuery(None, &[])?;
+    }
+    Ok(())
+}
+
 /// `skip_queue` (EXEC_FLAG_SKIP_TRIGGERS, an RI cascade's SPI): the AS events queue under the enclosing query's level, which fires them.
 /// D2830: `AfterTriggerEndQuery` takes the level's root-less targets with their bind-time descriptors (the estate's result
 /// relations in C's ExecGetTriggerResultRel); the targets filed at the level while its events fired go after it.

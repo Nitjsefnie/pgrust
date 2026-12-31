@@ -6,6 +6,22 @@ use super::{fail, guarded, inner_of};
 use crate::source::{Outcome, WriteOp};
 use crate::Error;
 
+std::thread_local! {
+    /// The rows this thread's statements wrote or locked and the BEFORE STATEMENT triggers they fired (`touch`).
+    static TOUCHED: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
+/// A row is about to be written or locked, or a BEFORE STATEMENT trigger to be fired: the statement cannot start again.
+#[inline(always)]
+pub fn touch() {
+    TOUCHED.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+/// The count `touch` moves: a statement whose run left it where it was may start again.
+pub fn touched() -> u64 {
+    TOUCHED.with(core::cell::Cell::get)
+}
+
 fn value(o: Outcome) -> i64 {
     match o {
         Outcome::Done => WRITE_DONE,

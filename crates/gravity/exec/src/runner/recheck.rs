@@ -141,6 +141,34 @@ impl PlState {
     }
 }
 
+/// What a run starts from, for its start again by rows.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub pl: PlState,
+    touched: u64,
+    depth: i32,
+}
+
+impl Mark {
+    pub fn now() -> Mark {
+        Mark { pl: PlState::now(), touched: gravity_driver::hostimpl::dml::touched(), depth: trigger::query_depth() }
+    }
+
+    /// Whether nothing of `pstmt`'s run since shows: no row written or locked, no trigger fired, no VOLATILE call, no state
+    /// left by user code. What it sent is the caller's to know.
+    pub fn clean(&self, pstmt: &types_nodes::plannodes::PlannedStmt<'_>) -> bool {
+        self.touched == gravity_driver::hostimpl::dml::touched() && self.pl.kept() && !crate::effects::plan_volatile(pstmt)
+    }
+
+    /// The failed run's trigger bracket closed, where it opened one.
+    pub fn abandon(&self, cmd: gravity_program::Cmd) -> types_error::PgResult<()> {
+        match trigger::query_depth() > self.depth {
+            true => crate::ops::modifytable::after_query::abandon(cmd),
+            false => Ok(()),
+        }
+    }
+}
+
 /// `f` in plan order: every licence denied, so the admission it runs lowers each family's PostgreSQL form.
 pub fn plan_order<T>(f: impl FnOnce() -> T) -> T {
     gravity_decompose::effects::deny_all(f)
