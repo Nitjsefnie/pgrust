@@ -35,6 +35,15 @@ step num { select a, sum(distinct (n * 1e10)::numeric(12,2)) from ls_c group by 
 step whr { select n % 3, sum(distinct n), count(distinct (n % 1 || 'x')::int) from ls_c group by 1; }
 step ok { select a, count(distinct n), array_agg(distinct n % 3) from ls_c group by a order by a; }
 step null { select a, array_agg(distinct array[n % 2]), count(distinct nullif(n % 4, 0)) from ls_c group by a order by a; }
+step same { select o % 2, max(b * 5), max(b * 3), max(b * 3) from ls_t group by 1 order by 1; select max(b * 5), max(b * 3), max(b * 5) from ls_t; }
+step same2 { select o % 2, max(b * 5), max(b * 3), max(b * 5) from ls_t group by 1 order by 1; select max(b * 5), max(b * 3), max(b * 3) from ls_t; }
+step filt { select sum(b) filter (where o > 3), sum(b) filter (where o > 5), sum(b) filter (where o > 3) from ls_t; select sum(b) filter (where o > 3), sum(b) filter (where o > 5), sum(b) filter (where o > 5) from ls_t; }
+step pct { select percentile_disc(0.2) within group (order by b), percentile_disc(0.7) within group (order by b), percentile_disc(0.2) within group (order by b) from ls_t; select percentile_disc(0.2) within group (order by b), percentile_disc(0.7) within group (order by b), percentile_disc(0.7) within group (order by b) from ls_t; }
+step state { select round(stddev(b * 2), 3), round(variance(b * 2), 3) from ls_t; select round(stddev(b * 2), 3), round(variance(b * 5), 3) from ls_t; select avg(b + 1.5), sum(b + 1.5) from ls_t; select avg(b + 1.5), sum(b + 2.5) from ls_t; }
+step regr { select regr_sxx(b, 3), regr_avgx(b, 3) from ls_t; select regr_sxx(b, 3), regr_avgx(b, 7) from ls_t; }
+step arms { select * from (select o, 1 as t from ls_t union all select o, 1 from ls_t) x where t = 2 or o = 1 order by 1, 2; select * from (select o, 1 as t from ls_t union all select o, 4 from ls_t) x where t = 2 or o = 1 order by 1, 2; }
+step wins { select sum(b + 5) over w, sum(b + 3) over w, sum(b + 5) over w from ls_t window w as (order by o) limit 2; select sum(b + 5) over w, sum(b + 3) over w, sum(b + 3) over w from ls_t window w as (order by o) limit 2; select sum(b + 5) over w, sum(b + 5) over w, sum(b + 3) over w from ls_t window w as (order by o) limit 2; }
+step whens { select sum(case when o > 5 then b * 1.1 else 0 end), sum(case when o > 5 then b * 1.2 else 0 end) from ls_t; select sum(case when o > 5 then b * 1.1 else 0 end), sum(case when o > 50 then b * 1.2 else 0 end) from ls_t; }
 
 session s2
 setup { set timezone = 'UTC'; set datestyle = 'ISO'; }
@@ -43,3 +52,4 @@ step bin2 { select date_bin('7 days', ts, timestamp '2001-01-03') from ls_t wher
 permutation add add2 mul par hav del
 permutation bin bin2 bind binw binp bini binf
 permutation arr num whr ok null
+permutation same same2 filt pct state regr arms wins whens
