@@ -396,8 +396,7 @@ mod tests {
     /// first streamed word (`arg`'s low 16 bits) never reaches it.
     #[test]
     fn stream_is_not_drain() {
-        assert!(include_str!("../../ctescan/lower.rs").contains("const DRAIN: u64 = 1 << 32;"));
-        assert_eq!(STREAM & (1 << 32), 0);
+        assert_eq!(STREAM & gravity_program::lives::CTE_DRAINED, 0);
         assert!(STREAM > u64::from(u16::MAX));
     }
 
