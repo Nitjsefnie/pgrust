@@ -1294,7 +1294,7 @@
     "crates/gravity/decompose/src/ops/scan/mod.rs": 1163,
     "crates/gravity/decompose/src/ops/setop.rs": 1646,
     "crates/gravity/decompose/src/ops/shared/order.rs": 502,
-    "crates/gravity/decompose/src/ops/subplan/mod.rs": 1268,
+    "crates/gravity/decompose/src/ops/subplan/mod.rs": 1260,
     "crates/gravity/decompose/src/ops/window.rs": 978,
     "crates/gravity/decompose/src/rerun.rs": 1299,
     "crates/gravity/decompose/src/self_spool.rs": 934,
