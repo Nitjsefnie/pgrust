@@ -45,6 +45,8 @@ pub(crate) struct Store {
     pub(crate) cols: memledger::ChargedVec<(i16, bool)>,
     /// The cells among them `put` copies the value of.
     pub(super) byref: Vec<usize>, // alloc: Exec
+    /// A row's chunk lies in the newest segment or one before it, which goes first: the newest outlives the row.
+    pub(super) kept: Vec<crate::ops::window::raw::Kept>, // alloc: Exec
     /// D3584: per cell, whether the object can evaluate it at a read (`WinSpec::lazy_cells`): `put` keeps such a cell's
     /// wide value (`wide`) as `CELL_LAZY` instead of copying it.
     pub(crate) defer: memledger::ChargedVec<bool>,
@@ -98,8 +100,8 @@ enum SegMem {
 impl Store {
     pub(crate) fn new(cols: memledger::ChargedVec<(i16, bool)>, defer: memledger::ChargedVec<bool>, copies: MemoryContext) -> Store {
         let budget = (crate::inputs::work_mem_kb().max(64) as usize) << 10;
-        let byref = cols.iter().enumerate().filter(|(_, c)| !c.1).map(|(i, _)| i).collect(); // alloc: Exec
-        Store { byref, charge: Charge::NONE, charged: 0, pool_charge: Charge::NONE, pool_charged: 0, pool: false, owned: false, on: false, rw: abi::record_bytes(cols.len()) / 8, cols, defer, chunks: VecDeque::new(), base: 0, nrows: 0, released: 0, segs: VecDeque::new(), heap: 0, pooled: 0, budget, mapped: 0, spare: None, copies, pending: Vec::new(), errs: HashMap::new(), want: u64::MAX, lead: None } // alloc: Exec
+        let byref: Vec<usize> = cols.iter().enumerate().filter(|(_, c)| !c.1).map(|(i, _)| i).collect(); // alloc: Exec
+        Store { kept: vec![crate::ops::window::raw::NONE; byref.len()], byref, charge: Charge::NONE, charged: 0, pool_charge: Charge::NONE, pool_charged: 0, pool: false, owned: false, on: false, rw: abi::record_bytes(cols.len()) / 8, cols, defer, chunks: VecDeque::new(), base: 0, nrows: 0, released: 0, segs: VecDeque::new(), heap: 0, pooled: 0, budget, mapped: 0, spare: None, copies, pending: Vec::new(), errs: HashMap::new(), want: u64::MAX, lead: None } // alloc: Exec
     }
 
     /// Whether the store still waits for its owner (`own`): the first `m10_win_put`'s caller reads it, so the lookup is once.
@@ -251,6 +253,7 @@ impl Store {
             SegMem::Heap(b) => (b.as_ptr() as usize, b.len() * 8),
             SegMem::Mapped(m) => (m.as_mut_ptr() as usize, m.len()),
         };
+        self.kept.fill(crate::ops::window::raw::NONE);
         let c = self.base + self.chunks.len();
         self.segs.push_back(Seg { mem, at: at + bytes, end: at + len, last, chunks: c..c }); // alloc: Exec
         Ok(at as *mut u8)
@@ -308,7 +311,6 @@ impl Store {
         let (c, r) = (j as usize / CHUNK_ROWS, j as usize % CHUNK_ROWS);
         self.chunks[c - self.base].wrapping_add(r * self.rw)
     }
-
 }
 
 impl Rt {
@@ -412,7 +414,6 @@ impl Store {
     }
 
     /// The heap bytes held (segments + spare) and the bytes the charge has committed (raw.rs `store_tests`).
-    #[cfg(test)]
     pub(crate) fn charge_census(&self) -> (u64, u64) {
         (self.heap_bytes(), self.charged + self.pool_charged)
     }

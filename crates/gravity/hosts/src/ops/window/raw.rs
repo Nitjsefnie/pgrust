@@ -1,6 +1,6 @@
 //! The window family's raw half (rule R6): every `unsafe` of the window object, each a named function with its SAFETY
 //! text, bodies as they were in the family's files: the object's runtime behind `Head::op` (`op`), the stored row's put
-//! and cell reads (`Store::put`, `cell_at`), the result cells' validity bytes (`set_valid`), the frame offsets' read
+//! and cell reads (`Store::put`, `cell_at`), the results' validity bytes (`set_valid`), the frame offsets' read
 //! (`Frame::set_offsets`), the aggregates' function binding, datum copies and result contexts (`bind`, `datum_copy`,
 //! `read_only`, `result_into`), the lazy arguments' context, parameter list and row result context (`lazy_mcx`,
 //! `spec_params`, `arm_row_result`), the executor-parameter path (`m10_win_params`, W3), a rerun set's re-arm of the object
@@ -20,7 +20,9 @@ use types_fmgr::FmgrInfo;
 use types_nodes::rawnodes::*;
 use types_portal::params::ParamExternData;
 
+mod kept;
 mod state;
+pub(super) use kept::{Kept, NONE};
 pub(super) use state::{datum_copy, replace};
 
 use crate::ops::window::aggs::{Fold, Frame as Fcinfo};
@@ -229,8 +231,8 @@ pub(super) unsafe fn op(h: *mut abi::Head, ctx: *mut Ctx, code: u64, a: u64, b: 
 }
 
 impl Store {
-    /// PG `spool_tuples`' store: the row at `p` copied (its by-reference cells carved beside it, D3345), the marked
-    /// cells' errors kept with it. 1 once the rows a pull wants are stored (the fill stops after this row), else 0.
+    /// PG `spool_tuples`' store: the row at `p` copied, its by-reference cells beside it, the marked cells' errors
+    /// too. 1 once a pull's rows are stored (the fill stops after it), else 0.
     /// `within`: a row of another partition than the last one's is not stored (`PUT_OTHER`); only with a `lead`.
     /// `unread`: the reader's filter drops the row: with a `lead` it is folded alone.
     /// # Safety
@@ -285,7 +287,7 @@ impl Store {
                 nulls.add(c).write(abi::CELL_LAZY);
                 continue;
             }
-            at.add(c).write(self.copy_cell(d, typlen)?.as_u64());
+            at.add(c).write(self.keep(i, d, (p, at))?.as_u64());
         }
         // bounded("other: one kept error per marked cell of the row being stored, at most the row's stored columns, which the query text bounds")
         for (c, e) in self.pending.drain(..) {
@@ -294,27 +296,6 @@ impl Store {
         }
         self.nrows += 1;
         Ok((self.nrows >= self.want) as i64)
-    }
-}
-
-impl Store {
-    /// D3345: by-reference value `d` of `typlen` copied into the store's segment for the row being stored (PG `datumCopy`'s
-    /// bytes: a varlena's whole size, a toast pointer as it is; a cstring and its terminator); an expanded object's flat
-    /// copy goes to `copies`.
-    /// # Safety
-    /// `d` is a live by-reference datum of `typlen`.
-    unsafe fn copy_cell(&mut self, d: Datum, typlen: i16) -> PgResult<Datum> {
-        let p = d.as_u64() as usize as *const u8;
-        let size = match typlen {
-            -1 if types_tuple::varatt::varatt_is_external_expanded(p) => return execexpr::agg_datum_copy(self.copies.mcx(), d, typlen),
-            -1 => types_tuple::varatt::varsize_any(p),
-            -2 => core::ffi::CStr::from_ptr(p as *const core::ffi::c_char).to_bytes().len() + 1,
-            n if n > 0 => n as usize,
-            _ => return execexpr::agg_datum_copy(self.copies.mcx(), d, typlen),
-        };
-        let dst = self.carve(size, self.nrows)?;
-        mcx::copy_short(p, dst, size);
-        Ok(Datum::from_u64(dst as u64))
     }
 }
 
@@ -603,7 +584,7 @@ fn chunk_known(s: &crate::ops::window::store::Store, j: u64, known: &abi::Known)
 #[cfg(test)]
 mod store_tests {
     /// A test store's layout lists, charged to no one.
-    fn uncharged<T: Clone>(s: &[T]) -> memledger::ChargedVec<T> {
+    pub(super) fn uncharged<T: Clone>(s: &[T]) -> memledger::ChargedVec<T> {
         let mut v = memledger::ChargedVec::<T>::new(None, memledger::Kind::Region);
         v.with_vec(|x| x.extend_from_slice(s)); // alloc: Cold
         v
