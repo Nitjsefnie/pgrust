@@ -742,6 +742,7 @@ members = [
     "crates/contrib/pgcrypto",
     "crates/contrib/pg_stat_statements",
     "crates/contrib/pg_buffercache",
+    "crates/contrib/auth_delay",
     "crates/contrib/auto_explain",
     "crates/contrib/pg_cron",
     "crates/backend/bootstrap/bootstrap",
@@ -1089,6 +1090,7 @@ auth_oauth = { path = "crates/backend/libpq/auth_oauth" }
 auth_sasl = { path = "crates/backend/libpq/auth_sasl" }
 auth_scram = { path = "crates/backend/libpq/auth_scram" }
 auth_seams = { path = "crates/backend/libpq/auth_seams" }
+auth_delay = { path = "crates/contrib/auth_delay" }
 auto_explain = { path = "crates/contrib/auto_explain" }
 autoinc = { path = "crates/contrib/autoinc" }
 autovacuum = { path = "crates/backend/postmaster/autovacuum" }

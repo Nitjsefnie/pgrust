@@ -393,7 +393,7 @@ fn lz4_zstd_build_config_is_reflected_in_option_sets() {
 // pgrust knew no such GUC (42704 on SHOW under shared_preload_libraries).
 #[test]
 fn extension_settings_are_not_builtins() {
-    for prefix in ["plpgsql.", "pg_stat_statements.", "pg_trgm.", "pgcrypto.", "auto_explain.", "pg_prewarm.", "isn.", "passwordcheck.", "jwt_validator."] {
+    for prefix in ["plpgsql.", "pg_stat_statements.", "pg_trgm.", "pgcrypto.", "auto_explain.", "pg_prewarm.", "isn.", "passwordcheck.", "auth_delay.", "jwt_validator."] {
         assert!(all_settings().all(|setting| !setting.name().starts_with(prefix)));
     }
 }

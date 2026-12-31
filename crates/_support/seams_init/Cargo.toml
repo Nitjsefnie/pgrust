@@ -307,6 +307,7 @@ intarray = { workspace = true }
 pgcrypto = { workspace = true }
 pg_stat_statements = { workspace = true }
 pg_buffercache = { workspace = true }
+auth_delay = { workspace = true }
 auto_explain = { workspace = true }
 pg_cron = { workspace = true }
 passwordcheck = { workspace = true }

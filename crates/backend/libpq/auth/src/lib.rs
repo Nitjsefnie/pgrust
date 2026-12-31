@@ -2,13 +2,11 @@
 //! trust, reject / implicit-reject (SQLSTATE 28000 exact), peer, ident
 //! (RFC 1413 ident_inet), cert (CheckCertAuth, hostssl-only), the password
 //! family — password / md5 / scram-sha-256 via CheckPWChallengeAuth +
-//! CheckSASLAuth — plus ldap (in-tree LDAPv3 client, simple bind and
-//! search+bind, ldaps / StartTLS, DNS SRV discovery), radius (RFC 2865 over UDP), oauth
-//! (OAUTHBEARER via CheckSASLAuth + auth_oauth), pam (CheckPAMAuth over
+//! CheckSASLAuth — plus ldap (in-tree LDAPv3 client, simple bind and search+bind, ldaps / StartTLS, DNS SRV
+//! discovery), radius (RFC 2865 over UDP), oauth (OAUTHBEARER via CheckSASLAuth + auth_oauth), pam (CheckPAMAuth over
 //! dlopened libpam), and gss (pg_GSS_recvauth over the system GSSAPI
 //! library, or the principal check alone on a GSSAPI-encrypted connection).
-//! sspi / bsd never reach
-//! dispatch — hba rejects those methods in this build.
+//! sspi / bsd never reach dispatch — hba rejects those methods in this build.
 
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
@@ -25,10 +23,12 @@ mod ldapconf;
 #[cfg(not(target_family = "wasm"))]
 mod radius;
 mod gss;
+mod hook;
 mod pam;
 mod pam_ffi;
 #[cfg(test)]
 mod tests;
+pub use hook::install_client_authentication_hook;
 
 #[cfg(not(target_family = "wasm"))]
 use ldap::CheckLDAPAuth;
@@ -55,8 +55,8 @@ use types_core::init::{
 };
 use types_error::{
     ErrorLocation, PgResult, DEBUG5, ERRCODE_CONFIG_FILE_ERROR,
-    ERRCODE_INVALID_AUTHORIZATION_SPECIFICATION,
-    ERRCODE_INVALID_PASSWORD, ERRCODE_PROTOCOL_VIOLATION, ERROR, FATAL, LOG,
+    ERRCODE_INVALID_AUTHORIZATION_SPECIFICATION, ERRCODE_INVALID_PASSWORD,
+    ERRCODE_PROTOCOL_VIOLATION, ERROR, FATAL, LOG,
 };
 use types_startup::{clientCertDN, clientCertFull, clientCertOff, Port, ScramKeys};
 
@@ -319,7 +319,7 @@ fn authenticate(port: &mut Port) -> PgResult<Option<ScramKeys>> {
             .finish(loc(659, "ClientAuthentication"))?;
     }
 
-    // ClientAuthentication_hook: NULL in this build (no auth module loaded).
+    hook::run(port, status)?;
 
     if status == STATUS_OK {
         sendAuthRequest(port, AUTH_REQ_OK, &[])?;

@@ -212,8 +212,7 @@ pub fn init_all_with_transport(transport: Transport) {
             pqcomm_stdio::init_transport_seams();
             pqcomm::init_socket_gucs();
         }
-        // P4 sim-net: the third provider into the same slots, incl. the
-        // virtual listen/accept pair the init_seams split freed.
+        // P4 sim-net: the third provider into the same slots, incl. the virtual listen/accept pair.
         #[cfg(pgrust_sim)]
         Transport::SimNet => {
             pqcomm_simnet::init_transport_seams();
@@ -278,6 +277,7 @@ pub fn init_all_with_transport(transport: Transport) {
     pgcrypto::init_seams();
     pg_stat_statements::init_seams();
     pg_buffercache::init_seams();
+    auth_delay::init_seams();
     auto_explain::init_seams();
     pg_cron::init_seams();
     passwordcheck::init_seams();

@@ -1,0 +1,23 @@
+[package]
+name = "auth_delay"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "auth_delay"
+path = "src/lib.rs"
+
+[dependencies]
+auth = { workspace = true }
+dfmgr = { workspace = true }
+guc = { workspace = true }
+guc_tables = { workspace = true }
+latch_seams = { workspace = true }
+postgres_seams = { workspace = true }
+timestamp_seams = { workspace = true }
+types_error = { workspace = true }
+types_guc = { workspace = true }
+types_startup = { workspace = true }
+types_storage = { workspace = true }
+waitevent = { workspace = true }

@@ -1802,6 +1802,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "auth_delay"
+version = "0.0.0"
+dependencies = [
+ "auth",
+ "dfmgr",
+ "guc",
+ "guc_tables",
+ "latch_seams",
+ "postgres_seams",
+ "timestamp_seams",
+ "types_error",
+ "types_guc",
+ "types_startup",
+ "types_storage",
+ "waitevent",
+]
+
+[[package]]
 name = "auth_oauth"
 version = "0.0.0"
 dependencies = [
@@ -19898,6 +19916,7 @@ dependencies = [
  "amcheck",
  "arrayfuncs",
  "auth",
+ "auth_delay",
  "auth_oauth",
  "auth_scram",
  "auto_explain",

@@ -484,13 +484,13 @@ pub static cron_max_running_jobs: GucIntVar = GucSlot::new("MaxRunningTasks");
 pub static cron_log_min_messages: GucEnumVar = GucSlot::new("CronLogMinMessages");
 pub static cron_timezone: GucStringVar = GucSlot::new("cron_timezone");
 pub static cron_match_dom_and_dow: GucBoolVar = GucSlot::new("CronDomDowAndLogic");
+pub static auth_delay_milliseconds: GucIntVar = GucSlot::new("auth_delay_milliseconds");
 pub static autoprewarm_interval: GucIntVar = GucSlot::new("autoprewarm_interval");
 // autoprewarm.c:119 static bool autoprewarm (:144 _PG_init
 // DefineCustomBoolVariable, PGC_POSTMASTER, preload-only in C); the cell
 // lives in crates/contrib/pg_prewarm.
 pub static autoprewarm: GucBoolVar = GucSlot::new("autoprewarm");
-// passwordcheck.c:152 _PG_init DefineCustomIntVariable; the cell lives in
-// crates/contrib/passwordcheck.
+// passwordcheck.c:152 _PG_init DefineCustomIntVariable; the cell lives in crates/contrib/passwordcheck.
 pub static passwordcheck_min_password_length: GucIntVar = GucSlot::new("passwordcheck_min_password_length");
 // isn.c:939 _PG_init DefineCustomBoolVariable over the isn.c g_weak static;
 // the cell lives in crates/contrib/isn.
