@@ -872,10 +872,12 @@ fn identity_unit(funcid: u32) -> Option<i64> {
 }
 
 /// `identity`'s test of `x op k` (`k` on the right): `Some(true)` when `k` is the operator's unit, `Some(false)` when only
-/// `k`'s value keeps it, `None` when the shape never matches (another operator, a cross-type one, a NULL or non-constant `k`).
-fn identity_shape(o: &OpExpr<'_>, x: Node<'_>, k: Node<'_>) -> Option<bool> {
+/// `k`'s value keeps it, `None` when the shape never matches (another operator, a NULL or non-constant `k`). `func` is the
+/// function of that spelling: `o`'s own, or its commutator's where `commute` swaps the operands (`0 + b` over an int4 and
+/// an int8 is int48pl as written and int84pl as `b + 0`).
+fn identity_shape(o: &OpExpr<'_>, func: u32, x: Node<'_>, k: Node<'_>) -> Option<bool> {
     let k = k.as_const().filter(|k| !k.constisnull)?;
-    let unit = identity_unit(o.opfuncid)?;
+    let unit = identity_unit(func)?;
     if x.as_const().is_some() || crate::catalog::expr_type::type_of(x) != Some(o.opresulttype) {
         return None;
     }
@@ -892,7 +894,7 @@ fn identity_shape(o: &OpExpr<'_>, x: Node<'_>, k: Node<'_>) -> Option<bool> {
 /// Rule `identity`'s match (D3078): `x` of an integer `x op unit`.
 fn identity<'p>(n: Node<'p>) -> Option<Node<'p>> {
     let o = n.as_op_expr().filter(|o| o.args.len() == 2)?;
-    identity_shape(o, o.args.nth(0), o.args.nth(1)).filter(|&u| u).map(|_| o.args.nth(0))
+    identity_shape(o, o.opfuncid, o.args.nth(0), o.args.nth(1)).filter(|&u| u).map(|_| o.args.nth(0))
 }
 
 /// The front key's class of rule `identity` for plan OpExpr `n`, in the form `rewrite` hands it (`commute`'s when it
@@ -905,8 +907,8 @@ pub fn identity_class(n: Node<'_>) -> Option<bool> {
 /// `identity_class` of OpExpr `o` (two arguments) given its `commute` match `com`.
 fn identity_class_at(o: &OpExpr<'_>, com: Commuted<'_>) -> Option<bool> {
     match com {
-        Some(_) => identity_shape(o, o.args.nth(1), o.args.nth(0)),
-        None => identity_shape(o, o.args.nth(0), o.args.nth(1)),
+        Some((_, _, func)) => identity_shape(o, func, o.args.nth(1), o.args.nth(0)),
+        None => identity_shape(o, o.opfuncid, o.args.nth(0), o.args.nth(1)),
     }
 }
 
