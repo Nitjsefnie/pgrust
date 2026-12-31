@@ -26,8 +26,8 @@ pub fn exec_init_merge_join<'mcx>(
                 | JoinType::JOIN_ANTI
                 | JoinType::JOIN_RIGHT_ANTI
         ),
-        "ExecInitMergeJoin (nodeMergejoin.c): unrecognized join type {:?}",
-        node.join.jointype
+        "unrecognized join type: {}",
+        node.join.jointype as i32
     );
     assert!(
         !node.skip_mark_restore || node.join.joinqual.is_nil(),
