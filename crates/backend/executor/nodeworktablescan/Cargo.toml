@@ -1,0 +1,16 @@
+[package]
+name = "nodeworktablescan"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+execexpr = { workspace = true }
+execscan = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }

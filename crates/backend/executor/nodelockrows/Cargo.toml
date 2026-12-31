@@ -1,0 +1,24 @@
+[package]
+name = "nodelockrows"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+datum = { workspace = true }
+executils = { workspace = true }
+exectuples = { workspace = true }
+tableam = { workspace = true }
+tableam_vocab = { workspace = true }
+xact_seams = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }

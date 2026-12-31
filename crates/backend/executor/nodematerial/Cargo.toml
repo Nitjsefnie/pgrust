@@ -1,0 +1,19 @@
+[package]
+name = "nodematerial"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+exectuples = { workspace = true }
+executils = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
+mcx = { workspace = true }
+tuplestore = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }

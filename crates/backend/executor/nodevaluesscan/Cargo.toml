@@ -1,0 +1,28 @@
+[package]
+name = "nodevaluesscan"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nodevaluesscan"
+path = "src/lib.rs"
+
+[dependencies]
+datum = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+clauses = { workspace = true }
+execexpr = { workspace = true }
+execscan = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+tupdesc = { workspace = true }
+
+[dev-dependencies]
+syscache_seams = { workspace = true }

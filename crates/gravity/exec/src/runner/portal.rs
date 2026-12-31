@@ -341,9 +341,8 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
         return Ok(false);
     };
     let r = crate::with_backend(|b| -> PgResult<bool> {
-        // The runner binds one plannable query; a utility or a multi-statement list (PORTAL_MULTI_QUERY) is the
-        // portal's own strategy, and is never memoized as refused (the portal's ProcessQuery offers each query of a
-        // rule-rewritten list at the entry seam).
+        // The runner binds one plannable query; a utility or a multi-statement list (PORTAL_MULTI_QUERY) is the portal's own
+        // strategy, never memoized as refused (its ProcessQuery offers each query of a rewritten list at the entry seam).
         let stmts = plancache::CachedPlanStmtList(cplan);
         if stmts.len() != 1 || !stmts.first().is_some_and(admit::offered) {
             b.note_fallthrough(admit::NOT_OFFERED);
@@ -358,15 +357,16 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
         if named && stmts.first().is_some_and(|p| !p.rowMarks.is_nil() && !p.partPruneInfos.is_nil()) {
             return Ok(false);
         }
+        let rows = stmts.first().is_some_and(crate::admit::entry::rows::takes);
         if b.lookup(key) == Some(Verdict::Refused) {
-            return Err(fall("memo: refused plan"));
+            return if rows { Ok(false) } else { Err(fall("memo: refused plan")) };
         }
         let Some(slot_idx) = b.execs.iter().position(|s| s.as_ref().is_none_or(|s| !s.live)) else {
             b.note_fallthrough("no free exec slot");
             return Ok(false);
         };
         // a refusal or a full memo (D1789) notes its own fallthrough line
-        let Some(plan_idx) = lookup_or_admit(b, key, cplan, params)? else { return Ok(false) };
+        let Some(plan_idx) = crate::admit::entry::rows::admitted(rows, lookup_or_admit(b, key, cplan, params))? else { return Ok(false) };
         let stmts = plancache::CachedPlanStmtList(cplan);
         let Some(pstmt) = stmts.first() else { return Ok(false) };
         // a locking SELECT runs under the Bind-time snapshot (portal_snapshot.rs, as PortalStart's); a write here is an

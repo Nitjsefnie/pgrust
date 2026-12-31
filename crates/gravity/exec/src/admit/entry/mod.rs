@@ -1,11 +1,14 @@
 //! Gravity entry: the executor seams over the v3 runner (docs/gravity/entry.md).
 
+mod getters;
+use getters::*;
 pub mod complete;
 pub mod current_of;
 mod explain;
 pub mod instrument;
 pub mod keyed;
 mod raw;
+pub mod rows;
 pub mod run;
 mod shelf;
 mod start;
@@ -201,6 +204,8 @@ pub(crate) fn removed(road: Road, why: &str) -> Box<types_error::PgError> {
 pub enum State {
     Created,
     Serving,
+    /// Refused by the lowering and run by rows (rows.rs).
+    Rows,
     /// Started under EXEC_FLAG_EXPLAIN_ONLY (explain.rs): never run, its relations held to its end.
     Explained,
 }
@@ -222,6 +227,8 @@ pub struct QueryDesc {
     cplan: CachedPlanHandle,
     pub eflags: i32,
     pub serve: Option<Box<run::Serve>>,
+    /// The execution of a desc in `State::Rows`, from its start to its end.
+    pub rows: Option<Box<rowexec::RowRun>>,
     /// D421: the context of the identity plan copy a CURRENT-OF-eligible cursor is served over (current_of.rs); D3865 L5:
     /// shared with the identity admission, which keeps it while the memo or the shelf holds it (`Admitted::ident`).
     ident: Option<Rc<gravity_driver::mem::root::Root>>,
@@ -271,6 +278,11 @@ pub struct QueryDesc {
 }
 
 impl QueryDesc {
+    /// Started, to be run: the hooks fire around it.
+    fn runs(&self) -> bool {
+        matches!(self.state, State::Serving | State::Rows)
+    }
+
     pub fn plannedstmt(&self) -> &'static PlannedStmt<'static> {
         raw::plan(self.pstmt)
     }
@@ -402,6 +414,7 @@ fn create_query_desc(
         cplan,
         eflags: 0,
         serve: None,
+        rows: None,
         ident: None,
         ident_held: None,
         prune: None,
@@ -952,7 +965,11 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     let _zone = with_desc(h, |qd| qd.zoned.then(|| ZoneScope::enter(qd.plannedstmt() as *const PlannedStmt<'static> as usize)));
     let _nested = Nesting::enter(nested_now());
     let r = start_ours(h, eflags);
-    if r.is_ok() && with_desc(h, unserve_unrestartable) { start_unlicensed(h, eflags) } else { r }
+    let r = if r.is_ok() && with_desc(h, unserve_unrestartable) { start_unlicensed(h, eflags) } else { r };
+    match r {
+        Err(e) if with_desc(h, |qd| rows::falls(qd, eflags, &e)) => with_desc(h, |qd| rows::start(qd, eflags)),
+        r => r,
+    }
 }
 
 /// D421 / D2281: the identity copy of `pstmt` (its root emitting the capturable scan's row identity), in the desc's
@@ -1317,8 +1334,7 @@ fn revive(qd: &mut QueryDesc, mut serve: Box<run::Serve>, home: usize, amcx: Opt
     serve.report = None;
     serve.named_cursor = partial_reader(pstmt);
     serve.fetch_portal = reached_later(pstmt);
-    // D761: the relations held under this execution's params; on an error the serve goes with the desc (its admission
-    // back to the memo at the free, as any start's)
+    // D761: the relations held under this execution's params; on an error the serve goes with the desc
     let held = serve.hold(params);
     qd.serve = Some(serve);
     qd.state = State::Serving;
@@ -1346,7 +1362,7 @@ fn prologue_in(pstmt: &PlannedStmt<'_>, a: &crate::Admitted, mcx: Mcx<'_>) -> Pg
 
 /// ExecutorFinish of a served EXPLAIN ANALYZE with run-time pruning: every info with initial steps was pruned by the run
 /// against the pin (`prune::initial_valid` checked the set; a different one already failed the run), else the printed
-/// `Subplans Removed` would not be what ran.
+/// `Subplans Removed` is not what ran.
 fn finish_pin(qd: &mut QueryDesc) -> PgResult<()> {
     let Some(p) = qd.prune.as_deref() else { return Ok(()) };
     let checked = qd.pinned.take().map(crate::ops::append::prune::Pinned::checked).unwrap_or_default();
@@ -1360,7 +1376,7 @@ fn finish_pin(qd: &mut QueryDesc) -> PgResult<()> {
 /// the run tap, InstrStartNode(totaltime), the run, InstrStopNode(totaltime, es_processed) and es_total_processed, the
 /// run-leave tap on every way out (PG_FINALLY).
 fn executor_run(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mut DestReceiver<'_>) -> PgResult<()> {
-    if !is_ours(h) || !with_desc(h, |qd| qd.hooked && qd.state == State::Serving) {
+    if !is_ours(h) || !with_desc(h, |qd| qd.hooked && qd.runs()) {
         return run_entry(h, direction, count, dest);
     }
     executor_run_hooked(h, direction, count, dest)
@@ -1375,7 +1391,7 @@ fn executor_run_hooked(h: QueryDescHandle, direction: ScanDirection, count: u64,
     let timed = with_desc(h, |qd| qd.totaltime.as_deref_mut().map(::instrument::instr_start_node).is_some());
     let r = run_entry(h, direction, count, dest);
     with_desc(h, |qd| {
-        let n = if qd.state == State::Serving { qd.serve.as_ref().map_or(0, |s| s.es_processed) } else { 0 };
+        let n = processed(qd);
         qd.total_processed += n;
         if let Some(t) = qd.totaltime.as_deref_mut().filter(|_| timed) {
             ::instrument::instr_stop_node(t, n as f64);
@@ -1397,7 +1413,8 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
     let mut zoned = None;
     let mut r = with_desc(h, |qd| match qd.state {
         State::Serving if counted_partial(qd, count) && whole_serve(qd) => release_for_counted(qd).map(|eflags| counted = Some(eflags)),
-        State::Serving if counted_whole_read(qd, count) => Err(removed(Road::Cursor, WHOLE_READ_COUNTED)),
+        State::Serving if counted_whole_read(qd, count) => rows::instead(qd, removed(Road::Cursor, WHOLE_READ_COUNTED), direction, count, dest),
+        State::Rows => rows::run(qd, direction, count, dest),
         State::Serving if zone_runs(qd, count) => release_for_zone(qd).map(|eflags| zoned = Some(eflags)),
         State::Serving if counted_partial(qd, count) => release_for_counted(qd).map(|eflags| counted = Some(eflags)),
         State::Serving => {
@@ -1413,13 +1430,12 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
                         again = Some(first);
                         Ok(())
                     }
-                    Err(e) => Err(unrechecked(qd, e)),
+                    Err(e) => rows::again(qd, unrechecked(qd, e), pl, direction, count, dest),
                 }
             });
-            // D4131: a run that went on may have dropped an error held inside user code (a pgrcolumnar comparand
-            // evaluated at the open, a window argument at the fill, on rows PostgreSQL never reaches): what that callee
-            // left (its SPI connection) is undone, as the fetch undoes it (run.rs `step_counted`, D2126); the open runs
-            // before the fetch takes its own PL state
+            // D4131: a run that went on may have dropped an error held inside user code (a comparand evaluated at the open,
+            // on rows PostgreSQL never reaches): what that callee left (its SPI connection) is undone, as the fetch undoes
+            // it (run.rs `step_counted`); the open runs before the fetch takes its own PL state
             if r.is_ok() && again.is_none() && !pl.kept() {
                 pl.restore();
             }
@@ -1467,7 +1483,7 @@ fn rerun_in_plan_order(h: QueryDescHandle, direction: ScanDirection, count: u64,
     let (off_scale, mut first) = (crate::runner::off_scale(&first), Some(first));
     let r = crate::runner::run_again(off_scale, count, || {
         executor_start(h, eflags)?;
-        if once && !restarts && with_desc(h, |qd| qd.state != State::Serving) {
+        if once && !restarts && with_desc(h, |qd| !matches!(qd.state, State::Serving | State::Rows)) {
             return Err(first.take().expect("the first run's error"));
         }
         with_desc(h, |qd| qd.started = once);
@@ -1490,9 +1506,8 @@ fn rerun_in_plan_order(h: QueryDescHandle, direction: ScanDirection, count: u64,
 }
 
 /// v5 errorhold: the run of a program holding a recheck licence failed before any row reached a receiver whose startup
-/// may run again (a SELECT, no row lock: nothing a second run repeats; a COPY (query) TO's completion run, D3543, while its
-/// receiver has taken no row): the serve is closed and released and the desc
-/// goes back to Created for the plan-order start (`Ok((eflags, the error))`). Anything else gives the error back. A
+/// may run again (a SELECT, no row lock; a COPY (query) TO's completion run, while its receiver has taken no row): the
+/// serve is closed and released and the desc goes back to Created for the plan-order start (`Ok((eflags, the error))`). Anything else gives the error back. A
 /// CURRENT-OF-eligible cursor (served over its identity copy) re-runs too: its plan-order start copies into the same
 /// identity root (D2710: its first FETCH raised the licensed departure's error where PostgreSQL returns rows).
 /// D3620: out of line, so `run_entry`'s frame (on every nested statement's stack path) does not hold its locals.
@@ -1527,7 +1542,7 @@ fn executor_finish(h: QueryDescHandle) -> PgResult<()> {
     }
     // D3198: C's ExecutorFinish_hook bracket for a served statement, the totaltime window over its AFTER triggers
     // (standard_ExecutorFinish: InstrStartNode .. AfterTriggerEndQuery .. InstrStopNode(totaltime, 0))
-    if !with_desc(h, |qd| qd.hooked && qd.state == State::Serving) {
+    if !with_desc(h, |qd| qd.hooked && qd.runs()) {
         return finish_entry(h);
     }
     es::tap_executor_finish::call_if(|f| f(h));
@@ -1554,6 +1569,7 @@ fn finish_entry(h: QueryDescHandle) -> PgResult<()> {
             qd.shelf_ok &= r.is_ok();
             r
         }
+        State::Rows => qd.rows.as_mut().map_or(Ok(()), |r| r.finish()),
         _ => Ok(()),
     })
 }
@@ -1568,8 +1584,8 @@ fn executor_end(h: QueryDescHandle) -> PgResult<()> {
         es::tap_executor_end::call_if_or(Ok(()), |f| f(h))?;
     }
     with_desc(h, |qd| {
-        // PostgreSQL's standard_ExecutorEnd: the parallel workers a Gather planned and the ones that ran (the workers the
-        // run's sections ran; none at W0)
+        // PostgreSQL's standard_ExecutorEnd: the parallel workers a Gather planned and the ones that ran (the
+        // workers its sections ran)
         if let Some(s) = qd.serve.as_ref().filter(|s| s.done) {
             gravity_hosts::instr::report_parallel_workers(gravity_decompose::explain::gather_workers(qd.plannedstmt()), s.workers as i64);
         }
@@ -1588,6 +1604,9 @@ fn executor_end(h: QueryDescHandle) -> PgResult<()> {
         // D3865 L2: a run still open here was cut short by its caller's count (fmgr_sql's one row, SELECT INTO, a lazy
         // SQL function's early end); `close` ends it as PostgreSQL's ExecutorEnd ends an unfinished scan, and a clean
         // end is shelved as a finished run's is
+        if let Some(rows) = qd.rows.take() {
+            return rows.end();
+        }
         qd.shelf_ok &= qd.serve.is_some();
         let r = run::close(qd, true);
         qd.shelf_ok &= r.is_ok();
@@ -1600,6 +1619,9 @@ fn executor_rewind(h: QueryDescHandle) -> PgResult<()> {
         return Err(foreign_error(h));
     }
     with_desc(h, |qd| {
+        if let Some(rows) = qd.rows.as_mut() {
+            return rows.rewind();
+        }
         qd.shelf_ok = false; // S2: a rewound serve is never shelved
         run::rewind(qd)
     })
@@ -1609,18 +1631,16 @@ fn executor_rewind(h: QueryDescHandle) -> PgResult<()> {
 /// a generic plan's SELECT under its plan key) ends its run — the driver parks the Node under the key — and stays in the
 /// desc with its filed program, adapter and result descriptor; the snapshot registration ends here (rearm registers the
 /// next one) and the params are the portal's, freed with it. Any other served statement ends and frees: `false`.
-/// Bounds (V4R-116 condition 2): a parked desc is held only by a parked portal shell, and portalmem keeps at most
-/// `PARKED_PORTAL_MAX` (8) shells per session, least recently used out first (a rearm takes the shell, the next park
-/// pushes it last), as PostgreSQL's retained executors; the per-execution state and context are shed here, so a
-/// parked desc holds its filed program, adapter and result descriptor only; the session's end drains them
-/// (`drain_parked`) and a grant pool trim since the park declines the rearm (`pool_trims`).
+/// Bounds: a parked desc is held only by a parked portal shell, and portalmem keeps at most `PARKED_PORTAL_MAX` (8) shells
+/// per session, least recently used out first; the per-execution state and context are shed here; the session's end
+/// drains them (`drain_parked`) and a grant pool trim since the park declines the rearm (`pool_trims`).
 fn executor_finish_and_park(h: QueryDescHandle) -> PgResult<bool> {
     if !is_ours(h) {
         return Err(foreign_error(h));
     }
     // D3198: this path stands for ExecutorFinish + ExecutorEnd (as execmain's `executor_finish_and_park_seam` fired the
     // same taps): the finish taps here (a retainable serve is a SELECT: nothing to finish), the end tap in `executor_end`
-    if with_desc(h, |qd| qd.hooked && qd.state == State::Serving) {
+    if with_desc(h, |qd| qd.hooked && qd.runs()) {
         es::tap_executor_finish::call_if(|f| f(h));
         es::tap_executor_finish_leave::call_if(|f| f(h));
     }
@@ -1666,7 +1686,7 @@ fn executor_rearm(h: QueryDescHandle, snapshot: Option<Snapshot>, params: ParamL
                 }
                 Ok(rearmed)
             }
-            State::Created | State::Explained => Ok(false),
+            State::Created | State::Explained | State::Rows => Ok(false),
         }
     })?;
     if rearmed {
@@ -1761,45 +1781,6 @@ fn free_ours(h: QueryDescHandle) {
     snapmgr::UnregisterSnapshot(qd.crosscheck.take().as_ref());
 }
 
-/// D3198: the hook view of a desc (`execmain_seams::with_hook_qd`): every query desc is the entry's; its parallel workers
-/// as `executor_end` reports them (the workers its Gathers planned, the ones its run's sections ran).
-fn with_hook_qd(h: QueryDescHandle, f: &mut dyn FnMut(&mut es::HookQd<'_>)) {
-    route(h, |qd| {
-        let (to_launch, launched) = match qd.serve.as_ref().filter(|s| s.done) {
-            Some(s) => (gravity_decompose::explain::gather_workers(qd.plannedstmt()), i64::from(s.workers)),
-            None => (0, 0),
-        };
-        let (plannedstmt, source_text, params) = (qd.plannedstmt(), qd.source_text(), qd.params);
-        f(&mut es::HookQd {
-            plannedstmt,
-            source_text,
-            params,
-            instrument_options: &mut qd.instrument_options,
-            totaltime: &mut qd.totaltime,
-            total_processed: qd.total_processed,
-            parallel_workers_to_launch: i32::try_from(to_launch).unwrap_or(i32::MAX),
-            parallel_workers_launched: i32::try_from(launched).unwrap_or(i32::MAX),
-            explain_only: qd.eflags & EXEC_FLAG_EXPLAIN_ONLY != 0,
-        });
-    })
-}
-
-fn query_desc_es_processed(h: QueryDescHandle) -> u64 {
-    route(h, |qd| qd.serve.as_ref().map_or(0, |s| s.es_processed))
-}
-
-fn query_desc_snapshot(h: QueryDescHandle) -> Option<Snapshot> {
-    route(h, |qd| qd.snapshot.clone())
-}
-
-fn query_desc_result_tupdesc(h: QueryDescHandle) -> Option<Rc<TupleDescData<'static>>> {
-    route(h, |qd| qd.serve.as_ref().and_then(|s| s.tupdesc.clone()))
-}
-
-fn query_desc_operation(h: QueryDescHandle) -> CmdType {
-    route(h, |qd| qd.plannedstmt().commandType)
-}
-
 /// `WHERE CURRENT OF`: execCurrentOf resolves the cursor's portal; a portal the entry serves answers here (its identity
 /// copy's row, its lock host's row), one with no desc keeps execCurrentOf's own errors (a cursor held from a previous
 /// transaction, not positioned on a row).
@@ -1834,7 +1815,7 @@ fn exec_current_of(cursor_name: Option<&str>, cursor_param: i32, table_oid: type
     // C5b: a served portal with row marks: execCurrentOf's es_rowmarks arm over its lock host's curCtid
     let marked = with_desc(h, |qd| match (&qd.state, qd.serve.as_ref()) {
         (State::Serving, Some(sv)) if !qd.plannedstmt().rowMarks.is_nil() => Some(current_of::current_rowmark(&portal, qd.plannedstmt(), qd.unpruned.as_deref(), sv.run.locked(table_oid), cursor_name.unwrap_or(""), table_oid, table_name)),
-        _ => None,
+        _ => rows::current(&portal, qd, name, table_oid, table_name),
     });
     if let Some(r) = marked {
         return r;

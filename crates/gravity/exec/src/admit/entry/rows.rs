@@ -1,0 +1,148 @@
+//! The statements the lowering refuses, by rows (rowexec).
+
+use super::*;
+
+/// Whether a refused `pstmt` runs by rows.
+pub fn takes(pstmt: &PlannedStmt<'_>) -> bool {
+    rowexec::runs(pstmt) && !xact::IsInParallelMode()
+}
+
+/// Whether the desc, whose start or first run was refused by `e`, starts by rows.
+pub(super) fn falls(qd: &QueryDesc, eflags: i32, e: &types_error::PgError) -> bool {
+    crate::runner::refusal_of(e).is_some()
+        && refusal(
+            qd.plannedstmt().commandType,
+            eflags,
+            qd.snapshot.is_some(),
+            false,
+        )
+        .is_none()
+        && eflags & EXEC_FLAG_EXPLAIN_ONLY == 0
+        && takes(qd.plannedstmt())
+}
+
+/// The desc started by rows, rid of what a refused start left.
+pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
+    run::close(qd, false)?;
+    if let Some(serve) = qd.serve.take() {
+        keyed::release(serve.home, serve.key, qd.cplan, qd.plannedstmt(), serve.a);
+    }
+    (qd.ident, qd.ident_held, qd.pinned, qd.shelf_ok) = (None, None, None, false);
+    let request = rowexec::Request {
+        pstmt: qd.plannedstmt(),
+        source: qd.source_text(),
+        snapshot: qd.snapshot.clone(),
+        crosscheck: qd.crosscheck.clone(),
+        params: qd.params,
+        query_env: qd.query_env,
+        instrument: qd.instrument_options,
+    };
+    qd.rows = Some(Box::new(rowexec::start(request, eflags)?)); // alloc: Cold
+    qd.state = State::Rows;
+    Ok(())
+}
+
+pub(super) fn run(
+    qd: &mut QueryDesc,
+    direction: ScanDirection,
+    count: u64,
+    dest: &mut DestReceiver<'_>,
+) -> PgResult<()> {
+    let started = core::mem::take(&mut qd.started);
+    match qd.rows.as_mut() {
+        Some(rows) => rows.run(direction, count, dest, started),
+        None => Err(crate::glue::internal(
+            "gravity_entry: ExecutorRun after ExecutorEnd",
+        )),
+    }
+}
+
+/// The desc run by rows in place of the refusal `e`, where it may.
+pub(super) fn instead(
+    qd: &mut QueryDesc,
+    e: Box<types_error::PgError>,
+    direction: ScanDirection,
+    count: u64,
+    dest: &mut DestReceiver<'_>,
+) -> PgResult<()> {
+    let eflags = qd.eflags;
+    if !falls(qd, eflags, &e) {
+        return Err(e);
+    }
+    start(qd, eflags)?;
+    run(qd, direction, count, dest)
+}
+
+/// An admission's answer, a refusal read as none where `rows`.
+pub fn admitted<T>(rows: bool, r: PgResult<Option<T>>) -> PgResult<Option<T>> {
+    match r {
+        Err(e) if rows && crate::runner::refusal_of(&e).is_some() => Ok(None),
+        r => r,
+    }
+}
+
+/// The served run's error `e`: a refusal met before a row went out runs the statement by rows, from its start, if
+/// nothing of it shows: no VOLATILE call, no row lock, no state left by user code (`pl`).
+#[inline(never)]
+pub(super) fn again(
+    qd: &mut QueryDesc,
+    e: Box<types_error::PgError>,
+    pl: crate::runner::PlState,
+    direction: ScanDirection,
+    count: u64,
+    dest: &mut DestReceiver<'_>,
+) -> PgResult<()> {
+    let (eflags, pstmt) = (qd.eflags, qd.plannedstmt());
+    let Some(s) = qd.serve.as_ref().filter(|s| s.sent == 0 && !s.fill_rows) else {
+        return Err(e);
+    };
+    if !falls(qd, eflags, &e) {
+        return Err(e);
+    }
+    let untouched = !s.run.is_open() && !s.keys_done && !s.started;
+    let unsent = !s.completion || matches!(dest, DestReceiver::CopyOut(st) if st.processed == 0);
+    let repeatable =
+        || unsent && pl.kept() && pstmt.rowMarks.is_nil() && !crate::effects::plan_volatile(pstmt);
+    if !untouched && !repeatable() {
+        return Err(e);
+    }
+    let started = s.started;
+    start(qd, eflags)?;
+    qd.started = started;
+    run(qd, direction, count, dest)
+}
+
+/// WHERE CURRENT OF a cursor run by rows, else `None`.
+pub(super) fn current(
+    portal: &types_portal::Portal<'static>,
+    qd: &mut QueryDesc,
+    name: &str,
+    table: types_core::Oid,
+    table_name: &str,
+) -> Option<PgResult<Option<types_tuple::ItemPointerData>>> {
+    let pstmt = qd.plannedstmt();
+    let rows = qd.rows.as_mut()?;
+    Some(if !pstmt.rowMarks.is_nil() {
+        let locked = rows.locked(table).filter(|t| t.ip_posid != 0);
+        let locked = locked.map_or(gravity_abi::ScanPos::default(), |t| {
+            gravity_abi::ScanPos::row(
+                table,
+                types_tuple::itemptr::ItemPointerGetBlockNumberNoCheck(&t),
+                t.ip_posid,
+            )
+        });
+        current_of::current_rowmark(
+            portal,
+            pstmt,
+            qd.unpruned.as_deref(),
+            locked,
+            name,
+            table,
+            table_name,
+        )
+    } else if materialized(portal, pstmt) {
+        Err(current_of::not_simply_updatable(name, table_name))
+    } else {
+        current_of::current(portal, pstmt, rows.position(), name, table, table_name)
+    })
+}

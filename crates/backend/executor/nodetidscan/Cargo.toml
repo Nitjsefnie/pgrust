@@ -1,0 +1,35 @@
+[package]
+name = "nodetidscan"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_rel = { workspace = true }
+types_scan = { workspace = true }
+types_tuple = { workspace = true }
+tableam = { workspace = true }
+arrayfuncs = { workspace = true }
+format_type = { workspace = true }
+varlena = { workspace = true }
+detoast = { workspace = true }
+execscan = { workspace = true }
+execexpr = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+execmain_seams = { workspace = true }
+
+[dev-dependencies]
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
+types_slot = { workspace = true }
+types_snapshot = { workspace = true }
+types_storage = { workspace = true }
+bufmgr_seams = { workspace = true }
+heapam_visibility_seams = { workspace = true }
+predicate_seams = { workspace = true }

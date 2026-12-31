@@ -1,0 +1,24 @@
+[package]
+name = "nodemergejoin"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+datum = { workspace = true }
+execexpr = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+init_small = { workspace = true }
+lsyscache = { workspace = true }
+mcx = { workspace = true }
+postgres_seams = { workspace = true }
+tuplesort = { workspace = true }
+types_error = { workspace = true }
+types_nbtree = { workspace = true }
+types_nodes = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+
+[dev-dependencies]
+syscache_seams = { workspace = true }

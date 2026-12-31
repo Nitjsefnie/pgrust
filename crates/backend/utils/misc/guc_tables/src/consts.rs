@@ -281,7 +281,7 @@ pub const MEMORY_BROKER_ADVISE: i32 = 1;
 pub const MEMORY_BROKER_ON: i32 = 2;
 
 // pgrust.gravity_admit (pgrust-only, docs/gravity/exec.md "Admission from the
-// graph"): graph admits from the plan's graph; shape turns that off (a refusal).
+// graph"): graph admits from the plan's graph; shape turns that off (by rows).
 pub const GRAVITY_ADMIT_SHAPE: i32 = 0;
 pub const GRAVITY_ADMIT_GRAPH: i32 = 1;
 // pgrust.point_path (pgrust-only): the statements served without the planner or Gravity (gravity exec runner/point.rs).

@@ -1,0 +1,33 @@
+[package]
+name = "nodehashjoin"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+execexpr = { workspace = true }
+fd = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+init_small = { workspace = true }
+instrument = { workspace = true }
+lsyscache = { workspace = true }
+mcx = { workspace = true }
+nodehash = { workspace = true }
+postgres_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+
+[dev-dependencies]
+# The real int4 join hash (hash_bytes_uint32) for the probe-economics
+# census tests — the HJPROBE-V2 adjudication input (notes/se-hjprobe-v2.md).
+hashfn = { workspace = true }
+# Concurrency-model coverage for the single-pass atomic-CAS build insert
+# (shared_build::SharedBuildDir, Phase 1a). loom explicitly drives its own
+# atomics in the `singlepass_loom` module, so the model runs under PLAIN
+# `cargo test -p nodehashjoin` (the runtime crate's lifecycle-loom precedent:
+# dev-dep loom, no --cfg loom needed when the test constructs loom types).
+loom = "0.7"

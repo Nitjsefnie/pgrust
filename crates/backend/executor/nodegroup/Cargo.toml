@@ -1,0 +1,25 @@
+[package]
+name = "nodegroup"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+execexpr = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+lsyscache = { workspace = true }
+postgres_seams = { workspace = true }
+init_small = { workspace = true }
+
+[dev-dependencies]
+datum = { workspace = true }
+types_core = { workspace = true }
+syscache_seams = { workspace = true }
+miscinit_seams = { workspace = true }
+aclchk_seams = { workspace = true }

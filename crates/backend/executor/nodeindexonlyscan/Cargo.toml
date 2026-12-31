@@ -1,0 +1,48 @@
+[package]
+name = "nodeindexonlyscan"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+postgres_seams = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_rel = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+indexam = { workspace = true }
+tableam = { workspace = true }
+nbtree = { workspace = true }
+visibilitymap = { workspace = true }
+predicate_seams = { workspace = true }
+# Lane index-source leaf estimate (single-executor WS-F): the nblocks seam.
+bufmgr_seams = { workspace = true }
+nodeindexscan = { workspace = true }
+execscan = { workspace = true }
+execexpr = { workspace = true }
+executils = { workspace = true }
+exectuples = { workspace = true }
+init_small = { workspace = true }
+
+datum = { workspace = true }
+
+[dev-dependencies]
+# Mock index AM (scripted amgettuple) for the lossy-recheck witness.
+indexam = { workspace = true, features = ["mock"] }
+types_relscan = { workspace = true, features = ["mock"] }
+types_fmgr = { workspace = true }
+types_nbtree = { workspace = true }
+types_snapshot = { workspace = true }
+types_storage = { workspace = true }
+smgr_seams = { workspace = true }
+transam_xlog_seams = { workspace = true }
+heapam_visibility_seams = { workspace = true }
+pruneheap_seams = { workspace = true }
+procarray_seams = { workspace = true }
+syscache_seams = { workspace = true }
+miscinit_seams = { workspace = true }
+aclchk_seams = { workspace = true }

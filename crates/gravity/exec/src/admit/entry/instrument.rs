@@ -6,6 +6,9 @@
 //! served node (no guessed count, no time); the initial pruning getters keep PostgreSQL's answers (computed for this
 //! execution's parameters). An Index Only Scan's Heap Fetches is the served walk's own count (`heap_fetches`).
 
+mod none;
+pub(super) use none::*;
+
 use execmain_seams::TrigInstrReport;
 use gravity_driver::entry::record::PipeRun;
 use types_core::instrument::{AggregateInstrumentation, BitmapHeapScanInstrumentation, EngineKindWire, GravityNodeRows, GravityPipeline, GravityReport, HashInstrumentation, IncrementalSortInfo, Instrumentation, MemoizeInstrumentation, RuntimeEaPipeline, TuplesortInstrumentation, TuplestoreInstrumentation};
@@ -47,6 +50,15 @@ fn scratch_all<T>(it: impl IntoIterator<Item = Option<T>>) -> Option<memledger::
 }
 
 use crate::admit::entry::{route, QueryDesc};
+use rowexec::{procnode::InstrExtra, RowRun};
+
+/// A node's figures: from the desc's rows, else its serve.
+fn either<R>(h: QueryDescHandle, rows: impl FnOnce(&mut RowRun) -> Option<R>, served: impl FnOnce(&mut QueryDesc) -> Option<R>) -> Option<R> {
+    route(h, |qd| match qd.rows.as_mut() {
+        Some(r) => rows(r),
+        None => served(qd),
+    })
+}
 
 /// The root node's rows: `write` names a ModifyTable root (`Some(returning)`), `select` a SELECT, one over data-modifying
 /// CTEs among them (the driver counts its own rows then, node/image.rs `counts_pushed`). A SELECT root returns the
@@ -425,7 +437,7 @@ fn pipeline(qd: &QueryDesc, plan_node_id: i32) -> Option<Vec<RuntimeEaPipeline>>
 }
 
 pub(crate) fn query_desc_instrument(h: QueryDescHandle, id: i32) -> Option<Instrumentation> {
-    route(h, |qd| explained_instrument(qd).or_else(|| served_instrument(qd, id)))
+    either(h, |r| r.instrument(id), |qd| explained_instrument(qd).or_else(|| served_instrument(qd, id)))
 }
 
 /// An EXPLAIN without ANALYZE under an instrument option (BUFFERS: ExplainOnePlan's INSTRUMENT_BUFFERS): each node's
@@ -513,12 +525,12 @@ pub(crate) fn query_desc_rti_unpruned(h: QueryDescHandle, rti: i32) -> Option<bo
     route(h, |qd| rti_unpruned(qd.prune.as_deref(), rti))
 }
 
-pub(crate) fn query_desc_agg_instrument(h: QueryDescHandle, _id: i32) -> Option<AggregateInstrumentation> {
-    route(h, |_| None)
+pub(crate) fn query_desc_agg_instrument(h: QueryDescHandle, id: i32) -> Option<AggregateInstrumentation> {
+    either(h, |r| r.agg(id), |_| None)
 }
 
 pub(crate) fn query_desc_sort_instrument(h: QueryDescHandle, id: i32) -> Option<TuplesortInstrumentation> {
-    route(h, |qd| sort_instrument(qd, id))
+    either(h, |r| r.sort(id), |qd| sort_instrument(qd, id))
 }
 
 /// A counted node's child's counted rows (its lefttree's), `None` when the child is not counted.
@@ -662,7 +674,7 @@ fn sort_instrument(qd: &QueryDesc, id: i32) -> Option<TuplesortInstrumentation> 
 }
 
 pub(crate) fn query_desc_incsort_instrument(h: QueryDescHandle, id: i32) -> Option<IncrementalSortInfo> {
-    route(h, |qd| incsort_instrument(qd, id))
+    either(h, |r| r.incremental_sort(id), |qd| incsort_instrument(qd, id))
 }
 
 /// A served Incremental Sort's Full-sort and Pre-sorted Groups: its ten cells (lowerv4 `Ctr::IncFullGroups` ..
@@ -696,7 +708,7 @@ pub(crate) fn query_desc_index_instrument(h: QueryDescHandle, _id: i32) -> Optio
 }
 
 pub(crate) fn query_desc_hash_instrument(h: QueryDescHandle, id: i32) -> Option<HashInstrumentation> {
-    route(h, |qd| hash_instrument(qd, id))
+    either(h, |r| r.hash(id), |qd| hash_instrument(qd, id))
 }
 
 /// A served Hash in PostgreSQL's words (Buckets / Batches / Memory Usage) where PostgreSQL 18.6 plans its table in one
@@ -793,7 +805,7 @@ fn hash_sizes(n: u64, est: f64, width: i32, skew: bool, mem: f64, charge: u64) -
 }
 
 pub(crate) fn query_desc_tuplestore_instrument(h: QueryDescHandle, id: i32) -> Option<TuplestoreInstrumentation> {
-    route(h, |qd| window_store(qd, id).or_else(|| cte_store(qd, id)))
+    either(h, |r| r.extra(id).and_then(|x| if let InstrExtra::Storage(v) = x { Some(v) } else { None }), |qd| window_store(qd, id).or_else(|| cte_store(qd, id)))
 }
 
 /// A served CTE Scan's storage in PostgreSQL's words (Storage: Memory, Maximum Storage): its CTE's tuplestore, which
@@ -861,7 +873,7 @@ fn window_store(qd: &QueryDesc, id: i32) -> Option<TuplestoreInstrumentation> {
 }
 
 pub(crate) fn query_desc_memoize_instrument(h: QueryDescHandle, id: i32) -> Option<MemoizeInstrumentation> {
-    route(h, |qd| memoize_instrument(qd, id))
+    either(h, |r| r.extra(id).and_then(|x| if let InstrExtra::Memoize(v) = x { Some(v) } else { None }), |qd| memoize_instrument(qd, id))
 }
 
 /// A served Memoize's cache counters: its five cells (lowerv4 `Ctr::Hits` .. `Ctr::MemPeak`, 9 to 13), which the run's
@@ -876,7 +888,7 @@ fn memoize_instrument(qd: &QueryDesc, id: i32) -> Option<MemoizeInstrumentation>
 }
 
 pub(crate) fn query_desc_bitmap_instrument(h: QueryDescHandle, id: i32) -> Option<BitmapHeapScanInstrumentation> {
-    route(h, |qd| bitmap_instrument(qd, id))
+    either(h, |r| r.extra(id).and_then(|x| if let InstrExtra::Bitmap(v) = x { Some(v) } else { None }), |qd| bitmap_instrument(qd, id))
 }
 
 /// A served Bitmap Heap Scan's Heap Blocks (exact / lossy): the pages its site's walk read by the kind of their bitmap
@@ -887,14 +899,12 @@ fn bitmap_instrument(qd: &QueryDesc, id: i32) -> Option<BitmapHeapScanInstrument
 }
 
 pub(crate) fn query_desc_index_searches(h: QueryDescHandle, id: i32) -> Option<u64> {
-    route(h, |qd| index_searches(qd, id))
+    either(h, |r| r.extra(id).and_then(|x| if let InstrExtra::IndexSearches(v) = x { Some(v) } else { None }), |qd| index_searches(qd, id))
 }
 
 /// A served index node's searches (PostgreSQL 18's Index Searches): one descent per start of the node, its counted loops,
 /// where the node's index quals hold no array and give PostgreSQL 18's btree no skip array (every index column before the
-/// last one a qual keys has an equality or IS NULL key: a column without one is a skip array, whose primitive scans follow
-/// the btree's leaf layout); `None` (absent) otherwise (a ScalarArrayOp descends once per element group, which the run does
-/// not count either).
+/// last one a qual keys has an equality or IS NULL key); `None` otherwise.
 fn index_searches(qd: &QueryDesc, id: i32) -> Option<u64> {
     let GravityNodeRows::Counted { loops, .. } = gravity_node(qd, id)? else { return None };
     let cx = mcx::MemoryContext::new_bump("GravityExplainScan"); // EXPLAIN-only scratch: the decompose walk's lists, gone with the call
@@ -921,7 +931,7 @@ pub(crate) fn query_desc_engine_events(h: QueryDescHandle, _id: i32) -> Option<V
 }
 
 pub(crate) fn query_desc_workers_launched(h: QueryDescHandle, id: i32) -> Option<i32> {
-    route(h, |qd| workers_launched(qd, id))
+    either(h, |_| Some(0), |qd| workers_launched(qd, id))
 }
 
 /// A served Gather's or Gather Merge's workers: the widest section among the pipelines that count a node under it (the
@@ -953,42 +963,4 @@ fn merge_instrument(qd: &QueryDesc, id: i32) -> Option<(f64, f64, f64)> {
         }
     }
     any.then_some((v[0] as f64, v[1] as f64, v[2] as f64))
-}
-
-pub(crate) fn query_desc_worker_instrument(h: QueryDescHandle, _id: i32) -> Option<Vec<Instrumentation>> {
-    route(h, |_| None)
-}
-
-/// The per-worker HashAgg instrumentation (EXPLAIN ANALYZE's Worker N: Batches / Memory Usage): an entry statement has no workers.
-pub(crate) fn query_desc_worker_agg_instrument(h: QueryDescHandle, _id: i32) -> Option<Vec<(i32, AggregateInstrumentation)>> {
-    route(h, |_| None)
-}
-
-/// The FDW ModifyTable batch size (EXPLAIN ANALYZE's Batch Size): an entry statement runs no foreign modify.
-pub(crate) fn query_desc_fdw_batch_size(h: QueryDescHandle, _rti: u32) -> Option<i32> {
-    route(h, |_| None)
-}
-
-pub(crate) fn query_desc_worker_sort_instrument(h: QueryDescHandle, _id: i32) -> Option<Vec<(i32, TuplesortInstrumentation)>> {
-    route(h, |_| None)
-}
-
-pub(crate) fn query_desc_worker_bitmap_instrument(h: QueryDescHandle, _id: i32) -> Option<Vec<(i32, BitmapHeapScanInstrumentation)>> {
-    route(h, |_| None)
-}
-
-pub(crate) fn query_desc_worker_memoize_instrument(h: QueryDescHandle, _id: i32) -> Option<Vec<(i32, MemoizeInstrumentation)>> {
-    route(h, |_| None)
-}
-
-pub(crate) fn query_desc_worker_incsort_instrument(h: QueryDescHandle, _id: i32) -> Option<Vec<(i32, IncrementalSortInfo)>> {
-    route(h, |_| None)
-}
-
-pub(crate) fn query_desc_foreign_explain(h: QueryDescHandle, _id: i32, _flags: types_nodes::FdwExplainFlags, _emit: &mut dyn FnMut(&str, types_nodes::FdwExplainProp<'_>) -> PgResult<()>) -> PgResult<()> {
-    route(h, |_| Ok(()))
-}
-
-pub(crate) fn cursor_capture_current(h: QueryDescHandle) -> PgResult<Option<(types_core::Oid, u64)>> {
-    route(h, |_| Ok(None))
 }

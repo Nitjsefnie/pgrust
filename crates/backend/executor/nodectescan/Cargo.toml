@@ -1,0 +1,37 @@
+[package]
+name = "nodectescan"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+execexpr = { workspace = true }
+execscan = { workspace = true }
+executils = { workspace = true }
+exectuples = { workspace = true }
+init_small = { workspace = true }
+tuplestore = { workspace = true }
+
+[dev-dependencies]
+aio_seams = { workspace = true }
+elog = { workspace = true }
+ipc_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+resowner = { workspace = true }
+resowner_seams = { workspace = true }
+types_resowner = { workspace = true }
+waitevent_seams = { workspace = true }
+xact_seams = { workspace = true }
+datum = { workspace = true }
+fd = { workspace = true }
+guc_tables = { workspace = true }
+postgres_seams = { workspace = true }
+syscache_seams = { workspace = true }
+types_portal = { workspace = true }

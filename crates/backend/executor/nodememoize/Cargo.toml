@@ -1,0 +1,28 @@
+[package]
+name = "nodememoize"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+datum = { workspace = true }
+detoast_seams = { workspace = true }
+execexpr = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+guc_tables = { workspace = true }
+hashbrown = { version = "0.14", default-features = false, features = ["allocator-api2", "ahash", "inline-more"] }
+hashfn = { workspace = true }
+heaptuple = { workspace = true }
+init_small = { workspace = true }
+lsyscache = { workspace = true }
+mcx = { workspace = true }
+nodehash = { workspace = true }
+postgres_seams = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }

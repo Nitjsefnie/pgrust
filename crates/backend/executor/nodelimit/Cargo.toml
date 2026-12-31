@@ -1,0 +1,27 @@
+[package]
+name = "nodelimit"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+datum = { workspace = true }
+mcx = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+execexpr = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+init_small = { workspace = true }
+lsyscache = { workspace = true }
+postgres_seams = { workspace = true }
+
+[dev-dependencies]
+types_core = { workspace = true }
+types_portal = { workspace = true }
+syscache_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+miscinit_seams = { workspace = true }

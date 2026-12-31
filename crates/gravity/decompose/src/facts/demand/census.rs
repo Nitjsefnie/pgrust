@@ -364,7 +364,7 @@ fn keys<'p>(q: Node<'p>, e: Edge) -> impl Iterator<Item = i16> + 'p {
 }
 
 /// X: each expression parent `q` names besides its target list.
-fn each_expr<'p>(q: Node<'p>, f: &mut dyn FnMut(Node<'p>)) {
+pub fn each_expr<'p>(q: Node<'p>, f: &mut dyn FnMut(Node<'p>)) {
     let Some(p) = q.as_plan() else { return };
     let list = |l: &types_nodes::list::NodeList<'p>, f: &mut dyn FnMut(Node<'p>)| l.iter().for_each(|n| f(n));
     list(&p.qual, f);

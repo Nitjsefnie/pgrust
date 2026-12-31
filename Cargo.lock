@@ -8103,6 +8103,7 @@ dependencies = [
  "relcache_seams",
  "resowner_portal_seams",
  "resowner_seams",
+ "rowexec",
  "snapmgr",
  "spi",
  "sql_functions_seams",
@@ -12209,6 +12210,176 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodeagg"
+version = "0.0.0"
+dependencies = [
+ "aclchk_seams",
+ "adt_numeric",
+ "aio_seams",
+ "coerce",
+ "datum",
+ "detoast",
+ "elog",
+ "execexpr",
+ "execgrouping",
+ "execscan",
+ "exectuples",
+ "executils",
+ "fd",
+ "fmgr_core",
+ "guc_tables",
+ "hashfn",
+ "heaptuple",
+ "hyperloglog",
+ "init_small",
+ "ipc_seams",
+ "lsyscache",
+ "mcx",
+ "mcxt_stats",
+ "miscinit_seams",
+ "nodes_core",
+ "objectaccess",
+ "pg_locale",
+ "pglz",
+ "pgstat_seams",
+ "postgres_seams",
+ "pqformat",
+ "resowner",
+ "resowner_seams",
+ "sort_storage",
+ "syscache_seams",
+ "tuplesort",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_nodes",
+ "types_pathnodes",
+ "types_portal",
+ "types_resowner",
+ "types_slot",
+ "types_tuple",
+ "varlena",
+ "waitevent_seams",
+ "xact_seams",
+]
+
+[[package]]
+name = "nodeappend"
+version = "0.1.0"
+dependencies = [
+ "execpartition",
+ "executils",
+ "fd",
+ "init_small",
+ "latch",
+ "libc",
+ "mcx",
+ "partprune",
+ "postgres_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_scan",
+ "types_slot",
+ "types_storage",
+ "waitevent_seams",
+ "waiteventset",
+]
+
+[[package]]
+name = "nodebitmapheapscan"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "bufmgr_seams",
+ "datum",
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "heapam_visibility_seams",
+ "init_small",
+ "mcx",
+ "miscinit_seams",
+ "nodebitmapindexscan",
+ "pgsync",
+ "postgres_seams",
+ "predicate_seams",
+ "procarray_seams",
+ "pruneheap_seams",
+ "syscache_seams",
+ "tableam",
+ "tidbitmap",
+ "transam_xlog_seams",
+ "types_core",
+ "types_error",
+ "types_nbtree",
+ "types_nodes",
+ "types_rel",
+ "types_slot",
+ "types_snapshot",
+ "types_storage",
+ "types_tuple",
+ "waiter",
+ "waitevent_seams",
+ "xact_seams",
+]
+
+[[package]]
+name = "nodebitmapindexscan"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "executils",
+ "indexam",
+ "init_small",
+ "mcx",
+ "nodeindexscan",
+ "postgres_seams",
+ "tidbitmap",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_rel",
+ "types_scan",
+ "types_slot",
+]
+
+[[package]]
+name = "nodectescan"
+version = "0.1.0"
+dependencies = [
+ "aio_seams",
+ "datum",
+ "elog",
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "fd",
+ "guc_tables",
+ "init_small",
+ "ipc_seams",
+ "mcx",
+ "pgstat_seams",
+ "postgres_seams",
+ "resowner",
+ "resowner_seams",
+ "syscache_seams",
+ "tuplestore",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_portal",
+ "types_resowner",
+ "types_scan",
+ "types_slot",
+ "types_tuple",
+ "waitevent_seams",
+ "xact_seams",
+]
+
+[[package]]
 name = "nodeforeignscan"
 version = "0.1.0"
 dependencies = [
@@ -12257,6 +12428,311 @@ dependencies = [
  "types_fmgr",
  "types_nodes",
  "types_scan",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodegroup"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "datum",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "miscinit_seams",
+ "postgres_seams",
+ "syscache_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodehash"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "fd",
+ "fmgr_core",
+ "guc_tables",
+ "hashfn",
+ "heaptuple",
+ "init_small",
+ "mcx",
+ "parallel",
+ "postgres_seams",
+ "syscache_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodehashjoin"
+version = "0.1.0"
+dependencies = [
+ "execexpr",
+ "exectuples",
+ "executils",
+ "fd",
+ "hashfn",
+ "init_small",
+ "instrument",
+ "loom",
+ "lsyscache",
+ "mcx",
+ "nodehash",
+ "postgres_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodeincrementalsort"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "exectuples",
+ "executils",
+ "fmgr_core",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "postgres_seams",
+ "syscache_seams",
+ "tuplesort",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_nodes",
+ "types_scan",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodeindexonlyscan"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "bufmgr_seams",
+ "datum",
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "heapam_visibility_seams",
+ "indexam",
+ "init_small",
+ "mcx",
+ "miscinit_seams",
+ "nbtree",
+ "nodeindexscan",
+ "postgres_seams",
+ "predicate_seams",
+ "procarray_seams",
+ "pruneheap_seams",
+ "smgr_seams",
+ "syscache_seams",
+ "tableam",
+ "transam_xlog_seams",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_nbtree",
+ "types_nodes",
+ "types_rel",
+ "types_relscan",
+ "types_scan",
+ "types_slot",
+ "types_snapshot",
+ "types_storage",
+ "types_tuple",
+ "visibilitymap",
+]
+
+[[package]]
+name = "nodeindexscan"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "adt_scalar",
+ "arrayfuncs",
+ "bufmgr_seams",
+ "datum",
+ "detoast",
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "fmgr_core",
+ "heapam_visibility_seams",
+ "heaptuple",
+ "indexam",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "miscinit_seams",
+ "nodes_core",
+ "pairingheap",
+ "parallel_seams",
+ "postgres_seams",
+ "predicate_seams",
+ "procarray_seams",
+ "pruneheap_seams",
+ "syscache_seams",
+ "tableam",
+ "transam_xlog_seams",
+ "tuplesort",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_nbtree",
+ "types_nodes",
+ "types_rel",
+ "types_scan",
+ "types_slot",
+ "types_snapshot",
+ "types_storage",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodelimit"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "datum",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "miscinit_seams",
+ "postgres_seams",
+ "syscache_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_portal",
+ "types_scan",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodelockrows"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "exectuples",
+ "executils",
+ "init_small",
+ "mcx",
+ "postgres_seams",
+ "tableam",
+ "tableam_vocab",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+ "xact_seams",
+]
+
+[[package]]
+name = "nodematerial"
+version = "0.1.0"
+dependencies = [
+ "exectuples",
+ "executils",
+ "init_small",
+ "mcx",
+ "postgres_seams",
+ "tuplestore",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_scan",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodememoize"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "detoast_seams",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "guc_tables",
+ "hashbrown 0.14.5",
+ "hashfn",
+ "heaptuple",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "nodehash",
+ "postgres_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodemergeappend"
+version = "0.1.0"
+dependencies = [
+ "execpartition",
+ "exectuples",
+ "executils",
+ "init_small",
+ "mcx",
+ "partprune",
+ "postgres_seams",
+ "tuplesort",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+]
+
+[[package]]
+name = "nodemergejoin"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "postgres_seams",
+ "syscache_seams",
+ "tuplesort",
+ "types_error",
+ "types_nbtree",
+ "types_nodes",
  "types_slot",
  "types_tuple",
 ]
@@ -12421,6 +12897,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodenestloop"
+version = "0.1.0"
+dependencies = [
+ "execexpr",
+ "exectuples",
+ "executils",
+ "init_small",
+ "mcx",
+ "postgres_seams",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "noderecursiveunion"
+version = "0.1.0"
+dependencies = [
+ "execgrouping",
+ "executils",
+ "init_small",
+ "mcx",
+ "postgres_seams",
+ "tuplestore",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
 name = "nodes_core"
 version = "0.1.0"
 dependencies = [
@@ -12464,6 +12972,85 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodesamplescan"
+version = "0.1.0"
+dependencies = [
+ "adt_float",
+ "datum",
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "mcx",
+ "pg_prng",
+ "tableam",
+ "tablesample",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_rel",
+ "types_slot",
+]
+
+[[package]]
+name = "nodeseqscan"
+version = "0.1.0"
+dependencies = [
+ "execexpr",
+ "execscan",
+ "executils",
+ "mcx",
+ "tableam",
+ "types_error",
+ "types_nodes",
+ "types_rel",
+]
+
+[[package]]
+name = "nodesetop"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "datum",
+ "execgrouping",
+ "exectuples",
+ "executils",
+ "guc_tables",
+ "init_small",
+ "mcx",
+ "miscinit_seams",
+ "postgres_seams",
+ "syscache_seams",
+ "tuplesort",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_pathnodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodesort"
+version = "0.1.0"
+dependencies = [
+ "datum",
+ "exectuples",
+ "executils",
+ "heaptuple",
+ "init_small",
+ "mcx",
+ "postgres_seams",
+ "syscache_seams",
+ "tuplesort",
+ "types_error",
+ "types_nodes",
+ "types_scan",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
 name = "nodetablefuncscan"
 version = "0.1.0"
 dependencies = [
@@ -12489,6 +13076,146 @@ dependencies = [
  "types_scan",
  "types_slot",
  "types_tuple",
+]
+
+[[package]]
+name = "nodetidrangescan"
+version = "0.1.0"
+dependencies = [
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "mcx",
+ "tableam",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_scan",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodetidscan"
+version = "0.1.0"
+dependencies = [
+ "arrayfuncs",
+ "bufmgr_seams",
+ "datum",
+ "detoast",
+ "execexpr",
+ "execmain_seams",
+ "execscan",
+ "exectuples",
+ "executils",
+ "format_type",
+ "heapam_visibility_seams",
+ "init_small",
+ "mcx",
+ "postgres_seams",
+ "predicate_seams",
+ "tableam",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_rel",
+ "types_scan",
+ "types_slot",
+ "types_snapshot",
+ "types_storage",
+ "types_tuple",
+ "varlena",
+]
+
+[[package]]
+name = "nodeunique"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "datum",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "miscinit_seams",
+ "postgres_seams",
+ "syscache_seams",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodevaluesscan"
+version = "0.0.0"
+dependencies = [
+ "clauses",
+ "datum",
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "mcx",
+ "syscache_seams",
+ "tupdesc",
+ "types_core",
+ "types_error",
+ "types_nodes",
+ "types_scan",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodewindowagg"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "adt_int8",
+ "adt_regproc",
+ "clauses",
+ "coerce",
+ "datum",
+ "execexpr",
+ "exectuples",
+ "executils",
+ "fmgr_core",
+ "guc_tables",
+ "init_small",
+ "lsyscache",
+ "mcx",
+ "miscinit_seams",
+ "namespace_seams",
+ "nodes_core",
+ "objectaccess",
+ "postgres_seams",
+ "syscache_seams",
+ "tuplestore",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_nodes",
+ "types_slot",
+ "types_tuple",
+]
+
+[[package]]
+name = "nodeworktablescan"
+version = "0.1.0"
+dependencies = [
+ "execexpr",
+ "execscan",
+ "exectuples",
+ "executils",
+ "mcx",
+ "types_error",
+ "types_nodes",
+ "types_scan",
+ "types_slot",
 ]
 
 [[package]]
@@ -18710,6 +19437,126 @@ dependencies = [
  "types_tuple",
  "xact",
  "xlogreader_seams",
+]
+
+[[package]]
+name = "rowexec"
+version = "0.1.0"
+dependencies = [
+ "aclchk_seams",
+ "adt_jsonb",
+ "adt_numeric",
+ "adt_timestamp",
+ "arrayfuncs",
+ "backend_status_seams",
+ "bufmgr_seams",
+ "coerce",
+ "datum",
+ "elog",
+ "execexpr",
+ "execgrouping",
+ "execjunk",
+ "execmain",
+ "execmain_seams",
+ "execpartition",
+ "execscan",
+ "exectuples",
+ "executils",
+ "fd",
+ "fmgr_core",
+ "format_type",
+ "funcapi",
+ "guc_tables",
+ "hashfn",
+ "heapam",
+ "indexam",
+ "init_small",
+ "instrument",
+ "inval",
+ "latch",
+ "lsyscache",
+ "mbutils",
+ "mcx",
+ "miscinit_seams",
+ "namespace_seams",
+ "nodeagg",
+ "nodeappend",
+ "nodebitmapheapscan",
+ "nodebitmapindexscan",
+ "nodectescan",
+ "nodeforeignscan",
+ "nodefunctionscan",
+ "nodegroup",
+ "nodehash",
+ "nodehashjoin",
+ "nodeincrementalsort",
+ "nodeindexonlyscan",
+ "nodeindexscan",
+ "nodelimit",
+ "nodelockrows",
+ "nodematerial",
+ "nodememoize",
+ "nodemergeappend",
+ "nodemergejoin",
+ "nodenamedtuplestorescan",
+ "nodenestloop",
+ "noderecursiveunion",
+ "nodes_core",
+ "nodesamplescan",
+ "nodeseqscan",
+ "nodesetop",
+ "nodesort",
+ "nodetablefuncscan",
+ "nodetidrangescan",
+ "nodetidscan",
+ "nodeunique",
+ "nodevaluesscan",
+ "nodewindowagg",
+ "nodeworktablescan",
+ "objectaccess",
+ "orderedsetaggs",
+ "partprune",
+ "pg_clock",
+ "pgstat",
+ "pgsync",
+ "plancache_portal_seams",
+ "portalmem",
+ "postgres_seams",
+ "procsignal",
+ "queryenvironment",
+ "reloptions",
+ "resowner",
+ "resowner_seams",
+ "seam_core",
+ "snapmgr",
+ "stack_depth_core",
+ "syscache_seams",
+ "table",
+ "tableam",
+ "tableam_vocab",
+ "tcop_dest",
+ "tidbitmap",
+ "trigger",
+ "tupdesc",
+ "tuplesort",
+ "tuplestore",
+ "types_core",
+ "types_dest",
+ "types_error",
+ "types_fmgr",
+ "types_nodes",
+ "types_portal",
+ "types_rel",
+ "types_resowner",
+ "types_scan",
+ "types_slot",
+ "types_snapshot",
+ "types_storage",
+ "types_trigger",
+ "types_tuple",
+ "varlena",
+ "wchar",
+ "xact",
 ]
 
 [[package]]

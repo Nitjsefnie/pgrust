@@ -1,0 +1,62 @@
+[package]
+name = "nodeagg"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nodeagg"
+path = "src/lib.rs"
+
+[dependencies]
+guc_tables = { workspace = true }
+mcx = { workspace = true }
+mcxt_stats = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+nodes_core = { workspace = true }
+types_pathnodes = { workspace = true }
+types_tuple = { workspace = true }
+types_fmgr = { workspace = true }
+fmgr_core = { workspace = true }
+lsyscache = { workspace = true }
+coerce = { workspace = true }
+syscache_seams = { workspace = true }
+aclchk_seams = { workspace = true }
+objectaccess = { workspace = true }
+miscinit_seams = { workspace = true }
+execexpr = { workspace = true }
+execgrouping = { workspace = true }
+pg_locale = { workspace = true }
+execscan = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+types_slot = { workspace = true }
+types_portal = { workspace = true }
+tuplesort = { workspace = true }
+sort_storage = { workspace = true }
+hyperloglog = { workspace = true }
+hashfn = { workspace = true }
+heaptuple = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
+adt_numeric = { workspace = true }
+pqformat = { workspace = true }
+varlena = { workspace = true }
+detoast = { workspace = true }
+elog = { workspace = true }
+
+[dev-dependencies]
+pglz = { workspace = true }
+guc_tables = { workspace = true }
+fd = { workspace = true }
+xact_seams = { workspace = true }
+aio_seams = { workspace = true }
+waitevent_seams = { workspace = true }
+pgstat_seams = { workspace = true }
+ipc_seams = { workspace = true }
+resowner = { workspace = true }
+resowner_seams = { workspace = true }
+types_resowner = { workspace = true }

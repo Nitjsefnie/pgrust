@@ -3,6 +3,36 @@ resolver = "2"
 # The vendored libmimalloc-sys and allocator-api2 ([patch.crates-io] below) are path dependencies, not members.
 exclude = ["third_party/libmimalloc-sys", "third_party/allocator-api2"]
 members = [
+    "crates/backend/executor/rowexec",
+    "crates/backend/executor/nodeappend",
+    "crates/backend/executor/nodebitmapheapscan",
+    "crates/backend/executor/nodebitmapindexscan",
+    "crates/backend/executor/nodectescan",
+    "crates/backend/executor/nodegroup",
+    "crates/backend/executor/nodehash",
+    "crates/backend/executor/nodehashjoin",
+    "crates/backend/executor/nodeincrementalsort",
+    "crates/backend/executor/nodeindexonlyscan",
+    "crates/backend/executor/nodeindexscan",
+    "crates/backend/executor/nodelimit",
+    "crates/backend/executor/nodelockrows",
+    "crates/backend/executor/nodematerial",
+    "crates/backend/executor/nodememoize",
+    "crates/backend/executor/nodemergeappend",
+    "crates/backend/executor/nodemergejoin",
+    "crates/backend/executor/nodenestloop",
+    "crates/backend/executor/noderecursiveunion",
+    "crates/backend/executor/nodesamplescan",
+    "crates/backend/executor/nodeseqscan",
+    "crates/backend/executor/nodesetop",
+    "crates/backend/executor/nodesort",
+    "crates/backend/executor/nodetidrangescan",
+    "crates/backend/executor/nodetidscan",
+    "crates/backend/executor/nodeunique",
+    "crates/backend/executor/nodevaluesscan",
+    "crates/backend/executor/nodewindowagg",
+    "crates/backend/executor/nodeworktablescan",
+    "crates/backend/executor/nodeagg",
     "crates/backend/replication/origin",
     "crates/backend/replication/slotsync",
     "crates/backend/replication/logical/proto",
@@ -950,6 +980,36 @@ publish = false
 # The workspace's own crates: a manifest names them by `{ workspace = true }`. Dependabot reads every other declaration again
 # before each of its checks.
 [workspace.dependencies]
+rowexec = { path = "crates/backend/executor/rowexec" }
+nodeappend = { path = "crates/backend/executor/nodeappend" }
+nodebitmapheapscan = { path = "crates/backend/executor/nodebitmapheapscan" }
+nodebitmapindexscan = { path = "crates/backend/executor/nodebitmapindexscan" }
+nodectescan = { path = "crates/backend/executor/nodectescan" }
+nodegroup = { path = "crates/backend/executor/nodegroup" }
+nodehash = { path = "crates/backend/executor/nodehash" }
+nodehashjoin = { path = "crates/backend/executor/nodehashjoin" }
+nodeincrementalsort = { path = "crates/backend/executor/nodeincrementalsort" }
+nodeindexonlyscan = { path = "crates/backend/executor/nodeindexonlyscan" }
+nodeindexscan = { path = "crates/backend/executor/nodeindexscan" }
+nodelimit = { path = "crates/backend/executor/nodelimit" }
+nodelockrows = { path = "crates/backend/executor/nodelockrows" }
+nodematerial = { path = "crates/backend/executor/nodematerial" }
+nodememoize = { path = "crates/backend/executor/nodememoize" }
+nodemergeappend = { path = "crates/backend/executor/nodemergeappend" }
+nodemergejoin = { path = "crates/backend/executor/nodemergejoin" }
+nodenestloop = { path = "crates/backend/executor/nodenestloop" }
+noderecursiveunion = { path = "crates/backend/executor/noderecursiveunion" }
+nodesamplescan = { path = "crates/backend/executor/nodesamplescan" }
+nodeseqscan = { path = "crates/backend/executor/nodeseqscan" }
+nodesetop = { path = "crates/backend/executor/nodesetop" }
+nodesort = { path = "crates/backend/executor/nodesort" }
+nodetidrangescan = { path = "crates/backend/executor/nodetidrangescan" }
+nodetidscan = { path = "crates/backend/executor/nodetidscan" }
+nodeunique = { path = "crates/backend/executor/nodeunique" }
+nodevaluesscan = { path = "crates/backend/executor/nodevaluesscan" }
+nodewindowagg = { path = "crates/backend/executor/nodewindowagg" }
+nodeworktablescan = { path = "crates/backend/executor/nodeworktablescan" }
+nodeagg = { path = "crates/backend/executor/nodeagg" }
 acl_seams = { path = "crates/backend/utils/adt/acl_seams" }
 aclchk = { path = "crates/backend/catalog/aclchk" }
 aclchk_seams = { path = "crates/backend/catalog/aclchk_seams" }
@@ -1175,7 +1235,9 @@ event_trigger = { path = "crates/backend/commands/event_trigger" }
 event_trigger_seams = { path = "crates/backend/commands/event_trigger_seams" }
 exec_hooks = { path = "crates/contrib/exec_hooks" }
 execexpr = { path = "crates/backend/executor/execexpr" }
+execgrouping = { path = "crates/backend/executor/execgrouping" }
 execindexing = { path = "crates/backend/executor/execindexing" }
+execjunk = { path = "crates/backend/executor/execjunk" }
 execmain = { path = "crates/backend/executor/execmain" }
 execmain_seams = { path = "crates/backend/executor/execmain_seams" }
 execpartition = { path = "crates/backend/executor/execpartition" }

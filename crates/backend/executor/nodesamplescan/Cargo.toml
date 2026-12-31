@@ -1,0 +1,22 @@
+[package]
+name = "nodesamplescan"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_rel = { workspace = true }
+types_slot = { workspace = true }
+tableam = { workspace = true }
+tablesample = { workspace = true }
+adt_float = { workspace = true }
+pg_prng = { workspace = true }
+execscan = { workspace = true }
+execexpr = { workspace = true }
+executils = { workspace = true }
+exectuples = { workspace = true }

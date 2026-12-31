@@ -37,7 +37,7 @@ pub struct Serve {
     /// table's key slots). Inline arrays made the Serve 6.3 KB, copied twice per execution (a nested SPI statement's ~0.34 us).
     kparams: Vec<u64>,
     knulls: Vec<u8>,
-    keys_done: bool,
+    pub(super) keys_done: bool,
     /// Append arms completed after the main (rung 12 need 3): the next to open is `a.graph.arms[arm]`.
     arm: usize,
     /// The snapshot the run opened under and the statement's `output_cid`, taken at ExecutorStart (the arms reopen under both).
@@ -953,8 +953,8 @@ pub fn executor_run(qd: &mut QueryDesc, direction: ScanDirection, count: u64, de
     // v5 errorhold: the plan-order run into a receiver the failed licensed run started skips a second startup
     if let Some(td) = serve.tupdesc.as_deref().filter(|_| !started) {
         dest.startup(operation, td)?;
-        serve.started = true;
     }
+    serve.started = send;
     // D3039: a portal's first run that takes every row (count 0: EXECUTE, a protocol Execute without max_rows, an EXPLAIN
     // ANALYZE's run), before the adapter opened, of a parallel program no named cursor reads or rewinds, runs as a completion run does
     // (the driver: every pipeline at the granted width) instead of pulling its emit pipeline on the leader alone. Not

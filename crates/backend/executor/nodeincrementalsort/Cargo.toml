@@ -1,0 +1,26 @@
+[package]
+name = "nodeincrementalsort"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+lsyscache = { workspace = true }
+fmgr_core = { workspace = true }
+types_fmgr = { workspace = true }
+postgres_seams = { workspace = true }
+tuplesort = { workspace = true }
+init_small = { workspace = true }
+
+[dev-dependencies]
+datum = { workspace = true }
+syscache_seams = { workspace = true }

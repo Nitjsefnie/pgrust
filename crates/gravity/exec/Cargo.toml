@@ -104,6 +104,7 @@ mempolicy = { workspace = true }
 memledger = { workspace = true }
 # the entry crate folded in (v5 admit): the executor seams over the runner
 execmain_seams = { workspace = true }
+rowexec = { workspace = true }
 pquery = { workspace = true }
 spi = { workspace = true }
 stack_depth_core = { workspace = true }

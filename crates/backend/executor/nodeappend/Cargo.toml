@@ -1,0 +1,26 @@
+[package]
+name = "nodeappend"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+executils = { workspace = true }
+execpartition = { workspace = true }
+partprune = { workspace = true }
+mcx = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_scan = { workspace = true }
+types_slot = { workspace = true }
+types_core = { workspace = true }
+types_storage = { workspace = true }
+waiteventset = { workspace = true }
+latch = { workspace = true }
+
+[dev-dependencies]
+libc = "0.2"
+fd = { workspace = true }
+waitevent_seams = { workspace = true }

@@ -610,9 +610,14 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         // C3 S4c: nothing files this admission (no plan key): it records no reads (`admit::unfiled`)
         // D4454: the admission is written once into this frame's slot and read there (never moved through the layers)
         let mut slot = None;
-        crate::admit::unfiled(|| admit_any(b, mcx, pstmt_s, ParamListHandle::NULL, false, false, WORDS, &mut slot))?;
+        let rows = crate::admit::entry::rows::takes(pstmt_s);
+        match crate::admit::unfiled(|| admit_any(b, mcx, pstmt_s, ParamListHandle::NULL, false, false, WORDS, &mut slot)) {
+            // the portal's entry runs it by rows
+            Err(e) if rows && refusal_of(&e).is_some() => return Ok(None),
+            r => r?,
+        };
         let Some(a) = slot.as_mut() else {
-            return Err(refused(&last_refusal_line()));
+            return if rows { Ok(None) } else { Err(refused(&last_refusal_line())) };
         };
         crate::phases::mark("admit");
         // v5 errorhold: a licensed SELECT into another receiver goes to the portal path, which re-runs into it (`admit::entry`)
@@ -686,12 +691,14 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         // Simple protocol: the server sends RowDescription before the rows (PostgreSQL's DrPrinttup startup does); extended Describe is separate.
         // v5 errorhold: a licensed SELECT keeps its RowDescription until its first row, so its plan-order run may replace it
         let rechecks = (remote || debug) && rechecks(a, pstmt_s);
+        // so does one a refusal met in the run sends to the portal, whose entry runs it by rows
+        let falls = rows && remote && pstmt_s.rowMarks.is_nil();
         if emits_rows(cmd, a.out_natts) && remote {
             wire.prepare(&a.program, None)?;
             if held {
                 wire.hold();
             }
-            if rechecks {
+            if rechecks || falls {
                 wire.defer_rowdesc();
             }
             wire.send_rowdesc()?;
@@ -770,7 +777,11 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
                 }
                 Err(e)
             }
-            Err(e) if rechecks => wire.flush_rowdesc().and(Err(e)),
+            Err(e) if falls && unsent && start.kept() && refusal_of(&e).is_some() && !crate::effects::plan_volatile(pstmt_s) => {
+                wire.drop_held();
+                return Ok(None);
+            }
+            Err(e) if rechecks || falls => wire.flush_rowdesc().and(Err(e)),
             r => r,
         };
         let ran = res.map_err(|mut e| {
@@ -855,27 +866,4 @@ fn plan_order_or_first(r: PgResult<Option<QueryCompletion>>, mut first: Box<type
 }
 
 #[cfg(test)]
-mod kept_tests {
-    use super::*;
-
-    /// D842: the statement's context resets wholesale: a chunk still live at the reset (an ExprState's `resnd`) goes with it.
-    #[test]
-    fn the_kept_statement_context_resets_wholesale() {
-        let mut k = kept_new();
-        core::mem::forget(mcx::vec_with_capacity_in::<u64>(k.1.mcx(), 2).unwrap());
-        assert_eq!(k.1.used(), 16);
-        k.1.reset();
-        assert_eq!(k.1.used(), 0);
-    }
-
-    /// D842: the kept root keeps the exact leak check: an owner leaked into it outside the wholesale child is still caught
-    /// at its reset (debug builds; the check is a debug_assert).
-    #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "context \"GravitySimpleRoot\" reset with 16 bytes still charged")]
-    fn a_leak_in_the_kept_root_is_still_caught() {
-        let mut k = kept_new();
-        core::mem::forget(mcx::vec_with_capacity_in::<u64>(k.3.mcx(), 2).unwrap());
-        k.3.reset();
-    }
-}
+mod kept_tests;

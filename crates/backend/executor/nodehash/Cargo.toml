@@ -1,0 +1,27 @@
+[package]
+name = "nodehash"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+datum = { workspace = true }
+hashfn = { workspace = true }
+execexpr = { workspace = true }
+fd = { workspace = true }
+fmgr_core = { workspace = true }
+syscache_seams = { workspace = true }
+parallel = { workspace = true }
+init_small = { workspace = true }
+postgres_seams = { workspace = true }
+exectuples = { workspace = true }
+executils = { workspace = true }
+heaptuple = { workspace = true }
+guc_tables = { workspace = true }
+mcx = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_nodes = { workspace = true }
+types_slot = { workspace = true }
+types_tuple = { workspace = true }
+
