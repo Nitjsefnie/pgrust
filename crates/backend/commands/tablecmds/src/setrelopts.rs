@@ -225,3 +225,17 @@ fn update_one<'mcx>(
     }
     Ok(())
 }
+
+/// The options of ALTER COLUMN .. SET / RESET but `pg_attver`: 18.7 keeps an attribute's version there and ignores it here.
+pub(crate) fn column_options<'mcx>(
+    mcx: Mcx<'mcx>,
+    cmd: &::types_nodes::parsenodes::AlterTableCmd<'mcx>,
+) -> PgResult<NodeList<'mcx>> {
+    let mut kept = ::mcx::PgVec::new_in(mcx);
+    let given = cmd.def.and_then(|d| d.as_list());
+    kept.extend(given.into_iter().flat_map(|l| l.iter()).filter(|n| {
+        n.as_def_elem()
+            .is_none_or(|d| d.defnamespace.is_some() || d.defname != Some("pg_attver"))
+    }));
+    NodeList::from_slice(mcx, &kept)
+}

@@ -5561,8 +5561,7 @@ fn ATExecSetOptions<'mcx>(
 ) -> PgResult<()> {
     let col_name = cmd.name.expect("AT_SetOptions name");
     let relname = rel.name().to_string();
-    let empty = NodeList::nil();
-    let options = cmd.def.and_then(|d| d.as_list()).unwrap_or(&empty);
+    let options = &crate::setrelopts::column_options(mcx, cmd)?;
 
     let attrel = table::table_open(mcx, types_core::ATTRIBUTE_RELATION_ID, RowExclusiveLock)?;
     let Some((attnum, _)) = attname_lookup(mcx, rel.rd_id, col_name, false)? else {
