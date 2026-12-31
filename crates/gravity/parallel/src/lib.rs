@@ -884,7 +884,7 @@ fn run_slotted<D: AsDerive + ?Sized>(entry: &mut Entry, exec: &mut Exec, binding
             let width = if arm == "section" { plan.width_of(p) } else { 0 };
             // serial census M0: the lowered verdict beside the arm, so a serial or emit row names why it ran on the leader
             let (why, site) = gravity_driver::entry::record::verdict(program.pipelines[p].parallel);
-            let (at, b0) = mark.unwrap_or((0, [0; 10]));
+            let (at, b0) = mark.unwrap_or((0, [0; 14]));
             let buf = entry.record_bufs_since(&b0);
             entry.record_push(gravity_driver::entry::record::PipeRun { pipeline: p as u16, arm, width, ns: t_arm.as_nanos() as u64, claims: pool.claims_run() - c0, why, site, at, buf });
         }
