@@ -30,7 +30,8 @@ fn repeated_values_are_stored_once() {
         let own = text(n as u8, 1 + n as usize % 40);
         let shared = text((p + (p == 3) as u64 * n) as u8, 300);
         let null = p == 2 && n % 2 == 0;
-        let fixed = [p, 7];
+        // the same in two partitions: the first one's copy is gone with its rows
+        let fixed = [p / 2, 7];
         let at = |v: &[u8]| v.as_ptr() as u64;
         let nulls = u64::from_le_bytes([0, null as u8, 0, 0, 0, 0, 0, 0]);
         let fixed_at = fixed.as_ptr() as u64;
@@ -56,7 +57,7 @@ fn repeated_values_are_stored_once() {
                 let own = text(r as u8, 1 + r as usize % 40);
                 assert_eq!((row[0], read(row[2], own.len())), (r, &own[..]), "row {r}");
                 assert_eq!(row[2], row[3], "row {r}'s second cell of one value");
-                assert_eq!(read(row[4], 8), p.to_le_bytes(), "row {r}'s fixed value");
+                assert_eq!(read(row[4], 8), (p / 2).to_le_bytes(), "row {r}'s fixed value");
                 if row[5] >> 8 & 0xff == 0 {
                     let shared = text((p + (p == 3) as u64 * r) as u8, 300);
                     assert_eq!(read(row[1], 304), shared, "row {r}'s repeated text");

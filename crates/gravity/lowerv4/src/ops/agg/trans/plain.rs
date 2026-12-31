@@ -138,7 +138,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
         };
         let num = road_on(px, NUM_WINDOW).then_some(tree).flatten().map(|(mut t, whens)| {
             // an equal WHEN compiles once per end (one percode table lane: two of one key in a bind waited on each other)
-            let mut id = |w| match whens_of.iter().find(|x| types_nodes::equal(x.0, w)) {
+            let mut id = |w| match whens_of.iter().find(|x| gravity_lower::inputs::key::same_exprs(x.0, w)) {
                 Some(x) => x.1,
                 None => {
                     let id = crate::step::expr::compile_at(px, k, j, w, None, node);

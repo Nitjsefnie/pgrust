@@ -251,6 +251,8 @@ fn node<'p>(h: &mut Fnv128, v: Visit<'_, 'p>, n: Node<'p>) {
         NodeTag::T_Aggref => {
             let a = n.as_aggref().unwrap();
             (a.aggfnoid, a.aggstar, a.aggkind, a.aggdistinct.len() as u32, a.aggorder.len() as u32).hash(h);
+            // which aggregates are one, and which share a transition state: the planner compares their literals too
+            (a.aggno, a.aggtransno).hash(h);
             coll(h, a.aggcollid);
             coll(h, a.inputcollid);
         }
@@ -734,6 +736,8 @@ pub enum Est {
     Build,
     /// `Pipeline::end_rate`.
     EndRate,
+    /// None: whether two literals of the key's walk are equal (`same_exprs`).
+    Pair,
 }
 
 impl Est {
@@ -742,6 +746,7 @@ impl Est {
             Est::Rows => p.predicted_rows,
             Est::Build => p.build_rows,
             Est::EndRate => p.end_rate,
+            Est::Pair => 0,
         }
     }
 }
@@ -890,6 +895,29 @@ pub fn lit_decide(at: Node<'_>, decide: Decide, args: [u64; 4]) -> Option<u64> {
     Some(want)
 }
 
+/// A lowering decision on whether `a` and `b` are one expression. Where they have the same number of literals, those can
+/// decide it: each pair of them is filed as a guard (`args`: the second one's position in the key's walk and its address).
+pub fn same_exprs<'p>(a: Node<'p>, b: Node<'p>) -> bool {
+    let lits = |n: Node<'p>| {
+        let mut v = Vec::new(); // alloc: Cold
+        gravity_decompose::expr::walk(n, &mut |x| {
+            if x.as_const().is_some() {
+                v.push(x); // alloc: Cold
+            }
+            true
+        });
+        v
+    };
+    let (x, y) = (lits(a), lits(b));
+    if x.len() == y.len() {
+        for (x, y) in x.into_iter().zip(y).filter(|(x, y)| !x.ptr_eq(*y)) {
+            let at = |n: Node<'_>| n.as_raw().as_ptr() as usize;
+            file(EstGuard { pipeline: 0, est: Est::Pair, lit: LIT_LOST, at: at(x), decide: as_decided, args: [LIT_LOST as u64, at(y) as u64, 0, 0], want: types_nodes::equal(x, y) as u64 });
+        }
+    }
+    types_nodes::equal(a, b)
+}
+
 /// PS1-21 / PS1-26 step 1b: a lowering decision on relation `relid`'s rows bounded from above by its pages now (`rows`,
 /// `Facts::rel_rows_bound`): `decide(rows, &args)`, filed as a guard of the lowering `guarded` runs. A heap's pages grow
 /// with no invalidation (an INSERT extends it; the plan, the content key and the front key stay), so the guard is decided
@@ -922,8 +950,12 @@ pub fn rels_hold(guards: &[EstGuard], facts: &dyn Facts) -> bool {
 /// Names each literal guard of `guards` by its literal's first position among `nodes`, the admitted graph's key walk
 /// (`key_and_nodes`); a literal outside it stays `LIT_LOST`.
 pub fn place_lits(guards: &mut [EstGuard], nodes: &[Node<'_>]) {
+    let place = |at: usize| nodes.iter().position(|n| n.as_raw().as_ptr() as usize == at).map_or(LIT_LOST, |p| p as u32);
     for g in guards.iter_mut().filter(|g| literal(g)) {
-        g.lit = nodes.iter().position(|n| n.as_raw().as_ptr() as usize == g.at).map_or(LIT_LOST, |p| p as u32);
+        g.lit = place(g.at);
+        if g.est == Est::Pair {
+            g.args[0] = place(g.args[1] as usize) as u64;
+        }
     }
 }
 
@@ -934,7 +966,11 @@ fn lit_word(n: Node<'_>) -> Option<u64> {
 
 /// What literal guard `g` decides on the key walk's nodes `nodes` (`None`: no such literal there).
 fn lit_outcome(g: &EstGuard, nodes: &[Node<'_>]) -> Option<u64> {
-    nodes.get(g.lit as usize).copied().and_then(lit_word).map(|w| (g.decide)(w, &g.args))
+    let n = nodes.get(g.lit as usize).copied()?;
+    if g.est == Est::Pair {
+        return nodes.get(g.args[0] as usize).map(|&m| types_nodes::equal(n, m) as u64);
+    }
+    lit_word(n).map(|w| (g.decide)(w, &g.args))
 }
 
 /// Whether every literal guard of `guards` decides as it did on the key walk's nodes `nodes` (a front hit's, which binds
@@ -951,7 +987,8 @@ pub fn lits_hold(guards: &[EstGuard], nodes: &[Node<'_>]) -> bool {
 /// entry otherwise. A guard no key-walk position names (`LIT_LOST`) holds for no other statement.
 pub fn lits_walked(guards: &[EstGuard], nodes: &[Node<'_>], walk: &[Node<'_>]) -> bool {
     let at = |n: &Node<'_>| n.as_raw().as_ptr() as usize;
-    guards.iter().filter(|g| literal(g)).all(|g| nodes.get(g.lit as usize).is_some_and(|n| walk.iter().any(|w| at(w) == at(n)) || lit_word(*n).is_some()))
+    let rebuilt = |p: usize| nodes.get(p).is_some_and(|n| walk.iter().any(|w| at(w) == at(n)) || lit_word(*n).is_some());
+    guards.iter().filter(|g| literal(g)).all(|g| rebuilt(g.lit as usize) && (g.est != Est::Pair || rebuilt(g.args[0] as usize)))
 }
 
 /// The key walk's nodes of `graph` when a guard of `guards` names a literal (none otherwise: no walk), in the graph's arena

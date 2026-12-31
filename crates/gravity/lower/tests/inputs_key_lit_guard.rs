@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use gravity_decompose::{corpus, decompose_in, AttFact, ExprFp, Facts, IndexFact, NoFacts, PipelineGraph, RelFact};
-use gravity_lower::inputs::key::{guarded, guards_hold, has_rels, key, key_and_nodes, lit_decide, lits_hold, place_lits, rel_decide, rels_hold, variant, EstGuard};
+use gravity_lower::inputs::key::{guarded, guards_hold, has_rels, key, key_and_nodes, lit_decide, lits_hold, place_lits, rel_decide, rels_hold, same_exprs, variant, EstGuard};
 use gravity_program::Arena;
 use mcx::MemoryContext;
 use types_nodes::Node;
@@ -83,6 +83,27 @@ fn a_literal_outside_the_key_walk_holds_for_no_statement() {
         let k = key(g).0;
         assert_ne!(variant(k, &guards, Some((g, &NoFacts))), variant(k, &guards, None), "so the statement never finds the program");
     });
+}
+
+/// Two expressions a lowering took for one (or not) by their literals: the program serves a statement whose literals at
+/// those two places are equal alike.
+#[test]
+fn two_literals_taken_for_one_are_a_guard_on_both() {
+    let ctx = MemoryContext::new("lit pair");
+    let int = |v: i32| {
+        let c = types_nodes::primnodes::Const { consttype: 23, consttypmod: -1, constcollid: 0, constlen: 4, constvalue: datum::Datum::from_i32(v), constisnull: false, constbyval: true, location: -1 };
+        Node::mk(ctx.mcx(), c).unwrap()
+    };
+    let (five, also_five, three) = (int(5), int(5), int(3));
+    for (a, b, same) in [(five, also_five, true), (five, three, false)] {
+        let (said, mut guards) = guarded(|| same_exprs(a, b));
+        assert_eq!((said, guards.len()), (same, 1));
+        place_lits(&mut guards, &[three, a, b]);
+        assert!(lits_hold(&guards, &[five, int(7), int(if same { 7 } else { 8 })]));
+        assert!(!lits_hold(&guards, &[five, int(7), int(if same { 8 } else { 7 })]));
+        place_lits(&mut guards, &[a]);
+        assert!(!lits_hold(&guards, &[five]), "a literal outside the walk");
+    }
 }
 
 /// A relation's rows bounded by its pages now (hosts facts.rs `rel_rows_bound`), set by the test.

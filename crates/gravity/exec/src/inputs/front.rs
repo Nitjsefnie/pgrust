@@ -176,6 +176,8 @@ struct W<'a, 'p> {
     trace: Option<Trace<'a, 'p>>,
     /// V4R-566 (`pin`): the plan nodes whose clauses key their Consts by value.
     pins: ArenaVec<usize>,
+    /// The literals `equals` compares.
+    lits: ArenaVec<Node<'p>>,
     /// PM3a: the first construct the walk does not key (`refusal`, the census of what makes no key).
     why: Option<Refusal>,
     stmt: &'p PlannedStmt<'p>,
@@ -271,12 +273,13 @@ fn run<'p>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, trace: Option<Trace<'_, '
     let site = Site { plan: NodeTag::T_Invalid, field: "", parent: NodeTag::T_Invalid };
     // D3047: the session's serial class (`Facts::serial`, read by decompose's grouping-sets form pick)
     let serial = gravity_hosts::inputs::serial_session();
-    let mut w = W { h: Lane::new(0), tl: Lane::new(1), zone: Lane::new(2), f, site, trace, pins: ArenaVec::new_in(arena), why: None, stmt, serial };
+    let mut w = W { h: Lane::new(0), tl: Lane::new(1), zone: Lane::new(2), f, site, trace, pins: ArenaVec::new_in(arena), lits: ArenaVec::new_in(arena), why: None, stmt, serial };
     if w.stmt(stmt).is_none() {
         // a node of an unexpected type where the walk expects another (a cast failed): named by the site the walk was at
         return Err(w.why.unwrap_or((w.site.plan, w.site.field)));
     }
     alias(w.f.arena, &w.f.nodes, w.f.tables.as_slice(), &mut w.h);
+    equals(&mut w.lits, &mut w.h);
     let width = gravity_hosts::inputs::parallel_width();
     // C3 S4d: no catalog epoch: a variant serves while what its admission read stands (`Entry::deps`); the database and
     // the road-off set (D311) are the program tiers' salt
@@ -334,6 +337,29 @@ fn alias(arena: ArenaRef, nodes: &[Node<'_>], tables: &[(u32, u32)], h: &mut Lan
         AliasPut::Share(v) => v.hash(h),
     });
 }
+
+/// Which literals of the walk are equal: decompose compares expressions (two arms' output lists, a DISTINCT's arguments,
+/// window functions, an order's keys), and where only their literals differ the graph hangs on that. Each literal with an
+/// equal one before it, by value alone: a compare across types converts one side.
+fn equals(lits: &mut ArenaVec<Node<'_>>, h: &mut Lane) {
+    let value = |n: &Node<'_>| n.as_const().map(|k| if k.constbyval { (k.constvalue.as_u64(), &[][..]) } else { (0, super::raw::image(k).unwrap_or_default()) });
+    if lits.len() > EQUALS_BY_PAIRS {
+        // the walk's order is part of what is put, so the positions go along with the sort
+        let mut at: Vec<(Option<(u64, &[u8])>, usize)> = lits.iter().enumerate().map(|(i, n)| (value(n), i)).collect(); // alloc: Cold
+        at.sort_unstable();
+        at.windows(2).filter(|w| w[0].0 == w[1].0).for_each(|w| (w[0].1, w[1].1).hash(h));
+        return;
+    }
+    for i in 1..lits.len() {
+        let v = value(&lits[i]);
+        if let Some(j) = (0..i).rev().find(|&j| value(&lits[j]) == v) {
+            (j, i).hash(h);
+        }
+    }
+}
+
+/// Up to this many literals `equals` compares each with those before it.
+const EQUALS_BY_PAIRS: usize = 32;
 
 /// The front walk's node positions by address, as `file` and `derived_at` look them up. D4449: a table where no
 /// address repeats (the one position the binary search found), else the sorted (address, position) list (D3615 (a)) and
@@ -1014,6 +1040,12 @@ impl<'p> W<'_, 'p> {
             }
             T_Const => {
                 let k = n.as_const()?;
+                // a literal no pass compares with another: a VALUES row's, or a bare output column of these nodes (a
+                // single-row INSERT's values)
+                let lone = self.site.plan == T_ValuesScan || parent == T_TargetEntry && matches!(self.site.plan, T_Result | T_IndexScan | T_IndexOnlyScan | T_BitmapHeapScan | T_TidScan | T_ModifyTable);
+                if !k.constisnull && !lone {
+                    self.lits.push(n);
+                }
                 self.put((k.consttype, k.consttypmod, k.constcollid, k.constlen, k.constisnull, k.constbyval));
                 if k.constisnull {
                 } else if !k.constbyval {
@@ -1602,6 +1634,7 @@ pub fn moved_hold(guards: &[gravity_lower::inputs::key::EstGuard], m: &Moved, st
     guards.iter().filter(|g| g.lit == NOT_LIT).all(|g| match g.est {
         Est::Rows => m.rows.iter().find(|(p, _)| *p == g.pipeline).is_none_or(|&(_, r)| (g.decide)(r, &g.args) == g.want),
         Est::Build => true,
+        Est::Pair => true,
         Est::EndRate => m.rates.iter().find(|(p, _)| *p == g.pipeline).is_some_and(|(_, ids)| (g.decide)(gravity_decompose::ops::agg::end_rate_over(stmt, ids.iter().copied()), &g.args) == g.want),
     })
 }
