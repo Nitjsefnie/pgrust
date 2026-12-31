@@ -90,8 +90,16 @@ mod tests {
         };
         for n in [BY_PAIRS, BY_PAIRS + 1] {
             let k = key(n, [(3, 7), (9, 7), (5, 8), (6, 8)]);
-            assert_eq!(k, key(n, [(3, 8), (9, 8), (5, 7), (6, 7)]), "{n}: other values");
-            assert_ne!(k, key(n, [(3, 7), (9, 8), (5, 7), (6, 8)]), "{n}: other places");
+            assert_eq!(
+                k,
+                key(n, [(3, 8), (9, 8), (5, 7), (6, 7)]),
+                "{n}: other values"
+            );
+            assert_ne!(
+                k,
+                key(n, [(3, 7), (9, 8), (5, 7), (6, 8)]),
+                "{n}: other places"
+            );
         }
     }
 }
