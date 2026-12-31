@@ -176,9 +176,9 @@ RUN set -eux; \
         libnss-wrapper xz-utils zstd; \
     localedef -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8; \
     rm -rf /var/lib/apt/lists/*; \
-    mkdir -p /var/lib/postgresql /var/run/postgresql /docker-entrypoint-initdb.d; \
+    mkdir -p /var/lib/postgresql/data /var/run/postgresql /docker-entrypoint-initdb.d; \
     chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql; \
-    chmod 1777 /var/lib/postgresql; \
+    chmod 1777 /var/lib/postgresql /var/lib/postgresql/data; \
     chmod 3777 /var/run/postgresql
 COPY --from=build /out/bin /usr/local/pgrust/bin
 COPY --chmod=0755 docker/pgrust/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -217,13 +217,15 @@ RUN sed -i -e "s/^#listen_addresses = 'localhost'/listen_addresses = '*'        
 # the main thread's stack up to the container's hard RLIMIT_STACK.
 # PGHOST: the server's own connections (dblink, postgres_fdw) default to /tmp.
 # LANG: the official image's; initdb makes the cluster's databases in it, so text sorts the same in the two images.
-ENV PGDATA=/var/lib/postgresql/data \
+ENV PG_MAJOR=18 \
+    PGDATA=/var/lib/postgresql/data \
     PGHOST=/var/run/postgresql \
     RUST_MIN_STACK=33554432 \
     LANG=en_US.utf8
 
-# The folder over PGDATA, as in the official image: PGDATA is made at the first start, by whatever user runs it (`--user`).
-VOLUME /var/lib/postgresql
+# As in every release: a container made anew by `docker compose up` takes a volume without a name along only where the new
+# image declares the same path. One mounted at /var/lib/postgresql: the entrypoint's `pgrust_data_folder`.
+VOLUME /var/lib/postgresql/data
 STOPSIGNAL SIGINT
 EXPOSE 5432
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \

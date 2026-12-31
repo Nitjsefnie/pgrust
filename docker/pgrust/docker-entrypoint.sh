@@ -30,6 +30,19 @@ pgrust_listen_addresses() {
 	fi
 }
 
+# Whether a volume or a folder of the host is mounted at $1 (some `mountpoint`s miss the latter).
+pgrust_mounted() {
+	mountpoint -q "$1" || awk -v at="$1" '$5 == at { found = 1 } END { exit !found }' /proc/self/mountinfo
+}
+
+# The image declares its volume at /var/lib/postgresql/data, so that one stands there, empty, where the user's is mounted
+# over it as the official image 18 asks: the cluster then lies where that image keeps it, not in a volume without a name.
+pgrust_data_folder() {
+	if [ "$PGDATA" = /var/lib/postgresql/data ] && [ -z "$(ls -A "$PGDATA" 2>&1)" ] && pgrust_mounted /var/lib/postgresql; then
+		export PGDATA="/var/lib/postgresql/$PG_MAJOR/docker"
+	fi
+}
+
 # usage: file_env VAR [DEFAULT]
 #    ie: file_env 'XYZ_DB_PASSWORD' 'example'
 # (will allow for "$XYZ_DB_PASSWORD_FILE" to fill in the value of
@@ -289,14 +302,7 @@ docker_setup_env() {
 				OLD_DATABASES+=( "$d" )
 			fi
 		done
-		if [ "${#OLD_DATABASES[@]}" -eq 0 ] && [ "$PG_MAJOR" -ge 18 ] && {
-			# in BusyBox, "mountpoint" only checks dev vs ino (https://github.com/tianon/mirror-busybox/blob/be7d1b7b1701d225379bc1665487ed0871b592a5/util-linux/mountpoint.c#L78) which will notably miss bind mounts entirely (which almost all Docker volume mounts are)
-			# coreutils checks /proc/self/mountinfo, so we have a fallback to mimic that and directly check "/proc/self/mountinfo" to catch that case
-			mountpoint -q /var/lib/postgresql/data \
-			|| awk '$5 == "/var/lib/postgresql/data" { found = 1 } END { exit !found }' /proc/self/mountinfo
-		}; then
-			OLD_DATABASES+=( '/var/lib/postgresql/data (unused mount/volume)' )
-		fi
+		# the official image refuses an unused mount at /var/lib/postgresql/data here: this image declares one itself
 	fi
 }
 
@@ -377,6 +383,7 @@ _main() {
 	fi
 
 	if [ "$1" = 'postgres' ] && ! _pg_want_help "$@"; then
+		pgrust_data_folder
 		docker_setup_env
 		# setup data directories and permissions (when run as root)
 		docker_create_db_directories
