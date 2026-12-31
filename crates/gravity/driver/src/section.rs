@@ -585,7 +585,7 @@ fn fire_small_open(partials: &[Partial<'_>]) {
 /// The least record bytes an owner phase gives back partition by partition (`Merge::folded_blocks`): a call to the kernel
 /// a block (32 KiB in a fold), which a small one's memory is not worth.
 pub(crate) const FOLD_GIVES_MIN: usize = 32 << 20;
-const COPY_GIVES_MIN: u64 = 8 << 20; // a copying phase 2's (`Merge::copied_blocks`)
+const COPY_GIVES_MIN: u64 = 2 << 20; // a copying phase 2's (`Merge::copied_blocks`)
 
 /// Whether an opened owner's runs take `held` bytes of records whatever their groups are: the runs form alone, its records
 /// before its table. A grouped DISTINCT's fold (`resume` set at its open) keeps accumulators wider than its pairs in a quarter
