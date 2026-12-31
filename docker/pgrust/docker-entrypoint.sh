@@ -35,11 +35,17 @@ pgrust_mounted() {
 	mountpoint -q "$1" || awk -v at="$1" '$5 == at { found = 1 } END { exit !found }' /proc/self/mountinfo
 }
 
-# The image declares its volume at /var/lib/postgresql/data, so that one stands there, empty, where the user's is mounted
-# over it as the official image 18 asks: the cluster then lies where that image keeps it, not in a volume without a name.
+# Where the cluster lies when nobody named a folder. The image declares its volume at /var/lib/postgresql/data: that one
+# stands there, empty, where the user's is mounted over it as the official image 18 asks, and it is the postgres user's,
+# whom another one (`--user`) cannot take it from. A folder in it is theirs.
 pgrust_data_folder() {
-	if [ "$PGDATA" = /var/lib/postgresql/data ] && [ -z "$(ls -A "$PGDATA" 2>&1)" ] && pgrust_mounted /var/lib/postgresql; then
-		export PGDATA="/var/lib/postgresql/$PG_MAJOR/docker"
+	local own="$PG_MAJOR/docker" empty=
+	[ "$PGDATA" = /var/lib/postgresql/data ] || return 0
+	[ -n "$(ls -A "$PGDATA" 2>&1)" ] || empty=1
+	if [ -n "$empty" ] && pgrust_mounted /var/lib/postgresql; then
+		export PGDATA="/var/lib/postgresql/$own"
+	elif [ -s "$PGDATA/$own/PG_VERSION" ] || { [ -n "$empty" ] && [ "$(id -u)" != 0 ] && [ ! -O "$PGDATA" ]; }; then
+		export PGDATA="$PGDATA/$own"
 	fi
 }
 
