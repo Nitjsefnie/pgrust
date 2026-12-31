@@ -1,10 +1,9 @@
 //! D1016 (V4R-475): an index key computed from executor parameters (a cast, a subscript, arithmetic over them, not a bare
 //! parameter), the host's at every (re-)open: its cell (`HOST_KEY`) and the parameters it reads as input cells after the
 //! scan keys (source/index.rs, source/index_only.rs; hosts / exec v4/m8_param_key.rs). Split from params.rs for its
-//! budget (a lib.rs module). A statement holding such a key is newly served whole, so the trunk-live D1634 / D1911 /
-//! D2105 / D2121 forms anywhere in its graph (`beside`) and D2070's beside the key (`ahead`) refuse by
-//! name here, and D2071's run-ahead is closed for the key by D439's declaration (`user_code`). Row 2's forms refuse the
-//! D2193 form anywhere in their graph (`no_widen`). Owner M8-NEST.
+//! budget (a lib.rs module). The D1634 / D1911 / D2105 / D2121 forms anywhere in such a key's graph (`beside`) refuse by
+//! name; D2071's run-ahead is closed by D439's declaration (`user_code`). Row 2's forms refuse the D2193
+//! form (`no_widen`). Owner M8-NEST.
 use gravity_decompose::join::JoinDesc;
 use gravity_decompose::ops::shared::sort::{SortDesc, SortForm};
 use gravity_decompose::ops::shared::subplan::SubSite;
@@ -18,7 +17,7 @@ use types_nodes::Node;
 use crate::face::kinds::KindId;
 use crate::frame::iface;
 use crate::frame::px::Px;
-use crate::effects::visible::nestloop::{loud, loud_sub};
+use crate::effects::visible::nestloop::loud_sub;
 use crate::graph::Gx;
 use crate::frame::site::{EXEC_KEY, HOST_KEY, INIT_KEY};
 use crate::rerun::params::exec_key;
@@ -95,7 +94,7 @@ pub(crate) const SEEK_KEY_PROBE: &str = "a computed index key on a walk that pro
 /// does one on a walk whose pipeline (`Px::making`) probes a hash build (nest/inner_probe.rs, D1018 row B0): an empty
 /// build ends each re-open before the seek, where PG's later rescans reuse the table, pull the walk and evaluate the key.
 /// So does one beside a key word bound at bind (lifetime/bound.rs `at_bind`) or when the pipeline starts (key values `vals`), before the host's seek;
-/// then `beside`'s forms anywhere in the graph, and `ahead`'s beside a key that may raise. `true`: the walk has a host key
+/// then `beside`'s forms anywhere in the graph. `true`: the walk has a host key
 /// (lifetime/bound.rs `per_open`).
 pub fn input_cells<'v>(px: &mut Px<'_, '_>, node: i32, ids: &[i32], scalar: &[i32], vals: impl Iterator<Item = Node<'v>> + Clone, slots: &mut PgVec<'_, u16>, attnos: &mut PgVec<'_, i16>) -> bool {
     input_cells_opening(px, node, ids, scalar, vals, slots, attnos, |_| false)
@@ -142,9 +141,6 @@ pub fn input_cells_opening<'v>(px: &mut Px<'_, '_>, node: i32, ids: &[i32], scal
         beside(px.gx, node);
         let keys = || vals.clone().filter(|&v| opened(px, v));
         let (gx, k) = (px.gx, px.making.0);
-        if keys().any(|v| gx.pipelines().get(k).is_some_and(|p| loud(gx, p, v))) {
-            ahead(gx, px.arena, node, k);
-        }
         let under_guard: PgVec<'_, i32> = ids.iter().copied().filter(|&id| keys().any(|v| guarded(v, id, px.mcx()))).collect_in(px.mcx());
         if keys().any(|v| crate::effects::visible::rerun::key_user_code(gx, v)) {
             px.declare_proto(Proto::new(ProtoKind::Volatile, k as u16));
@@ -281,63 +277,21 @@ pub fn no_widen(gx: &Gx<'_, '_>, node: i32) {
 /// pg_proc.oid of pg_lock_status() (PostgreSQL 18.6 pg_proc.dat), the pg_locks view's FROM call.
 const PG_LOCK_STATUS: u32 = 1371;
 
-/// D2070: a nest's outer runs its ops before the nest over a block of outer rows ahead of the inner's rescans, where PG
-/// evaluates an outer row's before its rescan evaluates the key: when the key raises at an outer row, the block has run
-/// the outer's calls for the rows after it, which PG never makes. Only a call that acts shows that (`DECISIONS.md` 3); a
-/// node ahead that may raise only changes which error the statement raises, and any genuine error passes (`DECISIONS.md`
-/// 4 (a), item 12 part 2).
-pub const OUTER_CALLS_AHEAD: &str = "a computed index key that may raise on a nest inner whose outer runs a VOLATILE or unknown call before the nest, a block of outer rows ahead of the rescans (PG: one outer row at a time; D2070; D1016 row B)";
-
-/// D2070: from walk pipeline `k` up every enclosing nest, the outer's source rows and its ops before the nest: one that
-/// acts refuses (`effects::of_expr` with no statement: a VOLATILE or unknown call, a SubPlan in an expression, a node the
-/// walk does not know; a SubPlan step by its own facts). A nest before it hands its matches on one row at a time (M8
-/// L0-v), a Sort or LIMIT reads its input before any rescan as PG's does, a first-of-run step compares key images, never
-/// a call (runs/per_group.rs; regress subselect-128); an op not named counts.
-fn ahead<'p>(gx: &Gx<'_, 'p>, arena: gravity_program::ArenaRef, node: i32, mut k: usize) {
-    use gravity_decompose::effects::{self, Effects};
-    let (ps, inners) = (gx.pipelines(), gx.pipelines().inners());
-    let cx = effects::Cx::without_stmt(gx.facts, arena);
-    let l = |n: Node<'p>| effects::of_expr(&cx, n, &effects::PLAIN).acts;
-    while let Some(&((o, j), _)) = k.checked_sub(ps.len()).and_then(|i| inners.get(i)) {
-        let p = &ps[o];
-        let src = match &p.source {
-            Source::Values { lists, .. } => lists.iter().any(l),
-            Source::TableFunc { .. } => true,
-            _ => false,
-        };
-        let op = |op: &Op<'p>| match op {
-            Op::Filter(q) | Op::Gate(q) => l(*q),
-            Op::Project(list) => list.iter().any(l),
-            Op::SubPlan(d) => Effects::of_sub_plan(d).acts,
-            Op::Join(JoinDesc::Probe { clauses, keys, qual, .. }) => clauses.iter().chain(keys.iter()).chain(qual.iter()).any(l),
-            Op::Join(JoinDesc::Merge { clauses, qual, .. }) => clauses.iter().chain(qual.iter()).any(l),
-            Op::Join(JoinDesc::Memo { keys, .. }) => keys.iter().any(l),
-            Op::Srf(d) => d.functions.iter().any(|f| l(f.node)) || d.tlist.iter().any(l),
-            Op::Join(JoinDesc::Nest { .. } | JoinDesc::Spool | JoinDesc::Drain { .. }) | Op::Sort(_) | Op::FirstOfRun(_) => false,
-            _ => iface::limit_bounds(op).is_none(),
-        };
-        if src || p.ops[..j].iter().any(op) {
-            crate::refuse!(node, Reason::Shape { why: ShapeWhy(OUTER_CALLS_AHEAD) })
-        }
-        k = o;
-    }
-}
-
 /// D1634: a rerun set's LIMIT / OFFSET bound that is a bare parameter or a constant below its floor is a word bound once at
 /// bind (`plan.key`), where PG evaluates it at each rescan, never for a run it skips (an expression bound, or one over
-/// executor parameters, is read per open: params_bound.rs `admit`). A rerun set's TID value over no executor parameter is
+/// executor params, is read per open: params_bound.rs `admit`). A rerun set's TID value over no executor parameter is
 /// the host's at every open (D3616, ops/scan/tid.rs `reopened`), as a nest inner walk's is (D3600). A TABLESAMPLE argument over no executor
 /// parameter is a bind word too only where it is neither VOLATILE nor may raise (one that is is the host's at each open:
 /// decompose `SampleDesc::per_open`, D1643), so its value is the one each rescan computes, and the host checks it (a NULL,
 /// an out-of-range percent) at the sampler's start, each open: no refusal.
 pub const BOUND_ONCE_AT_BIND: &str = "a computed index key in a statement whose rerun set binds a LIMIT / OFFSET bound other than a positive constant once (PG evaluates it at each rescan: D1634; D1016 row B)";
-/// D1911: an eager nest.subplan step runs the SubPlan before the nodes its reader evaluates first (nest/subplan.rs `lazy`).
+/// D1911: an eager step runs the SubPlan before what its reader evaluates first.
 pub const EAGER_SUBPLAN_AFTER: &str = "a computed index key in a statement whose eager SubPlan PG reads after a VOLATILE or raising node (D1911; D1016 row B)";
 /// D2105 / D2106: an Append that prunes (run-time or initial) in a pipeline a rerun or a nest re-opens: each re-open still
 /// opens and seeks every arm's walk, its marker passing no row (exec pruning), or the prepare raises XX000 (initial). Not
-/// an arm whose pruning its rerun set decides (append/prune.rs `skipped_whole`): since D2105's root fix (4bc644e0ef1) and
-/// D2106's the runner skips such an arm whole when pruned, so its computed key is never evaluated, as PG's. Nor a nest
-/// inner's union S2b streams (D2013 slice 2: its pruned arm never opens, or every arm and key is quiet).
+/// an arm whose pruning its rerun set decides (append/prune.rs `skipped_whole`): the runner skips such an arm whole when
+/// pruned, so its computed key is never evaluated, as PG's. Nor a nest
+/// inner's union S2b streams (D2013 slice 2).
 pub const PRUNING_REOPEN: &str = "a computed index key in a statement whose rerun set or nest inner holds an Append that prunes (every arm's walk still opens at each re-open, where PG never opens a pruned arm: D2105 / D2106; D1016 row B)";
 /// D2121: a LIMIT / OFFSET or streamed group after a union's marker keeps union words (step/limit.rs, keyed/stream.rs: the
 /// first arm to open writes them, once per execution), so a re-open reads the last run's counters (the limit already met).
@@ -374,13 +328,11 @@ pub(crate) fn beside(gx: &Gx<'_, '_>, node: i32) {
     // D2105 / D2121 in a pipeline a nest or rerun re-opens; D1911 (as its row's `order`): a SubPlan that may raise or call a
     // VOLATILE function, run by an eager step, after a node its reader evaluates first that may too (in an aggregate's
     // argument, an earlier aggregate's FILTER, argument or transition, or its own; an op between the step and its reader).
-    // D1911 is a write's only: in a statement that writes nothing every such SubPlan is a per-row step whose own order rule
-    // (ops/subplan/per_row.rs `order`) reads it lazily where PG reads it, keeps it eager where only errors could reorder
-    // (PLAN-v5 5.1) or refuses by D1911's ORDER name, so no computed key there needs this row-B guard (regress
+    // D1911 is a write's only: elsewhere every such SubPlan is a per-row step whose own order rule
+    // (ops/subplan/per_row.rs `order`) decides, so no computed key there needs this row-B guard (regress
     // create_index#108: point(x,x) before a KNN SubPlan's computed ORDER BY key). A write's check-option SubPlan is host-fed
-    // (W6-D1112, write/rowop_sub.rs): the IR evaluates it only when the host's qual parks at its read, in PostgreSQL's order,
-    // so no eager step runs it ahead of a node (`host_fed`; regress rowsecurity#239: an RLS check SubPlan over a computed
-    // current_user key).
+    // (W6-D1112, write/rowop_sub.rs): evaluated only when the host's qual parks at its read, in PostgreSQL's order
+    // (`host_fed`; regress rowsecurity#239: an RLS check SubPlan over a computed current_user key).
     let writes = ps.iter().any(|p| p.ops.iter().any(|o| matches!(o, Op::Write(_))));
     for k in 0..ps.end() {
         let p = &ps[k];

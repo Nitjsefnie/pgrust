@@ -1763,9 +1763,8 @@ fn on_keys(facts: &dyn gravity_decompose::catalog::Facts, g: &gravity_decompose:
 }
 
 /// Whether every nest of pipeline `k` re-runs an inner that raises nothing (decompose F5's `raise_free` over the inner,
-/// its computed index keys included). A nest re-runs its inner per outer row, so a raising inner (a key computed from the
-/// outer row, D1016 / D2070) raises at the first outer row the walk reaches, which the m8_d1016 witnesses pin to
-/// PostgreSQL's order: heap.pages' reversal (Decision 11) asks this. A filter or join qual that only may raise keeps the
+/// its computed index keys included). A nest re-runs its inner per outer row, so one that raises (a key)
+/// raises at the first outer row reached: heap.pages' reversal (Decision 11) asks this. A filter or join qual that only may raise keeps the
 /// reversal (which error is free, DECISIONS 4 (a)).
 pub(crate) fn nests_raise_free(gx: &Gx<'_, '_>, k: usize) -> bool {
     use gravity_decompose::join::JoinDesc;

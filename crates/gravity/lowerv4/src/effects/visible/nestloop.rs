@@ -8,8 +8,8 @@
 //!   shows nothing when no arm, nor anything feeding one, raises or calls (`kept_quiet`).
 //! - A nest inner's hash probe (from rerun/inner_probe.rs): its prefix, build side and bitmap keys are read through
 //!   `quiet_ops`, `probe_quiet` and `bitmap_quiet`.
-//! - A computed key's re-open (from rerun/params_key.rs): whether evaluating a key may raise or call a VOLATILE function
-//!   (`loud`, the home's `Fx::loud`; a node by itself: `Fx::loud_here`) and whether an eager SubPlan step may (`loud_sub`).
+//! - A computed key's re-open (from rerun/params_key.rs): whether an eager SubPlan step may raise or call a VOLATILE
+//!   function (`loud_sub`; a node by itself: `Fx::loud_here`).
 //! The strategies keep their call lines; rerun/union_arms.rs re-exports its five tests under its own path.
 use gravity_decompose::effects;
 use gravity_decompose::join::JoinDesc;
@@ -202,12 +202,6 @@ pub(crate) fn quiet_ops(ops: &[Op<'_>], q: &dyn Fn(Node<'_>) -> bool) -> bool {
         Op::Project(l) => l.iter().all(q),
         _ => false,
     })
-}
-
-/// Whether evaluating `n` may raise or call a VOLATILE function anywhere in it (the effects home's answer, `Fx::loud`: each
-/// node read by itself, `Fx::loud_here`, a list's members; an unknown node counts).
-pub(crate) fn loud(gx: &Gx<'_, '_>, p: &PipelineNode<'_>, n: Node<'_>) -> bool {
-    gx.fx(n).loud(p)
 }
 
 /// D1911: a SubPlan its step runs eagerly (not conditional: nest/subplan.rs `lazy`) that may raise or call a VOLATILE function.

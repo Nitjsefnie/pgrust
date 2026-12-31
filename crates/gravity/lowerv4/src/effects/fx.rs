@@ -80,10 +80,8 @@ enum Ask<'q, 'r> {
     RaiseOnly { bound: &'q dyn Fn(i32) -> bool },
     /// A cast to a domain anywhere in the node (a CoerceToDomain: its CHECK may call anything).
     DomainCast,
-    /// Whether evaluating the node may raise or call a VOLATILE function anywhere in it, pipeline `p`'s SubPlan steps read
-    /// by their facts (`heard`; an unknown node counts).
-    Loud(&'q PipelineNode<'r>),
-    /// `Loud` of the node itself, its children not read (`heard_at`).
+    /// Whether the node itself, no child, may raise or call a VOLATILE function, pipeline `p`'s
+    /// SubPlan steps by their facts.
     LoudHere(&'q PipelineNode<'r>),
     /// GUARD-G1 `support`: the node is an operator clause of two arguments whose hash support is built in (a probe's
     /// clause hashes and compares through no user code).
@@ -143,7 +141,6 @@ impl<'a, 'g, 'p, 'n> Fx<'a, 'g, 'p, 'n> {
                 });
                 dom
             }
-            Ask::Loud(p) => heard(gx, p, n),
             Ask::LoudHere(p) => heard_at(gx, p, n),
             Ask::HashBuiltin => n
                 .as_op_expr()
@@ -266,13 +263,6 @@ impl<'a, 'g, 'p, 'n> Fx<'a, 'g, 'p, 'n> {
     #[inline]
     pub(crate) fn domain_cast(&self) -> bool {
         self.ask(Ask::DomainCast)
-    }
-
-    /// Whether evaluating the node may raise or call a VOLATILE function anywhere in it (`Ask::Loud`; visible/nestloop.rs
-    /// `loud`, a computed key's re-open).
-    #[inline]
-    pub(crate) fn loud(&self, p: &PipelineNode<'_>) -> bool {
-        self.ask(Ask::Loud(p))
     }
 
     /// Whether evaluating the node itself, its children not read, may raise or call a VOLATILE function (`Ask::LoudHere`).
@@ -461,17 +451,6 @@ fn before(gx: &Gx<'_, '_>, n: Node<'_>, plan_id: i32) -> Option<bool> {
         }
     });
     at.map(|ok| ok && known)
-}
-
-/// `Ask::Loud`'s walk: `heard_at` at each node, a list's members; an unknown node counts.
-fn heard(gx: &Gx<'_, '_>, p: &PipelineNode<'_>, n: Node<'_>) -> bool {
-    crate::stack_check(); // D3832
-    if let Some(l) = n.as_list() {
-        return l.iter().any(|c| heard(gx, p, c));
-    }
-    let mut any = heard_at(gx, p, n);
-    let known = kids(n, &mut |c| any = any || heard(gx, p, c));
-    any || !known
 }
 
 /// `Ask::LoudHere`: a call or operator when `effects::of_call` says it acts or may raise (an unknown function counts; a

@@ -82,8 +82,6 @@ mod sweep {
         User,
         Calls,
         Quiet,
-        /// RAISE or ACTS (a reader that asks 'may raise or call a VOLATILE function').
-        Loud,
     }
 
     impl Q {
@@ -94,7 +92,6 @@ mod sweep {
                 Q::User => "USER",
                 Q::Calls => "CALLS",
                 Q::Quiet => "QUIET",
-                Q::Loud => "LOUD",
             }
         }
     }
@@ -115,7 +112,6 @@ mod sweep {
                 Q::User => self.user,
                 Q::Calls => self.acts || self.user,
                 Q::Quiet => !self.raise && !self.acts && !self.user,
-                Q::Loud => self.raise || self.acts,
             }
         }
     }
@@ -168,7 +164,6 @@ mod sweep {
         ("lowerv4.pipeline_effects", Q::Acts, |w| Some(crate::effects::pipeline_effects(&w.gx, w.arena, 0, false).acts)),
         ("lowerv4.op_raise_free", Q::Raise, |w| Some(!crate::effects::op_raise_free(&w.gx, &w.gx.graph.pipelines[0].ops[0], None))),
         // more lowerv4 readers: an expression reader's sum and the readings its consumers combine
-        ("lowerv4.nestloop.loud", Q::Loud, |w| w.expr.map(|n| crate::effects::visible::nestloop::loud(&w.gx, &w.gx.graph.pipelines[0], n))),
         ("lowerv4.side_class", Q::Calls, |w| w.expr.map(|n| crate::effects::visible::hashjoin::side_calls(&w.gx, n) || crate::effects::visible::hashjoin::hidden(&w.gx, n))),
         ("lowerv4.ahead_side", Q::Calls, |w| w.expr.map(|_| side_by(&w.gx, 0, usize::MAX, false) == Side::UserFn || crate::effects::hides_calls(&w.gx, 0, false))),
         ("lowerv4.licence_side", Q::Calls, |w| w.expr.map(|_| side_by(&w.gx, 0, usize::MAX, false) == Side::UserFn || crate::effects::hides_user_code(&w.gx, 0))),
@@ -293,11 +288,6 @@ mod sweep {
     /// (decider, where its doc says so, its EFFECTS-DEBT row)
     const ONE_WAY: &[(&str, &str, &str)] = &[
         (
-            "lowerv4.nestloop.loud",
-            "nestloop.rs `loud` / `own`: an unknown node or function counts, a user one is never quiet, any node but a column, a constant, a plain parameter or a structural one counts",
-            "lowerv4.src.effects.visible.nestloop.rs@loud",
-        ),
-        (
             "lowerv4.drain.pipe_acts",
             "drain.rs `acts` (volatile.rs `Reading::spool`): a visible effect of any kind (user code, a NOTICE, its own row's act), every domain cast and every node the walk cannot see",
             "lowerv4.src.effects.visible.drain.rs@acts",
@@ -313,7 +303,6 @@ mod sweep {
             &["lowerv4.merge.ops_can_raise RAISE permissive", "lowerv4.ops_raise_free RAISE permissive", "lowerv4.merge.quiet QUIET permissive", "lowerv4.material.rows_quiet QUIET permissive"],
         ),
         ("D449", &["lowerv4.merge.ops_can_raise RAISE conservative", "lowerv4.material.rows_quiet QUIET conservative"]),
-        ("D1902", &["lowerv4.nestloop.loud LOUD permissive"]),
         ("D2107", &["lowerv4.ops_raise_free RAISE conservative"]),
         ("user_fn-calls", &["lowerv4.fed_user_code USER permissive"]),
         (
@@ -443,10 +432,9 @@ mod sweep {
         }
     }
 
-    /// D3954 and D3955, which the sweep found: nestloop.rs `own` reads a comparison over an indeterminate collation as loud
-    /// (PostgreSQL 18.6 raises at its first input), and merge.rs `ops_can_raise` reads a nested loop step by its inner.
+    /// D3955, which the sweep found: merge.rs `ops_can_raise` reads a nested loop step by its inner.
     #[test]
-    fn d3954_d3955_loud_and_ops_can_raise_agree_with_the_home() {
+    fn d3955_ops_can_raise_agrees_with_the_home() {
         let cat = Dat::load();
         let facts = FixtureFacts::default();
         let m = mcx();
@@ -465,8 +453,8 @@ mod sweep {
             ask(s, &cat, &facts, m, &mut asked, &mut found);
         }
         assert_eq!(seen, pins.len(), "a pinned subject is no longer built: {pins:?}");
-        let back: Vec<&String> = found.iter().filter(|k| k.starts_with("lowerv4.nestloop.loud ") || k.starts_with("lowerv4.merge.ops_can_raise ")).collect(); // alloc: Cold
-        assert!(back.is_empty(), "D3954 / D3955 are back: {back:?}");
+        let back: Vec<&String> = found.iter().filter(|k| k.starts_with("lowerv4.merge.ops_can_raise ")).collect(); // alloc: Cold
+        assert!(back.is_empty(), "D3955 is back: {back:?}");
     }
 
     /// The Result plan over `n` (`decompose.of_plan` reads it), its statement a SELECT.
