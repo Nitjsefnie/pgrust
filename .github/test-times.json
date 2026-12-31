@@ -2611,7 +2611,8 @@
         1.65,
         1.31,
         3.99,
-        7.05
+        7.05,
+        2.57
       ],
       "crates/contrib/moddatetime/Cargo.toml": [
         0.15
@@ -2658,7 +2659,8 @@
       "crates/contrib/pgcrypto/Cargo.toml": [
         4.08,
         5.47,
-        7.0
+        7.0,
+        3.32
       ],
       "crates/contrib/pgoutput/Cargo.toml": [
         0.42
@@ -2728,7 +2730,8 @@
         4.67
       ],
       "crates/gravity/backend/Cargo.toml": [
-        6.19
+        6.19,
+        4.56
       ],
       "crates/gravity/backend/interp/Cargo.toml": [
         0.92
@@ -2805,7 +2808,8 @@
       "crates/gravity/kernels/Cargo.toml": [
         31.87,
         22.35,
-        41.28
+        41.28,
+        41.36
       ],
       "crates/gravity/kernels_rig/Cargo.toml": [
         0.0
@@ -2853,7 +2857,8 @@
       "crates/pl/plpgsql/Cargo.toml": [
         4.46,
         2.82,
-        4.67
+        4.67,
+        3.26
       ],
       "crates/port/crc32c/Cargo.toml": [
         0.1
