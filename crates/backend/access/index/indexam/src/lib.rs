@@ -1,8 +1,10 @@
 #![allow(non_snake_case)]
 #![allow(clippy::too_many_arguments)]
 
+pub use in_hand::index_next_in_hand;
 pub use types_relscan::*;
 
+mod in_hand;
 mod prefetch;
 
 #[cfg(test)]
@@ -639,9 +641,8 @@ pub fn index_getnext_tid(
 }
 
 /// Fetch the visible heap tuple for the TID from the last `index_getnext_tid`
-/// into `slot`. Caller must check `scan.xs_recheck`. `mcx` is the slot's
-/// owning context. On success `xs_heaptid` is updated to the resolved
-/// HOT-chain member (C mutates the tid through the fetch callback).
+/// into `slot` (`mcx` its owning context). Caller must check `scan.xs_recheck`. On success
+/// `xs_heaptid` is the resolved HOT-chain member (C mutates the tid through the fetch callback).
 pub fn index_fetch_heap<'mcx>(
     mcx: Mcx<'mcx>,
     scan: &mut IndexScanDescData<'mcx>,
@@ -787,8 +788,7 @@ fn batch_outcome(scan: &mut IndexScanDescData<'_>, outcome: BatchFetch) -> Optio
     }
 }
 
-/// True when a tuple satisfying the scan keys and snapshot landed in `slot`.
-/// Caller must check `scan.xs_recheck`.
+/// True when a tuple satisfying keys and snapshot landed in `slot`; the caller checks `scan.xs_recheck`.
 pub fn index_getnext_slot<'mcx>(
     mcx: Mcx<'mcx>,
     scan: &mut IndexScanDescData<'mcx>,

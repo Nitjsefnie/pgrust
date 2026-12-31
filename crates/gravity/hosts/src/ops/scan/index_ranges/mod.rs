@@ -528,7 +528,7 @@ impl Source for RangeSource {
                     let heap_oid = self.recipe.heap;
                     let Some(mut b) = self.batch.take() else { return Ok(0) };
                     self.emitted = 0;
-                    let got = b.fill_rows(|v, n| self.next_visible(v, n), heap_oid, w);
+                    let got = b.fill_rows(|v, n| Ok(self.next_visible(v, n)?.map(|p| (p, true))), heap_oid, w);
                     self.batch = Some(b);
                     let (rows, _, _) = got.map_err(crate::stash)?;
                     if rows > 0 {

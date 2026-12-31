@@ -541,7 +541,7 @@ impl Source for LeafSource {
             let heap_oid = self.recipe.heap;
             self.check_view();
             let Some(mut b) = self.batch.take() else { return Ok(0) };
-            let got = b.fill_rows(|v, n| self.next_visible(v, n, owner), heap_oid, w);
+            let got = b.fill_rows(|v, n| Ok(self.next_visible(v, n, owner)?.map(|p| (p, true))), heap_oid, w);
             self.batch = Some(b);
             let (rows, _, _) = got.map_err(crate::stash)?;
             if rows > 0 {

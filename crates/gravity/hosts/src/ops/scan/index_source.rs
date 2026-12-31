@@ -23,7 +23,7 @@ use types_storage::lock::NoLock;
 pub use crate::ops::shared::rel::{open_heap, open_index, park, pos_of, repin, tid_of};
 use crate::ops::shared::rel::snapshot_of;
 use crate::scratch::NodeScratch;
-use crate::ops::scan::index_window::Quals;
+use crate::ops::scan::index_window::{in_hand::next_in_hand, Quals};
 use crate::FilterFn;
 
 mod raw;
@@ -1007,16 +1007,11 @@ impl IndexSource {
     /// An N-row window (hosts v4/m2_index.rs `IosBatch::fill`): `next`'s rows, each copied into the window.
     fn window_batch(&mut self, w: &mut Window<'_>) -> Result<u32> {
         let Some(mut b) = self.batch.take() else { return Ok(0) };
-        // D544: an any-AM walk's window is one row (its AM's consistent / distance / recheck calls on an entry past the row
-        // where PostgreSQL's LIMIT stops pulling can raise, gist's KNN distance among them)
-        if self.recipe.index_am != BTREE_AM_OID {
-            b.rewind();
-        }
         let heap = self.recipe.heap;
         // a heap row of table columns goes from the slot into the window; an index-only row or one with a system cell
         // comes as next's arrays
         let got = if self.recipe.only || !self.proj.plain() {
-            b.fill_rows(|v, n| Ok::<_, Error>(if self.next_row(v, n)? { Some(self.pos) } else { None }), heap, w)
+            b.fill_rows(|v, n| Ok::<_, Error>(if self.next_row(v, n)? { Some((self.pos, next_in_hand(self.recipe.index_am, self.scan.as_ref(), self.am.as_ref()))) } else { None }), heap, w)
         } else {
             b.fill(|c| self.next_cells(c), heap, w)
         };
@@ -1071,6 +1066,9 @@ impl IndexSource {
         }
         self.slot_cells(cells);
         cells.end(self.pos.block, self.pos.off);
+        if !next_in_hand(self.recipe.index_am, self.scan.as_ref(), self.am.as_ref()) {
+            cells.close();
+        }
         if cells.room() == 0 || self.am.is_some() || self.recipe.filter.is_some() && self.pre.on() {
             return Ok(true);
         }

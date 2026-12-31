@@ -17,7 +17,6 @@
 //!
 //! The any-AM walk (`AmRecipe` / `AmWalk`, V4R-49, M2-INDEX): a hash / GiST / SP-GiST walk through `IndexSource`, its lossy
 //! rows rechecked and its KNN rows reordered as nodeIndexscan.c / nodeIndexonlyscan.c do.
-//! Created by M2 (owner M2-HOSTS).
 use datum::Datum;
 use gravity_abi::ctx::lane;
 use gravity_abi::{Datum as Word, Lane, ScanPos};
@@ -54,7 +53,7 @@ const WORDS: usize = IOS_MAX_ROWS.div_ceil(64);
 const WALK_CANCELED: &str = "gravity: an index row walk stopped for its statement's cancel";
 
 pub use crate::ops::shared::index_bound::{limit_budget, run_bound, LimitWord, RunBound};
-
+pub mod in_hand;
 mod raw;
 pub(crate) use raw::copy_cell;
 
@@ -180,13 +179,13 @@ impl IosBatch {
 
     /// `fill` for a walk that hands each row over as arrays (`IndexSource::next`: an index-only row formed from the index
     /// tuple, a row with a system cell): `next` writes lane `k`'s word and null flag into `vals[k]` / `nulls[k]`, copied
-    /// into the window before the next row (a by-reference image lives only until then).
-    pub fn fill_rows<E>(&mut self, mut next: impl FnMut(&mut [Word], &mut [u8]) -> Result<Option<ScanPos>, E>, heap_oid: u32, w: &mut Window<'_>) -> Result<(u32, ScanPos, bool), E> {
+    /// into the window before the next row (a by-reference image lives only until then), and says whether another may follow.
+    pub fn fill_rows<E>(&mut self, mut next: impl FnMut(&mut [Word], &mut [u8]) -> Result<Option<(ScanPos, bool)>, E>, heap_oid: u32, w: &mut Window<'_>) -> Result<(u32, ScanPos, bool), E> {
         let cap = self.start();
-        let (mut rows, mut last, mut ended) = (0usize, ScanPos::NONE, false);
+        let (mut rows, mut last, mut ended, mut more) = (0usize, ScanPos::NONE, false, true);
         // bounded("small-fixed: at most the window's row cap (IOS_MAX_ROWS: MaxIndexTuplesPerPage, 408 at 8 K pages), one row of the caller's walk each")
-        while rows < cap {
-            let Some(pos) = next(&mut self.vals, &mut self.nulls)? else {
+        while more && rows < cap {
+            let Some((pos, another)) = next(&mut self.vals, &mut self.nulls)? else {
                 ended = true;
                 break;
             };
@@ -197,7 +196,7 @@ impl IosBatch {
             for (k, (&v, &null)) in self.vals.iter().zip(&self.nulls).enumerate() {
                 cells.put(k, v, null != 0);
             }
-            rows += 1;
+            (rows, more) = (rows + 1, another);
         }
         Ok(self.finish(rows, last, ended, heap_oid, w))
     }
@@ -742,7 +741,7 @@ mod tests {
                             (v[k], nl[k]) = (word(k, r), null_at(k, r) as u8);
                         }
                         r += 1;
-                        Ok::<_, ()>(Some(ScanPos::row(1, 0, r as u16)))
+                        Ok::<_, ()>(Some((ScanPos::row(1, 0, r as u16), true)))
                     },
                     1,
                     &mut w,

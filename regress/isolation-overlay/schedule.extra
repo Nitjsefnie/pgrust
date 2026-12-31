@@ -610,3 +610,4 @@ test: cursor-type-gone
 test: cursor-keeps-no-rows
 test: cursor-scrolls-as-written
 test: cursor-names-row-as-written
+test: index-knn-far-page

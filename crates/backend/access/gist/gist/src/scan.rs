@@ -45,7 +45,7 @@ pub fn gistbeginscan<'mcx>(
         giststate.fetchTupdesc = Some(std::rc::Rc::new(desc));
     }
     let scan_cxt = mcx.context().new_child("GiST scan context");
-    let temp = scan_cxt.new_child_wholesale("GiST temporary context");
+    let temp = scan_cxt.new_child_bump("GiST temporary context");
     let so = GISTScanOpaqueData {
         giststate,
         scan_cxt,
@@ -62,7 +62,7 @@ pub fn gistbeginscan<'mcx>(
         ),
         qual_ok: true,
         firstCall: true,
-        // gistscan.c:99-107: distance workspace sized to norderbys.
+        // gistscan.c:99-107: workspace sized to norderbys.
         distances: vec![
             ::types_gist::state::IndexOrderByDistance::default();
             norderbys.max(0) as usize

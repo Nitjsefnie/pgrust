@@ -89,7 +89,6 @@ fn gistindex_keytest(
     keys: &mut [::types_scan::scankey::ScanKeyData],
     orderbys: &mut [::types_scan::scankey::ScanKeyData],
     distances: &mut [IndexOrderByDistance],
-    rel_name: &str,
     tuple: ITup,
     page_is_leaf: bool,
     offset: OffsetNumber,
@@ -155,7 +154,6 @@ fn gistindex_keytest(
                 key.sk_subtype,
                 &mut recheck,
             )?;
-            let _ = rel_name;
 
             if !test {
                 return Ok((false, false, false));
@@ -198,7 +196,6 @@ fn gistindex_keytest(
             distance.isnull = false;
         }
     }
-    let _ = rel_name;
 
     Ok((true, recheck_out, recheck_distances_out))
 }
@@ -301,7 +298,6 @@ fn gist_scan_page(
                 scan.keyData.as_mut_slice(),
                 scan.orderByData.as_mut_slice(),
                 so.distances.as_mut_slice(),
-                rel.name(),
                 it,
                 page_is_leaf,
                 i,
@@ -413,15 +409,14 @@ fn fetch_recontup(
         let tupdesc = so
             .giststate
             .fetchTupdesc
-            .clone()
+            .as_ref()
             .expect("gistrescan set fetchTupdesc for IOS");
-        let formed = form_fetch_tuple(mcx, &tupdesc, &fetchatt[..natts], &isnull[..natts])?;
+        let formed = form_fetch_tuple(mcx, tupdesc, &fetchatt[..natts], &isnull[..natts])?;
         let off = so.fetch_buf.len() as u32;
         so.fetch_buf.extend_from_slice(formed.image());
-        // 8-align the next tuple (heap deform requires it)
-        while so.fetch_buf.len() % 8 != 0 {
-            so.fetch_buf.push(0);
-        }
+        // heap deform wants it 8-aligned
+        let end = so.fetch_buf.len().next_multiple_of(8);
+        ::mcx::std_vec_resize("access", &mut so.fetch_buf, end, 0)?;
         (off, formed.as_tuple().t_len)
     };
     so.temp.reset();
@@ -445,9 +440,9 @@ fn fetch_recontup_owned(
         let tupdesc = so
             .giststate
             .fetchTupdesc
-            .clone()
+            .as_ref()
             .expect("gistrescan set fetchTupdesc for IOS");
-        let formed = form_fetch_tuple(mcx, &tupdesc, &fetchatt[..natts], &isnull[..natts])?;
+        let formed = form_fetch_tuple(mcx, tupdesc, &fetchatt[..natts], &isnull[..natts])?;
         ReconTup::from_bytes(formed.image())
     };
     so.temp.reset();

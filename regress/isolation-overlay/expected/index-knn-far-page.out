@@ -1,0 +1,41 @@
+Parsed test spec with 1 sessions
+
+starting permutation: gist vacuum reach inside spgist vacuum reach inside
+step gist: create index far_i on far using gist (p);
+step vacuum: vacuum analyze far;
+step reach: select reach('(99,2)', 40), reach('(120,2)', 40), reach('(70,40)', 40), reach('(3,90)', 160);
+reach|reach|reach|reach
+-----+-----+-----+-----
+   20|    4|   28|  144
+(1 row)
+
+step inside: select count(*), sum(p[0]) from far where p <@ box '(20,20),(60,70)'; select sum(n), sum(s) from generate_series(1, 9) k cross join lateral (select count(*) n, sum(p[1]) s from (select p from far where p <@ box(point(k * 5, k), point(k * 9, k * 8)) offset k) x) y;
+count|  sum
+-----+-----
+  502|20109
+(1 row)
+
+ sum|  sum
+----+-----
+1997|64546
+(1 row)
+
+step spgist: drop index far_i; create index far_i on far using spgist (p);
+step vacuum: vacuum analyze far;
+step reach: select reach('(99,2)', 40), reach('(120,2)', 40), reach('(70,40)', 40), reach('(3,90)', 160);
+reach|reach|reach|reach
+-----+-----+-----+-----
+   40|   40|   38|   95
+(1 row)
+
+step inside: select count(*), sum(p[0]) from far where p <@ box '(20,20),(60,70)'; select sum(n), sum(s) from generate_series(1, 9) k cross join lateral (select count(*) n, sum(p[1]) s from (select p from far where p <@ box(point(k * 5, k), point(k * 9, k * 8)) offset k) x) y;
+count|  sum
+-----+-----
+  502|20109
+(1 row)
+
+ sum|  sum
+----+-----
+1997|62832
+(1 row)
+
