@@ -13,6 +13,7 @@
 
 mod conf;
 mod fsutil;
+mod icu;
 mod pgrust_rows;
 mod tsearch_langs;
 
@@ -627,7 +628,7 @@ impl Ctx {
             ("LC_COLLATE", escape_quotes_bki(&self.lc_collate)),
             ("LC_CTYPE", escape_quotes_bki(&self.lc_ctype)),
             ("DATLOCALE", self.datlocale.as_deref().map(escape_quotes_bki).unwrap_or_else(|| "_null_".to_string())),
-            ("ICU_RULES", "_null_".to_string()),
+            ("ICU_RULES", self.o.icu_rules.as_deref().map(escape_quotes_bki).unwrap_or_else(|| "_null_".to_string())),
             ("LOCALE_PROVIDER", self.locale_provider.to_string()),
         ] {
             lines = replace_token(lines, tok, &rep);
@@ -1025,30 +1026,29 @@ pub fn main() {
     let lc_numeric = check_locale_name(&progname, libc::LC_NUMERIC, pick(3).as_deref());
     let lc_time = check_locale_name(&progname, libc::LC_TIME, pick(4).as_deref());
     let lc_messages = check_locale_name(&progname, libc::LC_MESSAGES, pick(5).as_deref());
-    let mut datlocale = o.datlocale.clone();
-    if o.locale_provider == COLLPROVIDER_BUILTIN {
-        let d = datlocale.clone().or_else(|| o.locale.clone()).unwrap_or_else(|| fatal(&progname, "locale must be specified if provider is builtin"));
-        datlocale = Some(match d.as_str() {
+    let (builtin, libc_provider) = (o.locale_provider == COLLPROVIDER_BUILTIN, o.locale_provider != COLLPROVIDER_BUILTIN && o.locale_provider != COLLPROVIDER_ICU);
+    let provider = if builtin { "builtin" } else if libc_provider { "libc" } else { "icu" };
+    let datlocale = (!libc_provider).then(|| {
+        let d = o.datlocale.clone().or_else(|| o.locale.clone()).unwrap_or_else(|| fatal(&progname, format!("locale must be specified if provider is {provider}")));
+        if !builtin {
+            return icu::language_tag(&d).unwrap_or_else(|e| fatal(&progname, e));
+        }
+        match d.as_str() {
             "C" => "C".to_string(),
             "C.UTF-8" | "C.UTF8" => "C.UTF-8".to_string(),
             "PG_UNICODE_FAST" => "PG_UNICODE_FAST".to_string(),
-            _ => fatal(&progname, format!("invalid locale name \"{d}\"")),
-        });
-    } else if o.locale_provider == COLLPROVIDER_ICU {
-        if datlocale.is_none() && o.locale.is_none() {
-            fatal(&progname, "locale must be specified if provider is icu");
+            _ => fatal(&progname, format!("invalid locale name \"{d}\" for builtin provider")),
         }
-        fatal(&progname, "ICU is not supported in this build");
-    }
+    });
     let same = [&lc_collate, &lc_time, &lc_numeric, &lc_monetary, &lc_messages].iter().all(|l| **l == lc_ctype)
-        && (o.locale_provider != COLLPROVIDER_BUILTIN || datlocale.as_deref() == Some(lc_ctype.as_str()));
+        && datlocale.as_ref().is_none_or(|d| *d == lc_ctype);
     if same {
         println!("The database cluster will be initialized with locale \"{lc_ctype}\".");
     } else {
         println!("The database cluster will be initialized with this locale configuration:");
-        println!("  locale provider:   {}", if o.locale_provider == COLLPROVIDER_BUILTIN { "builtin" } else { "libc" });
-        if o.locale_provider == COLLPROVIDER_BUILTIN {
-            println!("  default collation: {}", datlocale.as_deref().unwrap_or(""));
+        println!("  locale provider:   {provider}");
+        if let Some(d) = &datlocale {
+            println!("  default collation: {d}");
         }
         println!("  LC_COLLATE:  {lc_collate}\n  LC_CTYPE:    {lc_ctype}\n  LC_MESSAGES: {lc_messages}\n  LC_MONETARY: {lc_monetary}\n  LC_NUMERIC:  {lc_numeric}\n  LC_TIME:     {lc_time}");
     }
