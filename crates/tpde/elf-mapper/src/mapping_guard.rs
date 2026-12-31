@@ -42,7 +42,7 @@ impl<'m> ElfMapper<'m> {
         if page == 0 {
             return Ok(false);
         }
-        let size = self.image.layout(assembler, page)?;
+        let size = self.image.layout_joined(assembler, page, true)?;
         let Some(mut mapping) = MappingGuard::allocate(self.mcx, size, page)? else {
             return Ok(false);
         };

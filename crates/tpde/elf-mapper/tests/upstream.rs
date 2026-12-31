@@ -926,7 +926,7 @@ fn permissions_and_budget() -> usize {
     let mut checks = 0;
     for (kind, expected) in [
         (SectionKind::Text, "r-x"),
-        (SectionKind::EHFrame, "r--"),
+        (SectionKind::EHFrame, "r-x"),
         (SectionKind::Data, "rw-"),
         (SectionKind::BSS, "rw-"),
     ] {

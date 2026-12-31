@@ -1504,7 +1504,7 @@ fn arena_reuses_a_released_range_zeroed_and_keeps_live_images_apart() {
         page & 1 == 1
     };
     #[cfg(target_os = "linux")]
-    assert!(resident(addr1));
+    assert!(resident(addr1) && bytes1.len() < PAGE, "the constants share the code's page");
     drop(m1);
     #[cfg(target_os = "linux")]
     assert!(!resident(addr1) && resident(addr2), "the released image's pages went back, the live one's stay");
