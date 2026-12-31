@@ -1164,7 +1164,15 @@ pub fn exec_execute_message<'mcx>(
     let params_cb = unsafe { ParamsErrorCallback::push(run_params, &mut params_frame) };
     // Gravity: a served portal runs here (to completion, or to `max_rows` and
     // suspends holding its execution on the portal); else the incumbent runs.
-    let completed = match gravity_entry_seams::execute::call(&portal, max_rows, &mut receiver) {
+    let log_stats = guc_tables::backing::log_executor_stats();
+    if log_stats {
+        ResetUsage();
+    }
+    let served = gravity_entry_seams::execute::call(&portal, max_rows, &mut receiver);
+    if log_stats && matches!(served, Ok(Some(_))) {
+        ShowUsage("EXECUTOR STATISTICS")?;
+    }
+    let completed = match served {
         Err(e) => Err(e),
         Ok(Some(Some(gqc))) => {
             qc = gqc;

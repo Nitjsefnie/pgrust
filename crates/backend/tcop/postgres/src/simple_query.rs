@@ -681,12 +681,18 @@ pub fn exec_simple_query<'mcx>(mcx: Mcx<'mcx>, query_string: &'mcx str) -> PgRes
                 // Gravity runs it (an unnamed portal left by the extended
                 // protocol dropped first, as CreatePortal("", true, true) does)
                 let held = portalmem::HoldUnnamedPortal()?;
+                if guc_tables::backing::log_executor_stats() {
+                    ResetUsage(); // PortalRun's lines, for a statement that has no portal
+                }
                 let served = gravity_entry_seams::simple::call(&plantree_list[0], &mut greceiver);
                 drop(held);
                 if served.is_err() {
                     leave_failed_unnamed_portal(query_string, command_tag);
                 }
                 if let Some(qc) = served? {
+                    if guc_tables::backing::log_executor_stats() {
+                        ShowUsage("EXECUTOR STATISTICS")?;
+                    }
                     greceiver.destroy();
                     end_parsetree(stmt, is_last, use_implicit_block)?;
                     tcop_dest::EndCommand(&qc, dest, false)?;
