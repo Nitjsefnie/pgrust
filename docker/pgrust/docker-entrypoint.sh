@@ -50,7 +50,6 @@ pgrust_data_folder() {
 }
 
 # usage: file_env VAR [DEFAULT]
-#    ie: file_env 'XYZ_DB_PASSWORD' 'example'
 # (will allow for "$XYZ_DB_PASSWORD_FILE" to fill in the value of
 #  "$XYZ_DB_PASSWORD" from a file, especially for Docker's secrets feature)
 file_env() {
@@ -73,7 +72,6 @@ file_env() {
 
 # check to see if this file is being run or sourced from another script
 _is_sourced() {
-	# https://unix.stackexchange.com/a/215279
 	[ "${#FUNCNAME[@]}" -ge 2 ] \
 		&& [ "${FUNCNAME[0]}" = '_is_sourced' ] \
 		&& [ "${FUNCNAME[1]}" = 'source' ]
@@ -84,14 +82,12 @@ docker_create_db_directories() {
 	local user; user="$(id -u)"
 
 	mkdir -p "$PGDATA"
-	# ignore failure since there are cases where we can't chmod (and PostgreSQL might fail later anyhow - it's picky about permissions of this directory)
+	# there are cases where we can't chmod
 	chmod 00700 "$PGDATA" || :
 
-	# ignore failure since it will be fine when using the image provided directory; see also https://github.com/docker-library/postgres/pull/289
 	mkdir -p /run/postgresql || :
 	chmod 03775 /run/postgresql || :
 
-	# Create the transaction log directory before initdb is run so the directory is owned by the correct user
 	if [ -n "${POSTGRES_INITDB_WALDIR:-}" ]; then
 		mkdir -p "$POSTGRES_INITDB_WALDIR"
 		if [ "$user" = '0' ]; then
@@ -109,14 +105,10 @@ docker_create_db_directories() {
 
 # initialize empty PGDATA directory with new database via 'initdb'
 # arguments to `initdb` can be passed via POSTGRES_INITDB_ARGS or as arguments to this function
-# `initdb` automatically creates the "postgres", "template0", and "template1" dbnames
-# this is also where the database user is created, specified by `POSTGRES_USER` env
 docker_init_database_dir() {
-	# "initdb" is particular about the current user existing in "/etc/passwd", so we use "nss_wrapper" to fake that if necessary
-	# see https://github.com/docker-library/postgres/pull/253, https://github.com/docker-library/postgres/issues/359, https://cwrap.org/nss_wrapper.html
+	# "initdb" wants the current user in "/etc/passwd": "nss_wrapper" fakes that if necessary (https://cwrap.org/nss_wrapper.html)
 	local uid; uid="$(id -u)"
 	if ! getent passwd "$uid" &> /dev/null; then
-		# see if we can find a suitable "libnss_wrapper.so" (https://salsa.debian.org/sssd-team/nss-wrapper/-/commit/b9925a653a54e24d09d9b498a2d913729f7abb15)
 		local wrapper
 		for wrapper in {/usr,}/lib{/*,}/libnss_wrapper.so; do
 			if [ -s "$wrapper" ]; then
@@ -147,14 +139,12 @@ docker_init_database_dir() {
 		eval 'initdb --username="$POSTGRES_USER" "$@" '"$POSTGRES_INITDB_ARGS"
 	fi
 
-	# unset/cleanup "nss_wrapper" bits
 	if [[ "${LD_PRELOAD:-}" == */libnss_wrapper.so ]]; then
 		rm -f "$NSS_WRAPPER_PASSWD" "$NSS_WRAPPER_GROUP"
 		unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
 	fi
 }
 
-# print large warning if POSTGRES_PASSWORD is long
 # error if both POSTGRES_PASSWORD is empty and POSTGRES_HOST_AUTH_METHOD is not 'trust'
 # print large warning if POSTGRES_HOST_AUTH_METHOD is set to 'trust'
 # assumes database is not set up, ie: [ -z "$DATABASE_ALREADY_EXISTS" ]
@@ -192,7 +182,7 @@ docker_verify_minimum_env() {
 		EOWARN
 	fi
 }
-# similar to the above, but errors if there are any "old" databases detected (usually due to upgrades without pg_upgrade)
+# errors if there are any "old" databases detected (usually due to upgrades without pg_upgrade)
 docker_error_old_databases() {
 	if [ -n "${OLD_DATABASES[0]:-}" ]; then
 		cat >&2 <<-EOE
@@ -223,10 +213,9 @@ docker_error_old_databases() {
 }
 
 # usage: docker_process_init_files [file [file [...]]]
-#    ie: docker_process_init_files /always-initdb.d/*
 # process initializer files, based on file extensions and permissions
 docker_process_init_files() {
-	# psql here for backwards compatibility "${psql[@]}"
+	# for scripts written for older images: "${psql[@]}"
 	psql=( docker_process_sql )
 
 	printf '\n'
@@ -234,8 +223,6 @@ docker_process_init_files() {
 	for f; do
 		case "$f" in
 			*.sh)
-				# https://github.com/docker-library/postgres/issues/450#issuecomment-393167936
-				# https://github.com/docker-library/postgres/pull/452
 				if [ -x "$f" ]; then
 					printf '%s: running %s\n' "$0" "$f"
 					"$f"
@@ -256,9 +243,6 @@ docker_process_init_files() {
 
 # Execute sql script, passed via stdin (or -f flag of pqsl)
 # usage: docker_process_sql [psql-cli-args]
-#    ie: docker_process_sql --dbname=mydb <<<'INSERT ...'
-#    ie: docker_process_sql -f my-file.sql
-#    ie: docker_process_sql <my-file.sql
 docker_process_sql() {
 	local query_runner=( psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --no-password --no-psqlrc )
 	if [ -n "$POSTGRES_DB" ]; then
@@ -268,8 +252,6 @@ docker_process_sql() {
 	PGHOST= PGHOSTADDR= "${query_runner[@]}" "$@"
 }
 
-# create initial database
-# uses environment variables for input: POSTGRES_DB
 docker_setup_db() {
 	local dbAlreadyExists
 	dbAlreadyExists="$(
@@ -286,7 +268,6 @@ docker_setup_db() {
 }
 
 # Loads various settings that are used elsewhere in the script
-# This should be called before any other functions
 docker_setup_env() {
 	file_env 'POSTGRES_PASSWORD'
 
@@ -315,8 +296,6 @@ docker_setup_env() {
 # append POSTGRES_HOST_AUTH_METHOD to pg_hba.conf for "host" connections
 # all arguments will be passed along as arguments to `postgres` for getting the value of 'password_encryption'
 pg_setup_hba_conf() {
-	# default authentication method is md5 on versions before 14
-	# https://www.postgresql.org/about/news/postgresql-14-released-2318/
 	if [ "$1" = 'postgres' ]; then
 		shift
 	fi
@@ -341,8 +320,6 @@ docker_temp_server_start() {
 		shift
 	fi
 
-	# internal start of server in order to allow setup using psql client
-	# does not listen on external TCP/IP and waits until start finishes
 	set -- "$@" -c listen_addresses='' -p "${PGPORT:-5432}"
 
 	# a new database has no base backup yet, so nothing can use its WAL (see https://github.com/docker-library/postgres/pull/1439)
@@ -371,9 +348,7 @@ _pg_want_help() {
 	local arg
 	for arg; do
 		case "$arg" in
-			# postgres --help | grep 'then exit'
-			# leaving out -C on purpose since it always fails and is unhelpful:
-			# postgres: could not access the server configuration file "/var/lib/postgresql/data/postgresql.conf": No such file or directory
+			# -C is left out on purpose: it always fails here
 			-'?'|--help|--describe-config|-V|--version)
 				return 0
 				;;
@@ -391,10 +366,8 @@ _main() {
 	if [ "$1" = 'postgres' ] && ! _pg_want_help "$@"; then
 		pgrust_data_folder
 		docker_setup_env
-		# setup data directories and permissions (when run as root)
 		docker_create_db_directories
 		if [ "$(id -u)" = '0' ]; then
-			# then restart script as postgres user
 			exec gosu postgres "$BASH_SOURCE" "$@"
 		fi
 		pgrust_server_options
@@ -411,7 +384,6 @@ _main() {
 			pg_setup_hba_conf "$@"
 
 			# PGPASSWORD is required for psql when authentication is required for 'local' connections via pg_hba.conf and is otherwise harmless
-			# e.g. when '--auth=md5' or '--auth-local=md5' is used in POSTGRES_INITDB_ARGS
 			export PGPASSWORD="${PGPASSWORD:-$POSTGRES_PASSWORD}"
 			docker_temp_server_start "$@"
 
