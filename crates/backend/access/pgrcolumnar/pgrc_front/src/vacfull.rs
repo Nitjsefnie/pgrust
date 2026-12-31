@@ -16,7 +16,7 @@ use tableam_seams::PgrcVacFull;
 use tableam_vocab::{VacuumParams, VACOPT_FULL, VACOPT_RENUMBER, VACOPT_VERBOSE};
 use types_core::ForkNumber;
 use types_error::PgResult;
-use types_rel::{NoLock, Relation, RelationData};
+use types_rel::{AccessShareLock, NoLock, Relation, RelationData};
 use types_storage::buf::BufferAccessStrategy;
 
 use crate::{compile, maint, ring, rotate, seal};
@@ -178,7 +178,7 @@ fn held_bytes<'mcx>(mcx: Mcx<'mcx>, rel: &Relation<'mcx>) -> PgResult<u64> {
         }
     }
     for r in ring::records(&gen).iter().filter(|r| r.state == SegState::Sealed) {
-        let seg = table::table_open(mcx, r.relid, NoLock)?;
+        let seg = table::table_open(mcx, r.relid, AccessShareLock)?;
         let n = bufmgr::RelationGetNumberOfBlocksInFork(&seg, ForkNumber::MAIN_FORKNUM);
         seg.close(NoLock)?;
         bytes += u64::from(n?) * types_core::BLCKSZ as u64;
