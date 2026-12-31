@@ -14,6 +14,10 @@ use gravity_program::{Arena, ContentKey};
 use mcx::MemoryContext;
 use types_nodes::{Node, NodeTag};
 
+#[path = "census/image.rs"]
+mod image;
+use image::{payload, twin};
+
 /// PM3a: the walk now keys statements whose lowering key asks the type cache (a record or a whole-row key, typesem): no
 /// fixture carries a pg_type catalog, so the seam answers "not known" (the key refuses alike on both sides of a check).
 fn seams() {
@@ -633,27 +637,11 @@ fn keyed<'p>(g: &gravity_decompose::PipelineGraph<'p>, f: &Front<'_>) -> (Conten
     (k, positions(f, &nodes), nodes)
 }
 
-/// A varlena image's payload in place (1-byte or 4-byte uncompressed header), for an in-place perturbation.
-///
-/// # Safety
-/// `p` points at a live varlena image.
-unsafe fn payload(p: *mut u8) -> Option<(*mut u8, usize)> {
-    let b0 = *p;
-    if b0 & 0x01 == 0x01 {
-        let len = ((b0 >> 1) & 0x7F) as usize;
-        (b0 != 0x01 && len > 1).then(|| (p.add(1), len - 1))
-    } else if b0 & 0x03 == 0 {
-        let len = (u32::from_le_bytes([*p, *p.add(1), *p.add(2), *p.add(3)]) >> 2) as usize;
-        (len > 4).then(|| (p.add(4), len - 4))
-    } else {
-        None
-    }
-}
-
 /// V4R-18 (main 09-24, lever (f)): every by-reference Const the walk keys as a word (`Front::byref`) leaves the shape
 /// to its variants. Each such varlena literal of the corpus is perturbed in place (its first payload byte, an `= ANY`
 /// list's last one: its count is the shape, V4R-110; the same length):
-/// - the main key holds (the image is not the shape's); a variant filed with every image baked (`fill`) misses, and one
+/// - the main key holds (the image is not the shape's, but which literals are equal is: one with a twin before or after
+///   may move it); a variant filed with every image baked (`fill`) misses, and one
 ///   filed with the images decompose logged (`fill_lowered`, nothing lowered) misses exactly when this one was logged;
 /// - decompose's answer on the perturbed plan, keyed after the byte is restored, equals the original unless decompose
 ///   logged the literal's image as read (`gravity_decompose::bake`): a read that decides the graph is logged. The
@@ -661,7 +649,7 @@ unsafe fn payload(p: *mut u8) -> Option<(*mut u8, usize)> {
 #[test]
 fn every_byref_word_keeps_the_shape_and_decompose_logs_what_it_reads() {
     seams();
-    let (mut fixtures_n, mut words, mut held, mut logged_moved, mut logged_held) = (0, 0, 0, 0, 0);
+    let (mut fixtures_n, mut words, mut twins, mut held, mut logged_moved, mut logged_held) = (0, 0, 0, 0, 0, 0);
     let mut bad = Vec::new();
     for path in fixtures() {
         let text = std::fs::read_to_string(&path).unwrap();
@@ -697,6 +685,7 @@ fn every_byref_word_keeps_the_shape_and_decompose_logs_what_it_reads() {
                 unsafe { at.add(len - 1) }
             };
             words += 1;
+            let had_twin = twin(&f, p);
             let read = logged.binary_search(&img).is_ok();
             // the variants, each filed from the original image (a shape decompose keys through a node the walk does
             // not name files none): every image baked, then the ones decompose logged
@@ -706,6 +695,11 @@ fn every_byref_word_keeps_the_shape_and_decompose_logs_what_it_reads() {
             unsafe { *at ^= 1 };
             let a2 = Arena::new(1 << 22);
             let f2 = front::walk(a2.handle(), fx.stmt, None).expect("the perturbed plan keys");
+            if f2.main != f.main && (had_twin || twin(&f, p)) {
+                unsafe { *at ^= 1 };
+                twins += 1;
+                continue;
+            }
             if f2.main != f.main || f2.tl != f.tl || f2.zone != f.zone {
                 bad.push(format!("{name}: a by-reference word's image moved the shape"));
             }
@@ -734,9 +728,9 @@ fn every_byref_word_keeps_the_shape_and_decompose_logs_what_it_reads() {
             }
         }
     }
-    eprintln!("--stats by-reference words: {fixtures_n} fixtures, {words} varlena words perturbed; decompose's answer held {held} (unlogged), held {logged_held} (logged), moved {logged_moved} (logged)");
+    eprintln!("--stats by-reference words: {fixtures_n} fixtures, {words} varlena words perturbed, {twins} moved the shape with a twin; decompose's answer held {held} (unlogged), held {logged_held} (logged), moved {logged_moved} (logged)");
     assert!(bad.is_empty(), "{} by-reference word violations:\n{}", bad.len(), bad.join("\n"));
-    assert!(words > 100, "the corpus exercises by-reference words ({words})");
+    assert!(words - twins > 100, "the corpus exercises by-reference words ({words}, {twins} with a twin)");
 }
 
 /// A plan's text with what the front key leaves out by design removed (V4R-18's plan-shape guarantee): every Const's
