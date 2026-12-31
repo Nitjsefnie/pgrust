@@ -47,6 +47,9 @@ const RIGHT_SEMI: &str = "right semi joins";
 /// How many times the cost of a write's plan without a recheck one with it may have.
 const RECHECK_WORTH: f64 = 5.0;
 
+/// How many times the cost of a refused plan, which runs by rows (1.5 to 4.4 times the instructions), a compiled one may have.
+const COMPILED_WORTH: f64 = 3.0;
+
 /// Right semi joins proposed again when it drops, an error's way out included.
 struct Proposed;
 
@@ -161,9 +164,9 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, fit: F
         asked.push(cost(&plan)); // alloc: Cold
         match gravity_entry_seams::plan_fit::call(&plan, bound_params)? {
             Fit::Refused => {}
-            Fit::Unrechecked if limit.is_finite() => {}
+            Fit::Unrechecked if best.is_some() || fit == Fit::Unrechecked => {}
             Fit::Unrechecked => {
-                limit = cost(&plan) * RECHECK_WORTH;
+                limit = limit.min(cost(&plan) * RECHECK_WORTH);
                 best = Some((plan, at));
             }
             Fit::Served => {
@@ -181,7 +184,7 @@ fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, fit: F
 
 /// The cost a plan may have in place of `first`.
 fn limit(fit: Fit, first: &PlannedStmt<'_>) -> f64 {
-    if fit == Fit::Unrechecked { cost(first) * RECHECK_WORTH } else { f64::INFINITY }
+    cost(first) * if fit == Fit::Unrechecked { RECHECK_WORTH } else { COMPILED_WORTH }
 }
 
 /// Whether some tree of `p` runs a volatile call again for each outer row.

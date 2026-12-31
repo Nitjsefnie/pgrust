@@ -9,7 +9,7 @@ use super::*;
 fn a_refused_plan_is_planned_again() {
     use std::cell::Cell;
     // on this thread the engine refuses 1: merge joins, 2: nested loops too, 3: every plan; it rechecks
-    // no merge join at 4, and refuses hash joins too at 5
+    // no merge join at 4, and refuses hash joins too at 5; 6: every join but a nested loop
     thread_local!(static REFUSES: Cell<u8> = const { Cell::new(0) });
     thread_local!(static ASKED: Cell<usize> = const { Cell::new(0) });
     let _guc = super::GUC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -44,6 +44,7 @@ fn a_refused_plan_is_planned_again() {
             5 if top.as_hash_join().is_some() => Fit::Refused,
             1 | 2 if merge => Fit::Refused,
             2 if top.as_nest_loop().is_some() => Fit::Refused,
+            6 if top.as_nest_loop().is_none() => Fit::Refused,
             3 => Fit::Refused,
             _ => Fit::Served,
         })
@@ -140,6 +141,12 @@ fn a_refused_plan_is_planned_again() {
     assert!(
         plan().as_merge_join().is_some(),
         "a nested loop over both tables costs too much"
+    );
+    crate::replan::found::forget();
+    REFUSES.set(6);
+    assert!(
+        plan().as_merge_join().is_some(),
+        "run by rows, the first plan ends before that nested loop"
     );
     REFUSES.set(0);
 }
