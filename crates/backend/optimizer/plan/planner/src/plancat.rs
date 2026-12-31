@@ -360,7 +360,7 @@ pub fn get_relation_info<'mcx>(
         let qual_cols = if is_pgrc { qual_attnos(run, rel)? } else { (Vec::new(), Vec::new()) };
         // D4469 road 2: the declared key (a merged scan keeps it at any part count), unless the switch is off or the
         // estimate puts more streams in the merge than K_PLAN (the plan sorts; correctness never reads the estimate)
-        let parts = if is_pgrc { ::tableam::pgrc_footer_part_count(&relation)?.unwrap_or(0) } else { 0 };
+        let parts = if is_pgrc && types_rel::RELKIND_HAS_STORAGE(relation.rd_rel.relkind) { ::tableam::pgrc_footer_part_count(&relation)?.unwrap_or(0) } else { 0 };
         let sorted2_attnos = if is_pgrc && guc_tables::backing::pgrust_pgrc_merge_scan() && parts <= costsize::pgrc_merge::K_PLAN {
             let mut pv: PgVec<'_, i16> = PgVec::new_in(run.mcx);
             for a in ::tableam::pgrc_planner_sorted_attnos(&relation)? {
