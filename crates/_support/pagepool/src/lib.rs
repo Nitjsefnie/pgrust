@@ -337,7 +337,7 @@ pub fn init(cfg: &Config) -> bool {
     let ok = match reserve::reserve(cfg) {
         Some(z) => {
             DEBUG.store(switches().debug, Relaxed);
-            state::init(z);
+            superpage::all_cold(z);
             shelf::init();
             frames::init();
             claimer::init();

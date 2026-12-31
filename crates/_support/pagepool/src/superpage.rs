@@ -169,6 +169,17 @@ pub(crate) fn count(st: State) -> usize {
     COUNT[bm(st)].load(Relaxed)
 }
 
+/// Every superpage free and Cold, at the start: the bitmap alone says so. An entry of the table is written when its
+/// superpage is taken (`took`); until then its zeros read as Cold, and its page of the table is not resident.
+pub(crate) fn all_cold(z: &crate::reserve::Zones) {
+    let mut n = 0;
+    for i in (0..z.nsuper).filter(|&i| !is_guard(i)) {
+        bitmap(bm(State::Cold))[i as usize / 64].fetch_or(1 << (i % 64), Release);
+        n += 1;
+    }
+    COUNT[bm(State::Cold)].store(n, Relaxed);
+}
+
 /// Make superpage `i` free in `st` (Cold / WarmZero / WarmDirty). The caller held it.
 pub(crate) fn put(i: u32, st: State) {
     let m = meta(i);
@@ -189,6 +200,7 @@ fn took(i: u32, st: State) -> State {
     COUNT[bm(st)].fetch_sub(1, Relaxed);
     crate::warmres::door(st, -(SUPER as i64));
     let m = meta(i);
+    m.free_runs.store(ALL_RUNS, Relaxed);
     m.zero_runs.store(if st == State::WarmDirty { 0 } else { ALL_RUNS }, Relaxed);
     m.set(State::Busy, Class::Task, 0, st as u8, NONE);
     st

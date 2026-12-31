@@ -2,7 +2,6 @@
 //! fullest first, with `PGRUST_POOL_HOLE_FIT=0`) and the low-warm flag. A class's
 //! lists and run table entries change under its spin bit, every run bitmap and partial list under the runs bit inside it.
 
-use crate::reserve::Zones;
 use crate::run::RUN;
 use crate::stats;
 use crate::superpage::{self, meta, State, ALL_RUNS, NONE, RUNS_PER, SUPER};
@@ -48,18 +47,6 @@ impl Drop for Guard {
 pub(crate) fn lock(class: Class) -> Guard {
     superpage::spin(&LOCKS[class as usize]);
     Guard { class }
-}
-
-pub(crate) fn init(z: &Zones) {
-    let per = superpage::per_chunk();
-    let stride = superpage::stride_slots();
-    let mut i = 0;
-    while i < z.nsuper {
-        if i % stride < per {
-            superpage::put(i, State::Cold);
-        }
-        i += 1;
-    }
 }
 
 /// A whole free superpage for `class`, by the pick order for `zero`; held (Busy) on return. A Cold one counts as claimed
