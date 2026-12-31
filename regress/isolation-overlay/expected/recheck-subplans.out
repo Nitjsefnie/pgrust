@@ -47,6 +47,41 @@ id|k|value
 
 step c1: commit;
 
+starting permutation: b1 ua own c1
+step b1: begin;
+step ua: update ea set value = value || '2';
+step own: select * from ea where length(value) = 1 or (select count(*) from eb where eb.k = ea.k and (select max(id) from eb) is not null) = 0 for update; <waiting ...>
+step c1: commit;
+step own: <... completed>
+id|k|value
+--+-+-----
+(0 rows)
+
+
+starting permutation: b1 ua outer c1
+step b1: begin;
+step ua: update ea set value = value || '2';
+step outer: select v.k, s.* from (values (1), (2)) v(k), lateral (select id, value from ea where ea.k = v.k and (length(value) = 1 or id < (select max(id) from eb where eb.k = v.k)) for update) s; <waiting ...>
+step c1: commit;
+step outer: <... completed>
+k|id|value
+-+--+-----
+1| 1|a2   
+2| 2|b2   
+(2 rows)
+
+
+starting permutation: b1 ua none c1
+step b1: begin;
+step ua: update ea set value = value || '2';
+step none: select v.k, s.* from (values (1), (2)) v(k), lateral (select id, value from ea where ea.k = v.k and (length(value) = 1 or (select max(id) from eb where eb.k = v.k) is null) for update) s; <waiting ...>
+step c1: commit;
+step none: <... completed>
+k|id|value
+-+--+-----
+(0 rows)
+
+
 starting permutation: b1 u1 join c1
 step b1: begin;
 step u1: update ea set value = value || '2', k = 2 where id = 1;

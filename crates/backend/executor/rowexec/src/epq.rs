@@ -19,6 +19,8 @@ pub struct EpqState<'mcx> {
     pub subplan_chg: ::mcx::PgVec<'mcx, ::types_nodes::bitmapset::Bitmapset<'mcx>>,
     /// What evaluates each InitPlan parameter in the recheck (`execPlan` of its `es_param_exec_vals`).
     pub param_subplans: ::mcx::PgVec<'mcx, Option<::executils::SubplanStateCell>>,
+    /// The parameters as the last recheck left them: what its own InitPlans, which run once, returned.
+    pub param_vals: ::mcx::PgVec<'mcx, ::types_portal::params::ParamExecData>,
     /// The fresh cells above, ended by `eval_plan_qual_end`.
     pub fresh_subplanstates: ::mcx::PgVec<'mcx, ::executils::SubplanStateCell>,
 }
@@ -36,6 +38,14 @@ pub fn eval_plan_qual<'mcx>(
         estate.epq_rtsize(),
         epq.result_rti,
     );
+    // ExecSetParamPlanMulti(planTree->extParam): the parent's InitPlans run in the parent, with the rescan they wait for
+    let plan = epq.plan.expect("EPQ owner has a subplan");
+    let outside = &plan.as_plan().expect("plan-tree node").extParam;
+    let mut pid = outside.next_member(-1);
+    while pid >= 0 {
+        ::executils::exec_eval_param_exec_params(estate, &[pid as u32])?;
+        pid = outside.next_member(pid);
+    }
     let mut params = ::mcx::PgVec::new_in(estate.es_query_cxt);
     ::mcx::pgvec_reserve(&mut params, estate.es_param_exec_vals.len())?;
     params.extend_from_slice(&estate.es_param_exec_vals);
@@ -51,15 +61,10 @@ pub fn eval_plan_qual<'mcx>(
     let r = eval_plan_qual_begin(epq, estate, &params)
         .and_then(|()| eval_plan_qual_guts(epq, estate, inputslot));
     swap_subplans(epq, estate);
-    // the parent keeps its values, and what the recheck was the first to ask of its InitPlans
-    for (i, was) in params.iter().enumerate() {
-        let now = &mut estate.es_param_exec_vals[i];
-        let link = |links: &[Option<::executils::SubplanStateCell>]| links[i].map(|c| c.0);
-        let asked = was.exec_plan && !now.exec_plan;
-        if !asked || link(&epq.param_subplans) != link(&estate.es_param_subplans) {
-            *now = *was;
-        }
-    }
+    epq.param_vals.clear();
+    ::mcx::pgvec_reserve(&mut epq.param_vals, params.len())?;
+    epq.param_vals.extend_from_slice(&estate.es_param_exec_vals);
+    estate.es_param_exec_vals.copy_from_slice(&params);
     estate.es_epq_active = saved_active;
     estate.es_epq_param = saved_param;
     *subs = core::mem::replace(&mut estate.es_epq, saved_subs);
@@ -71,6 +76,16 @@ fn swap_subplans<'mcx>(epq: &mut EpqState<'mcx>, estate: &mut EStateData<'mcx>) 
     core::mem::swap(&mut epq.subplanstates, &mut estate.es_subplanstates);
     core::mem::swap(&mut epq.subplan_chg, &mut estate.es_subplan_chg);
     core::mem::swap(&mut epq.param_subplans, &mut estate.es_param_subplans);
+    // a WITH query both read has one state, and one rescan it waits for
+    for (i, cell) in epq.subplanstates.iter().enumerate() {
+        if estate
+            .es_subplanstates
+            .get(i)
+            .is_some_and(|c| c.0 == cell.0)
+        {
+            core::mem::swap(&mut epq.subplan_chg[i], &mut estate.es_subplan_chg[i]);
+        }
+    }
 }
 
 fn eval_plan_qual_guts<'mcx>(
@@ -172,6 +187,12 @@ pub(crate) fn eval_plan_qual_begin<'mcx>(
         for i in 0..subs.relsubs_done.len() {
             subs.relsubs_done[i] = subs.relsubs_blocked[i];
         }
+        // An InitPlan the parent has not asked for is the recheck's own: it keeps its value until its parameters change.
+        for (now, last) in estate.es_param_exec_vals.iter_mut().zip(&epq.param_vals) {
+            if now.exec_plan {
+                *now = *last;
+            }
+        }
         if epq.epq_param >= 0 {
             let mcx = estate.es_query_cxt;
             let chg = ::types_nodes::bitmapset::Bitmapset::make_singleton(mcx, epq.epq_param)?;
@@ -217,6 +238,7 @@ fn init_recheck_subplans<'mcx>(
     epq.subplan_chg = ::mcx::PgVec::new_in(mcx);
     epq.fresh_subplanstates = ::mcx::PgVec::new_in(mcx);
     epq.param_subplans = ::mcx::PgVec::new_in(mcx);
+    epq.param_vals = ::mcx::PgVec::new_in(mcx);
     ::mcx::pgvec_reserve(&mut epq.param_subplans, estate.es_param_subplans.len())?;
     epq.param_subplans
         .extend_from_slice(&estate.es_param_subplans);
@@ -434,6 +456,7 @@ pub fn eval_plan_qual_end<'mcx>(
     epq.subplanstates = ::mcx::PgVec::new_in(mcx);
     epq.subplan_chg = ::mcx::PgVec::new_in(mcx);
     epq.param_subplans = ::mcx::PgVec::new_in(mcx);
+    epq.param_vals = ::mcx::PgVec::new_in(mcx);
     for i in 0..cells.len() {
         // SAFETY: init_recheck_subplans created this arena cell.
         let slot = unsafe { &mut *cells[i].0.cast::<Option<PlanStateNode<'mcx>>>().as_ptr() };
@@ -458,5 +481,7 @@ pub fn eval_plan_qual_end<'mcx>(
     subplanstates,
     subplan_chg,
     param_subplans,
-    fresh_subplanstates
+    fresh_subplanstates;
+    // plain values, nothing to drop
+    param_vals
 });

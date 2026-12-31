@@ -161,6 +161,7 @@ pub fn init<'mcx>(
         subplanstates: PgVec::new_in(mcx),
         subplan_chg: PgVec::new_in(mcx),
         param_subplans: PgVec::new_in(mcx),
+        param_vals: PgVec::new_in(mcx),
         fresh_subplanstates: PgVec::new_in(mcx),
     };
     for r in rels.iter() {
