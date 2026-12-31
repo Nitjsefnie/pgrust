@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use gravity_decompose::{corpus, decompose_in, AttFact, ExprFp, Facts, IndexFact, NoFacts, PipelineGraph, RelFact};
-use gravity_lower::inputs::key::{guarded, guards_hold, has_rels, key, key_and_nodes, lit_decide, lits_hold, place_lits, rel_decide, rels_hold, same_exprs, variant, EstGuard};
+use gravity_lower::inputs::key::{guarded, guards_hold, has_rels, key, key_and_nodes, lit_decide, lits_hold, place_lits, rel_decide, rels_hold, variant, EstGuard};
 use gravity_program::Arena;
 use mcx::MemoryContext;
 use types_nodes::Node;
@@ -96,7 +96,7 @@ fn two_literals_taken_for_one_are_a_guard_on_both() {
     };
     let (five, also_five, three) = (int(5), int(5), int(3));
     for (a, b, same) in [(five, also_five, true), (five, three, false)] {
-        let (said, mut guards) = guarded(|| same_exprs(a, b));
+        let (said, mut guards) = guarded(|| gravity_lower::inputs::key::pair::same_exprs(a, b));
         assert_eq!((said, guards.len()), (same, 1));
         place_lits(&mut guards, &[three, a, b]);
         assert!(lits_hold(&guards, &[five, int(7), int(if same { 7 } else { 8 })]));

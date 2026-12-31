@@ -1,11 +1,11 @@
-//! `commute`, `retype`, `like_twin`, `regexp3` and their near forms. The witnesses against PG 18.6 (fallback off) are
-//! the v5probe corpora under the lane's `witness/` directory (same answers).
+//! `commute`, `retype`, `like_twin`, `regexp3` and their near forms.
+#[path = "normalize/widths.rs"]
+mod widths;
 use datum::Datum;
 use mcx::{Mcx, MemoryContext};
 use types_nodes::list::NodeList;
 use types_nodes::primnodes::OpExpr;
 use types_nodes::Node;
-
 use gravity_decompose::normalize::{expr, is_canonical};
 use gravity_decompose::catalog::NoFacts;
 
@@ -914,21 +914,6 @@ fn an_integer_identity_is_its_operand() {
     let n = Node::mk(m, OpExpr { opno: 690, opfuncid: 1276, opresulttype: types_core::INT8OID, opretset: false, opcollid: 0, inputcollid: 0, args, location: -1 }).unwrap();
     assert_eq!(identity_class(n), Some(true));
     assert!(expr(m, &NoFacts, n).unwrap().ptr_eq(w));
-    // a constant of another width on the left: `commute` hands the rule the commutator's function, and the class is the
-    // class of that form (`0 + b` is int48pl as written, int84pl as `b + 0`), so one statement's `0 + b` never answers
-    // the next one's `8 + b`
-    let (two, four, eight) = (types_core::INT2OID, types_core::INT4OID, types_core::INT8OID);
-    for (opno, func, unit, narrow, wide) in [(692, 1278, 0, four, eight), (822, 841, 0, two, eight), (552, 178, 0, two, four), (694, 1280, 1, four, eight), (824, 943, 1, two, eight), (544, 170, 1, two, four)] {
-        let col = Node::mk_var(m, 1, 3, wide, -1, 0, 0).unwrap();
-        let of = |v: i64| {
-            let c = Node::mk_const(m, narrow, -1, 0, if narrow == two { 2 } else { 4 }, Datum::from_i64(v), false, true).unwrap();
-            let args = NodeList::from_slice(m, &[c, col]).unwrap();
-            Node::mk(m, OpExpr { opno, opfuncid: func, opresulttype: wide, opretset: false, opcollid: 0, inputcollid: 0, args, location: -1 }).unwrap()
-        };
-        assert_eq!((identity_class(of(unit)), identity_class(of(8))), (Some(true), Some(false)), "function {func}");
-        assert!(expr(m, &NoFacts, of(unit)).unwrap().ptr_eq(col), "function {func}: the operand itself");
-        assert!(expr(m, &NoFacts, of(8)).unwrap().as_op_expr().is_some(), "function {func}: an operator stays");
-    }
     // a cross-type form (int4 x under an int8 result) is not an identity of x's type
     let args = NodeList::from_slice(m, &[x, one8]).unwrap();
     let n = Node::mk(m, OpExpr { opno: 686, opfuncid: 465, opresulttype: types_core::INT8OID, opretset: false, opcollid: 0, inputcollid: 0, args, location: -1 }).unwrap();

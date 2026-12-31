@@ -7,9 +7,9 @@ use gravity_abi::PtrWord;
 use gravity_abi::breaker::HashAgg;
 use gravity_abi::ctx::{FLAG_LATER_CLAIM, FLAG_RESUME, RESUME_NONE};
 use gravity_abi::status::Status;
-
 use crate::mem::spill::region_live;
 
+pub(crate) mod standin;
 use super::*;
 
 impl Drop for AttachBack {
@@ -353,16 +353,6 @@ unsafe fn lent<R>(ctx: *mut gravity_abi::Ctx, call: impl FnOnce() -> R) -> (R, b
     cancelpoll::scoped_seen(&*cancel, call)
 }
 
-/// The entries of a table that stands in for `consumed_more` (lowerv4 hashjoin spill/pair.rs `MORE`).
-const STAND_IN_ENTRIES: usize = 64;
-
-/// `Inner::stand_ins`: the block's two words and its table, and the node's own regions at the time.
-pub(crate) struct StandIns {
-    consumed: [*mut u8; 2],
-    more: *mut gravity_abi::Word<*mut u8>,
-    own: Vec<*mut u8>,
-}
-
 impl Inner {
     /// The statement this `Inner` draws for (the leader's while an `Exec` holds it).
     pub(crate) fn stmt(&self) -> Option<&crate::mem::grant::Reservation> {
@@ -580,46 +570,6 @@ impl Inner {
     pub(super) fn set_consumed_more(&self, k: usize, ptr: *mut u8) {
         // SAFETY: `consumed_more` holds `max_consumes` entries, `k` below it.
         unsafe { *self.consumed_more.add(k) = gravity_abi::word(ptr) };
-    }
-
-    /// What stands in the partials block for the `n` consumed regions of the pipeline it points at: `None` while they are the
-    /// node's own (`consumed_more`), else a spilled join's partition (lowerv4 hashjoin spill `install`).
-    pub(super) fn stand_ins(&self, n: usize) -> Option<StandIns> {
-        // SAFETY: the node's own partials block and overflow array (`n` at most its entries), laid by `build`.
-        unsafe {
-            let p = &*self.partials;
-            let more = p.more.ptr().cast_mut();
-            (!more.is_null() && more != self.consumed_more).then(|| StandIns {
-                consumed: [p.consumed[0].ptr(), p.consumed[1].ptr()],
-                more,
-                own: (0..n).map(|k| (*self.consumed_more.add(k)).ptr()).collect(), // alloc: Exec
-            })
-        }
-    }
-
-    /// `s` back over the regions `set_partials` just pointed at. An entry `s` left the node's own follows its region (a lazy
-    /// build that ran meanwhile), in every table: each names the one it was copied from in the word before its entries.
-    pub(super) fn stand_in(&self, s: &StandIns) {
-        // SAFETY: as `stand_ins`; the tables lie in regions the held pipeline's owner keeps until it closes them.
-        unsafe {
-            let p = &mut *self.partials;
-            for k in 0..s.own.len().min(2) {
-                if s.consumed[k] != s.own[k] {
-                    p.consumed[k] = gravity_abi::word(s.consumed[k]);
-                }
-            }
-            p.more = gravity_abi::word(s.more.cast_const());
-            let mut table = s.more;
-            // bounded("one table per spilled join of the pipeline, each copied from the one before; the first from the node's")
-            while !table.is_null() && table != self.consumed_more {
-                for (k, &own) in s.own.iter().enumerate().take(STAND_IN_ENTRIES) {
-                    if (*table.add(k)).ptr() == own {
-                        *table.add(k) = *self.consumed_more.add(k);
-                    }
-                }
-                table = *table.sub(1).cast::<*mut gravity_abi::Word<*mut u8>>();
-            }
-        }
     }
 
     /// The bound ctx's words from `b`: the identity cell, the params, their nulls and the abort byte (`Node::apply`).

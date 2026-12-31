@@ -1,5 +1,4 @@
-//! Runs out of order inside a call: pulled sets, the hold and reattach of the call they run inside, nesting (split out
-//! of `node/mod.rs`, contract-runtime landing 3).
+//! Runs out of order inside a call: pulled sets, the hold and reattach of the call they run inside, nesting.
 
 use super::*;
 
@@ -9,7 +8,6 @@ pub(crate) struct Nest {
     cap: i64,
 }
 
-/// D824: what `Node::hold` keeps of a pipeline stopped on `BuildWait` (`Node::reattach` puts it back).
 /// M8 (RT-2f): a pulled member set (`Entry::pull_nested`), keyed by its last member.
 pub(crate) struct Pull {
     last: u16,
@@ -31,15 +29,15 @@ pub(crate) enum PullPhase {
     /// Not started, or running now (its call on the stack).
     Fresh,
     /// Stopped resumably after its budget: the call's resume word and claim, and the sites its call left live (kept out of
-    /// every open's L8 sweep until the next pull resumes the call).
-    /// `stood`: the partition of a spilled join it stopped in (`Hold::stood`).
-    Parked { resume: i64, claim: MorselRange, fill: (usize, *mut u8), sites: Vec<i16>, stood: Option<raw::StandIns> },
+    /// every open's L8 sweep until the next pull resumes the call); `stood` as `Hold`'s.
+    Parked { resume: i64, claim: MorselRange, fill: (usize, *mut u8), sites: Vec<i16>, stood: Option<raw::standin::StandIns> },
     /// Ran to its end: every later pull answers `Pulled::Done` (sticky).
     Done,
     /// A pull raised: every later pull is an error by name.
     Failed,
 }
 
+/// D824: what `Node::hold` keeps of a pipeline stopped on `BuildWait` (`Node::reattach` puts it back).
 pub(crate) struct Hold {
     resume: i64,
     claim: MorselRange,
@@ -51,9 +49,8 @@ pub(crate) struct Hold {
     sites: usize,
     /// The held call's `Node::pin_floor`.
     floor: usize,
-    /// The partition of a spilled join the held call reads in its build's place: `point_at` alone would point the rest of
-    /// its rows at the build, whose records are on disk.
-    stood: Option<raw::StandIns>,
+    /// The partition of a spilled join the held call reads in its build's place (`Node::point_back`).
+    stood: Option<raw::standin::StandIns>,
 }
 
 /// D2344 / D2379: the arena chunks a nested run left, kept at its reattach. `hold` set `pinned` to the held call's
@@ -317,8 +314,8 @@ impl Node {
         let (resume, claim) = raw::resume_claim(self.inner.ctx);
         let sites: Vec<i16> = (0..self.program.sites.len()).filter(|&i| self.site_words_live(i) && !self.held_sites.contains(&(i as i16))).map(|i| i as i16).collect(); // alloc: Exec
         let fill = (self.inner.refill_off, self.inner.fill_base);
-        let stood = self.inner.stand_ins(self.program.pipelines[last as usize].consumes.len());
-        self.pull_of(last).phase = PullPhase::Parked { resume, claim, fill, sites, stood };
+        let phase = PullPhase::Parked { resume, claim, fill, sites, stood: self.stood(last as usize) };
+        self.pull_of(last).phase = phase;
     }
 
     /// M8 (RT-2f): the parked call of `last` back in the context for its resume; `false`: nothing parked (its first call).
@@ -327,10 +324,7 @@ impl Node {
         match core::mem::replace(&mut self.pull_of(last).phase, PullPhase::Fresh) {
             PullPhase::Parked { resume, claim, fill, stood, .. } => {
                 // its regions, its fill cursors, its resume word and claim back (the reader's call pointed them at its own)
-                let pointed = self.point_at(last as usize);
-                if let Some(s) = &stood {
-                    self.inner.stand_in(s);
-                }
+                let pointed = self.point_back(last as usize, &stood);
                 (self.inner.refill_off, self.inner.fill_base) = fill;
                 raw::set_resume_claim(ctx, resume, claim);
                 let p = self.pull_of(last);
@@ -350,9 +344,7 @@ impl Node {
 
     /// setop_rec-0043: pulled set `last` re-armed (`Entry::rearm_pulled`): fresh, its producers not run, a parked call
     /// dropped (its sites leave the parked list, so the next open's sweep closes them), and the chunks its pulls kept pinned
-    /// past the reader (`reattach_pull`) unpinned, as a set's next run unpins its last run's (`rerun_keep_begin`): nothing
-    /// reads them past the re-arm (the store is reset, the parked call gone). One under the running call's floor stays
-    /// pinned (the held calls count the chunks below their floor).
+    /// past the reader (`reattach_pull`) unpinned: nothing reads them now. One under the running call's floor stays pinned.
     /// with#170 / #171: only `members` run again; a pulled member the re-arm leaves out stays run (its product kept).
     pub(crate) fn pull_rearm(&mut self, last: u16, members: &[u16]) {
         let p = self.pull_of(last);
@@ -435,7 +427,7 @@ impl Node {
     pub(crate) fn hold(&mut self, q: usize) -> Hold {
         let ctx = self.inner.ctx;
         let (resume, claim) = raw::resume_claim(ctx);
-        let h = Hold { resume, claim, arena: raw::arena_window(ctx), scratch: (self.inner.scratch, self.inner.scratch_end), chunks: (self.inner.chunk_next, self.inner.pinned), fill: (self.inner.refill_off, self.inner.fill_base), sites: self.held_sites.len(), floor: self.pin_floor, stood: self.inner.stand_ins(self.program.pipelines[q].consumes.len()) };
+        let h = Hold { resume, claim, arena: raw::arena_window(ctx), scratch: (self.inner.scratch, self.inner.scratch_end), chunks: (self.inner.chunk_next, self.inner.pinned), fill: (self.inner.refill_off, self.inner.fill_base), sites: self.held_sites.len(), floor: self.pin_floor, stood: self.stood(q) };
         self.inner.scratch = h.arena.0;
         self.inner.scratch_end = h.arena.1;
         self.inner.pinned = h.chunks.0;
@@ -537,10 +529,7 @@ impl Node {
             let (from, to, by) = (self.inner.pinned, self.inner.chunk_next, self.inner.own_pipe);
             self.inner.chunks.iter_mut().take(to).skip(from).for_each(|c| c.pinned_by = by);
         }
-        let pointed = self.point_at(q);
-        if let Some(s) = &h.stood {
-            self.inner.stand_in(s);
-        }
+        let pointed = self.point_back(q, &h.stood);
         (self.inner.refill_off, self.inner.fill_base) = h.fill;
         (self.inner.scratch, self.inner.scratch_end) = h.scratch;
         // D2344 / D2379: the pins the nested run took stay pinned (and a parked member's grown chunks with them): see `keep_nested`.

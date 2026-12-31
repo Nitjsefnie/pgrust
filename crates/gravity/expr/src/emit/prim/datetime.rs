@@ -775,12 +775,10 @@ fn shift_name(name: &str) -> Option<bool> {
     }
 }
 
-/// A timestamp function whose interval is a constant of plain microseconds (by reference: its image is logged as baked):
-/// no calendar and no time zone enters it.
+/// A timestamp function whose interval is a constant of plain microseconds: no calendar and no time zone enters it.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Span {
-    /// `date_bin(stride, ts, origin)`: `ts` floored to `origin + k * stride`. The origin is a word read per row: no key
-    /// holds a by-value constant's value, so none may enter the code.
+    /// `date_bin(stride, ts, origin)`: `ts` floored to `origin + k * stride`; no key holds the origin's value.
     Bin { stride: i64 },
     /// `ts + by`.
     Shift { by: i64 },
@@ -798,8 +796,8 @@ fn const_interval(p: &Program<'_>, call: &Call, i: usize) -> Option<(i64, i32, i
 }
 
 impl Span {
-    /// The site's form; `None` keeps the call (a month, a day whose length the time zone decides, an argument that is no
-    /// constant, a constant PostgreSQL raises for, an infinity).
+    /// The site's form; `None` keeps the call (a month, a day whose length the time zone decides, a stride that
+    /// is no constant or raises).
     pub(super) fn of(p: &Program<'_>, call: &Call) -> Option<Span> {
         let name = gravity_fn::row_of(call.funcid)?.name;
         if let Some(minus) = shift_name(name) {
@@ -831,7 +829,7 @@ impl Span {
                 let (ts, origin) = (a[1], a[2]);
                 let (finite, placed) = (dt.finite(ts), dt.finite(origin));
                 let (x, over) = (dt.sub(ts, origin), dt.b.int_ovf(IntOvfOp::SsubOvf, ts, origin));
-                // floor(x / stride) of the signed word: `!(!x / stride)` below zero
+                // floor(x / stride), signed
                 let k63 = dt.k(63);
                 let sign = dt.bin(IntBinOp::Sshr, x, k63);
                 let m = dt.bin(IntBinOp::Xor, x, sign);
@@ -840,8 +838,7 @@ impl Span {
                 let qd = dt.mulk(q, stride);
                 let r = dt.sub(x, qd);
                 let t = dt.sub(ts, r);
-                // the first error in PostgreSQL's order: no origin, a difference past 64 bits, a bin before `MIN_TS` (`r` past
-                // `ts - MIN_TS`, compared unsigned, so a wrapped `t` is found too)
+                // the first error in PostgreSQL's order
                 let room = dt.addk(ts, MIN_TS.wrapping_neg());
                 let low = dt.b.icmp(IntCond::Ult, room, r);
                 let err = super::raise(dt.b, low, gravity_abi::status::raise::TS_RANGE);

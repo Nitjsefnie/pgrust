@@ -465,9 +465,8 @@ fn var_const<'a>(p: &'a Program<'_>, id: NodeId) -> Option<(&'a Call, &'a ConstN
 
 
 /// A non-null by-reference constant's bytes: a varlena's payload in any header form, a cstring to its NUL, a fixed type's
-/// bytes. `None` for a by-value one, whose value no key holds (nodes/konst.rs `read` logs an image alone), and when a compressed or external image cannot be expanded, never an empty payload for a failure
-/// (D348: a custom plan's short-header constant of 65..126 bytes, copied through a 64-byte scratch, read as `''`, so
-/// `t <> v` answered `t <> ''`). Plain and short-header images are read in full in place: only their bytes are copied.
+/// bytes. `None` for a by-value one, whose value no key holds, and for an image that cannot be expanded, never an empty
+/// payload (D348: a constant copied through a 64-byte scratch read as `''`). Plain and short-header images are read in place.
 pub(crate) fn with_const_bytes<R>(c: &ConstNode<'_>, f: &mut dyn FnMut(&[u8]) -> Option<R>) -> Option<R> {
     if c.byval {
         return None;
@@ -1463,8 +1462,7 @@ fn put_site<'s>(p: &Program<'_>, s: SiteId, out: &mut Out<'s>, kid: &mut dyn FnM
     le(out, *volatile);
 }
 
-/// A constant's bytes (`with_const_bytes`), else its word: a by-value one's value, or the address of an image that cannot be
-/// expanded, so it equals no other constant.
+/// A constant's bytes (`with_const_bytes`), else its word (an image that cannot be expanded: its address).
 fn put_image(out: &mut Out<'_>, c: &ConstNode<'_>) {
     let wrote = with_const_bytes(c, &mut |b| {
         out.push(1);

@@ -1,4 +1,4 @@
-//! The four ICU calls initdb.c makes about a locale, from the library the server itself loads at run time.
+//! The ICU calls initdb.c makes about a locale, from the library the server loads.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
@@ -23,7 +23,7 @@ impl Api {
     fn load() -> Option<Api> {
         (50..=90).rev().find_map(|major| {
             let name = CString::new(format!("libicuuc.so.{major}")).unwrap();
-            // SAFETY: the name is NUL-terminated; the library stays loaded.
+            // SAFETY: a NUL-terminated name; the library stays loaded.
             let lib = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
             let sym = |s: &str| -> Option<*mut c_void> {
                 let s = CString::new(format!("{s}_{major}")).unwrap();

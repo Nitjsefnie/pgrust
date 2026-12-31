@@ -1195,7 +1195,7 @@ impl Entry {
     /// member but the last) not yet run runs whole by the caller's arm (`run`), once per execution; the last member, the
     /// pulled pipeline, is called on the leader at width 1 until it stops resumably (`Step::Suspended`) or ends. A stop parks
     /// its call (`Node::park`) and the next pull resumes it there; its end is sticky (`Pulled::Done` again, nothing run). After
-    /// an error every later pull of the set is that error where a build holds it, else one by name; a cancel drops the parked call. The pulled pipeline's slot is
+    /// an error every later pull is that error where a build holds it, else one by name; a cancel drops the call. The slot is
     /// live, zeroed, at the reader's open (`skip_rerun`) and adopted by the first pull; its end runs no merge finish.
     pub fn pull_nested(&mut self, exec: &mut Exec, binding: &mut Binding<'_>, members: &[u16], run: &mut dyn FnMut(&mut Entry, &mut Exec, &mut Binding<'_>, usize) -> Result<()>) -> Result<Pulled> {
         let Some((&last, producers)) = members.split_last() else { return Err(Error::Refused("gravity: Bug: a pull of no member (M8 RT-2f)".into())) };
@@ -1204,8 +1204,6 @@ impl Entry {
         }
         match exec.node.pull_phase(last) {
             1 => return Ok(Pulled::Done),
-            // its error, held for a reader that met no row (a build whose probe is empty), is the next reader's: a write in
-            // WITH runs on to its end after the statement's rows (PG's ExecPostprocessPlan)
             2 => return Err(exec.node.spill.raise_held().unwrap_or_else(|| Error::Refused(format!("gravity: a pulled set (pipeline {last}) read again after its error (M8 RT-2f)").into()))), // alloc: Cold
             _ => {}
         }

@@ -392,7 +392,7 @@ mod tests {
         assert!(with(Fx::SemiOuterFirst, |gx| !gx.drain_on_demand(2, 3) && gx.stream_shape(2, 3, 0)));
     }
 
-    /// C4: the STREAM bit is not nest/cte.rs's DRAIN (bit 32: exec's drain_at_end would pull the probe to its end), and the
+    /// C4: the STREAM bit is not DRAIN (drain_at_end would end the probe), and the
     /// first streamed word (`arg`'s low 16 bits) never reaches it.
     #[test]
     fn stream_is_not_drain() {

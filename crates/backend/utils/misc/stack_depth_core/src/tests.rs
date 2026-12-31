@@ -216,6 +216,7 @@ fn shadow_heavy_check_is_the_plain_check_off_wasm() {
 // that came back up is asked again on its next way down; a depth that is held or a shallow one is never asked.
 #[test]
 fn a_deep_recursion_ends_where_the_memory_does() {
+    use super::memory::{set_memory_probe, LOOK_STEP};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     static ROOM: AtomicBool = AtomicBool::new(true);
     static ASKED: AtomicUsize = AtomicUsize::new(0);

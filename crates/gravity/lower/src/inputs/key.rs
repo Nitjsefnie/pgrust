@@ -21,6 +21,7 @@ use gravity_expr::percode::{sized_class, textpos_class};
 use gravity_program::{ArenaRef, ArenaVec, ContentKey};
 use types_nodes::primnodes::ParamKind;
 use types_nodes::{Node, NodeTag};
+pub mod pair;
 
 struct Fnv128 {
     /// The key's two lanes: the hash home's content identity hash (abi `hash::Fnv128`, a byte at a time).
@@ -251,8 +252,7 @@ fn node<'p>(h: &mut Fnv128, v: Visit<'_, 'p>, n: Node<'p>) {
         NodeTag::T_Aggref => {
             let a = n.as_aggref().unwrap();
             (a.aggfnoid, a.aggstar, a.aggkind, a.aggdistinct.len() as u32, a.aggorder.len() as u32).hash(h);
-            // which aggregates are one, and which share a transition state: the planner compares their literals too
-            (a.aggno, a.aggtransno).hash(h);
+            (a.aggno, a.aggtransno).hash(h); // which are one or share a state: the planner compares their literals too
             coll(h, a.aggcollid);
             coll(h, a.inputcollid);
         }
@@ -441,10 +441,8 @@ fn node<'p>(h: &mut Fnv128, v: Visit<'_, 'p>, n: Node<'p>) {
 }
 
 /// V4R-110: `value`, a constant list (an `= ANY` / `IN` array, an index key's), keyed by its class (gravity_expr konst.rs
-/// `list_class`: its count to MAX_LIST, one class past), the shape its words take (the lowerer reads nothing else of it:
-/// an element is a word, a longer list or an index key's array one word, lowerv4 lib.rs files no program that read its
-/// image); the Const that follows hashes no image. Off `lists`, under an island or where `list_len` cannot read the
-/// count, the Const hashes its image as any by-reference literal.
+/// `list_class`), all the lowerer reads of it; the Const that follows hashes no image. Off `lists`, under an island or where
+/// `list_len` cannot read the count, the Const hashes its image as any by-reference literal.
 fn list_class(h: &mut Fnv128, value: Node<'_>) {
     let Some(c) = value.as_const().filter(|c| h.lists && h.island == 0 && !c.constbyval && !c.constisnull) else { return };
     let image = c.constvalue.as_usize();
@@ -458,11 +456,8 @@ fn list_class(h: &mut Fnv128, value: Node<'_>) {
 }
 
 /// D1108 row 1 (V4R-541): an int4 / int8 `generate_series(start, stop, step)`'s step class, `Some(nonzero)` over a non-null
-/// by-value constant step (a zero step raises; any other never does). lowerv4 spool_quiet.rs reads it and bakes the eager
-/// fill of a Material over the series (run up front, even under an empty outer), so both keys hold the class, never the
-/// literal (exec front.rs keys it too; it keys no FunctionScan today), as D1103: a zero step right after a step of 5 ran
-/// the eager program, raising where PostgreSQL never runs the Material's child. The step form is decompose srf.rs
-/// `kind_of`'s, the one map of the series functions lowerv4 reads too (OID-18: no OID list of its own).
+/// constant step (a zero step raises). lowerv4 spool_quiet.rs bakes the eager fill of a Material over the series by it, so
+/// both keys hold the class, never the literal. The step form is decompose srf.rs `kind_of`'s.
 pub fn series_step(funcid: u32, args: &types_nodes::list::NodeList<'_>) -> Option<bool> {
     use gravity_decompose::ops::srf::kind_of;
     use gravity_decompose::ops::shared::srf::SrfKind;
@@ -703,12 +698,9 @@ fn word_list(h: &Fnv128, s: &types_nodes::primnodes::ScalarArrayOpExpr<'_>) -> b
         }
 }
 
-/// KEY-PREDICTED-ROWS road (b), the GUARDED KEY (main 2026-10-04T06:30:47Z): the content key holds no planner row
-/// estimate (`Pipeline::predicted_rows`, `build_rows`), or every statement whose estimate drifts (a growing or
-/// rolled-back-into table, ANALYZE, autovacuum) would lower again at each execution. A lowering decision that reads one
-/// is made through `decide`, which files it as a guard of the program (`guarded`): a filed program serves another
-/// estimate only where each guard's decision comes out as it did (`guards_hold`), else the statement lowers again.
-/// `decide` re-runs the decision itself on the fresh estimate, so a guard never assumes a decision is monotone.
+/// The guarded key: the content key holds no planner row estimate (`Pipeline::predicted_rows`, `build_rows`), or every
+/// statement whose estimate drifts would lower again. A lowering decision that reads one is made through `decide` and filed
+/// as a guard (`guarded`): a program serves another estimate only where `decide`, run again on it, comes out as it did.
 pub type Decide = fn(u64, &[u64; 4]) -> u64;
 
 /// One estimate-dependent lowering decision: `decide(rows, args)` was `want` for graph pipeline `pipeline`'s estimate
@@ -736,7 +728,7 @@ pub enum Est {
     Build,
     /// `Pipeline::end_rate`.
     EndRate,
-    /// None: whether two literals of the key's walk are equal (`same_exprs`).
+    /// None: whether two literals of the key's walk are equal (`pair`).
     Pair,
 }
 
@@ -883,48 +875,21 @@ pub fn costs_hold(guards: &[EstGuard], scans: &[(i32, f64)], inits: &[gravity_de
     })
 }
 
-/// A lowering decision on a non-NULL by-value literal's value (D2847 / D2848's class: the content key holds that literal
-/// as a word, so another statement of the key may carry another value there): `decide(word, &args)`, filed as a guard of
-/// the lowering `guarded` runs like an estimate decision. The admission names the literal by its position in the key's
-/// walk (`place_lits`); a filed program serves another statement of its key only where `decide` comes out alike on that
-/// statement's literal there (`guards_hold`, `lits_hold`), else the program filed for that outcome (`variant`), else the
-/// statement lowers again. `None` when `at` is no non-NULL by-value Const (the key holds NULL-ness and the type).
+/// A lowering decision on a non-NULL by-value literal's value (D2847 / D2848's class: a word of the content key, so another
+/// statement of the key may carry another value there): `decide(word, &args)`, filed as a guard. The admission names the
+/// literal by its position in the key's walk (`place_lits`); a filed program serves another statement only where `decide`
+/// comes out alike on its literal (`guards_hold`, `lits_hold`, `variant`). `None` when `at` is no such Const.
 pub fn lit_decide(at: Node<'_>, decide: Decide, args: [u64; 4]) -> Option<u64> {
     let want = decide(lit_word(at)?, &args);
     file(EstGuard { pipeline: 0, est: Est::Rows, lit: LIT_LOST, at: at.as_raw().as_ptr() as usize, decide, args, want });
     Some(want)
 }
 
-/// A lowering decision on whether `a` and `b` are one expression. Where they have the same number of literals, those can
-/// decide it: each pair of them is filed as a guard (`args`: the second one's position in the key's walk and its address).
-pub fn same_exprs<'p>(a: Node<'p>, b: Node<'p>) -> bool {
-    let lits = |n: Node<'p>| {
-        let mut v = Vec::new(); // alloc: Cold
-        gravity_decompose::expr::walk(n, &mut |x| {
-            if x.as_const().is_some() {
-                v.push(x); // alloc: Cold
-            }
-            true
-        });
-        v
-    };
-    let (x, y) = (lits(a), lits(b));
-    if x.len() == y.len() {
-        for (x, y) in x.into_iter().zip(y).filter(|(x, y)| !x.ptr_eq(*y)) {
-            let at = |n: Node<'_>| n.as_raw().as_ptr() as usize;
-            file(EstGuard { pipeline: 0, est: Est::Pair, lit: LIT_LOST, at: at(x), decide: as_decided, args: [LIT_LOST as u64, at(y) as u64, 0, 0], want: types_nodes::equal(x, y) as u64 });
-        }
-    }
-    types_nodes::equal(a, b)
-}
-
 /// PS1-21 / PS1-26 step 1b: a lowering decision on relation `relid`'s rows bounded from above by its pages now (`rows`,
 /// `Facts::rel_rows_bound`): `decide(rows, &args)`, filed as a guard of the lowering `guarded` runs. A heap's pages grow
 /// with no invalidation (an INSERT extends it; the plan, the content key and the front key stay), so the guard is decided
-/// again on the relation's pages whenever its program is to run: at every admission (`guards_hold`, `variant`, and
-/// `rels_hold` on a front hit) and at every serve of an admission the plan memo holds (exec `Backend::serve_stale`). A
-/// program whose decision comes out otherwise is not run: the statement takes the program filed for that outcome, else
-/// lowers again.
+/// again on the relation's pages whenever its program is to run: at every admission (`guards_hold`, `variant`, `rels_hold`)
+/// and at every serve of one the plan memo holds (exec `Backend::serve_stale`); if it comes out otherwise, `variant`.
 pub fn rel_decide(relid: u32, rows: u64, decide: Decide, args: [u64; 4]) -> u64 {
     let want = decide(rows, &args);
     file(EstGuard { pipeline: 0, est: Est::Rows, lit: REL, at: relid as usize, decide, args, want });
@@ -953,9 +918,7 @@ pub fn place_lits(guards: &mut [EstGuard], nodes: &[Node<'_>]) {
     let place = |at: usize| nodes.iter().position(|n| n.as_raw().as_ptr() as usize == at).map_or(LIT_LOST, |p| p as u32);
     for g in guards.iter_mut().filter(|g| literal(g)) {
         g.lit = place(g.at);
-        if g.est == Est::Pair {
-            g.args[0] = place(g.args[1] as usize) as u64;
-        }
+        pair::place(g, place);
     }
 }
 
@@ -968,7 +931,7 @@ fn lit_word(n: Node<'_>) -> Option<u64> {
 fn lit_outcome(g: &EstGuard, nodes: &[Node<'_>]) -> Option<u64> {
     let n = nodes.get(g.lit as usize).copied()?;
     if g.est == Est::Pair {
-        return nodes.get(g.args[0] as usize).map(|&m| types_nodes::equal(n, m) as u64);
+        return pair::outcome(g, n, nodes);
     }
     lit_word(n).map(|w| (g.decide)(w, &g.args))
 }

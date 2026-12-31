@@ -26,11 +26,11 @@ fn repeated_values_are_stored_once() {
         if n % part == 0 {
             s.release_before(n);
         }
-        // the repeated text: NULL now and then in the third partition, another in each row of the fourth
+        // NULL now and then in the third partition, another text in each row of the fourth
         let own = text(n as u8, 1 + n as usize % 40);
         let shared = text((p + (p == 3) as u64 * n) as u8, 300);
         let null = p == 2 && n % 2 == 0;
-        // the same in two partitions: the first one's copy is gone with its rows
+        // the same in two partitions: its first copy is gone
         let fixed = [p / 2, 7];
         let at = |v: &[u8]| v.as_ptr() as u64;
         let nulls = u64::from_le_bytes([0, null as u8, 0, 0, 0, 0, 0, 0]);

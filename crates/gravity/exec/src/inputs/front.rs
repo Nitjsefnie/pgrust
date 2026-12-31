@@ -2,8 +2,7 @@
 //! `decompose_in` and `key_and_nodes` read, so a repeat shape (the simple protocol's literals differ, its plan does
 //! not) takes its program and words without either. Equal front keys mean the same graph modulo words:
 //! - every field of every node the walk knows is hashed, except the `location`s, `queryId` / `stmt_location` /
-//!   `stmt_len` (they move with a literal's text) and a by-value Const's value (a word); a node the walk does not know
-//!   makes no key, and the statement takes today's path;
+//!   `stmt_len` (they move with a literal's text) and a by-value Const's value (a word); an unknown node makes no key;
 //! - a by-value Const decompose reads as a value is hashed by where it sits (`Class`): always (`Key`: a LIMIT bound, a
 //!   cast's typmod arguments, an ORDER BY operator's value, an index's own expressions, anything under a node that may
 //!   compile to an interpreter island: gravity_expr `island_capable`, D337), or on a condition the fill
@@ -39,6 +38,7 @@ use types_nodes::list::{IntList, NodeList, OidList};
 use types_nodes::plannodes::{GravityRewrite, ModifyTable, NestLoop, Plan, PlannedStmt};
 use types_nodes::primnodes::{CoercionForm, OUTER_VAR};
 use types_nodes::{Node, NodeTag};
+mod equals;
 
 /// How a by-value Const's value is keyed where it sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,7 +176,6 @@ struct W<'a, 'p> {
     trace: Option<Trace<'a, 'p>>,
     /// V4R-566 (`pin`): the plan nodes whose clauses key their Consts by value.
     pins: ArenaVec<usize>,
-    /// The literals `equals` compares.
     lits: ArenaVec<Node<'p>>,
     /// PM3a: the first construct the walk does not key (`refusal`, the census of what makes no key).
     why: Option<Refusal>,
@@ -279,7 +278,7 @@ fn run<'p>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, trace: Option<Trace<'_, '
         return Err(w.why.unwrap_or((w.site.plan, w.site.field)));
     }
     alias(w.f.arena, &w.f.nodes, w.f.tables.as_slice(), &mut w.h);
-    equals(&mut w.lits, &mut w.h);
+    equals::equals(&w.lits, &mut w.h);
     let width = gravity_hosts::inputs::parallel_width();
     // C3 S4d: no catalog epoch: a variant serves while what its admission read stands (`Entry::deps`); the database and
     // the road-off set (D311) are the program tiers' salt
@@ -289,13 +288,10 @@ fn run<'p>(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, trace: Option<Trace<'_, '
     Ok(w.f)
 }
 
-/// A whole qual that is a boolean Const (`WHERE false`, `ON false`, a Result's one-time gate) decides whether its node
-/// yields rows at all, and the lowering reads it (an empty input, a dropped gate): keyed by value, never a word.
-/// DC-14: a constant-pattern match's class, the answer decompose's effects read (`effects::quiet_pattern`: the pattern is
-/// read there without the bake log), with the server's own regex facts (`gravity_fn::collation::regex_compiles`, as
-/// `RelcacheFacts` answers it). The collation's own answers (`coll != 0`, `bytes_eq`) are not read here: the caller keys
-/// `inputcollid` (and the database), so they never split one key. A front entry over a good pattern is never hit by a
-/// statement whose pattern raises, and LIKE over another good literal still hits it. None: no constant-pattern match.
+/// A whole qual that is a boolean Const (`WHERE false`, a Result's one-time gate) decides whether its node yields rows at
+/// all, and the lowering reads it: keyed by value, never a word. DC-14: a constant-pattern match's class, the answer
+/// decompose's effects read (`effects::quiet_pattern`), with the server's own regex facts (`regex_compiles`): a good
+/// pattern's entry is never hit by a statement whose pattern raises. None: no constant-pattern match.
 fn pattern_class(funcid: u32, args: &NodeList<'_>, coll: u32) -> Option<bool> {
     use gravity_decompose::effects::{pattern_good, pattern_operand, Pattern};
     let (form, pat) = pattern_operand(funcid, args)?;
@@ -337,29 +333,6 @@ fn alias(arena: ArenaRef, nodes: &[Node<'_>], tables: &[(u32, u32)], h: &mut Lan
         AliasPut::Share(v) => v.hash(h),
     });
 }
-
-/// Which literals of the walk are equal: decompose compares expressions (two arms' output lists, a DISTINCT's arguments,
-/// window functions, an order's keys), and where only their literals differ the graph hangs on that. Each literal with an
-/// equal one before it, by value alone: a compare across types converts one side.
-fn equals(lits: &mut ArenaVec<Node<'_>>, h: &mut Lane) {
-    let value = |n: &Node<'_>| n.as_const().map(|k| if k.constbyval { (k.constvalue.as_u64(), &[][..]) } else { (0, super::raw::image(k).unwrap_or_default()) });
-    if lits.len() > EQUALS_BY_PAIRS {
-        // the walk's order is part of what is put, so the positions go along with the sort
-        let mut at: Vec<(Option<(u64, &[u8])>, usize)> = lits.iter().enumerate().map(|(i, n)| (value(n), i)).collect(); // alloc: Cold
-        at.sort_unstable();
-        at.windows(2).filter(|w| w[0].0 == w[1].0).for_each(|w| (w[0].1, w[1].1).hash(h));
-        return;
-    }
-    for i in 1..lits.len() {
-        let v = value(&lits[i]);
-        if let Some(j) = (0..i).rev().find(|&j| value(&lits[j]) == v) {
-            (j, i).hash(h);
-        }
-    }
-}
-
-/// Up to this many literals `equals` compares each with those before it.
-const EQUALS_BY_PAIRS: usize = 32;
 
 /// The front walk's node positions by address, as `file` and `derived_at` look them up. D4449: a table where no
 /// address repeats (the one position the binary search found), else the sorted (address, position) list (D3615 (a)) and
@@ -630,11 +603,9 @@ impl<'p> W<'_, 'p> {
             T_IndexOnlyScan => {
                 let s = n.as_index_only_scan()?;
                 self.put((s.scan.scanrelid, s.indexid, s.indexorderdir));
-                // an order-free reader's index-only walk may be read as a range (decompose closure.rs `index_only_full`,
-                // through `index_morsel`'s estimate test) or, in a session with workers, as the pool's leaf walk
-                // (`index_only_leaves`, the wide class's test): the test of the session's class (the class is in the key,
-                // D3047); past it, the predicted rows are kept beside the key (`Front::morsel`, D3104): a variant is hit only
-                // by equal rows (neither form is the morsel's)
+                // an order-free reader's index-only walk may be read as a range (decompose closure.rs `index_only_full`) or, in a
+                // session with workers, as the pool's leaf walk (`index_only_leaves`): the test of the session's class (in the key,
+                // D3047); past it, the predicted rows are kept beside the key (`Front::morsel`, D3104)
                 let wide = self.serial == Some(false);
                 let min = if wide { gravity_program::cost::INDEX_MORSEL_MIN_ROWS_WIDE } else { gravity_program::cost::INDEX_MORSEL_MIN_ROWS };
                 let morsel = p.plan_rows >= min;
@@ -1040,10 +1011,7 @@ impl<'p> W<'_, 'p> {
             }
             T_Const => {
                 let k = n.as_const()?;
-                // a literal no pass compares with another: a VALUES row's, or a bare output column of these nodes (a
-                // single-row INSERT's values)
-                let lone = self.site.plan == T_ValuesScan || parent == T_TargetEntry && matches!(self.site.plan, T_Result | T_IndexScan | T_IndexOnlyScan | T_BitmapHeapScan | T_TidScan | T_ModifyTable);
-                if !k.constisnull && !lone {
+                if !k.constisnull && !equals::lone(self.site.plan, parent) {
                     self.lits.push(n);
                 }
                 self.put((k.consttype, k.consttypmod, k.constcollid, k.constlen, k.constisnull, k.constbyval));
@@ -1633,8 +1601,7 @@ pub fn moved_hold(guards: &[gravity_lower::inputs::key::EstGuard], m: &Moved, st
     use gravity_lower::inputs::key::{Est, NOT_LIT};
     guards.iter().filter(|g| g.lit == NOT_LIT).all(|g| match g.est {
         Est::Rows => m.rows.iter().find(|(p, _)| *p == g.pipeline).is_none_or(|&(_, r)| (g.decide)(r, &g.args) == g.want),
-        Est::Build => true,
-        Est::Pair => true,
+        Est::Build | Est::Pair => true,
         Est::EndRate => m.rates.iter().find(|(p, _)| *p == g.pipeline).is_some_and(|(_, ids)| (g.decide)(gravity_decompose::ops::agg::end_rate_over(stmt, ids.iter().copied()), &g.args) == g.want),
     })
 }

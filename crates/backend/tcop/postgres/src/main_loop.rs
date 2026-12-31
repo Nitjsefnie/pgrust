@@ -892,8 +892,7 @@ fn postgres_main_inner(dbname: &str, username: &str) -> PgResult<()> {
     crate::reset_session_statics();
 
     crate::install_thread_signal_handlers();
-    // memledger `unattr`: the in-server unattributed check is process-wide and off unless PGRUST_MEMLEDGER_UNATTR=1 (each
-    // backend's start turns it on, never off)
+    // memledger `unattr`: the unattributed check is process-wide, off unless PGRUST_MEMLEDGER_UNATTR=1
     if std::env::var_os("PGRUST_MEMLEDGER_UNATTR").is_some_and(|v| v == "1") {
         memledger::unattr::set(true);
     }
@@ -903,7 +902,7 @@ fn postgres_main_inner(dbname: &str, username: &str) -> PgResult<()> {
     mcx::governor::set_exempt_probe(|| init_small::globals::CritSectionCount() > 0);
     mcx::governor::set_sleep_probe(block_gate_may_sleep);
     mcx::governor::set_interrupt_probe(block_gate_interrupted);
-    stack_depth::set_memory_probe(mcx::governor::recursion_room);
+    stack_depth::memory::set_memory_probe(mcx::governor::recursion::room);
 
     timeout_seams::initialize_timeouts::call(); /* establishes SIGALRM handler */
 

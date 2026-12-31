@@ -871,10 +871,8 @@ fn identity_unit(funcid: u32) -> Option<i64> {
     }
 }
 
-/// `identity`'s test of `x op k` (`k` on the right): `Some(true)` when `k` is the operator's unit, `Some(false)` when only
-/// `k`'s value keeps it, `None` when the shape never matches (another operator, a NULL or non-constant `k`). `func` is the
-/// function of that spelling: `o`'s own, or its commutator's where `commute` swaps the operands (`0 + b` over an int4 and
-/// an int8 is int48pl as written and int84pl as `b + 0`).
+/// `identity`'s test of `x op k`: `Some(true)` when `k` is the unit, `Some(false)` when only `k`'s value keeps it, `None`
+/// when the shape never matches. `func`: that spelling's function, `o`'s commutator's where `commute` swaps the operands.
 fn identity_shape(o: &OpExpr<'_>, func: u32, x: Node<'_>, k: Node<'_>) -> Option<bool> {
     let k = k.as_const().filter(|k| !k.constisnull)?;
     let unit = identity_unit(func)?;

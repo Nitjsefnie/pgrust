@@ -13,7 +13,7 @@
 //! (`IR_WORDS`), on the same ratchet.
 //!
 //! Lives in gravity_lint (INFRA-VELOCITY 09-24; moved from exec/tests): push-check's lint stage runs `cargo test -p
-//! gravity_lint` on every M1 landing, while exec's tests ran in no gate (T0 picks the touched crates only, no reverse deps),
+//! gravity_lint` on every M1 landing, while exec's tests ran in no gate (T0 picks the touched crates only),
 //! so a new read in lowerv4 (c0ea8ee8cf3, rep/varlena/cmp_num.rs) landed red. Workspace-wide source lints belong here.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

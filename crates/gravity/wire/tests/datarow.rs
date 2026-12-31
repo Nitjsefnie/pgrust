@@ -1,9 +1,10 @@
+#[path = "datarow/nul.rs"]
+mod nul;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use datum::varlena::set_varsize_4b;
 use datum::Datum;
@@ -23,7 +24,6 @@ use types_slot::{SlotData, TupleSlotKind, TupleTableSlot, VirtualTupleTableSlot}
 use types_tuple::{CompactAttribute, FormData_pg_attribute, NameData, TupleDescData, TYPALIGN_INT};
 
 struct Counting;
-
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 static TRACKED: AtomicUsize = AtomicUsize::new(0);
 
@@ -621,28 +621,6 @@ fn datarow(texts: &[Option<&[u8]>]) -> (u8, Vec<u8>) {
         }
     }
     (b'D', want)
-}
-
-/// A text value ends at its first zero byte, wherever it stands: PostgreSQL's output function hands on a cstring (an empty
-/// `"char"` cast to a bpchar is one zero byte).
-#[test]
-fn a_text_value_ends_at_its_first_zero_byte() {
-    install();
-    CONVERT.with(|c| c.set(false));
-    TEXT_VARLENA.with(|c| c.set(true));
-    let p = numeric_program(&[OutCol::new("t", TEXTOID, -1, -1, false)]);
-    let mut node = WireNode::new();
-    node.prepare(&p, None).unwrap();
-    take_sent();
-    let texts: [&[u8]; 7] = [b"\0", b"\0x", b"x\0", b"abcdefgh\0", b"abc\0efghijkl", b"\x01\x80\xff\x7f\x01\x80\xff\x7f", b""];
-    for t in texts {
-        let mut image = vec![((t.len() as u8 + 1) << 1) | 1];
-        image.extend_from_slice(t);
-        node.send_rows(&[image.as_ptr() as u64], &[0], 1).unwrap();
-        let end = t.iter().position(|&b| b == 0).unwrap_or(t.len());
-        assert_eq!(take_sent(), [datarow(&[Some(&t[..end])])], "{t:?}");
-    }
-    TEXT_VARLENA.with(|c| c.set(false));
 }
 
 /// V4R-29 num render: a text-format numeric column is PostgreSQL's text byte for byte, framed (`send_rows`) and per row (`send_row`), with a

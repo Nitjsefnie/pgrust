@@ -713,14 +713,12 @@ fn check_log_of_query_needs_a_statement_in_flight() {
     config::set_log_min_error_statement(ERROR);
     clear_retired_debug_query_string();
     assert!(!check_log_of_query(&PgError::error("boom")));
-
     let q = String::from("select 1/0");
     let scope = debug_query_string_scope(&q);
     assert!(check_log_of_query(&PgError::error("boom")));
     assert!(!check_log_of_query(&PgError::warning("below log_min_error_statement")));
     assert!(!check_log_of_query(&PgError::error("hidden").with_hide_statement(true)));
-    let own = elog_own(ERROR, "the server's own").unwrap_err();
-    assert!(own.hide_context && !check_log_of_query(&own), "a line of the server's own holds no client's statement");
+    assert!(elog_own(ERROR, "own").is_err_and(|e| e.hide_context && !check_log_of_query(&e)));
     drop(scope);
     assert!(check_log_of_query(&PgError::error("reported after the frame unwound")));
     clear_retired_debug_query_string();
