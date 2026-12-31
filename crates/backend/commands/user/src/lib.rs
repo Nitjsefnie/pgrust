@@ -1,6 +1,5 @@
-//! user.c. Password verifiers are live: PASSWORD <string> is encrypted via
-//! crypt::encrypt_password (SCRAM-SHA-256/MD5 per password_encryption);
-//! PASSWORD NULL and the empty-password NOTICE path (CVE-2017-7546) work too.
+//! user.c. Password verifiers are live: PASSWORD <string> is encrypted via crypt::encrypt_password (SCRAM-SHA-256/MD5
+//! per password_encryption); PASSWORD NULL and the empty-password NOTICE path (CVE-2017-7546) work too.
 
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
@@ -114,14 +113,11 @@ fn err(msg: String, sqlstate: SqlState) -> Box<PgError> {
     Box::new(PgError::error(msg).with_sqlstate(sqlstate))
 }
 
-// check_password_hook (user.h:25, user.c:70): CreateRole (user.c:398) and
-// AlterRole (user.c:848) hand a supplied password to the loaded modules
-// (contrib/passwordcheck) before storing it. C chains consumers by hand —
-// each _PG_init saves the previous pointer and calls it from its own hook —
-// so the per-backend chain is explicit here and runs newest-first, C's chain
-// order. Installation happens at LOAD time and is backend-local, as the
-// forked backend's static is; the slot is classified in the session TLS
-// census (backend/access/session tests).
+// check_password_hook (user.h:25, user.c:70): CreateRole (user.c:398) and AlterRole (user.c:848) hand a supplied
+// password to the loaded modules (contrib/passwordcheck) before storing it. C chains consumers by hand — each _PG_init
+// saves the previous pointer and calls it from its own hook — so the per-backend chain is explicit here and runs
+// newest-first, C's chain order. Installation happens at LOAD time and is backend-local, as the forked backend's static
+// is; the slot is classified in the session TLS census (backend/access/session tests).
 pub type CheckPasswordHook =
     fn(Mcx<'_>, &str, &str, crypt::PasswordType, Datum, bool) -> PgResult<()>;
 
@@ -131,7 +127,13 @@ thread_local! {
 
 // `check_password_hook = my_hook` in a module's _PG_init.
 pub fn install_check_password_hook(hook: CheckPasswordHook) {
-    CHECK_PASSWORD_HOOKS.with(|h| h.borrow_mut().push(hook));
+    CHECK_PASSWORD_HOOKS.with(|h| {
+        let mut hooks = h.borrow_mut();
+        // a reused thread has it already
+        if !hooks.iter().any(|&f| core::ptr::fn_addr_eq(f, hook)) {
+            hooks.push(hook);
+        }
+    });
 }
 
 // `check_password_hook != NULL`.
@@ -139,10 +141,9 @@ pub fn check_password_hook_installed() -> bool {
     CHECK_PASSWORD_HOOKS.with(|h| !h.borrow().is_empty())
 }
 
-// `(*check_password_hook)(username, password, get_password_type(password),
-// validUntil_datum, validUntil_null)`: the newest module's hook runs first
-// and reaches the older ones through the chain; the first error stops it,
-// as C's ereport(ERROR) longjmps out of the chain.
+// `(*check_password_hook)(username, password, get_password_type(password), validUntil_datum, validUntil_null)`: the
+// newest module's hook runs first and reaches the older ones through the chain; the first error stops it, as C's
+// ereport(ERROR) longjmps out of the chain.
 fn run_check_password_hook(
     mcx: Mcx<'_>,
     username: &str,
@@ -158,9 +159,8 @@ fn run_check_password_hook(
     Ok(())
 }
 
-// binary_upgrade_next_pg_authid_oid (user.c): set-once, consume-once
-// pg_authid.oid override used by CreateRole in binary upgrade mode
-// (pg_largeobject_metadata contains pg_authid.oid's).
+// binary_upgrade_next_pg_authid_oid (user.c): set-once, consume-once pg_authid.oid override used by CreateRole in
+// binary upgrade mode (pg_largeobject_metadata contains pg_authid.oid's).
 thread_local! {
     static NEXT_PG_AUTHID_OID: Cell<Oid> = const { Cell::new(InvalidOid) };
 }

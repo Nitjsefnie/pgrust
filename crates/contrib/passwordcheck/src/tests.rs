@@ -53,3 +53,27 @@ fn min_password_length_cell_feeds_the_hook() {
     set_min_password_length(8);
     assert!(check_plaintext("pc_test", "Aa123456", min_password_length()).is_ok());
 }
+
+/// Under shared_preload_libraries `_PG_init` runs on the postmaster's thread alone.
+#[test]
+fn a_preloaded_module_checks_in_every_session() {
+    init_seams();
+    dfmgr::register_builtin_library(dfmgr::BuiltinLibraryEntry { name: LIBRARY, lookup, pg_init: None });
+    dfmgr::load_file("/lib/passwordcheck", false).unwrap();
+    let preloaded = dfmgr::file_list_snapshot();
+    let session = move || {
+        let root = mcx::session_root("passwordcheck-test");
+        let weak = |pw: &str| {
+            check_password(root.mcx(), "u", pw, crypt::PasswordType::Plaintext, Datum::null(), true).is_err()
+        };
+        assert!(!user::check_password_hook_installed() && !weak("abc"));
+        dfmgr::file_list_inherit(&preloaded);
+        assert!(user::check_password_hook_installed() && weak("abc") && !weak("abcdefg1"));
+        set_min_password_length(12);
+        assert!(weak("abcdefg1"));
+        dfmgr::reset_for_thread_reuse();
+        assert!(!weak("abc"));
+    };
+    std::thread::spawn(session.clone()).join().unwrap();
+    std::thread::spawn(session).join().unwrap();
+}

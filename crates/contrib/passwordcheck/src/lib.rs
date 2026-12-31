@@ -9,8 +9,6 @@
 
 mod settings;
 
-use core::sync::atomic::{AtomicI32, Ordering};
-
 use datum::Datum;
 use mcx::Mcx;
 use types_error::{PgError, PgResult, ERRCODE_INVALID_PARAMETER_VALUE};
@@ -18,23 +16,14 @@ use types_fmgr::PGFunction;
 
 const LIBRARY: &str = "passwordcheck";
 
-// passwordcheck.c:37 `static int min_password_length = 8`.
-static MIN_PASSWORD_LENGTH: AtomicI32 = AtomicI32::new(8);
+guc_tables::session_guc_cluster!(PwcGucs, PWC_GUCS: (length_cell, i32, min_password_length, set_min_password_length, 8),);
 
 fn invalid(msg: &str) -> Box<PgError> {
     Box::new(PgError::error(msg.to_string()).with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE))
 }
 
-fn min_password_length() -> i32 {
-    MIN_PASSWORD_LENGTH.load(Ordering::Relaxed)
-}
-
-fn set_min_password_length(v: i32) {
-    MIN_PASSWORD_LENGTH.store(v, Ordering::Relaxed);
-}
-
-/// `check_password` (passwordcheck.c:44-131). The previous-hook call at the
-/// top of C's function is the chain commands/user runs explicitly.
+/// `check_password` (passwordcheck.c:44-131); commands/user runs C's chain of
+/// hooks. An earlier session's hook stays on the thread, so it looks whether its own loaded the module.
 pub fn check_password(
     mcx: Mcx<'_>,
     username: &str,
@@ -43,6 +32,9 @@ pub fn check_password(
     _validuntil_time: Datum,
     _validuntil_null: bool,
 ) -> PgResult<()> {
+    if !dfmgr::is_loaded(LIBRARY) {
+        return Ok(());
+    }
     if password_type != crypt::PasswordType::Plaintext {
         // Encrypted: only username = password can be caught (guessing).
         let mut logdetail = None;
@@ -109,6 +101,10 @@ fn pg_init() -> PgResult<()> {
         guc::DefineCustomVariable(setting)?;
     }
     guc::MarkGUCPrefixReserved("passwordcheck");
+    install_hook()
+}
+
+fn install_hook() -> PgResult<()> {
     user::install_check_password_hook(check_password);
     Ok(())
 }
@@ -123,6 +119,7 @@ pub fn init_seams() {
         lookup,
         pg_init: Some(pg_init),
     });
+    dfmgr::register_backend_init(LIBRARY, install_hook);
 }
 
 #[cfg(test)]
