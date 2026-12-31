@@ -634,3 +634,4 @@ test: stacked-lookups
 test: pgrc-own-handler
 test: refused-once
 test: planner-error-keeps-session
+test: limit-stops-partitions

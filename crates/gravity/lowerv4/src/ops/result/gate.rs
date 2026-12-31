@@ -393,6 +393,8 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
                     }
                     g.or_else(|| (!masked).then(|| gate(px, q, j))).map(Check::Gate)
                 }
+                // a nest's inner filled ahead of its first re-open
+                Op::Gate(n) if !masked && !qual_calls(gx, *n) && crate::rerun::union_arms::feeds_nest(gx, k, q, j) && held(&gx.graph, k, *n) && !waits(gx, k, *n) => Some(Check::Gate(gate(px, q, j))),
                 _ => None,
             };
             checks.extend_in(check);

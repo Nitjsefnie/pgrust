@@ -1,0 +1,158 @@
+Parsed test spec with 1 sessions
+
+starting permutation: plans rows raise bound
+step plans: 
+  explain (analyze, costs off, timing off, summary off, buffers off) select p.id, d.n from ls_p p join ls_d d on d.id = p.k order by p.id desc limit 3;
+  explain (analyze, costs off, timing off, summary off, buffers off) select p.id, d.n from ls_p p left join ls_d d on d.id = p.k where p.id < 5000 order by p.id desc limit 3 offset 2;
+  explain (analyze, costs off, timing off, summary off, buffers off) select id, (select n from ls_d d where d.id = p.k) from ls_p p order by p.id limit 3;
+  explain (analyze, costs off, timing off, summary off, buffers off) select id from ls_p p where exists (select from ls_d d where d.id = p.k and d.n <> p.t) order by p.id desc limit 3;
+
+QUERY PLAN                                                                                      
+------------------------------------------------------------------------------------------------
+Limit (actual rows=3.00 loops=1)                                                                
+  ->  Nested Loop (actual rows=3.00 loops=1)                                                    
+        ->  Append (actual rows=3.00 loops=1)                                                   
+              ->  Index Scan Backward using ls_p3_id_idx on ls_p3 p_3 (actual rows=3.00 loops=1)
+                    Index Searches: 1                                                           
+              ->  Index Scan Backward using ls_p2_id_idx on ls_p2 p_2 (never executed)          
+                    Index Searches: 0                                                           
+              ->  Index Scan Backward using ls_p1_id_idx on ls_p1 p_1 (never executed)          
+                    Index Searches: 0                                                           
+        ->  Index Scan using ls_d_id_idx on ls_d d (actual rows=1.00 loops=3)                   
+              Index Cond: (id = p.k)                                                            
+              Index Searches: 3                                                                 
+(12 rows)
+
+QUERY PLAN                                                                                      
+------------------------------------------------------------------------------------------------
+Limit (actual rows=3.00 loops=1)                                                                
+  ->  Nested Loop Left Join (actual rows=5.00 loops=1)                                          
+        ->  Append (actual rows=5.00 loops=1)                                                   
+              ->  Index Scan Backward using ls_p3_id_idx on ls_p3 p_3 (actual rows=5.00 loops=1)
+                    Index Cond: (id < 5000)                                                     
+                    Index Searches: 1                                                           
+              ->  Index Scan Backward using ls_p2_id_idx on ls_p2 p_2 (never executed)          
+                    Index Cond: (id < 5000)                                                     
+                    Index Searches: 0                                                           
+              ->  Index Scan Backward using ls_p1_id_idx on ls_p1 p_1 (never executed)          
+                    Index Cond: (id < 5000)                                                     
+                    Index Searches: 0                                                           
+        ->  Index Scan using ls_d_id_idx on ls_d d (actual rows=1.00 loops=5)                   
+              Index Cond: (id = p.k)                                                            
+              Index Searches: 5                                                                 
+(15 rows)
+
+QUERY PLAN                                                                             
+---------------------------------------------------------------------------------------
+Limit (actual rows=3.00 loops=1)                                                       
+  ->  Result (actual rows=3.00 loops=1)                                                
+        ->  Append (actual rows=3.00 loops=1)                                          
+              ->  Index Scan using ls_p1_id_idx on ls_p1 p_1 (actual rows=3.00 loops=1)
+                    Index Searches: 1                                                  
+              ->  Index Scan using ls_p2_id_idx on ls_p2 p_2 (never executed)          
+                    Index Searches: 0                                                  
+              ->  Index Scan using ls_p3_id_idx on ls_p3 p_3 (never executed)          
+                    Index Searches: 0                                                  
+        SubPlan 1                                                                      
+          ->  Index Scan using ls_d_id_idx on ls_d d (actual rows=1.00 loops=3)        
+                Index Cond: (id = p.k)                                                 
+                Index Searches: 3                                                      
+(13 rows)
+
+QUERY PLAN                                                                                      
+------------------------------------------------------------------------------------------------
+Limit (actual rows=3.00 loops=1)                                                                
+  ->  Nested Loop (actual rows=3.00 loops=1)                                                    
+        ->  Append (actual rows=3.00 loops=1)                                                   
+              ->  Index Scan Backward using ls_p3_id_idx on ls_p3 p_3 (actual rows=3.00 loops=1)
+                    Index Searches: 1                                                           
+              ->  Index Scan Backward using ls_p2_id_idx on ls_p2 p_2 (never executed)          
+                    Index Searches: 0                                                           
+              ->  Index Scan Backward using ls_p1_id_idx on ls_p1 p_1 (never executed)          
+                    Index Searches: 0                                                           
+        ->  Index Scan using ls_d_id_idx on ls_d d (actual rows=1.00 loops=3)                   
+              Index Cond: (id = p.k)                                                            
+              Filter: (n <> p.t)                                                                
+              Index Searches: 3                                                                 
+(13 rows)
+
+step rows: 
+  select p.id, p.t, d.n from ls_p p join ls_d d on d.id = p.k order by p.id desc limit 3;
+  select p.id, p.t, d.n from ls_p p join ls_d d on d.id = p.k order by p.id limit 4 offset 1997;
+  select count(*), min(id), max(id), md5(string_agg(t || n, ',')) from (select p.id, p.t, d.n from ls_p p join ls_d d on d.id = p.k order by p.id desc limit 4500) s;
+  select p.id, d.n from ls_p p join ls_d d on d.id = p.k order by p.id limit 0;
+  select p.id, d.n from ls_p p join ls_d d on d.id = p.k where p.id >= (select b from ls_b) order by p.id limit 2;
+  select p.id, (select n from ls_d d where d.id = p.k) from ls_p p order by p.id desc limit 2;
+
+  id|t    |n   
+----+-----+----
+6000|x6000|n0  
+5999|x5999|n499
+5998|x5998|n498
+(3 rows)
+
+  id|t    |n   
+----+-----+----
+1998|x1998|n498
+1999|x1999|n499
+2000|x2000|n0  
+2001|x2001|n1  
+(4 rows)
+
+count| min| max|md5                             
+-----+----+----+--------------------------------
+ 4500|1501|6000|b01d23ef96d7ac5261ee9fb90b034abc
+(1 row)
+
+id|n
+--+-
+(0 rows)
+
+  id|n  
+----+---
+4010|n10
+4011|n11
+(2 rows)
+
+  id|n   
+----+----
+6000|n0  
+5999|n499
+(2 rows)
+
+step raise: 
+  select p.id, d.n from ls_p p join ls_d d on d.id = p.k where 10 / (p.id - 3000) is not null order by p.id desc limit 2;
+  select p.id, d.n from ls_p p join ls_d d on d.id = p.k where 10 / (p.id - 3000) is not null order by p.id desc limit 3200;
+
+  id|n   
+----+----
+6000|n0  
+5999|n499
+(2 rows)
+
+ERROR:  division by zero
+step bound: 
+  prepare q(int) as select p.id, d.n from ls_p p join ls_d d on d.id = p.k order by p.id limit $1;
+  set plan_cache_mode = force_generic_plan;
+  execute q(2); execute q(0); select count(*) from ls_p; execute q(1);
+
+id|n 
+--+--
+ 1|n1
+ 2|n2
+(2 rows)
+
+id|n
+--+-
+(0 rows)
+
+count
+-----
+ 6000
+(1 row)
+
+id|n 
+--+--
+ 1|n1
+(1 row)
+

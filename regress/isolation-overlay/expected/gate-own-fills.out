@@ -146,3 +146,40 @@ id|exists
 12|f     
 (12 rows)
 
+
+starting permutation: filled
+step filled: 
+ SET enable_hashjoin = off; SET enable_mergejoin = off;
+ SELECT count(*) FROM gf_t a JOIN gf_w b ON b.g = a.g AND b.g = (SELECT max(1 / (c.g - c.g)) FROM gf_t c WHERE c.id + 0 = b.g) WHERE NOT EXISTS (SELECT FROM gf_o);
+ EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF, BUFFERS OFF) SELECT count(*) FROM gf_t a JOIN gf_w b ON b.g = a.g AND b.g = (SELECT max(c.g) FROM gf_t c WHERE c.id + 0 = b.g) WHERE NOT EXISTS (SELECT FROM gf_o);
+ SELECT count(*) FROM gf_t a JOIN gf_w b ON b.g = a.g AND b.g = (SELECT max(c.g) FROM gf_t c WHERE c.id + 0 = b.g) WHERE EXISTS (SELECT FROM gf_o);
+
+count
+-----
+    0
+(1 row)
+
+QUERY PLAN                                                               
+-------------------------------------------------------------------------
+Aggregate (actual rows=1.00 loops=1)                                     
+  InitPlan 2                                                             
+    ->  Seq Scan on gf_o (actual rows=1.00 loops=1)                      
+  ->  Result (actual rows=0.00 loops=1)                                  
+        One-Time Filter: (NOT (InitPlan 2).col1)                         
+        ->  Nested Loop (never executed)                                 
+              Join Filter: (a.g = b.g)                                   
+              ->  Seq Scan on gf_t a (never executed)                    
+              ->  Materialize (never executed)                           
+                    ->  Seq Scan on gf_w b (never executed)              
+                          Filter: (g = (SubPlan 1))                      
+                          SubPlan 1                                      
+                            ->  Aggregate (never executed)               
+                                  ->  Seq Scan on gf_t c (never executed)
+                                        Filter: ((id + 0) = b.g)         
+(15 rows)
+
+count
+-----
+ 4500
+(1 row)
+

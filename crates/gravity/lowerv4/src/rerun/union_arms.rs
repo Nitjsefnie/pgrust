@@ -320,10 +320,13 @@ pub(crate) fn pulled_arm(gx: &Gx<'_, '_>, k: usize) -> bool {
 /// pruning none or an initial one (each child's skip bit read before its open, `pull_skips`), no rerun set re-runs the
 /// emit or the window, and nothing in the statement writes or locks rows. Any other union keeps the record and the mark.
 /// Decided from the graph alone (graph.rs `source_kind` asks it): `admit`'s rule A is read in its widest form (every
-/// LIMIT's check held), so a union it may take keeps its form.
+/// LIMIT's check held), so a union it may take keeps its form. An emit with a LIMIT of its own (`limited`) reads its arms
+/// so in every statement and whatever they raise: PostgreSQL's Append stops with the Limit, where the record would hold
+/// every row of every arm first.
 pub(crate) fn arms_read(gx: &Gx<'_, '_>, e: usize) -> bool {
     let ps = gx.pipelines();
-    if !gx.graph.partial || e >= ps.len() || crate::pipes::inner_union(gx, e).is_some() || pulled(gx, e) || refill_of(gx, e).is_some() {
+    let limited = ps.get(e).is_some_and(limited);
+    if !(gx.graph.partial || limited) || e >= ps.len() || crate::pipes::inner_union(gx, e).is_some() || pulled(gx, e) || refill_of(gx, e).is_some() {
         return false;
     }
     let Some((slot, _)) = union_of(&ps[e]) else { return false };
@@ -331,6 +334,13 @@ pub(crate) fn arms_read(gx: &Gx<'_, '_>, e: usize) -> bool {
     let rerun = gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(e as u16)));
     if feeds.is_empty() || rerun || held(gx, slot, e, &feeds) || union_prune(&ps[e]).is_some_and(|(d, children)| d.exec || feeds.len() != children as usize) {
         return false;
+    }
+    let fit = || {
+        let mut types = feeds.iter().map(|&f| crate::rerun::inner_arms::arm_fits(gx, f));
+        types.next().flatten().is_some_and(|first| types.all(|t| t.as_ref() == Some(&first)))
+    };
+    if limited {
+        return fit();
     }
     // the emit's rows leave as they are made: at the root, through a CTE's store its pull fills, or (b) into the partition
     // buffer of rule C's top window, whose fill the window's spool pulls (ops/window/lower.rs `streaming_fill`)
@@ -343,12 +353,12 @@ pub(crate) fn arms_read(gx: &Gx<'_, '_>, e: usize) -> bool {
     };
     let others = unconditional(gx, e, &mut |_: Ask<'_>| true) || hashed(gx, e) || crate::rerun::union_join_arms::arms_take(gx, &feeds).is_some()
         || crate::rerun::union_reads::spool_read(gx, e) || crate::rerun::spool::arm_fill::whole_union(gx, e);
-    if !pulls || others || !rule {
-        return false;
-    }
-    let mut types = feeds.iter().map(|&f| crate::rerun::inner_arms::arm_fits(gx, f));
-    let Some(Some(first)) = types.next() else { return false };
-    types.all(|t| t.as_ref() == Some(&first))
+    pulls && !others && rule && fit()
+}
+
+/// A settled union's emit `p` stops at a LIMIT of its own pipeline.
+fn limited(p: &PipelineNode<'_>) -> bool {
+    p.ops.iter().any(|op| crate::graph::step_kind(op) == KindId::StepLimit)
 }
 
 /// Feed `f`'s union fills the partition buffer of a top window that capped every arm (decompose `WindowDesc::arms_capped`):
@@ -497,8 +507,9 @@ fn admit(gx: &Gx<'_, '_>, arena: ArenaRef, k: usize, slot: Option<u8>, node: i32
         shape(node, KEPT_UNION);
     }
     let feeds = crate::rerun::union_join_arms::feeds(gx, emit, slot);
-    // G2(e), S1u: the Material's reader pulls the arms as PostgreSQL's Material pulls its Append (no arm runs ahead)
-    if pulled(gx, emit) {
+    // G2(e), S1u: the Material's reader pulls the arms as PostgreSQL's Material pulls its Append (no arm runs ahead), or
+    // the emit does (`arms_read`)
+    if pulled(gx, emit) || arms_read(gx, emit) {
         return (emit, feeds, false);
     }
     // an initial pruning (PostgreSQL's ExecInitAppend, decided once per execution) leaves whole children out: with one
@@ -1009,6 +1020,24 @@ pub(crate) fn with_stream_arms(gx: &Gx<'_, '_>, q: usize, group: &mut PgVec<'_, 
     with_arms(gx, group);
 }
 
+/// Whether `group`, what feeds pipeline `q`, holds `k` and is read by nothing but itself and `q`.
+fn alone(gx: &Gx<'_, '_>, k: usize, q: usize, group: &[usize]) -> bool {
+    let ps = gx.pipelines();
+    let reads = |c: usize, x: usize| ps[c].desc.consumes.iter().any(|&s| gx.life_of(c, s).is_some_and(|l| l.0 as usize == x));
+    group.contains(&k) && group.iter().all(|&x| (0..ps.len()).all(|c| c == q || group.contains(&c) || !reads(c, x)))
+}
+
+/// Whether graph pipeline `k`, which no rerun set runs, feeds the inner of a nest below op `j` of pipeline `q` and nothing
+/// else: PostgreSQL opens neither where a one-time gate at `j` is false (result/gate.rs `limit_feeder`).
+pub(crate) fn feeds_nest(gx: &Gx<'_, '_>, k: usize, q: usize, j: usize) -> bool {
+    let inner = gx.pipelines()[q].ops[..j].iter().filter_map(|op| match op {
+        Op::Join(JoinDesc::Nest { inner, .. }) => Some(inner),
+        _ => None,
+    });
+    let slots = inner.flat_map(|p| p.desc.consumes.iter().copied().chain(if let Source::Breaker { slot } = p.source { Some(slot) } else { None }));
+    !gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(k as u16))) && alone(gx, k, q, &crate::ops::hashjoin::build_class::feed(gx, q, slots))
+}
+
 /// Whether graph pipeline `k` feeds pipeline `q`'s input below op `j` alone: through `q`'s breaker source or a join of
 /// `q`'s before `j` (another op's slot is not counted), transitively, every pipeline on the way read by no pipeline outside
 /// them and `q`. D1921: a Drain's `matches` (the probe pipeline's spool) is the join's too: the build is read by the probe
@@ -1020,7 +1049,7 @@ pub(crate) fn with_stream_arms(gx: &Gx<'_, '_>, q: usize, group: &mut PgVec<'_, 
 /// empty grouping sets' arms over one spool walk under a bare LIMIT). The feeder checks' one predicate (result/gate.rs
 /// `limit_feeder`; `full_feed`, `full_fed`: one home for them).
 pub(crate) fn feeds_alone(gx: &Gx<'_, '_>, k: usize, q: usize, j: usize, arms: bool) -> bool {
-    let (qp, n) = (&gx.pipelines()[q], gx.pipelines().len());
+    let qp = &gx.pipelines()[q];
     let src = if let Source::Breaker { slot } = qp.source { Some(slot) } else { None };
     let joins = qp.ops[..j].iter().filter_map(|op| match op {
         Op::Join(JoinDesc::Probe { slot, .. } | JoinDesc::Merge { slot, .. } | JoinDesc::Drain { matches: slot, .. }) => Some(*slot),
@@ -1030,16 +1059,14 @@ pub(crate) fn feeds_alone(gx: &Gx<'_, '_>, k: usize, q: usize, j: usize, arms: b
     if arms {
         with_arms(gx, &mut group);
     }
-    let reads = |c: usize, x: usize| gx.pipelines()[c].desc.consumes.iter().any(|&s| gx.life_of(c, s).is_some_and(|l| l.0 as usize == x));
-    let alone = |group: &[usize]| group.contains(&k) && group.iter().all(|&x| (0..n).all(|c| c == q || group.contains(&c) || !reads(c, x)));
-    let first = alone(&group);
+    let first = alone(gx, k, q, &group);
     if first || !arms || !qp.ops[..j].iter().any(crate::graph::is_arm) {
         return first;
     }
     // the streamed union's other arms (one count: a zero one pulls none) and their feeders, tried only when `q`'s own do
     // not stand alone, so a feeder another arm shares with a pipeline outside the union keeps the verdict it had
     with_stream_arms(gx, q, &mut group);
-    alone(&group)
+    alone(gx, k, q, &group)
 }
 
 /// D1753 / D1752: the check result/gate.rs's `Check::Full` makes (`full_feed`): the union's plan node, the LIMIT op's
