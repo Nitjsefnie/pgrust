@@ -619,3 +619,4 @@ test: pulled-window-store
 test: select-by-rows
 test: write-by-rows
 test: recheck-subplans
+test: session-holds-no-statements

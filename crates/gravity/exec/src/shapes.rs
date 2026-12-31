@@ -87,8 +87,8 @@ pub struct Admitted {
     pub roads: gravity_hosts::ops::scan::am_rows::Roads,
     /// D3865: what the admission alone decides, worked out at its first execution and kept with it (runner `AdmitMemo`).
     pub(crate) memo: crate::runner::AdmitMemo,
-    /// D3881: the admission context of the freed deep level it was admitted at (admit `kept`), held while it lives; last,
-    /// so it drops after every field placed in it.
+    /// The context it was admitted in (`Backend::admission_root`), held while it lives; last, so it drops after every field
+    /// placed in it.
     pub keep: Option<std::rc::Rc<gravity_driver::mem::root::Root>>,
     /// D3865 L5: an identity admission's plan copy context (admit/entry `identity_copy`: `pstmt` is that copy), shared
     /// with the query desc that made it and held while the admission lives, so the memo and the shelf keep the copy with

@@ -24,17 +24,22 @@ pub(crate) fn compile_prefilter(mcx: Mcx<'static>, qual: &NodeList<'static>, bin
     if qual.is_nil() || qual.iter().any(contains_volatile) {
         return Ok(None);
     }
-    let Some(mut state) = execexpr::exec_init_qual(mcx, qual, bind)? else { return Ok(None) };
+    let Some(state) = execexpr::exec_init_qual(mcx, qual, bind)? else { return Ok(None) };
     if fused_only && !matches!(state.kernel(), execexpr::Kernel::QualScanVarCmpConst { .. }) {
         return Ok(None);
     }
+    Ok(Some(by_rows(state)))
+}
+
+/// A compiled qual as a filter whose calls' results live in a root of its own, reset after every page-sized run of rows.
+fn by_rows(mut state: PgBox<'static, execexpr::ExprState<'static>>) -> FilterFn {
     let root = gravity_driver::mem::root::Root::wholesale("GravityPrefilterRow"); // alloc: Program
     // SAFETY: the root sits in the closure's cell after the state, so it drops after it (tuple order), and the state reads
     // the handle only inside the closure; every reset is followed by a fresh handle (`Root::held`)
     state.arm_result_mcx(unsafe { root.held() });
     let cell = Rc::new(RefCell::new((state, root, 0usize))); // alloc: Program
     let owner = std::thread::current().id();
-    let f: FilterFn = Rc::new(move |slot: &mut types_slot::SlotData<'static>| {
+    Rc::new(move |slot: &mut types_slot::SlotData<'static>| {
         // D1356: thread-confined, as `compile_filter_fused`'s
         debug_assert_eq!(std::thread::current().id(), owner, "gravity: a compiled pre-check evaluated off its creating thread (D1356)");
         let mut g = cell.borrow_mut();
@@ -48,8 +53,7 @@ pub(crate) fn compile_prefilter(mcx: Mcx<'static>, qual: &NodeList<'static>, bin
             st.arm_result_mcx(unsafe { root.held() });
         }
         r
-    }); // alloc: Program
-    Ok(Some(f))
+    }) // alloc: Program
 }
 
 /// `compile_filter_bound`, with whether the qual compiled to one fused compare of a scan column with a constant
@@ -63,6 +67,10 @@ pub(crate) fn compile_filter_fused(mcx: Mcx<'static>, qual: &NodeList<'static>, 
     }
     let Some(mut state) = execexpr::exec_init_qual(mcx, qual, bind)? else { return Ok(None) };
     let fused = matches!(state.kernel(), execexpr::Kernel::QualScanVarCmpConst { .. });
+    // an interpreted qual may allocate at every row, and `mcx` is the admission's
+    if !fused {
+        return Ok(Some(Some((by_rows(state), false))));
+    }
     state.arm_result_mcx(mcx);
     let cell = Rc::new(RefCell::new(state)); // alloc: Program
     let owner = std::thread::current().id();

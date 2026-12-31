@@ -44,6 +44,7 @@ mod portal;
 mod point;
 pub use self::point::plan_skip;
 mod admission;
+mod context;
 mod execute;
 mod drive;
 mod plan;
@@ -60,6 +61,7 @@ pub mod start_gates;
 
 pub use self::portal::*;
 pub use self::admission::*;
+pub(crate) use self::context::*;
 pub use self::execute::*;
 pub use self::drive::*;
 use self::plan::*;

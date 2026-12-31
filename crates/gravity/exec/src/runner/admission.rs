@@ -70,9 +70,7 @@ pub(super) fn lookup_or_admit(b: &mut Backend, key: PlanKey, cplan: CachedPlanHa
     // D3828: the Bind admits the whole reader (no counted pull): a program the counted-pull marks make whole-read
     // (`whole_read`) is routed to the entry, whose start reads the portal's kind and whose first run reads an Execute's
     // max_rows (admit/entry `start_counts`, `counted_partial`, `counted_whole_read`)
-    let mut slot = None;
-    admit_any(b, b.admit_mcx(), pstmt, params, true, false, WORDS, &mut slot)?;
-    match slot {
+    match admit_kept(b, pstmt, params, true, false)? {
         Some(a) => {
             b.cache.insert(Some(key), a.program.clone());
             // D1789: every slot's plan checked out: nothing filed, the portal routes the plan to the executor's entry, which
@@ -222,9 +220,7 @@ pub fn admit_unkeyed(b: &mut Backend, pstmt: &'static PlannedStmt<'static>, para
         return Ok(None);
     }
     let counted = !completion && !explain && crate::admit::entry::start_counts(pstmt);
-    let mut slot = None;
-    admit_any(b, b.admit_mcx(), pstmt, params, !completion, counted, WORDS, &mut slot)?;
-    Ok(slot)
+    admit_kept(b, pstmt, params, !completion, counted)
 }
 
 /// Re-plan and retry (planner replan.rs): how the decomposition and the lowering take `pstmt`, asked at the end of

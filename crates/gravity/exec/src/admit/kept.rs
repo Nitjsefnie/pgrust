@@ -73,24 +73,16 @@ pub(crate) fn keep_level(b: &mut Backend) {
     if ABORTED.get() {
         return;
     }
-    let n = b.plans.iter().filter(|s| s.is_some()).count();
-    if n == 0 {
+    if b.plans.iter().all(Option::is_none) {
         return;
     }
     follow_flush();
-    let root = b.admit_root();
-    let share = root.used() as u64 / n as u64;
     let mut gone = Vec::new(); // alloc: Exec
     for i in 0..b.plans.len() {
         let Some(s) = b.plans[i].take() else { continue };
-        let (key, mut a) = (s.key, s.served);
+        let (key, a) = (s.key, s.served);
         let nodes = parked(b, key, &a);
-        // an admission the pool gave this level keeps the context it was placed in
-        let own = a.keep.is_none();
-        if own {
-            a.keep = Some(root.clone());
-        }
-        let bytes = if own { share } else { 0 } + own_bytes(&a, &nodes);
+        let bytes = own_bytes(&a, &nodes);
         let x = Kept { key, nodes, a, bytes };
         if room(bytes, &mut gone) {
             charge(bytes);
@@ -158,9 +150,9 @@ pub(crate) fn shell() -> Option<Box<Backend>> {
     Some(b)
 }
 
-/// A kept execution's own bytes, an estimate: its admission, its bound words and host recipes (each a site's size), its
-/// InitPlan and Append arm runs, each program no level's filings or cache holds beside it, its parked Nodes. The regions it
-/// holds (`GraphWords::sets`) are charged to the grant pool.
+/// A kept execution's own bytes, an estimate: its admission with that one's context, its bound words and host recipes (each
+/// a site's size), its InitPlan and Append arm runs, each program no level's filings or cache holds beside it, its parked
+/// Nodes. The regions it holds (`GraphWords::sets`) are charged to the grant pool.
 fn own_bytes(a: &Admitted, nodes: &[(PlanKey, Box<Node>)]) -> u64 {
     use core::mem::{size_of, size_of_val};
     fn program(p: &Arc<Program>) -> usize {
@@ -169,7 +161,7 @@ fn own_bytes(a: &Admitted, nodes: &[(PlanKey, Box<Node>)]) -> u64 {
     fn recipes(r: &HostRegistry) -> usize {
         r.len() * size_of::<SiteRecipe>()
     }
-    let mut n = size_of::<Admitted>() + program(&a.program) + recipes(&a.registry);
+    let mut n = size_of::<Admitted>() + program(&a.program) + recipes(&a.registry) + a.keep.as_ref().map_or(0, |c| c.footprint());
     if let Some(g) = &a.graph {
         // the merge keys and guards are the template's (its root, on its owner), not the admission's
         n += size_of_val(&*g.words) + size_of_val(&*g.folded);

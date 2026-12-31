@@ -4,7 +4,7 @@ use crate::Backend;
 
 impl Backend {
     pub fn admit_mcx(&self) -> mcx::Mcx<'static> {
-        // SAFETY: the admit context lives with the backend state and the admissions placed in it (`Admitted::keep`), dropped after
+        // SAFETY: the admit context lives with the backend state, past what a check or a cached descriptor places in it
         unsafe { self.admit_ctx.held() }
     }
 }

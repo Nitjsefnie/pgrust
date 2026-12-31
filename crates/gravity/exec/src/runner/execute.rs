@@ -106,13 +106,12 @@ enum At<'w> {
     Away(&'w mut ExecSlot, &'w mut Admitted),
 }
 
-/// One Execute (or FETCH) of the slot `at` names, on the driver entry and admit context of level `b`, which runs it.
+/// One Execute (or FETCH) of the slot `at` names, on the driver entry of level `b`, which runs it.
 /// `home`: that level is the slot's own, whose park its Node comes from and goes back to; away from it the run opens under
 /// no key and its Node is torn down at its end (D2190: a Node built over a lent admission is never parked at another
 /// level). The run's census, when it ends, is noted at `b`.
 #[allow(clippy::too_many_arguments)]
 fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, formats: &[i16], params: ParamListHandle, owner: types_resowner::ResourceOwner, max_rows: i64, receiver: &mut DestReceiver<'_>) -> PgResult<Option<Option<QueryCompletion>>> {
-    let amcx = b.admit_mcx();
     let Backend { entry, execs, plans, .. } = &mut *b;
     let (slot, a): (&mut ExecSlot, Option<&mut Admitted>) = match at {
         At::Home(idx) => {
@@ -122,6 +121,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         }
         At::Away(slot, a) => (slot, Some(a)),
     };
+    let mcx = slot.pins.cx.mcx();
     // C8: what this step's run takes (its part uses) is the portal's
     let _owner = slot.pins.enter_owner();
     if slot.ended {
@@ -152,7 +152,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
             // the slot's key words, sized by the statement and bound in place (evaluated again at every Execute)
             slot.size_words(key_words(a));
             snapmgr::PushActiveSnapshot(&snap)?;
-            let keyed = eval_keys(a, params, &mut slot.kparams, &mut slot.knulls, amcx, true);
+            let keyed = eval_keys(a, params, &mut slot.kparams, &mut slot.knulls, mcx, true);
             snapmgr::PopActiveSnapshot()?;
             if !keyed? {
                 return Err(glue::internal("gravity: insert row evaluation"));
@@ -183,7 +183,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
             let snap = slot.pins.snap.clone().expect("registered");
             snapmgr::PushActiveSnapshot(&snap)?;
             let nk = a.nkparams;
-            let r = run_inits(amcx, entry, a, &snap, cid, &mut slot.kparams[..nk], &mut slot.knulls[..nk]).and_then(|_| crate::ops::append::prune::exec_skip(a, &slot.kparams[..nk], &slot.knulls[..nk]));
+            let r = run_inits(mcx, entry, a, &snap, cid, &mut slot.kparams[..nk], &mut slot.knulls[..nk]).and_then(|_| crate::ops::append::prune::exec_skip(a, &slot.kparams[..nk], &slot.knulls[..nk]));
             snapmgr::PopActiveSnapshot()?;
             r?;
         }
@@ -194,16 +194,16 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         // Node the last one parked; else under the slot's plan key
         // D3579: an orphaned plan's Node parks under no plan key (another admission of the key would take it)
         // D3547: nor does a run opened away from the slot's home level (its Node is built here and torn down at its end)
-        let key = if home { park_key(amcx, a).or((!s.pins.orphan).then_some(s.key)) } else { None };
+        let key = if home { park_key(mcx, a).or((!s.pins.orphan).then_some(s.key)) } else { None };
         let run = s.pins.run.as_mut().expect("adapter");
         crate::ops::modifytable::after_query::begin(slot.cmd);
         let snap = s.pins.snap.clone().expect("registered");
         snapmgr::PushActiveSnapshot(&snap)?;
         // D264: a serial pull over a granule relation resolves the statement's relations itself (no producers here)
-        let opened = resolve_pull(amcx, &a.registry, &snap).and_then(|mut pulled| file_pull_sets(amcx, &a.program, &a.registry, a.pstmt, crate::ops::append::proto::Initial::params_of(a), pulled.as_deref_mut()).map(|()| pulled)).and_then(|pulled| {
+        let opened = resolve_pull(mcx, &a.registry, &snap).and_then(|mut pulled| file_pull_sets(mcx, &a.program, &a.registry, a.pstmt, crate::ops::append::proto::Initial::params_of(a), pulled.as_deref_mut()).map(|()| pulled)).and_then(|pulled| {
             s.pins.pulled = pulled;
             // D288: its v4 protocols too (a serial pgrc program's src.verdicts), their words bound as the entry's serial pull's
-            s.pins.serial = pull_words(amcx, a, &snap, &s.kparams[..s.nkparams], &s.knulls[..s.nkparams])?;
+            s.pins.serial = pull_words(mcx, a, &snap, &s.kparams[..s.nkparams], &s.knulls[..s.nkparams])?;
             let (kp, kn) = s.pins.serial.as_deref().map_or((&s.kparams[..s.nkparams], &s.knulls[..s.nkparams]), |w| w.words());
             let parts = glue::binding_parts(s.pins.snap.as_ref().expect("registered"), cid, kp, kn, s.pins.pulled.as_deref());
             // the extended protocol's pull is not admitted (F8: its grant is the GUCs', no longer an 8 MiB default)
@@ -225,7 +225,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
     let mechs = (a.program.key.0, a.program.used); // MECHCORPUS: the mechanisms line's key and record, read before the run
     let snap = slot.pins.snap.clone().expect("registered");
     snapmgr::PushActiveSnapshot(&snap)?;
-    let out = match bounded_step(entry, a, slot, amcx, max_rows, remote, receiver) {
+    let out = match bounded_step(entry, a, slot, mcx, max_rows, remote, receiver) {
         Ok(Some(rows)) => crate::ops::modifytable::after_query::end(slot.cmd).map(|()| Some(rows)),
         Err(e) => Err(gravity_hosts::ops::modifytable::trigger_stmt::earlier_conflict(e)),
         o => o,
@@ -275,7 +275,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
 /// One Execute's worth of a served run: up to `max_rows` rows to the receiver (all of them for FETCH_ALL). `Some(rows)` when the run has
 /// ended (a SELECT's rows sent by THIS Execute, PortalRun's nprocessed, D307; a write's count), `None` when it suspended.
 #[allow(clippy::too_many_arguments)]
-fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut ExecSlot, amcx: Mcx<'static>, max_rows: i64, remote: bool, receiver: &mut DestReceiver<'_>) -> PgResult<Option<u64>> {
+fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut ExecSlot, mcx: Mcx<'static>, max_rows: i64, remote: bool, receiver: &mut DestReceiver<'_>) -> PgResult<Option<u64>> {
     let cmd = slot.cmd;
     let _sent = gravity_driver::ahead_trace::statement(slot.served > 0); // construct C2 R3: an earlier Execute sent rows
     let rows_out = emits_rows(cmd, slot.out_natts);
@@ -329,8 +329,8 @@ fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut 
                 // not the arm's (an arm binds its key params, as the entry's open_next_arm)
                 s.pins.serial.as_deref().map_or(Ok(()), SerialWords::end)?;
                 s.pins.serial = None;
-                s.pins.pulled = resolve_pull(amcx, &arm.registry, s.pins.snap.as_ref().expect("registered"))?;
-                file_pull_sets(amcx, &arm.program, &arm.registry, pstmt, params, s.pins.pulled.as_deref_mut())?;
+                s.pins.pulled = resolve_pull(mcx, &arm.registry, s.pins.snap.as_ref().expect("registered"))?;
+                file_pull_sets(mcx, &arm.program, &arm.registry, pstmt, params, s.pins.pulled.as_deref_mut())?;
                 let parts = glue::binding_parts(s.pins.snap.as_ref().expect("registered"), s.cid, &s.kparams[..s.nkparams], &s.knulls[..s.nkparams], s.pins.pulled.as_deref());
                 arm.registry.rewind();
                 run.open(entry, None, &arm.program, &mut arm.registry, parts, crate::inputs::knobs::grant::unadmitted_for(&arm.program, 1)).map_err(glue::pg_error)?;

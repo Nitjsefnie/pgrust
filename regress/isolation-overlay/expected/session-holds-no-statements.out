@@ -1,0 +1,27 @@
+Parsed test spec with 1 sessions
+
+starting permutation: key update merge sets
+step key: SELECT shn_grown('SELECT count(shn_key(''X'' || g)) FROM generate_series(1, 200) g');
+shn_grown  
+-----------
+held steady
+(1 row)
+
+step update: SELECT shn_grown('SELECT shn_execute(''UPDATE shn SET b = a WHERE %s IS NOT NULL'', 100)');
+shn_grown  
+-----------
+held steady
+(1 row)
+
+step merge: SELECT shn_grown('SELECT shn_execute(''MERGE INTO shn t USING (SELECT a AS k FROM shn WHERE %s IS NOT NULL) s ON t.a = s.k WHEN MATCHED THEN UPDATE SET b = s.k'', 100)');
+shn_grown  
+-----------
+held steady
+(1 row)
+
+step sets: SELECT shn_grown('SELECT shn_execute(''SELECT a, sum(b), count(DISTINCT c) FROM shn WHERE %s > 5 GROUP BY GROUPING SETS ((a), (b), (a, b))'', 100)');
+shn_grown  
+-----------
+held steady
+(1 row)
+

@@ -79,7 +79,7 @@ pub const GRAPH_ARENA_REFUSAL: &str = "the admission arena's address-space reser
 
 pub struct Backend {
     /// The level's fixed tables (`plans`, `owners`, `execs`: sized once at `sized_as`, kept with
-    /// their capacity by `empty_deep`) and the admission root's `Rc` block (`admit_ctx`) on the per-backend holder (`BACKEND_OWNER`), charged once at construction (a fixed
+    /// their capacity by `empty_deep`) and the level root's `Rc` block (`admit_ctx`) on the per-backend holder (`BACKEND_OWNER`), charged once at construction (a fixed
     /// holder, D4537 R2). FIRST field: a door-1 charge drops before the bytes it counts are freed.
     _held: memledger::Charge,
     /// D2908: the entry's refusals, each plan's key with its reason (at most
@@ -124,9 +124,11 @@ pub struct Backend {
     pub graph_registry: HashMap<ContentKey, (Arc<admit::RecipeSet>, Option<std::rc::Rc<dyn core::any::Any>>), admit::lean::KeyFold>,
     report: bool,
     victim: usize,
-    /// D3881: shared with the admissions a freed deep level hands to the thread's pool (`Admitted::keep`), so their memory
-    /// outlives the level.
+    /// The checks before a run, a portal's cached descriptor and an admission's planning context (shared with that one's
+    /// `plan::PlanScope`); an admission and a run allocate in contexts of their own.
     admit_ctx: std::rc::Rc<gravity_driver::mem::root::Root>,
+    /// The context of the last admission made here (`admission_root`), taken again once that admission is gone.
+    admission: Option<std::rc::Rc<gravity_driver::mem::root::Root>>,
     /// C3 S4c: what the level's refused admissions read from the catalog (`note_refused_reads`): the memo's refusals go
     /// once any of it moves (`follow_refusals`), so a statement a catalog change makes admissible admits again.
     refused_reads: (gravity_deps::Deps, core::cell::Cell<u64>),
@@ -141,15 +143,6 @@ pub(crate) const BACKEND_OWNER: memledger::Owner = memledger::Owner::Cache(memle
 
 /// D2908: the refusals `Backend::off_refusals` keeps.
 const OFF_REFUSALS: usize = 16;
-
-/// The admissions' root (`GravityAdmit`, `Backend::admit_ctx`): it lives with the backend's state, so its bytes are the
-/// backend's session's (LEDGER2: a Gravity-side root named at its creation); an admission's planning context is its child
-/// (admit `plan::PlanCtx`), which names its statement's plan owner.
-fn admit_root() -> std::rc::Rc<gravity_driver::mem::root::Root> {
-    let root = gravity_driver::mem::root::Root::new("GravityAdmit");
-    root.set_owner_session();
-    std::rc::Rc::new(root) // alloc: Exec charged Backend::_held
-}
 
 /// C3 S4c: `Backend::refused_reads` with nothing read, its mark unchecked.
 fn no_reads() -> (gravity_deps::Deps, core::cell::Cell<u64>) {
@@ -191,7 +184,7 @@ impl Backend {
         let mut execs = Vec::with_capacity(MAX_EXECS); // alloc: Cold charged held
         execs.resize_with(MAX_EXECS, || None); // alloc: Cold charged held
         let owners: Vec<Option<PlanKey>> = vec![None; nplans]; // alloc: Cold charged held
-        let admit_ctx = admit_root();
+        let admit_ctx = runner::level_root();
         // the three tables and the root's block are allocated (on this thread): their bytes move to the holder now, once
         let held = {
             use core::mem::size_of;
@@ -203,7 +196,7 @@ impl Backend {
         // the seed once per backend (a process the postmaster did not draw for: single-user mode, a rig); a one-word read after the first
         gravity_hosts::dict::text_hosts::fp_seed();
         // PGRUST_GRAVITY_REPORT is read once per backend (a deep level's: once per thread); never per execution.
-        Backend { _held: held, fetch_seen: [0; 2], entry: Entry::new(park_nodes), cache: ProgramCache::new(64 << 20, cached), memo, plans, owners, execs, named_home: 0, next_gen: 1, served: 0, fallthrough: 0, narrow: None, admissions: 0, relowered: 0, graph_arena: None, graph_kept: gravity_driver::Held::NONE, graph_words: HashMap::with_hasher(admit::lean::KeyFold::new()), graph_registry: HashMap::with_hasher(admit::lean::KeyFold::new()), report, victim: 0, admit_ctx, refused_reads: no_reads(), off_refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), plan_scratch: crate::runner::PlanScratch::new() } // alloc: Cold
+        Backend { _held: held, fetch_seen: [0; 2], entry: Entry::new(park_nodes), cache: ProgramCache::new(64 << 20, cached), memo, plans, owners, execs, named_home: 0, next_gen: 1, served: 0, fallthrough: 0, narrow: None, admissions: 0, relowered: 0, graph_arena: None, graph_kept: gravity_driver::Held::NONE, graph_words: HashMap::with_hasher(admit::lean::KeyFold::new()), graph_registry: HashMap::with_hasher(admit::lean::KeyFold::new()), report, victim: 0, admit_ctx, admission: None, refused_reads: no_reads(), off_refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), plan_scratch: crate::runner::PlanScratch::new() } // alloc: Cold
     }
 
     /// D2845: the admission arena's handle, mapped on first use; a refused mapping (an address-space rail: `RLIMIT_AS`, no
@@ -224,16 +217,11 @@ impl Backend {
 
     /// D656: the admission arena unmapped and the pool's hold on it given back, the rest of the level left as it is (a
     /// kill-class exit's estate, `admit::reentry::release_thread_mappings`).
-    /// D3881: the admission context, for the admissions a freed level hands to the thread's pool (`admit::kept`).
-    pub(crate) fn admit_root(&self) -> std::rc::Rc<gravity_driver::mem::root::Root> {
-        self.admit_ctx.clone()
-    }
-
     /// D3881: a freed deep level's state emptied for the next deep level built (`admit::kept`'s shells), as `new_deep`
     /// builds it with its tables' allocations kept and its handle generations going on; its parked Nodes drop before its
-    /// plans (D2190), its admission context is reset, or made anew while kept executions share it.
+    /// plans (D2190), its contexts are reset, the last admission's left to it while the pool keeps that one.
     pub(crate) fn empty_deep(&mut self) {
-        let Backend { _held: _, entry, fetch_seen, cache, memo, plans, owners, execs, named_home, next_gen: _, served, fallthrough, narrow, admissions, relowered, graph_arena, graph_kept, graph_words, graph_registry, report: _, victim, admit_ctx, refused_reads, off_refusals, plan_scratch } = self;
+        let Backend { _held: _, entry, fetch_seen, cache, memo, plans, owners, execs, named_home, next_gen: _, served, fallthrough, narrow, admissions, relowered, graph_arena, graph_kept, graph_words, graph_registry, report: _, victim, admit_ctx, admission, refused_reads, off_refusals, plan_scratch } = self;
         entry.empty();
         plan_scratch.drain();
         *fetch_seen = [0; 2];
@@ -251,7 +239,11 @@ impl Backend {
         graph_registry.clear();
         match std::rc::Rc::get_mut(admit_ctx) {
             Some(root) => root.reset(),
-            None => *admit_ctx = admit_root(),
+            None => *admit_ctx = runner::level_root(),
+        }
+        match admission.as_mut().and_then(std::rc::Rc::get_mut) {
+            Some(root) => root.reset(),
+            None => *admission = None,
         }
         *refused_reads = no_reads();
         off_refusals.clear();
@@ -904,7 +896,7 @@ mod d1789_slot_owners {
         let tables = b.plans.capacity() * size_of::<Option<Served>>() + b.owners.capacity() * size_of::<Option<PlanKey>>() + b.execs.capacity() * size_of::<Option<Box<ExecSlot>>>();
         assert!(tables > 0);
         let held = tables as u64 + memledger::arc_bytes::<gravity_driver::mem::root::Root>();
-        assert_eq!((b._held.owner(), b._held.committed()), (BACKEND_OWNER, held), "the three tables and the admission root's block, charged once");
+        assert_eq!((b._held.owner(), b._held.committed()), (BACKEND_OWNER, held), "the three tables and the level root's block, charged once");
         assert_eq!(b.off_refusals.owner(), Some(BACKEND_OWNER));
         b.empty_deep();
         assert_eq!(b._held.committed(), held, "an emptied deep level keeps its tables and their charge");

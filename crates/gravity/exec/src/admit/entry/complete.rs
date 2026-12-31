@@ -31,10 +31,9 @@ pub fn run(qd: &mut QueryDesc, count: u64, dest: &mut DestReceiver<'_>) -> PgRes
     let (home, hosted, cmd, cid) = (serve.home, serve.host_busy(), serve.cmd, serve.cid()); // D2355
     let mcx = serve.mcx();
     let r = crate::admit::reentry::enter(Some(crate::admit::reentry::built), Some(home), hosted, |b, depth| -> PgResult<()> {
-        let amcx = b.admit_mcx();
         let nw = key_words(&serve.a);
         let (mut kparams, mut knulls) = (vec![0u64; nw], vec![0u8; nw]); // alloc: Exec
-        if !eval_keys(&mut serve.a, params, &mut kparams, &mut knulls, amcx, false)? {
+        if !eval_keys(&mut serve.a, params, &mut kparams, &mut knulls, mcx, false)? {
             return Err(crate::glue::internal("gravity_entry: key parameters"));
         }
         let nk = serve.a.nkparams;

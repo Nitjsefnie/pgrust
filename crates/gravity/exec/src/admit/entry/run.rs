@@ -305,17 +305,18 @@ impl Serve {
 
     // D3620: out of line, so `run_step`'s frame (on every nested statement's stack path) does not hold its locals
     #[inline(never)]
-    fn open(&mut self, entry: &mut gravity_driver::Entry, snapshot: &Rc<types_snapshot::SnapshotData<'static>>, params: types_portal::ParamListHandle, amcx: Mcx<'static>) -> PgResult<()> {
+    fn open(&mut self, entry: &mut gravity_driver::Entry, snapshot: &Rc<types_snapshot::SnapshotData<'static>>, params: types_portal::ParamListHandle) -> PgResult<()> {
         let cid = self.cid;
         let nk = self.a.nkparams;
         if !self.keys_done {
-            if !eval_keys(&mut self.a, params, &mut self.kparams, &mut self.knulls, amcx, false)? {
+            let mcx = self.mcx(); // the level's context is never reset: a value left there stays for the session
+            if !eval_keys(&mut self.a, params, &mut self.kparams, &mut self.knulls, mcx, false)? {
                 return Err(glue::internal("gravity_entry: key parameters"));
             }
             // a composed statement's InitPlans once, at the first execution (a cursor's rewind keeps them)
             // M8 (RT-1): a program declaring nest.initplan's Init runs its InitPlans itself, each at its param's first read
             if !init_protos(&self.a.program) {
-                run_inits(amcx, entry, &mut self.a, snapshot, cid, &mut self.kparams[..nk], &mut self.knulls[..nk])?;
+                run_inits(mcx, entry, &mut self.a, snapshot, cid, &mut self.kparams[..nk], &mut self.knulls[..nk])?;
             }
             // exec pruning over the InitPlans' words (rung 12 need 13): the arms decided again, once per execution
             crate::ops::append::prune::exec_skip(&mut self.a, &self.kparams[..nk], &self.knulls[..nk])?;
@@ -418,12 +419,11 @@ impl Serve {
     /// the end (D622: split out so a nested statement's step runs with its grants handed, `runner::hand`).
     #[allow(clippy::too_many_arguments)]
     fn run_step(&mut self, b: &mut crate::Backend, depth: usize, count: u64, dest: &mut DestReceiver<'_>, snap_ptr: *const Rc<types_snapshot::SnapshotData<'static>>, params: types_portal::ParamListHandle, instrumented: bool, rewindable: bool) -> PgResult<()> {
-        let amcx = b.admit_mcx();
         // before the open, which runs what the first row waits for: the state a callee's raise left there is not the statement's
         let pl = crate::runner::PlState::now();
         self.via = if depth > 0 { VIA_NESTED } else if self.rearmed { VIA_REARMED } else { VIA };
         if !self.run.is_open() {
-            self.open(&mut b.entry, super::raw::snapshot(snap_ptr), params, amcx)?;
+            self.open(&mut b.entry, super::raw::snapshot(snap_ptr), params)?;
             // D2701: a rewindable run of a program marked `soft_rewind` keeps the emit's input slots for its rewind
             self.soft = rewindable && self.producers.is_some() && soft_rewind(&self.a);
             if self.soft {

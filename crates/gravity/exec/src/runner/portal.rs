@@ -157,11 +157,13 @@ pub(super) struct PortalPins {
     /// C8: the portal as a memory owner (`memledger::charge::portal_begin`), from its Bind to its PortalDrop: the account
     /// it began on and its owner id.
     c8: Option<(memledger::Acct, u64)>,
+    /// What the portal's words and runs allocate; last, as the fields before it may hold its memory.
+    pub(super) cx: PortalCx,
 }
 
 impl PortalPins {
     fn new() -> PortalPins {
-        PortalPins { run: None, snap: None, owner: types_resowner::ResourceOwner::NULL, pulled: None, serial: None, held: held::Held::default(), held_to_drop: true, orphan: false, c8: None }
+        PortalPins { run: None, snap: None, owner: types_resowner::ResourceOwner::NULL, pulled: None, serial: None, held: held::Held::default(), held_to_drop: true, orphan: false, c8: None, cx: PortalCx::default() }
     }
 
     /// C8: the portal becomes a memory owner (its Bind), live until `end_owner`.
@@ -222,6 +224,7 @@ impl PortalPins {
         }
         self.close_run(entry, home, key);
         self.held = held::Held::default();
+        self.cx.end();
         self.end_owner();
     }
 }
@@ -391,12 +394,13 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
         // the free slot's key words, sized by the statement and bound in place (its buffers reused from its last Bind)
         let slot = execs[slot_idx].get_or_insert_with(|| Box::new(ExecSlot::new())); // alloc: Cold charged ExecSlot::held
         slot.size_words(key_words(a));
+        let mcx = slot.pins.cx.begin();
         // the portal's snapshot is taken before the statement's expressions run (PortalStart), and a bind-time
         // word may run SQL (a key over a plpgsql function: SPI needs an outer snapshot), as the simple protocol's;
         // a write's own snapshot is taken when it runs (`at_execute`), and its words with it (D3516: `eval_at_execute`)
         let owner = portal.borrow().resowner;
         // D761: the relations PortalStart's ExecutorStart opens, before any expression of the statement runs
-        let rels = a.graph.as_ref().map_or(Ok(held::Held::default()), |g| held::take(amcx, pstmt, &g.held, params, None))?;
+        let rels = a.graph.as_ref().map_or(Ok(held::Held::default()), |g| held::take(mcx, pstmt, &g.held, params, None))?;
         injection_point::injection_point("gravity-bind-before-snapshot")?;
         let held = crate::portal_snapshot::at_bind(a, owner)?;
         // A write takes its snapshot at Execute, after this Bind: its entry admits under it. Either is the entry's
@@ -426,7 +430,7 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
                     None => snapmgr::PushActiveSnapshot(&snapmgr::GetTransactionSnapshot()?)?,
                 }
             }
-            let keyed = eval_keys(a, params, &mut slot.kparams, &mut slot.knulls, amcx, true);
+            let keyed = eval_keys(a, params, &mut slot.kparams, &mut slot.knulls, mcx, true);
             if exprs {
                 snapmgr::PopActiveSnapshot()?;
             }
@@ -774,26 +778,6 @@ pub fn forget_live(b: &mut Backend) {
 pub(super) fn register_snapshot() -> PgResult<Rc<SnapshotData<'static>>> {
     let snap = snapmgr::GetTransactionSnapshot()?;
     Ok(snapmgr::RegisterSnapshot(Some(&snap))?.expect("a live snapshot registers"))
-}
-
-/// The portal's token and result descriptor. The descriptor is `cache`'s when it was built for this plan (`key`: the plan
-/// source and its generation, so a replan builds anew) and this program; else built (`desc_of`) and kept there. It is
-/// never mutated after it is built: every portal of the plan shares it, each dropping its clone at PortalDrop.
-fn set_portal_desc(portal: &Portal<'static>, token: u64, a: &Admitted, mcx: Mcx<'static>, key: PlanKey, cache: &mut Option<(PlanKey, *const Program, Rc<types_tuple::TupleDescData<'static>>)>) {
-    let mut p = portal.borrow_mut();
-    p.gravity = token;
-    if a.out_natts > 0 {
-        let program = Arc::as_ptr(&a.program);
-        let desc = match cache {
-            Some((k, prog, d)) if *k == key && core::ptr::eq(*prog, program) => d.clone(),
-            _ => {
-                let d = desc_of(mcx, a);
-                *cache = Some((key, program, d.clone()));
-                d
-            }
-        };
-        p.tupDesc = Some(desc);
-    }
 }
 
 /// D3580: WHERE CURRENT OF a named protocol portal the runner serves (no QueryDesc: the entry's `exec_current_of` asks

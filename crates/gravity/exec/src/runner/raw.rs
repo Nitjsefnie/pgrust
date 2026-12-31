@@ -44,6 +44,19 @@ pub(super) fn sink_mcx(dctx: &Root) -> Mcx<'static> {
     unsafe { dctx.held() }
 }
 
+/// portal.rs: a bound portal's context (`PortalPins::cx`).
+pub(super) fn portal_mcx(cx: &Root) -> Mcx<'static> {
+    // SAFETY: the root boxes its context; `PortalPins::end` ends the run and drops the relations before it resets it, and
+    // the slot's next Bind writes the key words again.
+    unsafe { cx.held() }
+}
+
+/// admission.rs: an admission's own context (`Admitted::keep`).
+pub(super) fn admission_mcx(root: &Root) -> Mcx<'static> {
+    // SAFETY: what the admission places in it drops with the `Admitted`, whose `keep` holds the root and drops after it.
+    unsafe { root.held() }
+}
+
 /// execute.rs's simple protocol: the kept statement context, for the objects the call admits into it.
 pub(super) fn kept_mcx(m: Mcx<'_>) -> Mcx<'static> {
     // SAFETY: `ctx` outlives every object admitted into it: they live in the call's closure; the guard resets it after.
