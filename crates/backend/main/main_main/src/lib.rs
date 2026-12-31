@@ -3,6 +3,9 @@
 use mcx::Mcx;
 use types_error::{ErrorLocation, PgResult, FATAL, LOG};
 
+#[cfg(target_os = "linux")]
+pub mod base_pages;
+
 // wasm32: no LC_* names in the wasi libc crate; musl numbering (the
 // pg_locale wasm arm's convention, matching the linked wasi-libc).
 #[cfg(not(target_family = "wasm"))]
@@ -580,25 +583,10 @@ pub enum HeapThp {
 fn regions_alone_huge() -> bool {
     #[cfg(feature = "pagepool-global")]
     if let (true, Ok(maps)) = (pool_allocates(), std::fs::read_to_string("/proc/self/maps")) {
-        advise_base_pages(&maps);
+        base_pages::advise(&maps);
         return pagepool::blocks_on_base_pages();
     }
     false
-}
-
-/// MADV_NOHUGEPAGE over every private writable anonymous mapping of `maps` (/proc/self/maps).
-#[cfg(all(target_os = "linux", feature = "pagepool-global"))]
-fn advise_base_pages(maps: &str) {
-    // bounded("other: the process's mappings at its start")
-    for l in maps.lines() {
-        let f: Vec<&str> = l.split_ascii_whitespace().collect();
-        let [range, "rw-p", _, _, "0", ..] = f[..] else { continue };
-        let ends = range.split_once('-').map(|(a, b)| (usize::from_str_radix(a, 16), usize::from_str_radix(b, 16)));
-        if let Some((Ok(lo), Ok(hi))) = ends {
-            // SAFETY: advice only, over a mapping of this process; a refusal leaves it as it was.
-            unsafe { libc::madvise(lo as *mut libc::c_void, hi - lo, libc::MADV_NOHUGEPAGE) };
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -684,9 +672,9 @@ mod tests {
         };
         assert!(!nh());
         let line = |perm, inode| format!("{:x}-{:x} {perm} 00000000 00:00 {inode} \n", p as usize, p as usize + len);
-        advise_base_pages(&(line("rw-p", 7) + &line("---p", 0) + "\n"));
+        base_pages::advise(&(line("rw-p", 7) + &line("---p", 0) + "\n"));
         assert!(!nh());
-        advise_base_pages(&line("rw-p", 0));
+        base_pages::advise(&line("rw-p", 0));
         assert!(nh());
     }
 

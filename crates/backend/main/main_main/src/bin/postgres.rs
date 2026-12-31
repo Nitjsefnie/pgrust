@@ -24,12 +24,10 @@ static GLOBAL: init_small::oom::Rescue<alloc_track::Tracker> = init_small::oom::
 #[cfg(all(not(target_family = "wasm"), feature = "pagepool-global"))]
 #[global_allocator]
 static GLOBAL: init_small::oom::Rescue<pagepool::PoolAlloc> = init_small::oom::Rescue(pagepool::PoolAlloc);
-// The user 2026-10-18 ("for now can we run mimalloc on x86 and hearth on graviton?"; x86_64 too since D4872): with
-// PGRUST_ALLOCATOR unset, Hearth on Linux aarch64 and x86_64, mimalloc elsewhere (a constructor at .init_array.00050:
+// With PGRUST_ALLOCATOR unset, Hearth on Linux aarch64 and x86_64, mimalloc elsewhere (a constructor at .init_array.00050:
 // before `tune_allocator` below, whose env reads are the first allocation).
 #[cfg(all(not(target_family = "wasm"), feature = "pagepool-global"))]
 pagepool::by_arch_default!();
-
 
 /// D4682: the calling thread's retained heap: over its default theap's pages, the committed bytes less the live blocks'
 /// (mimalloc's area visit, no block walk). The cache arena's heap is the cache ladder's and is not counted here.
@@ -379,9 +377,8 @@ fn set_pool_knobs(policy: &[u8]) {
     }
 }
 
-// Opt-in allocator settings (lane memfree, memresearch (c)), PGRUST_ALLOC_TUNE=1:
-// purge freed pages at once (purge_delay=0) and neither commit nor reserve a
-// 1 GiB arena up front (arena_eager_commit=0, arena_reserve=0). They cut the
+// Opt-in allocator settings, PGRUST_ALLOC_TUNE=1: purge freed pages at once (purge_delay=0) and neither commit nor
+// reserve a 1 GiB arena up front (arena_eager_commit=0, arena_reserve=0). They cut the
 // idle server from ~290 to ~128 MB and a 5M-int sort's kept RSS from +484 to
 // +156 MB, but each of them alone costs short analytic statements up to
 // 1.9x at W8 (two top-N queries, box 34, 2026-10-06): a refault per statement. So the
@@ -393,13 +390,6 @@ fn set_pool_knobs(policy: &[u8]) {
 // before the options are set.
 #[cfg(not(target_family = "wasm"))]
 extern "C" fn tune_allocator() {
-    // Base pages until main reads the host's huge-page policy (`main_main::heap_thp_policy`, which sets the final state): on
-    // a THP=always host the allocator's sparse tables took ~28 MiB of huge pages for a few touched KiB before it.
-    // SAFETY: integer-argument prctl, before any thread exists.
-    #[cfg(target_os = "linux")]
-    unsafe {
-        libc::prctl(libc::PR_SET_THP_DISABLE, 1 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong)
-    };
     // mimalloc v3 mi_option_e (libmimalloc-sys exports no constants for these).
     const ARENA_EAGER_COMMIT: libmimalloc_sys::mi_option_t = 4;
     const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
@@ -499,6 +489,12 @@ extern "C" fn tune_allocator() {
         }
     }
 }
+
+// The first constructor of all: `by_arch_default!` above and std's own already write static data.
+#[cfg(target_os = "linux")]
+#[used]
+#[unsafe(link_section = ".init_array.00001")]
+static BASE_PAGES: extern "C" fn() = main_main::base_pages::until_main;
 
 // Runs before mimalloc's constructor(101): .init_array.<prio> sorts ascending.
 #[cfg(all(target_os = "linux", not(target_family = "wasm")))]
@@ -1047,3 +1043,7 @@ mod tests {
         assert!(ns < 1_000, "a probe read costs {ns} ns");
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "postgres/first_constructor.rs"]
+mod first_constructor;
