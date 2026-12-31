@@ -17,6 +17,8 @@ mod t_alloc_sites;
 mod t_asm_loop;
 #[path = "deps_thread.rs"]
 mod t_deps_thread;
+#[path = "entry_routes_every_handle_seam.rs"]
+mod t_entry_routes_every_handle_seam;
 #[path = "env_reads.rs"]
 mod t_env_reads;
 #[path = "fixture_pool.rs"]
@@ -29,6 +31,8 @@ mod t_hand_kernels_gone;
 mod t_host_decls;
 #[path = "kernel_boundary.rs"]
 mod t_kernel_boundary;
+#[path = "m0_keyhash_only.rs"]
+mod t_m0_keyhash_only;
 #[path = "no_baked_manifest_dir.rs"]
 mod t_no_baked_manifest_dir;
 #[path = "registered.rs"]

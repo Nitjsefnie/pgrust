@@ -1,5 +1,5 @@
 """A1: KeyHash is the only hash access (constructs #28; the 09-23 hash ruling). Ported from
-lowerv4/tests/m0_keyhash_only.rs (keyhash_is_the_only_hash_access), whose scope was lowerv4 and the v4 hubs; here it is
+lint/tests/m0_keyhash_only.rs (keyhash_is_the_only_hash_access), whose scope was lowerv4 and the v4 hubs; here it is
 every directory outside LEGACY. A file may take from gravity_abi::hash / gravity_expr::emit::hash only the interface,
 never write the value of a module-level 64-bit const of those files, never build `KeyHash(..)` or read `.0` of a hash;
 lowering never carries KeyHash's ABI word, and never shifts a KeyHash emit's result by 32..63 by hand."""

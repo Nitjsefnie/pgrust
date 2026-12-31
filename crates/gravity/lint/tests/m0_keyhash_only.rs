@@ -1,21 +1,15 @@
-//! Source lints over v4's files (plan P1 / P3 / P4, the hash ruling 09-23, main's module rule 09-24):
-//! - KeyHash only: no v4 file reads raw hash bits. The items of `abi/src/hash.rs` and `expr/src/emit/hash.rs` are parsed at
-//!   test time; a v4 file may name only the interface (KeyHash and its methods, the route / load helpers, the IR half's
-//!   `emit_*` entry points), never another item of those files, the value of a module-level 64-bit `const` they define (PHI64, the tunables;
-//!   literals inside a function body, like `hash_bytes64`'s fmix, are standard mixes anyone may use), `KeyHash(..)` construction or
-//!   `.0` on a hash. A mix or load swap then touches hash.rs alone.
-//! - Modules: each `registry/m<k>.rs` declares its milestone's files by `#[path]`; a file of milestone k never names
-//!   `registry::m<j>` for j != k (CORE files name none); every source file is declared exactly once; no per-directory
-//!   `mod.rs` hub beyond the plan's two.
-use std::collections::{BTreeMap, BTreeSet};
+//! No v4 file reads raw hash bits: of `abi/src/hash.rs` and `expr/src/emit/hash.rs`, parsed at test time, it names only the
+//! interface (KeyHash's methods, the route / load helpers, the `emit_*` entry points), never their other items or the value of a
+//! 64-bit `const`, and writes no `KeyHash(..)` or `.0` on a hash. A change of the mix or the load then touches hash.rs alone.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
-    manifest_dir().join("../../..")
+    gravity_lint::gravity_root().join("../..")
 }
 
 fn src() -> PathBuf {
-    manifest_dir().join("src")
+    gravity_lint::gravity_root().join("lowerv4/src")
 }
 
 /// Every `.rs` file under `dir`, as paths relative to `dir` with `/` separators, sorted.
@@ -36,7 +30,7 @@ fn rs_files(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The text with `//` comments and string / char literal bodies blanked (so a doc line naming an item is not a use).
+/// The text without comments and literals' bodies: a doc line that names an item is not a use.
 fn code(text: &str) -> String {
     let (mut out, mut it) = (String::with_capacity(text.len()), text.chars().peekable());
     while let Some(c) = it.next() {
@@ -83,7 +77,7 @@ fn words(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// A literal's value when it is an integer of more than 32 bits (`0x9E37_79B9_7F4A_7C15`, `11400714819323198485u64`).
+/// An integer literal's value when it needs more than 32 bits.
 fn big_literal(w: &str) -> Option<u64> {
     let w = w.trim_end_matches("u64").trim_end_matches("i64").replace('_', "");
     let v = match w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")) {
@@ -106,11 +100,7 @@ fn v4_files() -> Vec<(String, String)> {
     out
 }
 
-/// The interface (M0-CORE-B, 09-24): the runtime half's KeyHash (its methods are called on the value), Depth, the route /
-/// load / fit helpers and fp128 for image producers; the IR half's key-part / image / bits types and `emit_*` entry points.
-/// Anything else a v4 file takes from `gravity_abi::hash` or `gravity_expr::emit::hash` (PHI64, the bit and load constants,
-/// siphash128, hash_bytes64) is raw access. `KeyHash::{to_abi, from_abi}` carry the word across the ABI: hosts / exec /
-/// kernels / program only, never lowerv4/src (it uses the IR half).
+/// What a v4 file may take from the two hash modules. `KeyHash::{to_abi, from_abi}` carry the word across the ABI, never in lowerv4/src.
 const RUNTIME_API: [&str; 10] = ["KeyHash", "Depth", "table_fits", "route_and_full", "build_cap_bits", "agg_grow_at", "agg_cap_bits", "FpKey", "fp128", "self"];
 const IR_API: [&str; 4] = ["KeyPart", "ImageValues", "Bits", "self"];
 
@@ -118,8 +108,7 @@ fn interface(name: &str, ir_half: bool) -> bool {
     if ir_half { name.starts_with("emit_") || IR_API.contains(&name) } else { RUNTIME_API.contains(&name) }
 }
 
-/// The names a file takes from the hash module `module` (`gravity_abi::hash` or `gravity_expr::emit::hash`): paths through
-/// it, `use` groups from it, a glob (`*`), and `hash::x` paths once the module itself is imported.
+/// The names a file takes from the hash module `module`: by paths, `use` groups, a glob, and `hash::x` once the module is imported.
 fn hash_names(body: &str, module: &str) -> Vec<(usize, String)> {
     let (imported, prefix) = (body.contains(&format!("use {module};")), format!("{module}::"));
     let mut out = Vec::new();
@@ -139,8 +128,7 @@ fn hash_names(body: &str, module: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// The 64-bit values of the two hash files' module-level `const` items (PHI64 and any tunable beside it): a v4 file writing
-/// one copies the key hash past KeyHash, and a retune of hash.rs would miss it.
+/// The 64-bit values of the two hash files' module-level `const` items: a copy of one would miss a retune of hash.rs.
 fn hash_literals() -> BTreeSet<u64> {
     let mut lits = BTreeSet::new();
     for f in ["crates/gravity/abi/src/hash.rs", "crates/gravity/expr/src/emit/hash.rs"] {
@@ -193,7 +181,6 @@ fn keyhash_is_the_only_hash_access() {
     assert!(bad.is_empty(), "{} raw hash accesses in v4 files:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// The lint catches each form of raw access in a synthetic lowerv4 file, and passes the interface.
 #[test]
 fn the_hash_lint_catches_raw_access() {
     let lits = BTreeSet::from([0x9E37_79B9_7F4A_7C15u64]);
@@ -202,11 +189,4 @@ fn the_hash_lint_catches_raw_access() {
     let bad = "use gravity_abi::hash::{KeyHash, PHI64};\nlet m = 0x9E37_79B9_7F4A_7C15;\nlet w = KeyHash::from_abi(x);\nlet h = emit_key_hash(b, &img);\nlet hi = b.int_bin(IntBinOp::Ushr, h, 32);\nlet r = gravity_expr::emit::hash::hash_words(b, &img);\nlet t = key_hash.0;\n";
     let found = raw_access("crates/gravity/lowerv4/src/keyed/x.rs", bad, &lits);
     assert_eq!(found.len(), 6, "{found:#?}");
-}
-
-/// D793-b: the checkout under test, read at run time (cargo sets CARGO_MANIFEST_DIR for every test process), never
-/// env!()'s path baked in at compile time: a test binary reused from another checkout would read that checkout's files.
-fn manifest_dir() -> &'static std::path::Path {
-    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| std::env::var_os("CARGO_MANIFEST_DIR").map(|d| std::path::Path::new(&d).with_file_name("lowerv4")).expect("CARGO_MANIFEST_DIR unset: run under cargo test (D793-b)"))
 }

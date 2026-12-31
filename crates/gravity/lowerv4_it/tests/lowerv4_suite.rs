@@ -105,8 +105,6 @@ mod t_hashjoin_topn_spill;
 mod t_keysem_image_fixture;
 #[path = "../../lowerv4/tests/lower_insns_guard.rs"]
 mod t_lower_insns_guard;
-#[path = "../../lowerv4/tests/m0_keyhash_only.rs"]
-mod t_m0_keyhash_only;
 #[path = "../../lowerv4/tests/material_d1108_quiet.rs"]
 mod t_material_d1108_quiet;
 #[path = "../../lowerv4/tests/material_d1633_spool_pairs.rs"]

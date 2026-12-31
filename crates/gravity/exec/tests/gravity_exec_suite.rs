@@ -1,6 +1,6 @@
 //! gravity_exec's integration tests (tests/<stem>.rs) that can share one process, as ONE test binary: one module
 //! `t_<stem>` per file, as lowerv4_suite does for lowerv4's tests. As one binary per file, every edit under the package
-//! or a crate it uses compiled and linked each of them again on its own. Now these are one link.
+//! or a crate it uses compiled and linked each of them again on its own.
 //! ct (scripts/gravity-v5/ct_par.py) runs this binary once per module, in its own process, with that module's exact
 //! test names, and keys each result as the former target `<stem>`, so ct keys are the same as with one binary per file.
 //! Run one file with `cargo test -p gravity_exec --test gravity_exec_suite t_<stem>::`.
@@ -29,8 +29,6 @@ mod t_d366_drain;
 mod t_d377_drain_tail;
 #[path = "d379_claim_poll.rs"]
 mod t_d379_claim_poll;
-#[path = "entry_routes_every_handle_seam.rs"]
-mod t_entry_routes_every_handle_seam;
 #[path = "hashjoin_d262_spill_steps.rs"]
 mod t_hashjoin_d262_spill_steps;
 #[path = "inputs_front_d1103_mod.rs"]
