@@ -166,3 +166,36 @@ pub(super) fn pull_members(mut frame: Frame, members: &[u16], budget: u64) -> gr
     // SAFETY: as `rerun_members`'s: the runner's frame, published on this thread for its run, used by nothing else meanwhile.
     unsafe { frame.as_mut() }.pull_members(members, budget)
 }
+
+/// A rerun set's fill state as the statement's run left it, set aside for a recheck (`epq_fresh`).
+pub(super) struct Aside {
+    rt: *const RerunRt,
+    filled: bool,
+    stale: bool,
+    unfilled: Vec<u16>,
+}
+
+/// The set handle word `w` names, as never run for the coming recheck: the recheck runs on a node of its own, whose kept
+/// members (`RerunRt::again`) hold nothing yet, as EvalPlanQualStart's fresh plan tree does. `None` (left alone) for a word
+/// that names no set and for a set inside its own run.
+pub(super) fn epq_fresh(w: u64) -> Option<Aside> {
+    let o = w as *const abi::Head;
+    // SAFETY: a nonzero handle word is an object exec's prepare laid, live until the execution's end; its magic is checked
+    // before its last word is read, which names the live `RerunRt` laid beside it
+    let rt = unsafe {
+        if o.is_null() || (*o).magic != abi::RERUN_MAGIC {
+            return None;
+        }
+        &*(*o.cast::<u64>().add(WORDS - 1) as *const RerunRt)
+    };
+    (!rt.running.get()).then(|| Aside { rt, filled: rt.filled.replace(false), stale: rt.stale.replace(false), unfilled: rt.unfilled.take() })
+}
+
+/// After the recheck: the statement's own slots are as `epq_fresh` found them, and so is what its set says of them.
+pub(super) fn epq_back(a: Aside) {
+    // SAFETY: the state `epq_fresh` found: the execution's protocols outlive its rechecks
+    let rt = unsafe { &*a.rt };
+    rt.filled.set(a.filled);
+    rt.stale.set(a.stale);
+    rt.unfilled.replace(a.unfilled);
+}

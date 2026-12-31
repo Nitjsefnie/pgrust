@@ -867,6 +867,26 @@ mod tests {
         assert_eq!(r.refilled, [1, 2, 3], "its slot is reset in place"); // alloc: Cold
     }
 
+    /// A recheck's node has nothing in its slots: the set runs whole there, and the statement's next run goes on as before.
+    #[test]
+    fn a_recheck_fills_the_kept_members_on_its_own_node() {
+        let ps = [proto(1, 2, 0), proto(2, 2, 0)];
+        let l = Lifetimes::new(vec![member(1, Runner::Set(0), RunLife::FirstRun), member(2, Runner::Set(0), RunLife::EveryRun)]).unwrap().with_rearms(vec![SetRearms::default()]); // alloc: Cold
+        let (ls, words) = lives_in(&ps, &l, 6);
+        let mut r = Rec { late: Vec::new(), runs: Vec::new(), refilled: Vec::new(), then: None }; // alloc: Cold
+        ls[0].frame(Some(frame(&mut r)));
+        let run = || assert_eq!(unsafe { abi::m8_rerun(core::ptr::null_mut::<Ctx>() as u64, words[2]) }, 0);
+        run();
+        let aside = raw::epq_fresh(words[2]).expect("a set");
+        run();
+        run();
+        raw::epq_back(aside);
+        run();
+        ls[0].frame(None);
+        assert!(raw::epq_fresh(0).is_none(), "no set, nothing set aside");
+        assert_eq!(r.runs, [vec![1u16, 2], vec![1, 2], vec![2], vec![2]]); // alloc: Cold
+    }
+
     /// A set inside an InitPlan's closure (a correlated SubPlan under the InitPlan's scan) runs the members it holds that
     /// are declared the cell's, with the lives the set gives them.
     #[test]

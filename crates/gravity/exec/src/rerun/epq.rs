@@ -143,6 +143,15 @@ fn fresh_inits(program: &Program, words: &[u64]) -> Vec<crate::ops::subplan::ini
     flagged.filter_map(|p| words.get(p.words.base as usize).and_then(|&w| crate::ops::subplan::initplan::raw::epq_arm(w))).collect() // alloc: Cold
 }
 
+/// The rerun sets, each as never run for this recheck (raw.rs `epq_fresh`), one entry per handle word.
+fn fresh_sets(program: &Program, words: &[u64]) -> Vec<super::raw::Aside> {
+    use gravity_program::protos::ProtoKind;
+    let mut at: Vec<u16> = program.v4.iter().flat_map(|d| d.protos.iter()).filter(|p| p.kind == ProtoKind::Rerun).map(|p| p.words.base).collect(); // alloc: Cold
+    at.sort_unstable();
+    at.dedup();
+    at.iter().filter_map(|&b| words.get(b as usize).and_then(|&w| super::raw::epq_fresh(w))).collect() // alloc: Cold
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recheck_on(entry: &mut Entry, program: &std::sync::Arc<Program>, registry: &mut HostRegistry, natts: usize, cmd: Cmd, key: Option<PlanKey>, binding: &mut Binding<'_>, positions: &[ScanPos], site: usize, pos: ScanPos, plan: Option<(&dyn Plan, std::rc::Rc<Reservation>)>) -> PgResult<u64> {
     if must_serialize() {
@@ -189,6 +198,7 @@ fn recheck_on(entry: &mut Entry, program: &std::sync::Arc<Program>, registry: &m
     // D2673: the InitPlans EvalPlanQualStart arms afresh (below the write or lock) run again where this recheck first reads
     // them, and the statement's run keeps its own values (`fresh_inits`)
     let armed = fresh_inits(program, binding.parts.params);
+    let sets = fresh_sets(program, binding.parts.params);
     let r = entry.recheck(
         key,
         program,
@@ -208,6 +218,7 @@ fn recheck_on(entry: &mut Entry, program: &std::sync::Arc<Program>, registry: &m
         positions,
     );
     armed.into_iter().for_each(crate::ops::subplan::initplan::raw::epq_back);
+    sets.into_iter().for_each(super::raw::epq_back);
     match r.map_err(crate::glue::pg_error)? {
         (Recheck::Skip, _) => Ok(0),
         (Recheck::Pass, rows) => {

@@ -637,4 +637,5 @@ test: planner-error-keeps-session
 test: limit-stops-partitions
 test: explain-wal
 test: window-equal-calls
+test: epq-kept-inner
 test: insert-error-order
