@@ -1637,7 +1637,6 @@
     "crates/tpde/disarm-gen/tests/upstream.rs": 1159,
     "crates/tpde/disarm/reference/parse.py": 655,
     "crates/tpde/disarm/src/format.rs": 685,
-    "crates/tpde/elf-mapper/src/image.rs": 565,
     "crates/tpde/elf-mapper/src/mapping_guard.rs": 625,
     "crates/tpde/elf-mapper/src/tests.rs": 1523,
     "crates/tpde/elf-mapper/tests/upstream.rs": 1156,
