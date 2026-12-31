@@ -19488,6 +19488,7 @@ dependencies = [
  "executils",
  "fd",
  "fmgr_core",
+ "foreigncmds_seams",
  "format_type",
  "funcapi",
  "guc_tables",
