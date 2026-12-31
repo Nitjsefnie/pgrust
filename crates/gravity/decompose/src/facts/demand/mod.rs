@@ -1,10 +1,9 @@
 //! C5 (c): column demand, one fact. `reads_above(plan, attno)`: how a node above plan node `plan` reads its output column
 //! `attno` (No, only as a key over rows, or its value), computed top-down ONCE per statement from the top of the plan
 //! tree and of each SubPlan / InitPlan / CTE plan, through left and right children, every Append / MergeAppend member
-//! and every SubqueryScan's subplan. Every "null this resjunk
-//! entry / drop this column / pin this column" decision reads it (lint RC; the local walks not yet moved are rows of
-//! lint/DEMAND-DEBT), so no consumer re-derives a premise about its readers (D3728, D3766, D3785: three local walks, three
-//! premises).
+//! and every SubqueryScan's subplan. Every "null this resjunk entry / drop this column / pin this column" decision reads
+//! it (lint RC; the local walks not yet moved are rows of lint/DEMAND-DEBT), so no consumer re-derives a premise about its
+//! readers (D3728, D3766, D3785: three local walks, three premises).
 //!
 //! The rules, per edge from a parent to its child's column `c` (a target entry of the child):
 //! - The top of a tree (the statement's, a SubPlan's or InitPlan's, a CTE's): its non-junk columns are read (the client,
@@ -44,6 +43,7 @@ use crate::walk::Builder;
 #[cfg(debug_assertions)]
 pub mod census;
 pub mod cte;
+pub mod exprs;
 pub mod readers;
 
 /// How the nodes above read one output column; ordered, so the strongest read of several readers is the `max`.

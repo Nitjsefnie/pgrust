@@ -20,7 +20,7 @@ pub(crate) fn plan_volatile<'p>(pstmt: &'p PlannedStmt<'p>) -> bool {
             .into_iter()
             .flat_map(|p| p.targetlist.iter())
             .for_each(&mut see);
-        gravity_decompose::facts::demand::census::each_expr(n, &mut see);
+        gravity_decompose::facts::demand::exprs::each_expr(n, &mut see);
         n.as_function_scan()
             .into_iter()
             .flat_map(|f| f.functions.iter())

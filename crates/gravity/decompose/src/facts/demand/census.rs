@@ -288,7 +288,7 @@ impl<'p> Census<'p> {
         let whole = !(matches!(e, Edge::Sub(_)) && te.resjunk); // R
         // X: every expression the parent names besides its target list
         let mut named = false;
-        each_expr(q, &mut |n| named |= names(n, side, a, whole));
+        super::exprs::each_expr(q, &mut |n| named |= names(n, side, a, whole));
         if named {
             *out = Seen::Value;
             return;
@@ -361,35 +361,6 @@ fn keys<'p>(q: Node<'p>, e: Edge) -> impl Iterator<Item = i16> + 'p {
     let two: &'p [i16] = q.as_window_agg().map_or(&[][..], |w| w.ordColIdx);
     let chain = q.as_agg().into_iter().flat_map(|a| a.chain.iter()).filter_map(|n| n.as_agg()).flat_map(|a| a.grpColIdx.iter().copied());
     one.iter().copied().chain(two.iter().copied()).chain(chain)
-}
-
-/// X: each expression parent `q` names besides its target list.
-pub fn each_expr<'p>(q: Node<'p>, f: &mut dyn FnMut(Node<'p>)) {
-    let Some(p) = q.as_plan() else { return };
-    let list = |l: &types_nodes::list::NodeList<'p>, f: &mut dyn FnMut(Node<'p>)| l.iter().for_each(|n| f(n));
-    list(&p.qual, f);
-    if let Some(j) = q.as_nest_loop() {
-        list(&j.join.joinqual, f);
-        j.nestParams.iter().for_each(|n| f(n.as_nest_loop_param().map_or(n, |p| p.paramval)));
-    } else if let Some(j) = q.as_hash_join() {
-        list(&j.join.joinqual, f);
-        list(&j.hashclauses, f);
-        list(&j.hashkeys, f);
-    } else if let Some(j) = q.as_merge_join() {
-        list(&j.join.joinqual, f);
-        list(&j.mergeclauses, f);
-    } else if let Some(h) = q.as_hash() {
-        list(&h.hashkeys, f);
-    } else if let Some(r) = q.as_result() {
-        r.resconstantqual.into_iter().for_each(|n| f(n));
-    } else if let Some(l) = q.as_limit() {
-        l.limitOffset.into_iter().chain(l.limitCount).for_each(|n| f(n));
-    } else if let Some(w) = q.as_window_agg() {
-        w.startOffset.into_iter().chain(w.endOffset).for_each(|n| f(n));
-        list(&w.runCondition, f);
-    } else if let Some(m) = q.as_memoize() {
-        list(&m.param_exprs, f);
-    }
 }
 
 /// Whether expression `n` names column `a` of relation `side` (a whole-row Var of it names the column when `whole`: R),
