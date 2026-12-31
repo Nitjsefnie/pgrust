@@ -134,6 +134,7 @@ pub fn exec_re_scan<'mcx>(
         }
         // ExecReScanLockRows.
         PlanStateNode::LockRows(l) => exec_re_scan(&mut l.outer, estate),
+        PlanStateNode::ModifyTable(_) => Err(modify_table_rescan_error()),
         // ExecReScanBitmapHeapScan.
         PlanStateNode::BitmapHeapScan(b) => {
             let b = &mut **b;
@@ -313,6 +314,12 @@ pub fn exec_restr_pos<'mcx>(
     }
 }
 
+/// `ExecReScanModifyTable`: a WITH query is read through its CteScans, so no plan rescans one.
+#[cold]
+pub(crate) fn modify_table_rescan_error() -> Box<PgError> {
+    Box::new(PgError::error("ExecReScanModifyTable is not implemented"))
+}
+
 #[cold]
 fn result_mark_restore_error() -> Box<PgError> {
     Box::new(PgError::error("Result nodes do not support mark/restore"))
@@ -340,6 +347,7 @@ fn planstate_tag(node: &PlanStateNode<'_>) -> NodeTag {
         PlanStateNode::Group(_) => NodeTag::T_GroupState,
         PlanStateNode::Limit(_) => NodeTag::T_LimitState,
         PlanStateNode::LockRows(_) => NodeTag::T_LockRowsState,
+        PlanStateNode::ModifyTable(_) => NodeTag::T_ModifyTableState,
         PlanStateNode::BitmapHeapScan(_) => NodeTag::T_BitmapHeapScanState,
         PlanStateNode::BitmapIndexScan(_) => NodeTag::T_BitmapIndexScanState,
         PlanStateNode::BitmapAnd(_) => NodeTag::T_BitmapAndState,

@@ -116,9 +116,7 @@ pub(crate) fn init_cte_scan<'mcx>(
             });
             // SAFETY: es_subplanstates cells are arena-live
             // *mut Option<PlanStateNode> installed by InitPlan.
-            let sub = unsafe { &*cell.0.cast::<Option<PlanStateNode>>().as_ptr() }
-                .as_ref()
-                .expect("CTE subplan state present at CteScan init");
+            let sub = unsafe { &*cell.0.cast::<Option<PlanStateNode>>().as_ptr() }.as_ref();
             let sub_plan = estate
                 .es_plannedstmt
                 .expect("es_plannedstmt set before plan init")
@@ -128,7 +126,12 @@ pub(crate) fn init_cte_scan<'mcx>(
                 .expect("CteScan subplan cell present")
                 .as_plan()
                 .expect("subplans cell is a plan tree");
-            (sub.exec_get_result_type(sub_plan)?, &sub_plan.targetlist)
+            // the WITH query is absent while it runs: its own write may be what starts a recheck
+            let desc = match sub {
+                Some(sub) => sub.exec_get_result_type(sub_plan)?,
+                None => crate::exec_type_from_tl(&sub_plan.targetlist)?,
+            };
+            (desc, &sub_plan.targetlist)
         };
         let state =
             ::nodectescan::exec_init_cte_scan(mcx, cte_plan, estate, eflags, scan_desc, sub_tlist)?;

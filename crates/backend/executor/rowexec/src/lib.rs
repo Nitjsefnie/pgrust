@@ -7,6 +7,7 @@ mod execami;
 mod execasync;
 mod execmain;
 mod gather;
+mod modify;
 mod nodeprojectset;
 mod noderesult;
 mod nodesubplan;

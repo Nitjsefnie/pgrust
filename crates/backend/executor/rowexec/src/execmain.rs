@@ -75,7 +75,11 @@ pub struct RowRun {
 
 /// Whether this executor may run the plan.
 pub fn runs(pstmt: &PlannedStmt<'_>) -> bool {
-    pstmt.commandType == CmdType::CMD_SELECT && !pstmt.hasModifyingCTE
+    use CmdType::*;
+    matches!(
+        pstmt.commandType,
+        CMD_SELECT | CMD_INSERT | CMD_UPDATE | CMD_DELETE | CMD_MERGE
+    )
 }
 
 /// `standard_ExecutorStart`, of a plan `runs` allows.
@@ -158,6 +162,15 @@ pub fn start(req: Request, mut eflags: i32) -> PgResult<RowRun> {
 impl RowRun {
     pub fn tup_desc(&self) -> &Rc<TupleDescData<'static>> {
         &self.tup_desc
+    }
+
+    /// The relations its writes opened, in order: each one's range table index and id.
+    pub fn opened(&mut self) -> Vec<(u32, ::types_core::Oid)> {
+        self.exec.with_mut(|ExecData { estate, .. }| {
+            let opened = estate.es_opened_result_relations.iter();
+            let rtis = opened.map(|r| r.ri_RangeTableIndex);
+            rtis.map(|i| (i, estate.exec_rt_fetch(i).relid)).collect() // alloc: Cold
+        })
     }
 
     /// The rows of the last run, or a write's.

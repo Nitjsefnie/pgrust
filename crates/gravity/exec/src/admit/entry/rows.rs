@@ -1,6 +1,7 @@
 //! The statements the lowering refuses, by rows (rowexec).
 
 use super::*;
+use crate::ops::modifytable::after_query;
 
 /// Whether a refused `pstmt` runs by rows.
 pub fn takes(pstmt: &PlannedStmt<'_>) -> bool {
@@ -47,9 +48,22 @@ pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
         query_env: qd.query_env,
         instrument: qd.instrument_options,
     };
-    qd.rows = Some(Box::new(rowexec::start(request, eflags)?)); // alloc: Cold
+    let mut rows = rowexec::start(request, eflags)?;
+    if qd.instrument_options != 0 && eflags & EXEC_FLAG_SKIP_TRIGGERS == 0 {
+        let opened = rows.opened();
+        qd.trig_level = after_query::level_of(pstmt, &opened, qd.instrument_options)?;
+    }
+    qd.rows = Some(Box::new(rows)); // alloc: Cold
     qd.state = State::Rows;
     Ok(())
+}
+
+pub(super) fn finish(qd: &mut QueryDesc) -> PgResult<()> {
+    let r = qd.rows.as_mut().map_or(Ok(()), |r| r.finish());
+    if let Some(t) = qd.trig_level.take() {
+        qd.triggers = trigger::instr::take(t);
+    }
+    r
 }
 
 pub(super) fn run(
@@ -92,7 +106,7 @@ pub fn admitted<T>(rows: bool, r: PgResult<Option<T>>) -> PgResult<Option<T>> {
 }
 
 /// The served run's error `e`: a refusal met before a row went out runs the statement by rows, from its start, if
-/// nothing of it shows: no VOLATILE call, no row lock, no state left by user code (`pl`).
+/// nothing of it shows: no write, no VOLATILE call, no row lock, no state left by user code (`pl`).
 #[inline(never)]
 pub(super) fn again(
     qd: &mut QueryDesc,
@@ -111,8 +125,14 @@ pub(super) fn again(
     }
     let untouched = !s.run.is_open() && !s.keys_done && !s.started;
     let unsent = !s.completion || matches!(dest, DestReceiver::CopyOut(st) if st.processed == 0);
-    let repeatable =
-        || unsent && pl.kept() && pstmt.rowMarks.is_nil() && !crate::effects::plan_volatile(pstmt);
+    let reads = pstmt.commandType == CmdType::CMD_SELECT && !pstmt.hasModifyingCTE;
+    let repeatable = || {
+        reads
+            && unsent
+            && pl.kept()
+            && pstmt.rowMarks.is_nil()
+            && !crate::effects::plan_volatile(pstmt)
+    };
     if !untouched && !repeatable() {
         return Err(e);
     }

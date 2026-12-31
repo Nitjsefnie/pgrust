@@ -261,6 +261,7 @@ pub(crate) fn rescan_chg_forced_walk<'mcx>(
                 chg,
             )?;
         }
+        PlanStateNode::ModifyTable(_) => return Err(super::modify_table_rescan_error()),
         PlanStateNode::BitmapHeapScan(b) => {
             let b = &mut **b;
             ::nodebitmapheapscan::exec_rescan_bitmap_heap_scan(&mut b.scan, estate)?;

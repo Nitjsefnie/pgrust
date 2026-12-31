@@ -86,6 +86,7 @@ pub fn planstate_instr_extra<'mcx>(
             walk!(&mut ru.outer, &mut ru.inner)
         }
         PlanStateNode::LockRows(l) => walk!(&mut *l.outer),
+        PlanStateNode::ModifyTable(m) => walk!(&mut m.subplan),
         // Result's outer child is optional (gating Result has one).
         PlanStateNode::Result(r) => match r.outer.as_mut() {
             Some(o) => walk!(&mut **o),
@@ -200,6 +201,7 @@ pub fn planstate_foreign_explain<'mcx>(
             walk!(&mut ru.outer, &mut ru.inner)
         }
         PlanStateNode::LockRows(l) => walk!(&mut *l.outer),
+        PlanStateNode::ModifyTable(m) => walk!(&mut m.subplan),
         // Result's outer child is optional (gating Result has one), and a
         // pseudoconstant qual on a foreign table plans Result->ForeignScan.
         PlanStateNode::Result(r) => match r.outer.as_mut() {
@@ -274,6 +276,11 @@ pub(crate) fn instr_extra_of<'mcx>(
                 .map_or(0, |sd| sd.xs_nsearches),
         )),
         PlanStateNode::Gather(_) => Some(InstrExtra::WorkersLaunched(0)),
+        PlanStateNode::ModifyTable(m) => Some(InstrExtra::MergeCounts([
+            m.merged.inserted,
+            m.merged.updated,
+            m.merged.deleted,
+        ])),
         _ => None,
     }
 }

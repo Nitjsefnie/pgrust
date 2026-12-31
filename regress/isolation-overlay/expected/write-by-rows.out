@@ -1,0 +1,1595 @@
+Parsed test spec with 2 sessions
+unused step name: b
+
+starting permutation: ins ins2 ins3 ins4 rows none twice
+step ins: insert into t (id, k) values (100, 5) returning *, tableoid::regclass, xmin <> 0 as x; insert into t (id, k, s) select g, g, 'n' || g from generate_series(101, 105) g returning id, old.id, new.k, g;
+ id|k|s| g|tableoid|x
+---+-+-+--+--------+-
+100|5|d|10|t       |t
+(1 row)
+
+ id|id|  k|  g
+---+--+---+---
+101|  |101|202
+102|  |102|204
+103|  |103|206
+104|  |104|208
+105|  |105|210
+(5 rows)
+
+step ins2: insert into t (id, k) values (106, 1000);
+ERROR:  new row for relation "t" violates check constraint "small"
+step ins3: insert into t (id, k) values (1, 1);
+ERROR:  duplicate key value violates unique constraint "t_pkey"
+step ins4: insert into t default values;
+ERROR:  null value in column "id" of relation "t" violates not-null constraint
+step rows: select * from t order by id;
+ id|  k|s   |  g
+---+---+----+---
+  1|  1|x1  |  2
+  2|  2|x2  |  4
+  3|  3|x3  |  6
+  4|  0|x4  |  0
+  5|  1|x5  |  2
+  6|  2|x6  |  4
+  7|  3|x7  |  6
+  8|  0|x8  |  0
+  9|  1|x9  |  2
+ 10|  2|x10 |  4
+ 11|  3|x11 |  6
+ 12|  0|x12 |  0
+100|  5|d   | 10
+101|101|n101|202
+102|102|n102|204
+103|103|n103|206
+104|104|n104|208
+105|105|n105|210
+(18 rows)
+
+step none: update t set k = 1 where false returning *; insert into t (id) select id from t where false;
+id|k|s|g
+--+-+-+-
+(0 rows)
+
+step twice: update t set k = x.k from (values (1, 7), (1, 8)) x(id, k) where x.id = t.id returning t.k in (7, 8) as either;
+either
+------
+t     
+(1 row)
+
+
+starting permutation: upd upd2 rows
+step upd: update t set k = k + 10, s = s || '!' where id <= 3 returning id, old.k, new.k, g, s; update t set k = src.k from src where src.id = t.id returning t.id, src.*, t.k; update t set (k, s) = (select id, 'sub' from src where src.id = t.id) where id = 2 returning *;
+id|k| k| g|s  
+--+-+--+--+---
+ 1|1|11|22|x1!
+ 2|2|12|24|x2!
+ 3|3|13|26|x3!
+(3 rows)
+
+id|id|  k|  k
+--+--+---+---
+ 1| 1|100|100
+ 2| 2| 66| 66
+ 3| 3| 55| 55
+(3 rows)
+
+id|k|s  |g
+--+-+---+-
+ 2|2|sub|4
+(1 row)
+
+step upd2: update t set k = 2000 where id = 1;
+ERROR:  new row for relation "t" violates check constraint "small"
+step rows: select * from t order by id;
+id|  k|s  |  g
+--+---+---+---
+ 1|100|x1!|200
+ 2|  2|sub|  4
+ 3| 55|x3!|110
+ 4|  0|x4 |  0
+ 5|  1|x5 |  2
+ 6|  2|x6 |  4
+ 7|  3|x7 |  6
+ 8|  0|x8 |  0
+ 9|  1|x9 |  2
+10|  2|x10|  4
+11|  3|x11|  6
+12|  0|x12|  0
+(12 rows)
+
+
+starting permutation: del rows
+step del: delete from t where id > 10 returning id, old.k, new.k; delete from t using src where src.id = t.id returning t.id, src.k; delete from t where false;
+id|k|k
+--+-+-
+11|3| 
+12|0| 
+(2 rows)
+
+id|  k
+--+---
+ 1|100
+ 2| 66
+ 3| 55
+(3 rows)
+
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+(7 rows)
+
+
+starting permutation: x2 trd1 log trins trupd trdel log
+step x2: delete from t where id = 1;
+step trd1: delete from tr where id = 1 and k < 50 returning *;
+id|k
+--+-
+ 1|1
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                         
+--------------------------
+BEFORE INSERT tr STATEMENT
+BEFORE INSERT tr - (1,1)  
+AFTER INSERT tr - (1,1)   
+INSERT tr old - new (1,1) 
+BEFORE DELETE tr STATEMENT
+BEFORE DELETE tr (1,1) -  
+AFTER DELETE tr (1,1) -   
+DELETE tr old (1,1) new - 
+(8 rows)
+
+step trins: insert into tr values (1, 1), (2, 2), (3, 66), (4, 55), (5, 77) returning *;
+id| k
+--+--
+ 1| 1
+ 2| 2
+ 4|56
+ 5|77
+(4 rows)
+
+step trupd: update tr set k = k + 1 where id < 3 returning old.*, new.*; update tr set k = 66 where id = 1 returning *; update tr set k = 55 where id = 2 returning *;
+id|k|id|k
+--+-+--+-
+ 1|1| 1|2
+ 2|2| 2|3
+(2 rows)
+
+id|k
+--+-
+(0 rows)
+
+id| k
+--+--
+ 2|56
+(1 row)
+
+step trdel: delete from tr where id = 1 returning *; delete from tr where id = 5 returning *;
+id|k
+--+-
+ 1|2
+(1 row)
+
+id|k
+--+-
+(0 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                                            
+---------------------------------------------
+BEFORE INSERT tr STATEMENT                   
+BEFORE INSERT tr - (1,1)                     
+BEFORE INSERT tr - (2,2)                     
+BEFORE INSERT tr - (3,66)                    
+BEFORE INSERT tr - (4,55)                    
+BEFORE INSERT tr - (5,77)                    
+AFTER INSERT tr - (1,1)                      
+AFTER INSERT tr - (2,2)                      
+AFTER INSERT tr - (4,56)                     
+AFTER INSERT tr - (5,77)                     
+INSERT tr old - new (1,1) (2,2) (4,56) (5,77)
+BEFORE UPDATE tr STATEMENT                   
+BEFORE UPDATE tr (1,1) (1,2)                 
+BEFORE UPDATE tr (2,2) (2,3)                 
+AFTER UPDATE tr (1,1) (1,2)                  
+AFTER UPDATE tr (2,2) (2,3)                  
+UPDATE tr old (1,1) (2,2) new (1,2) (2,3)    
+BEFORE UPDATE tr STATEMENT                   
+BEFORE UPDATE tr (1,2) (1,66)                
+UPDATE tr old - new -                        
+BEFORE UPDATE tr STATEMENT                   
+BEFORE UPDATE tr (2,3) (2,55)                
+AFTER UPDATE tr (2,3) (2,56)                 
+UPDATE tr old (2,3) new (2,56)               
+BEFORE DELETE tr STATEMENT                   
+BEFORE DELETE tr (1,2) -                     
+AFTER DELETE tr (1,2) -                      
+DELETE tr old (1,2) new -                    
+BEFORE DELETE tr STATEMENT                   
+BEFORE DELETE tr (5,77) -                    
+DELETE tr old - new -                        
+(31 rows)
+
+
+starting permutation: log pins pins2 log pmove log pfk log pdel log prows
+step log: select m from lg order by n; truncate lg;
+m                         
+--------------------------
+BEFORE INSERT tr STATEMENT
+BEFORE INSERT tr - (1,1)  
+AFTER INSERT tr - (1,1)   
+INSERT tr old - new (1,1) 
+(4 rows)
+
+step pins: insert into p values (20, 1, 'a'), (21, 11, 'b'), (22, 21, 'c'), (23, 31, 'd'), (24, 66, 'e') returning *, tableoid::regclass;
+ERROR:  no partition of relation "p" found for row
+step pins2: insert into p values (20, 1, 'a'), (21, 11, 'b'), (22, 21, 'c'), (23, 31, 'd') returning *, tableoid::regclass;
+id| k|s|tableoid
+--+--+-+--------
+20| 1|a|p1      
+21|11|b|p2      
+22|21|c|p31     
+23|31|d|p3d     
+(4 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                                                        
+---------------------------------------------------------
+BEFORE INSERT p1 - (20,1,a)                              
+BEFORE INSERT p2 - (b,11,21)                             
+BEFORE INSERT p31 - (22,21,c)                            
+BEFORE INSERT p3d - (23,31,d)                            
+AFTER INSERT p1 - (20,1,a)                               
+AFTER INSERT p2 - (b,11,21)                              
+AFTER INSERT p31 - (22,21,c)                             
+AFTER INSERT p3d - (23,31,d)                             
+INSERT p old - new (20,1,a) (21,11,b) (22,21,c) (23,31,d)
+(9 rows)
+
+step pmove: update p set k = k + 10 where id in (1, 2, 4) returning old.*, new.*, tableoid::regclass, old.tableoid::regclass; update p set k = k + 1, s = 'same' where id = 5 returning *;
+id| k|s |id| k|s |tableoid|tableoid
+--+--+--+--+--+--+--------+--------
+ 1| 3|s1| 1|13|s1|p2      |p1      
+ 2| 6|s2| 2|16|s2|p2      |p1      
+ 4|12|s4| 4|22|s4|p3d     |p2      
+(3 rows)
+
+id| k|s   
+--+--+----
+ 5|16|same
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                                                                         
+--------------------------------------------------------------------------
+BEFORE UPDATE p1 (1,3,s1) (1,13,s1)                                       
+BEFORE DELETE p1 (1,3,s1) -                                               
+BEFORE INSERT p2 - (s1,13,1)                                              
+BEFORE UPDATE p1 (2,6,s2) (2,16,s2)                                       
+BEFORE DELETE p1 (2,6,s2) -                                               
+BEFORE INSERT p2 - (s2,16,2)                                              
+BEFORE UPDATE p2 (s4,12,4) (s4,22,4)                                      
+BEFORE DELETE p2 (s4,12,4) -                                              
+BEFORE INSERT p3d - (4,22,s4)                                             
+AFTER DELETE p1 (1,3,s1) -                                                
+AFTER INSERT p2 - (s1,13,1)                                               
+AFTER DELETE p1 (2,6,s2) -                                                
+AFTER INSERT p2 - (s2,16,2)                                               
+AFTER DELETE p2 (s4,12,4) -                                               
+AFTER INSERT p3d - (4,22,s4)                                              
+UPDATE p old (1,3,s1) (2,6,s2) (4,12,s4) new (1,13,s1) (2,16,s2) (4,22,s4)
+BEFORE UPDATE p2 (s5,15,5) (same,16,5)                                    
+AFTER UPDATE p2 (s5,15,5) (same,16,5)                                     
+UPDATE p old (5,15,s5) new (5,16,same)                                    
+(19 rows)
+
+step pfk: update p set k = 25 where id = 5; delete from p where id = 1; select * from fk order by 1, 2;
+id| k
+--+--
+ 5|25
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                                       
+----------------------------------------
+BEFORE UPDATE p2 (same,16,5) (same,25,5)
+BEFORE DELETE p2 (same,16,5) -          
+BEFORE INSERT p3d - (5,25,same)         
+AFTER DELETE p2 (same,16,5) -           
+AFTER INSERT p3d - (5,25,same)          
+UPDATE p old (5,16,same) new (5,25,same)
+BEFORE DELETE p2 (s1,13,1) -            
+AFTER DELETE p2 (s1,13,1) -             
+DELETE p old (1,13,s1) new -            
+(9 rows)
+
+step pdel: delete from p where id > 6 returning *, tableoid::regclass;
+id| k|s |tableoid
+--+--+--+--------
+20| 1|a |p1      
+21|11|b |p2      
+ 7|21|s7|p31     
+22|21|c |p31     
+ 8|24|s8|p3d     
+ 9|27|s9|p3d     
+23|31|d |p3d     
+(7 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                                                                                      
+---------------------------------------------------------------------------------------
+BEFORE DELETE p1 (20,1,a) -                                                            
+BEFORE DELETE p2 (b,11,21) -                                                           
+BEFORE DELETE p31 (7,21,s7) -                                                          
+BEFORE DELETE p31 (22,21,c) -                                                          
+BEFORE DELETE p3d (8,24,s8) -                                                          
+BEFORE DELETE p3d (9,27,s9) -                                                          
+BEFORE DELETE p3d (23,31,d) -                                                          
+AFTER DELETE p1 (20,1,a) -                                                             
+AFTER DELETE p2 (b,11,21) -                                                            
+AFTER DELETE p31 (7,21,s7) -                                                           
+AFTER DELETE p31 (22,21,c) -                                                           
+AFTER DELETE p3d (8,24,s8) -                                                           
+AFTER DELETE p3d (9,27,s9) -                                                           
+AFTER DELETE p3d (23,31,d) -                                                           
+DELETE p old (20,1,a) (21,11,b) (22,21,c) (23,31,d) (7,21,s7) (8,24,s8) (9,27,s9) new -
+(15 rows)
+
+step prows: select *, tableoid::regclass from p order by id, k;
+id| k|s   |tableoid
+--+--+----+--------
+ 2|16|s2  |p2      
+ 3| 9|s3  |p1      
+ 4|22|s4  |p3d     
+ 5|25|same|p3d     
+ 6|18|s6  |p2      
+(5 rows)
+
+
+starting permutation: pleaf pleaf2 log pleaf3 log prows
+step pleaf: update p1 set k = 15 where id = 1;
+ERROR:  new row for relation "p1" violates partition constraint
+step pleaf2: insert into p1 values (30, 15, 'z');
+ERROR:  new row for relation "p1" violates partition constraint
+step log: select m from lg order by n; truncate lg;
+m                         
+--------------------------
+BEFORE INSERT tr STATEMENT
+BEFORE INSERT tr - (1,1)  
+AFTER INSERT tr - (1,1)   
+INSERT tr old - new (1,1) 
+(4 rows)
+
+step pleaf3: insert into p2 (id, k, s) values (31, 15, 'z') returning *;
+s| k|id
+-+--+--
+z|15|31
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                           
+----------------------------
+BEFORE INSERT p2 - (z,15,31)
+AFTER INSERT p2 - (z,15,31) 
+(2 rows)
+
+step prows: select *, tableoid::regclass from p order by id, k;
+id| k|s |tableoid
+--+--+--+--------
+ 1| 3|s1|p1      
+ 2| 6|s2|p1      
+ 3| 9|s3|p1      
+ 4|12|s4|p2      
+ 5|15|s5|p2      
+ 6|18|s6|p2      
+ 7|21|s7|p31     
+ 8|24|s8|p3d     
+ 9|27|s9|p3d     
+31|15|z |p2      
+(10 rows)
+
+
+starting permutation: ocn ocu ocu2 occ rows ocx ocx2
+step ocn: insert into t (id, k) values (1, 5), (200, 5), (200, 6) on conflict do nothing returning id, k; insert into t (id, k) values (2, 5) on conflict (id) do nothing;
+ id|k
+---+-
+200|5
+(1 row)
+
+step ocu: insert into t (id, k, s) values (1, 5, 'e'), (201, 5, 'f') on conflict (id) do update set k = excluded.k + t.k, s = t.s || excluded.s returning id, k, g, s, old.k as ok, new.k as nk; insert into t (id, k) values (2, 5) on conflict (id) do update set k = 9 where t.k = 0 returning *;
+ id|k| g|s  |ok|nk
+---+-+--+---+--+--
+  1|6|12|x1e| 1| 6
+201|5|10|f  |  | 5
+(2 rows)
+
+id|k|s|g
+--+-+-+-
+(0 rows)
+
+step ocu2: insert into t (id, k) values (202, 1), (202, 2) on conflict (id) do update set k = 3;
+ERROR:  ON CONFLICT DO UPDATE command cannot affect row a second time
+step occ: insert into t (id, k) values (1, 5) on conflict on constraint t_pkey do update set id = 2;
+ERROR:  duplicate key value violates unique constraint "t_pkey"
+step rows: select * from t order by id;
+ id|k|s  | g
+---+-+---+--
+  1|6|x1e|12
+  2|2|x2 | 4
+  3|3|x3 | 6
+  4|0|x4 | 0
+  5|1|x5 | 2
+  6|2|x6 | 4
+  7|3|x7 | 6
+  8|0|x8 | 0
+  9|1|x9 | 2
+ 10|2|x10| 4
+ 11|3|x11| 6
+ 12|0|x12| 0
+200|5|d  |10
+201|5|f  |10
+(14 rows)
+
+step ocx: insert into ex values ('[1,5)'), ('[7,9)'); insert into ex values ('[4,6)') on conflict do nothing;
+step ocx2: insert into ex values ('[4,6)');
+ERROR:  conflicting key value violates exclusion constraint "ex_r_excl"
+
+starting permutation: ocp log prows
+step ocp: insert into p values (1, 3, 'new'), (6, 18, 'new'), (40, 12, 'new') on conflict (id, k) do update set s = p.s || '+' || excluded.s where p.id < 9 returning *, tableoid::regclass;
+id| k|s     |tableoid
+--+--+------+--------
+ 1| 3|s1+new|p1      
+ 6|18|s6+new|p2      
+40|12|new   |p2      
+(3 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                                                             
+--------------------------------------------------------------
+BEFORE INSERT tr STATEMENT                                    
+BEFORE INSERT tr - (1,1)                                      
+AFTER INSERT tr - (1,1)                                       
+INSERT tr old - new (1,1)                                     
+BEFORE INSERT p1 - (1,3,new)                                  
+BEFORE UPDATE p1 (1,3,s1) (1,3,s1+new)                        
+BEFORE INSERT p2 - (new,18,6)                                 
+BEFORE UPDATE p2 (s6,18,6) (s6+new,18,6)                      
+BEFORE INSERT p2 - (new,12,40)                                
+AFTER UPDATE p1 (1,3,s1) (1,3,s1+new)                         
+AFTER UPDATE p2 (s6,18,6) (s6+new,18,6)                       
+AFTER INSERT p2 - (new,12,40)                                 
+UPDATE p old (1,3,s1) (6,18,s6) new (1,3,s1+new) (6,18,s6+new)
+INSERT p old - new (40,12,new)                                
+(14 rows)
+
+step prows: select *, tableoid::regclass from p order by id, k;
+id| k|s     |tableoid
+--+--+------+--------
+ 1| 3|s1+new|p1      
+ 2| 6|s2    |p1      
+ 3| 9|s3    |p1      
+ 4|12|s4    |p2      
+ 5|15|s5    |p2      
+ 6|18|s6+new|p2      
+ 7|21|s7    |p31     
+ 8|24|s8    |p3d     
+ 9|27|s9    |p3d     
+40|12|new   |p2      
+(10 rows)
+
+
+starting permutation: octr log
+step octr: insert into tr values (1, 5), (9, 5) on conflict (id) do update set k = tr.k + excluded.k returning *;
+id|k
+--+-
+ 1|6
+ 9|5
+(2 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                            
+-----------------------------
+BEFORE INSERT tr STATEMENT   
+BEFORE INSERT tr - (1,1)     
+AFTER INSERT tr - (1,1)      
+INSERT tr old - new (1,1)    
+BEFORE INSERT tr STATEMENT   
+BEFORE UPDATE tr STATEMENT   
+BEFORE INSERT tr - (1,5)     
+BEFORE UPDATE tr (1,1) (1,6) 
+BEFORE INSERT tr - (9,5)     
+AFTER UPDATE tr (1,1) (1,6)  
+AFTER INSERT tr - (9,5)      
+UPDATE tr old (1,1) new (1,6)
+INSERT tr old - new (9,5)    
+(13 rows)
+
+
+starting permutation: mrg rows
+step mrg: merge into t using src on t.id = src.id when matched and src.k = 66 then delete when matched and t.k = 1 then update set k = src.k, s = 'm' when matched then do nothing when not matched and src.k = 66 then do nothing when not matched then insert (id, k) values (src.id, src.k) when not matched by source and t.id > 10 then update set s = 'by source' when not matched by source and t.id = 10 then delete returning merge_action(), src.*, old.id as o, new.id as n, t.s;
+merge_action|id|  k| o| n|s        
+------------+--+---+--+--+---------
+UPDATE      | 1|100| 1| 1|m        
+DELETE      | 2| 66| 2|  |x2       
+INSERT      |20|  7|  |20|d        
+INSERT      |22| 55|  |22|d        
+UPDATE      |  |   |11|11|by source
+UPDATE      |  |   |12|12|by source
+DELETE      |  |   |10|  |x10      
+(7 rows)
+
+step rows: select * from t order by id;
+id|  k|s        |  g
+--+---+---------+---
+ 1|100|m        |200
+ 3|  3|x3       |  6
+ 4|  0|x4       |  0
+ 5|  1|x5       |  2
+ 6|  2|x6       |  4
+ 7|  3|x7       |  6
+ 8|  0|x8       |  0
+ 9|  1|x9       |  2
+11|  3|by source|  6
+12|  0|by source|  0
+20|  7|d        | 14
+22| 55|d        |110
+(12 rows)
+
+
+starting permutation: mrgtr log
+step mrgtr: merge into tr using src on tr.id = src.id when matched and src.k = 100 then update set k = 200 when matched then delete when not matched then insert values (src.id, src.k) returning merge_action(), tr.*;
+merge_action|id|  k
+------------+--+---
+UPDATE      | 1|200
+INSERT      |20|  7
+INSERT      | 3| 56
+INSERT      |22| 56
+(4 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                                        
+-----------------------------------------
+BEFORE INSERT tr STATEMENT               
+BEFORE INSERT tr - (1,1)                 
+AFTER INSERT tr - (1,1)                  
+INSERT tr old - new (1,1)                
+BEFORE INSERT tr STATEMENT               
+BEFORE UPDATE tr STATEMENT               
+BEFORE DELETE tr STATEMENT               
+BEFORE UPDATE tr (1,1) (1,200)           
+BEFORE INSERT tr - (2,66)                
+BEFORE INSERT tr - (20,7)                
+BEFORE INSERT tr - (21,66)               
+BEFORE INSERT tr - (3,55)                
+BEFORE INSERT tr - (22,55)               
+AFTER UPDATE tr (1,1) (1,200)            
+AFTER INSERT tr - (20,7)                 
+AFTER INSERT tr - (3,56)                 
+AFTER INSERT tr - (22,56)                
+DELETE tr old - new -                    
+UPDATE tr old (1,1) new (1,200)          
+INSERT tr old - new (20,7) (22,56) (3,56)
+(20 rows)
+
+
+starting permutation: mrgp log prows
+step mrgp: merge into p using (values (1, 13), (2, 6), (3, 29), (50, 35)) x(id, k) on p.id = x.id when matched and x.id = 2 then delete when matched then update set k = x.k when not matched then insert values (x.id, x.k, 'mi') returning merge_action(), old.*, new.*;
+merge_action|id|k|s |id| k|s 
+------------+--+-+--+--+--+--
+UPDATE      | 1|3|s1| 1|13|s1
+DELETE      | 2|6|s2|  |  |  
+UPDATE      | 3|9|s3| 3|29|s3
+INSERT      |  | |  |50|35|mi
+(4 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                                                
+-------------------------------------------------
+BEFORE INSERT tr STATEMENT                       
+BEFORE INSERT tr - (1,1)                         
+AFTER INSERT tr - (1,1)                          
+INSERT tr old - new (1,1)                        
+BEFORE UPDATE p1 (1,3,s1) (1,13,s1)              
+BEFORE DELETE p1 (1,3,s1) -                      
+BEFORE INSERT p2 - (s1,13,1)                     
+BEFORE DELETE p1 (2,6,s2) -                      
+BEFORE UPDATE p1 (3,9,s3) (3,29,s3)              
+BEFORE DELETE p1 (3,9,s3) -                      
+BEFORE INSERT p3d - (3,29,s3)                    
+BEFORE INSERT p3d - (50,35,mi)                   
+AFTER DELETE p1 (1,3,s1) -                       
+AFTER INSERT p2 - (s1,13,1)                      
+AFTER DELETE p1 (2,6,s2) -                       
+AFTER DELETE p1 (3,9,s3) -                       
+AFTER INSERT p3d - (3,29,s3)                     
+AFTER INSERT p3d - (50,35,mi)                    
+DELETE p old (1,3,s1) (2,6,s2) (3,9,s3) new -    
+UPDATE p old - new -                             
+INSERT p old - new (1,13,s1) (3,29,s3) (50,35,mi)
+(21 rows)
+
+step prows: select *, tableoid::regclass from p order by id, k;
+id| k|s |tableoid
+--+--+--+--------
+ 1|13|s1|p2      
+ 3|29|s3|p3d     
+ 4|12|s4|p2      
+ 5|15|s5|p2      
+ 6|18|s6|p2      
+ 7|21|s7|p31     
+ 8|24|s8|p3d     
+ 9|27|s9|p3d     
+50|35|mi|p3d     
+(9 rows)
+
+
+starting permutation: mrg2 rows
+step mrg2: merge into t using (values (1), (1)) x(id) on t.id = x.id when matched then update set k = 1;
+ERROR:  MERGE command cannot affect row a second time
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 1|1|x1 |2
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(12 rows)
+
+
+starting permutation: view view2 view3 rows
+step view: insert into v values (300, 5) returning *; update v set k = 7 where id = 1 returning *; delete from v where id = 1 returning *;
+ id|k
+---+-
+300|5
+(1 row)
+
+id|k
+--+-
+ 1|7
+(1 row)
+
+id|k
+--+-
+ 1|7
+(1 row)
+
+step view2: insert into v values (301, 500);
+ERROR:  new row violates check option for view "v"
+step view3: update v set k = 500 where id = 2;
+ERROR:  new row violates check option for view "v"
+step rows: select * from t order by id;
+ id|k|s  | g
+---+-+---+--
+  2|2|x2 | 4
+  3|3|x3 | 6
+  4|0|x4 | 0
+  5|1|x5 | 2
+  6|2|x6 | 4
+  7|3|x7 | 6
+  8|0|x8 | 0
+  9|1|x9 | 2
+ 10|2|x10| 4
+ 11|3|x11| 6
+ 12|0|x12| 0
+300|5|d  |10
+(12 rows)
+
+
+starting permutation: instead log rows
+step instead: insert into vi values (400, 5), (401, 66) returning *; update vi set k = 9 where id = 2 returning old.*, new.*; delete from vi where id = 3 returning *; merge into vi using (values (4), (402)) x(id) on x.id = vi.id when matched then update set k = 20 when not matched then insert values (x.id, 30) returning merge_action(), vi.*;
+ id|k
+---+-
+400|6
+(1 row)
+
+id|k|id| k
+--+-+--+--
+ 2|2| 2|10
+(1 row)
+
+id|k
+--+-
+ 3|3
+(1 row)
+
+merge_action| id| k
+------------+---+--
+UPDATE      |  4|21
+INSERT      |402|31
+(2 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                         
+--------------------------
+BEFORE INSERT tr STATEMENT
+BEFORE INSERT tr - (1,1)  
+AFTER INSERT tr - (1,1)   
+INSERT tr old - new (1,1) 
+INSERT - (400,5)          
+INSERT - (401,66)         
+UPDATE (2,2) (2,9)        
+DELETE (3,3) -            
+UPDATE (4,0) (4,20)       
+INSERT - (402,30)         
+(10 rows)
+
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 1|1|x1 |2
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(12 rows)
+
+
+starting permutation: wbr pol1 pol2 pol3 pol4 pol5 pol6 pol7 nobody
+step wbr: set role wbr;
+step pol1: insert into pol values (4, 'b');
+ERROR:  new row violates row-level security policy for table "pol"
+step pol2: insert into pol values (5, 'a') returning *; update pol set o = 'a' where id in (1, 2) returning *; delete from pol where id = 3 or id = 2 returning *;
+id|o
+--+-
+ 5|a
+(1 row)
+
+id|o
+--+-
+ 1|a
+(1 row)
+
+id|o
+--+-
+ 3|a
+(1 row)
+
+step pol3: update pol set o = 'b' where id = 1;
+ERROR:  new row violates row-level security policy for table "pol"
+step pol4: insert into pol values (2, 'a') on conflict (id) do update set o = 'a';
+ERROR:  new row violates row-level security policy (USING expression) for table "pol"
+step pol5: insert into pol values (1, 'a') on conflict (id) do update set o = 'b';
+ERROR:  new row violates row-level security policy for table "pol"
+step pol6: merge into pol using (values (2)) x(id) on x.id = pol.id when matched then update set o = 'a';
+ERROR:  target row violates row-level security policy (USING expression) for table "pol"
+step pol7: merge into pol using (values (7, 'b')) x(id, o) on x.id = pol.id when not matched then insert values (x.id, x.o);
+ERROR:  new row violates row-level security policy for table "pol"
+step nobody: reset role; select * from pol order by id;
+id|o
+--+-
+ 1|a
+ 2|b
+ 5|a
+(3 rows)
+
+
+starting permutation: df1 df2 df
+step df1: update df set id = id + 1 returning *;
+id
+--
+ 2
+ 3
+(2 rows)
+
+step df2: insert into df values (3);
+ERROR:  duplicate key value violates unique constraint "df_pkey"
+step df: select * from df order by 1;
+id
+--
+ 2
+ 3
+(2 rows)
+
+
+starting permutation: cte log rows
+step cte: with d as (delete from t where id < 4 returning *), i as (insert into lg (m) select 'cte ' || id from d returning n > 0 as ok) select count(*) from d; with u as (update t set k = 1 where id = 5 returning id), x as (insert into t (id, k) values (500, 1)) update t set k = 3 where id = 6 returning (select id from u); with i as (insert into tr values (30, 1) returning *) insert into tr select 31, k from i returning *;
+count
+-----
+    3
+(1 row)
+
+id
+--
+ 5
+(1 row)
+
+id|k
+--+-
+31|1
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                                
+---------------------------------
+BEFORE INSERT tr STATEMENT       
+BEFORE INSERT tr - (1,1)         
+AFTER INSERT tr - (1,1)          
+INSERT tr old - new (1,1)        
+cte 1                            
+cte 2                            
+cte 3                            
+BEFORE INSERT tr STATEMENT       
+BEFORE INSERT tr - (30,1)        
+BEFORE INSERT tr - (31,1)        
+AFTER INSERT tr - (30,1)         
+AFTER INSERT tr - (31,1)         
+INSERT tr old - new (30,1) (31,1)
+(13 rows)
+
+step rows: select * from t order by id;
+ id|k|s  |g
+---+-+---+-
+  4|0|x4 |0
+  5|1|x5 |2
+  6|3|x6 |6
+  7|3|x7 |6
+  8|0|x8 |0
+  9|1|x9 |2
+ 10|2|x10|4
+ 11|3|x11|6
+ 12|0|x12|0
+500|1|d  |2
+(10 rows)
+
+
+starting permutation: fun rows
+s1: NOTICE:  8 16 1
+s1: NOTICE:  gone 5
+s1: NOTICE:  gone 6
+step fun: do $$ declare a int; b int; n int; begin update t set k = 8 where id = 4 returning k, g into a, b; get diagnostics n = row_count; raise notice '% % %', a, b, n; for a in delete from t where id in (5, 6) returning id loop raise notice 'gone %', a; end loop; end $$; prepare q(int, int) as update t set k = $2 where id = $1 returning id, k; execute q(7, 1); execute q(8, 2); deallocate q;
+id|k
+--+-
+ 7|1
+(1 row)
+
+id|k
+--+-
+ 8|2
+(1 row)
+
+step rows: select * from t order by id;
+id|k|s  | g
+--+-+---+--
+ 1|1|x1 | 2
+ 2|2|x2 | 4
+ 3|3|x3 | 6
+ 4|8|x4 |16
+ 7|1|x7 | 2
+ 8|2|x8 | 4
+ 9|1|x9 | 2
+10|2|x10| 4
+11|3|x11| 6
+12|0|x12| 0
+(10 rows)
+
+
+starting permutation: exp
+step exp: explain (analyze, costs off, timing off, summary off, buffers off) update t set k = k where id < 4; explain (analyze, costs off, timing off, summary off, buffers off) insert into tr values (60, 1), (61, 66); explain (analyze, costs off, timing off, summary off, buffers off) insert into p values (60, 1, 'a'), (61, 11, 'b'); explain (analyze, costs off, timing off, summary off, buffers off) insert into t (id, k) values (1, 1), (600, 1) on conflict (id) do nothing; explain (analyze, costs off, timing off, summary off, buffers off) merge into t using src on t.id = src.id when matched and src.k = 66 then delete when matched then update set k = 0 when not matched then insert (id, k) values (src.id, 1);
+QUERY PLAN                                    
+----------------------------------------------
+Update on t (actual rows=0.00 loops=1)        
+  ->  Seq Scan on t (actual rows=3.00 loops=1)
+        Filter: (id < 4)                      
+        Rows Removed by Filter: 9             
+(4 rows)
+
+QUERY PLAN                                                
+----------------------------------------------------------
+Insert on tr (actual rows=0.00 loops=1)                   
+  ->  Values Scan on "*VALUES*" (actual rows=2.00 loops=1)
+Trigger a1: calls=2                                       
+Trigger a2: calls=1                                       
+Trigger a3: calls=1                                       
+Trigger b1: calls=1                                       
+(6 rows)
+
+QUERY PLAN                                                
+----------------------------------------------------------
+Insert on p (actual rows=0.00 loops=1)                    
+  ->  Values Scan on "*VALUES*" (actual rows=2.00 loops=1)
+Trigger c3 on p: calls=1                                  
+Trigger c1 on p1: calls=1                                 
+Trigger c1 on p2: calls=1                                 
+Trigger c2 on p1: calls=1                                 
+Trigger c2 on p2: calls=1                                 
+(7 rows)
+
+QUERY PLAN                                                
+----------------------------------------------------------
+Insert on t (actual rows=0.00 loops=1)                    
+  Conflict Resolution: NOTHING                            
+  Conflict Arbiter Indexes: t_pkey                        
+  Tuples Inserted: 1                                      
+  Conflicting Tuples: 1                                   
+  ->  Values Scan on "*VALUES*" (actual rows=2.00 loops=1)
+(6 rows)
+
+QUERY PLAN                                                         
+-------------------------------------------------------------------
+Merge on t (actual rows=0.00 loops=1)                              
+  Tuples: inserted=3 updated=2 deleted=1                           
+  ->  Nested Loop Left Join (actual rows=6.00 loops=1)             
+        ->  Seq Scan on src (actual rows=6.00 loops=1)             
+        ->  Index Scan using t_pkey on t (actual rows=0.50 loops=6)
+              Index Cond: (id = src.id)                            
+              Index Searches: 6                                    
+(7 rows)
+
+
+starting permutation: exp2
+step exp2: explain (analyze, costs off, timing off, summary off, buffers off) with i as (insert into tr values (70, 1) returning *) insert into tr select 71, k from i; explain (analyze, costs off, timing off, summary off, buffers off) update p set k = k + 10 where id = 1; explain (costs off) update p set k = k + 10 where id = 1;
+QUERY PLAN                                          
+----------------------------------------------------
+Insert on tr (actual rows=0.00 loops=1)             
+  CTE i                                             
+    ->  Insert on tr tr_1 (actual rows=1.00 loops=1)
+          ->  Result (actual rows=1.00 loops=1)     
+  ->  CTE Scan on i (actual rows=1.00 loops=1)      
+        Storage: Memory  Maximum Storage: 17kB      
+Trigger a1 on tr: calls=1                           
+Trigger a2 on tr: calls=2                           
+Trigger b1 on tr: calls=1                           
+Trigger a1 on tr: calls=1                           
+Trigger a3 on tr: calls=1                           
+(11 rows)
+
+QUERY PLAN                                                
+----------------------------------------------------------
+Update on p (actual rows=0.00 loops=1)                    
+  Update on p1 p_1                                        
+  Update on p2 p_2                                        
+  Update on p31 p_3                                       
+  Update on p3d p_4                                       
+  ->  Append (actual rows=1.00 loops=1)                   
+        ->  Seq Scan on p1 p_1 (actual rows=1.00 loops=1) 
+              Filter: (id = 1)                            
+              Rows Removed by Filter: 2                   
+        ->  Seq Scan on p2 p_2 (actual rows=0.00 loops=1) 
+              Filter: (id = 1)                            
+              Rows Removed by Filter: 3                   
+        ->  Seq Scan on p31 p_3 (actual rows=0.00 loops=1)
+              Filter: (id = 1)                            
+              Rows Removed by Filter: 1                   
+        ->  Seq Scan on p3d p_4 (actual rows=0.00 loops=1)
+              Filter: (id = 1)                            
+              Rows Removed by Filter: 2                   
+Trigger for constraint fk_id_k_fkey on p: calls=1         
+Trigger c4 on p: calls=1                                  
+Trigger c1 on p1: calls=2                                 
+Trigger c1 on p2: calls=1                                 
+Trigger c2 on p1: calls=1                                 
+Trigger c2 on p2: calls=1                                 
+Trigger for constraint fk_id_k_fkey on fk: calls=1        
+(25 rows)
+
+QUERY PLAN                     
+-------------------------------
+Update on p                    
+  Update on p1 p_1             
+  Update on p2 p_2             
+  Update on p31 p_3            
+  Update on p3d p_4            
+  ->  Append                   
+        ->  Seq Scan on p1 p_1 
+              Filter: (id = 1) 
+        ->  Seq Scan on p2 p_2 
+              Filter: (id = 1) 
+        ->  Seq Scan on p31 p_3
+              Filter: (id = 1) 
+        ->  Seq Scan on p3d p_4
+              Filter: (id = 1) 
+(14 rows)
+
+
+starting permutation: err err2 err3 rows
+step err: insert into t (id, k) select 700 + g, 10 / (3 - g) from generate_series(1, 5) g;
+ERROR:  division by zero
+step err2: insert into p values (1, 90, 'x');
+ERROR:  no partition of relation "p" found for row
+step err3: insert into p2 (id, k, s) values (null, 12, 'x');
+ERROR:  null value in column "id" of relation "p2" violates not-null constraint
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 1|1|x1 |2
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(12 rows)
+
+
+starting permutation: b2 w2 u1 c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step u1: update t set k = k + 100 where id = 1 returning *; <waiting ...>
+step c2: commit;
+step u1: <... completed>
+id|  k|s |  g
+--+---+--+---
+ 1|161|x1|322
+(1 row)
+
+step rows: select * from t order by id;
+id|  k|s  |  g
+--+---+---+---
+ 1|161|x1 |322
+ 2|  2|x2 |  4
+ 3|  3|x3 |  6
+ 4|  0|x4 |  0
+ 5|  1|x5 |  2
+ 6|  2|x6 |  4
+ 7|  3|x7 |  6
+ 8|  0|x8 |  0
+ 9|  1|x9 |  2
+10|  2|x10|  4
+11|  3|x11|  6
+12|  0|x12|  0
+(12 rows)
+
+
+starting permutation: b2 w2 u1k c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step u1k: update t set k = k + 100 where k = 1 and id < 6 returning id, k; <waiting ...>
+step c2: commit;
+step u1k: <... completed>
+id|  k
+--+---
+ 5|101
+(1 row)
+
+step rows: select * from t order by id;
+id|  k|s  |  g
+--+---+---+---
+ 1| 61|x1 |122
+ 2|  2|x2 |  4
+ 3|  3|x3 |  6
+ 4|  0|x4 |  0
+ 5|101|x5 |202
+ 6|  2|x6 |  4
+ 7|  3|x7 |  6
+ 8|  0|x8 |  0
+ 9|  1|x9 |  2
+10|  2|x10|  4
+11|  3|x11|  6
+12|  0|x12|  0
+(12 rows)
+
+
+starting permutation: b2 w2 u1j c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step u1j: update t set k = src.id from src where src.id = t.id and src.id = 1 and t.k < 50 returning t.*, src.*; <waiting ...>
+step c2: commit;
+step u1j: <... completed>
+id|k|s|g|id|k
+--+-+-+-+--+-
+(0 rows)
+
+step rows: select * from t order by id;
+id| k|s  |  g
+--+--+---+---
+ 1|61|x1 |122
+ 2| 2|x2 |  4
+ 3| 3|x3 |  6
+ 4| 0|x4 |  0
+ 5| 1|x5 |  2
+ 6| 2|x6 |  4
+ 7| 3|x7 |  6
+ 8| 0|x8 |  0
+ 9| 1|x9 |  2
+10| 2|x10|  4
+11| 3|x11|  6
+12| 0|x12|  0
+(12 rows)
+
+
+starting permutation: b2 w2 d1 c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step d1: delete from t where id = 1 and k < 50 returning *; <waiting ...>
+step c2: commit;
+step d1: <... completed>
+id|k|s|g
+--+-+-+-
+(0 rows)
+
+step rows: select * from t order by id;
+id| k|s  |  g
+--+--+---+---
+ 1|61|x1 |122
+ 2| 2|x2 |  4
+ 3| 3|x3 |  6
+ 4| 0|x4 |  0
+ 5| 1|x5 |  2
+ 6| 2|x6 |  4
+ 7| 3|x7 |  6
+ 8| 0|x8 |  0
+ 9| 1|x9 |  2
+10| 2|x10|  4
+11| 3|x11|  6
+12| 0|x12|  0
+(12 rows)
+
+
+starting permutation: b2 w2 oc1 c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step oc1: insert into t (id, k) values (1, 900) on conflict (id) do update set s = t.s || ' ' || t.k returning id, s; <waiting ...>
+step c2: commit;
+step oc1: <... completed>
+id|s    
+--+-----
+ 1|x1 61
+(1 row)
+
+step rows: select * from t order by id;
+id| k|s    |  g
+--+--+-----+---
+ 1|61|x1 61|122
+ 2| 2|x2   |  4
+ 3| 3|x3   |  6
+ 4| 0|x4   |  0
+ 5| 1|x5   |  2
+ 6| 2|x6   |  4
+ 7| 3|x7   |  6
+ 8| 0|x8   |  0
+ 9| 1|x9   |  2
+10| 2|x10  |  4
+11| 3|x11  |  6
+12| 0|x12  |  0
+(12 rows)
+
+
+starting permutation: b2 w2 m1 c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step m1: merge into t using (values (1)) x(id) on x.id = t.id when matched and t.k > 50 then update set s = 'big' when matched then update set s = 'small' when not matched then insert (id, k) values (x.id, 0) returning merge_action(), t.id, t.s; <waiting ...>
+step c2: commit;
+step m1: <... completed>
+merge_action|id|s  
+------------+--+---
+UPDATE      | 1|big
+(1 row)
+
+step rows: select * from t order by id;
+id| k|s  |  g
+--+--+---+---
+ 1|61|big|122
+ 2| 2|x2 |  4
+ 3| 3|x3 |  6
+ 4| 0|x4 |  0
+ 5| 1|x5 |  2
+ 6| 2|x6 |  4
+ 7| 3|x7 |  6
+ 8| 0|x8 |  0
+ 9| 1|x9 |  2
+10| 2|x10|  4
+11| 3|x11|  6
+12| 0|x12|  0
+(12 rows)
+
+
+starting permutation: b2 w2 m1s c2 rows
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step m1s: merge into t using (values (1)) x(id) on x.id = t.id and t.k < 50 when matched then delete when not matched then insert (id, k) values (900, 0) when not matched by source and t.id = 1 then update set s = 'no source' returning merge_action(), t.id, t.s; <waiting ...>
+step c2: commit;
+step m1s: <... completed>
+merge_action| id|s        
+------------+---+---------
+UPDATE      |  1|no source
+INSERT      |900|d        
+(2 rows)
+
+step rows: select * from t order by id;
+ id| k|s        |  g
+---+--+---------+---
+  1|61|no source|122
+  2| 2|x2       |  4
+  3| 3|x3       |  6
+  4| 0|x4       |  0
+  5| 1|x5       |  2
+  6| 2|x6       |  4
+  7| 3|x7       |  6
+  8| 0|x8       |  0
+  9| 1|x9       |  2
+ 10| 2|x10      |  4
+ 11| 3|x11      |  6
+ 12| 0|x12      |  0
+900| 0|d        |  0
+(13 rows)
+
+
+starting permutation: b2 x2 u1 c2 rows
+step b2: begin;
+step x2: delete from t where id = 1;
+step u1: update t set k = k + 100 where id = 1 returning *; <waiting ...>
+step c2: commit;
+step u1: <... completed>
+id|k|s|g
+--+-+-+-
+(0 rows)
+
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(11 rows)
+
+
+starting permutation: b2 x2 d1 c2 rows
+step b2: begin;
+step x2: delete from t where id = 1;
+step d1: delete from t where id = 1 and k < 50 returning *; <waiting ...>
+step c2: commit;
+step d1: <... completed>
+id|k|s|g
+--+-+-+-
+(0 rows)
+
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(11 rows)
+
+
+starting permutation: b2 x2 oc1 c2 rows
+step b2: begin;
+step x2: delete from t where id = 1;
+step oc1: insert into t (id, k) values (1, 900) on conflict (id) do update set s = t.s || ' ' || t.k returning id, s; <waiting ...>
+step c2: commit;
+step oc1: <... completed>
+id|s
+--+-
+ 1|d
+(1 row)
+
+step rows: select * from t order by id;
+id|  k|s  |   g
+--+---+---+----
+ 1|900|d  |1800
+ 2|  2|x2 |   4
+ 3|  3|x3 |   6
+ 4|  0|x4 |   0
+ 5|  1|x5 |   2
+ 6|  2|x6 |   4
+ 7|  3|x7 |   6
+ 8|  0|x8 |   0
+ 9|  1|x9 |   2
+10|  2|x10|   4
+11|  3|x11|   6
+12|  0|x12|   0
+(12 rows)
+
+
+starting permutation: b2 x2 ocn1 c2 rows
+step b2: begin;
+step x2: delete from t where id = 1;
+step ocn1: insert into t (id, k) values (1, 900) on conflict (id) do nothing returning id; <waiting ...>
+step c2: commit;
+step ocn1: <... completed>
+id
+--
+ 1
+(1 row)
+
+step rows: select * from t order by id;
+id|  k|s  |   g
+--+---+---+----
+ 1|900|d  |1800
+ 2|  2|x2 |   4
+ 3|  3|x3 |   6
+ 4|  0|x4 |   0
+ 5|  1|x5 |   2
+ 6|  2|x6 |   4
+ 7|  3|x7 |   6
+ 8|  0|x8 |   0
+ 9|  1|x9 |   2
+10|  2|x10|   4
+11|  3|x11|   6
+12|  0|x12|   0
+(12 rows)
+
+
+starting permutation: b2 x2 m1 c2 rows
+step b2: begin;
+step x2: delete from t where id = 1;
+step m1: merge into t using (values (1)) x(id) on x.id = t.id when matched and t.k > 50 then update set s = 'big' when matched then update set s = 'small' when not matched then insert (id, k) values (x.id, 0) returning merge_action(), t.id, t.s; <waiting ...>
+step c2: commit;
+step m1: <... completed>
+merge_action|id|s
+------------+--+-
+INSERT      | 1|d
+(1 row)
+
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 1|0|d  |0
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(12 rows)
+
+
+starting permutation: b2 x2 m1s a2 rows
+step b2: begin;
+step x2: delete from t where id = 1;
+step m1s: merge into t using (values (1)) x(id) on x.id = t.id and t.k < 50 when matched then delete when not matched then insert (id, k) values (900, 0) when not matched by source and t.id = 1 then update set s = 'no source' returning merge_action(), t.id, t.s; <waiting ...>
+step a2: rollback;
+step m1s: <... completed>
+merge_action|id|s 
+------------+--+--
+DELETE      | 1|x1
+(1 row)
+
+step rows: select * from t order by id;
+id|k|s  |g
+--+-+---+-
+ 2|2|x2 |4
+ 3|3|x3 |6
+ 4|0|x4 |0
+ 5|1|x5 |2
+ 6|2|x6 |4
+ 7|3|x7 |6
+ 8|0|x8 |0
+ 9|1|x9 |2
+10|2|x10|4
+11|3|x11|6
+12|0|x12|0
+(11 rows)
+
+
+starting permutation: brr b2 w2 c2 u1 c
+step brr: begin isolation level repeatable read; select 1 as one;
+one
+---
+  1
+(1 row)
+
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step c2: commit;
+step u1: update t set k = k + 100 where id = 1 returning *;
+ERROR:  could not serialize access due to concurrent update
+step c: commit;
+
+starting permutation: brr b2 x2 c2 d1 c
+step brr: begin isolation level repeatable read; select 1 as one;
+one
+---
+  1
+(1 row)
+
+step b2: begin;
+step x2: delete from t where id = 1;
+step c2: commit;
+step d1: delete from t where id = 1 and k < 50 returning *;
+ERROR:  could not serialize access due to concurrent delete
+step c: commit;
+
+starting permutation: brr b2 w2 c2 oc1 c
+step brr: begin isolation level repeatable read; select 1 as one;
+one
+---
+  1
+(1 row)
+
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step c2: commit;
+step oc1: insert into t (id, k) values (1, 900) on conflict (id) do update set s = t.s || ' ' || t.k returning id, s;
+ERROR:  could not serialize access due to concurrent update
+step c: commit;
+
+starting permutation: brr b2 w2 c2 m1 c
+step brr: begin isolation level repeatable read; select 1 as one;
+one
+---
+  1
+(1 row)
+
+step b2: begin;
+step w2: update t set k = k + 60 where id = 1;
+step c2: commit;
+step m1: merge into t using (values (1)) x(id) on x.id = t.id when matched and t.k > 50 then update set s = 'big' when matched then update set s = 'small' when not matched then insert (id, k) values (x.id, 0) returning merge_action(), t.id, t.s;
+ERROR:  could not serialize access due to concurrent update
+step c: commit;
+
+starting permutation: b2 wt2 tr1 c2 log
+step b2: begin;
+step wt2: update tr set k = k + 60 where id = 1;
+step tr1: update tr set k = k + 1 where id = 1 returning *; <waiting ...>
+step c2: commit;
+step tr1: <... completed>
+id| k
+--+--
+ 1|62
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                              
+-------------------------------
+BEFORE INSERT tr STATEMENT     
+BEFORE INSERT tr - (1,1)       
+AFTER INSERT tr - (1,1)        
+INSERT tr old - new (1,1)      
+BEFORE UPDATE tr STATEMENT     
+BEFORE UPDATE tr (1,1) (1,61)  
+AFTER UPDATE tr (1,1) (1,61)   
+UPDATE tr old (1,1) new (1,61) 
+BEFORE UPDATE tr STATEMENT     
+BEFORE UPDATE tr (1,61) (1,62) 
+AFTER UPDATE tr (1,61) (1,62)  
+UPDATE tr old (1,61) new (1,62)
+(12 rows)
+
+
+starting permutation: b2 wt2 trd1 c2 log
+step b2: begin;
+step wt2: update tr set k = k + 60 where id = 1;
+step trd1: delete from tr where id = 1 and k < 50 returning *; <waiting ...>
+step c2: commit;
+step trd1: <... completed>
+id|k
+--+-
+(0 rows)
+
+step log: select m from lg order by n; truncate lg;
+m                             
+------------------------------
+BEFORE INSERT tr STATEMENT    
+BEFORE INSERT tr - (1,1)      
+AFTER INSERT tr - (1,1)       
+INSERT tr old - new (1,1)     
+BEFORE UPDATE tr STATEMENT    
+BEFORE UPDATE tr (1,1) (1,61) 
+AFTER UPDATE tr (1,1) (1,61)  
+UPDATE tr old (1,1) new (1,61)
+BEFORE DELETE tr STATEMENT    
+DELETE tr old - new -         
+(10 rows)
+
+
+starting permutation: b2 wp2 mp1 c2 log prows
+step b2: begin;
+step wp2: update p set s = 'two' where id = 1;
+step mp1: update p set k = k + 10 where id = 1 returning *; <waiting ...>
+step c2: commit;
+step mp1: <... completed>
+id| k|s  
+--+--+---
+ 1|13|two
+(1 row)
+
+step log: select m from lg order by n; truncate lg;
+m                                    
+-------------------------------------
+BEFORE INSERT tr STATEMENT           
+BEFORE INSERT tr - (1,1)             
+AFTER INSERT tr - (1,1)              
+INSERT tr old - new (1,1)            
+BEFORE UPDATE p1 (1,3,s1) (1,3,two)  
+AFTER UPDATE p1 (1,3,s1) (1,3,two)   
+UPDATE p old (1,3,s1) new (1,3,two)  
+BEFORE UPDATE p1 (1,3,two) (1,13,two)
+BEFORE DELETE p1 (1,3,two) -         
+BEFORE INSERT p2 - (two,13,1)        
+AFTER DELETE p1 (1,3,two) -          
+AFTER INSERT p2 - (two,13,1)         
+UPDATE p old (1,3,two) new (1,13,two)
+(13 rows)
+
+step prows: select *, tableoid::regclass from p order by id, k;
+id| k|s  |tableoid
+--+--+---+--------
+ 1|13|two|p2      
+ 2| 6|s2 |p1      
+ 3| 9|s3 |p1      
+ 4|12|s4 |p2      
+ 5|15|s5 |p2      
+ 6|18|s6 |p2      
+ 7|21|s7 |p31     
+ 8|24|s8 |p3d     
+ 9|27|s9 |p3d     
+(9 rows)
+
+
+starting permutation: b2 mv2 mp1 c2 log prows
+step b2: begin;
+step mv2: update p set k = k + 10 where id = 1;
+step mp1: update p set k = k + 10 where id = 1 returning *; <waiting ...>
+step c2: commit;
+step mp1: <... completed>
+ERROR:  tuple to be locked was already moved to another partition due to concurrent update
+step log: select m from lg order by n; truncate lg;
+m                                  
+-----------------------------------
+BEFORE INSERT tr STATEMENT         
+BEFORE INSERT tr - (1,1)           
+AFTER INSERT tr - (1,1)            
+INSERT tr old - new (1,1)          
+BEFORE UPDATE p1 (1,3,s1) (1,13,s1)
+BEFORE DELETE p1 (1,3,s1) -        
+BEFORE INSERT p2 - (s1,13,1)       
+AFTER DELETE p1 (1,3,s1) -         
+AFTER INSERT p2 - (s1,13,1)        
+UPDATE p old (1,3,s1) new (1,13,s1)
+(10 rows)
+
+step prows: select *, tableoid::regclass from p order by id, k;
+id| k|s |tableoid
+--+--+--+--------
+ 1|13|s1|p2      
+ 2| 6|s2|p1      
+ 3| 9|s3|p1      
+ 4|12|s4|p2      
+ 5|15|s5|p2      
+ 6|18|s6|p2      
+ 7|21|s7|p31     
+ 8|24|s8|p3d     
+ 9|27|s9|p3d     
+(9 rows)
+

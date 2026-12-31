@@ -1540,7 +1540,7 @@ fn executor_finish(h: QueryDescHandle) -> PgResult<()> {
     if !is_ours(h) {
         return Err(foreign_error(h));
     }
-    // D3198: C's ExecutorFinish_hook bracket for a served statement, the totaltime window over its AFTER triggers
+    // D3198: C's ExecutorFinish_hook bracket, totaltime over the AFTER triggers
     // (standard_ExecutorFinish: InstrStartNode .. AfterTriggerEndQuery .. InstrStopNode(totaltime, 0))
     if !with_desc(h, |qd| qd.hooked && qd.runs()) {
         return finish_entry(h);
@@ -1569,7 +1569,7 @@ fn finish_entry(h: QueryDescHandle) -> PgResult<()> {
             qd.shelf_ok &= r.is_ok();
             r
         }
-        State::Rows => qd.rows.as_mut().map_or(Ok(()), |r| r.finish()),
+        State::Rows => rows::finish(qd),
         _ => Ok(()),
     })
 }

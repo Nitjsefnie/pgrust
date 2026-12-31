@@ -260,6 +260,17 @@ pub(crate) fn init_lock_rows<'mcx>(
     })
 }
 
+pub(crate) fn init_modify_table<'mcx>(
+    node: Node<'mcx>,
+    estate: &mut EStateData<'mcx>,
+    eflags: i32,
+) -> PgResult<PlanStateNode<'mcx>> {
+    let plan = node.as_modify_table().expect("a ModifyTable");
+    let state = crate::modify::init(plan, estate, eflags)?;
+    let state = ::mcx::alloc_in(estate.es_query_cxt, state)?;
+    Ok(PlanStateNode::ModifyTable(state))
+}
+
 pub(crate) fn init_agg<'mcx>(
     node: Node<'mcx>,
     estate: &mut EStateData<'mcx>,

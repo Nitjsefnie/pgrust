@@ -37,6 +37,8 @@ pub struct StmtTrigRel {
     pub kind: u8,
     pub relid: Oid,
     pub relname: String,
+    /// `ri_RootResultRelInfo` is set: its AFTER events count for another entry.
+    pub child: bool,
     /// (tgname, tgoid, tgconstraint, instrumentation) per trigger of the descriptor.
     pub triggers: Vec<(String, Oid, Oid, Instrumentation)>,
 }
@@ -51,7 +53,7 @@ impl StmtTrigRel {
             ::instrument::instr_init(&mut i, options);
             triggers.push((t.tgname.as_str().to_owned(), t.tgoid, t.tgconstraint, i));
         }
-        Ok(StmtTrigRel { kind, relid, relname: relname.to_owned(), triggers })
+        Ok(StmtTrigRel { kind, relid, relname: relname.to_owned(), child: false, triggers })
     }
 }
 
@@ -61,6 +63,17 @@ pub(crate) struct Level {
     trigger_depth: i32,
     options: i32,
     rels: Vec<StmtTrigRel>,
+    /// The place in `rels` of the relation written now (`writer`).
+    writer: usize,
+}
+
+impl Level {
+    /// `relid`'s counters: the writer's own, else the first without a root.
+    fn of(&mut self, relid: Oid) -> Option<&mut StmtTrigRel> {
+        let own = self.rels.get(self.writer).is_some_and(|r| r.relid == relid);
+        let at = if own { self.writer } else { self.rels.iter().position(|r| r.relid == relid && !r.child)? };
+        self.rels.get_mut(at)
+    }
 }
 
 use crate::queue::{STMT_LEVELS as LEVELS, STMT_LEVEL_TOKEN as NEXT_TOKEN};
@@ -80,7 +93,7 @@ pub fn begin(options: i32, opened: Vec<StmtTrigRel>) -> PgResult<u64> {
         let mut l = l.borrow_mut();
         l.retain(|x| x.query_depth < query_depth);
         l.try_reserve(1).map_err(|_| mcx::oom_named("trigger instr level", core::mem::size_of::<Level>()))?;
-        l.push(Level { token, query_depth, trigger_depth, options, rels: opened });
+        l.push(Level { token, query_depth, trigger_depth, options, rels: opened, writer: usize::MAX });
         Ok(token)
     })
 }
@@ -104,6 +117,37 @@ pub fn take(token: u64) -> Option<Vec<StmtTrigRel>> {
 /// Closes the level if it is still open (a statement that ended without its finish).
 pub fn drop_level(token: u64) {
     LEVELS.with(|l| l.borrow_mut().retain(|x| x.token != token));
+}
+
+/// The triggers called next are those of the level's opened relation `at`, until its AFTER events are fired.
+pub fn writer(at: usize) {
+    LEVELS.with(|l| {
+        if let Some(x) = l.borrow_mut().last_mut() {
+            x.writer = at;
+        }
+    });
+}
+
+/// A partition the active level's statement routes rows to (`es_tuple_routing_result_relations`): its place
+/// among the level's relations, for `writer`.
+pub fn routed(rel: &Relation<'_>, desc: Option<&TriggerDesc<'_>>) -> PgResult<usize> {
+    match active() {
+        true => add(TRIG_REL_ROUTING, rel, desc),
+        false => Ok(usize::MAX),
+    }
+}
+
+fn add(kind: u8, rel: &Relation<'_>, desc: Option<&TriggerDesc<'_>>) -> PgResult<usize> {
+    let options = LEVELS.with(|l| l.borrow().last().map_or(0, |x| x.options));
+    let mut r = StmtTrigRel::new(kind, rel.rd_id, rel.name(), desc, options)?;
+    r.child = kind == TRIG_REL_ROUTING;
+    LEVELS.with(|l| {
+        let mut l = l.borrow_mut();
+        let x = l.last_mut().expect("an active level");
+        x.rels.try_reserve(1).map_err(|_| mcx::oom_named("trigger instr relation", core::mem::size_of::<StmtTrigRel>()))?;
+        x.rels.push(r);
+        Ok(x.rels.len() - 1)
+    })
 }
 
 /// AfterTriggerEndXact: no statement level outlives its transaction.
@@ -132,9 +176,8 @@ pub(crate) fn start(rel: &Relation<'_>, desc: Option<&TriggerDesc<'_>>, tgoid: O
         return Ok(false);
     }
     let relid = rel.rd_id;
-    let known = LEVELS.with(|l| l.borrow().last().is_some_and(|x| x.rels.iter().any(|r| r.relid == relid)));
+    let known = LEVELS.with(|l| l.borrow_mut().last_mut().is_some_and(|x| x.of(relid).is_some()));
     if !known {
-        let options = LEVELS.with(|l| l.borrow().last().map_or(0, |x| x.options));
         let fetched;
         let desc = match desc {
             Some(d) => Some(d),
@@ -143,18 +186,11 @@ pub(crate) fn start(rel: &Relation<'_>, desc: Option<&TriggerDesc<'_>>, tgoid: O
                 fetched.as_deref()
             }
         };
-        let r = StmtTrigRel::new(TRIG_REL_TARGET, relid, rel.name(), desc, options)?;
-        LEVELS.with(|l| -> PgResult<()> {
-            let mut l = l.borrow_mut();
-            let x = l.last_mut().expect("an active level");
-            x.rels.try_reserve(1).map_err(|_| mcx::oom_named("trigger instr relation", core::mem::size_of::<StmtTrigRel>()))?;
-            x.rels.push(r);
-            Ok(())
-        })?;
+        add(TRIG_REL_TARGET, rel, desc)?;
     }
     Ok(LEVELS.with(|l| {
         let mut l = l.borrow_mut();
-        let Some(i) = l.last_mut().and_then(|x| x.rels.iter_mut().find(|r| r.relid == relid)).and_then(|r| r.triggers.iter_mut().find(|t| t.1 == tgoid)) else {
+        let Some(i) = l.last_mut().and_then(|x| x.of(relid)).and_then(|r| r.triggers.iter_mut().find(|t| t.1 == tgoid)) else {
             return false;
         };
         // a level a failed call left started (its statement errored and a later one at this depth reads it before the
@@ -171,7 +207,7 @@ pub(crate) fn start(rel: &Relation<'_>, desc: Option<&TriggerDesc<'_>>, tgoid: O
 pub(crate) fn stop(relid: Oid, tgoid: Oid) {
     LEVELS.with(|l| {
         let mut l = l.borrow_mut();
-        if let Some(i) = l.last_mut().and_then(|x| x.rels.iter_mut().find(|r| r.relid == relid)).and_then(|r| r.triggers.iter_mut().find(|t| t.1 == tgoid)) {
+        if let Some(i) = l.last_mut().and_then(|x| x.of(relid)).and_then(|r| r.triggers.iter_mut().find(|t| t.1 == tgoid)) {
             ::instrument::instr_stop_node(&mut i.3, 1.0);
         }
     });
@@ -184,6 +220,7 @@ pub(crate) struct LevelSink {
 
 impl LevelSink {
     pub(crate) fn new() -> Self {
+        writer(usize::MAX);
         LevelSink { started: None }
     }
 }

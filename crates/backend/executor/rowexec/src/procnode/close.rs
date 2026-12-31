@@ -58,6 +58,7 @@ pub(crate) fn release_owned(node: &mut PlanStateNode<'_>) {
         PlanStateNode::HashJoin(_) => {}
         PlanStateNode::Agg(_)
         | PlanStateNode::LockRows(_)
+        | PlanStateNode::ModifyTable(_)
         | PlanStateNode::Append(_)
         | PlanStateNode::MergeAppend(_)
         | PlanStateNode::SetOp(_)
@@ -170,6 +171,7 @@ pub(crate) fn exec_end_node_inner<'mcx>(
             crate::epq::eval_plan_qual_end(&mut l.epq, &mut l.state.epq_subs, estate)?;
             exec_end_node(&mut l.outer, estate)
         }
+        PlanStateNode::ModifyTable(m) => crate::modify::end(m, estate),
         PlanStateNode::BitmapHeapScan(b) => {
             let b = &mut **b;
             exec_end_node(&mut b.bitmapqual, estate)?;
@@ -329,6 +331,7 @@ pub fn exec_shutdown_node<'mcx>(
         PlanStateNode::Group(g) => exec_shutdown_node(&mut g.outer, estate),
         PlanStateNode::Limit(l) => exec_shutdown_node(&mut l.outer, estate),
         PlanStateNode::LockRows(l) => exec_shutdown_node(&mut l.outer, estate),
+        PlanStateNode::ModifyTable(m) => exec_shutdown_node(&mut m.subplan, estate),
         PlanStateNode::BitmapHeapScan(b) => exec_shutdown_node(&mut b.bitmapqual, estate),
         PlanStateNode::BitmapAnd(bc) | PlanStateNode::BitmapOr(bc) => {
             for sub in bc.substates.iter_mut() {

@@ -144,6 +144,11 @@ pub(crate) fn init_plan<'mcx>(
                 unsafe { core::ptr::NonNull::new_unchecked(raw) }.cast(),
             );
             data.estate.es_subplanstates.push(cell);
+            // a WITH query that writes runs to its end even when nobody reads it to there
+            if subplan.is_some_and(|p| p.as_modify_table().is_some_and(|m| !m.canSetTag)) {
+                ::mcx::pgvec_reserve(&mut data.estate.es_auxmodifytables, 1)?;
+                data.estate.es_auxmodifytables.push(cell);
+            }
             data.estate
                 .es_subplan_chg
                 .push(::types_nodes::bitmapset::Bitmapset::empty());

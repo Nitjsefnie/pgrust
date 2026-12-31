@@ -73,7 +73,7 @@ fn eval_plan_qual_slot<'mcx>(
 }
 
 /// `ExecFindJunkAttributeInTlist` (execJunk.c).
-fn find_junk_attribute_in_tlist(tlist: &NodeList<'_>, name: &str) -> i16 {
+pub fn find_junk_attribute_in_tlist(tlist: &NodeList<'_>, name: &str) -> i16 {
     for tle_node in tlist {
         let tle = tle_node.as_target_entry().expect("targetlist cell");
         if tle.resjunk && tle.resname == Some(name) {

@@ -5,12 +5,13 @@ mod ddl;
 mod exec;
 pub mod instr;
 mod queue;
+mod row;
 mod state;
 
 pub use catalog::{map_partition_qual, CreateTriggerFiringOn, CreateTriggerInternal, InternalTriggerArgs, TriggerSetParentTrigger};
 pub use ddl::{get_trigger_oid, renametrig, CreateTrigger, EnableDisableTrigger, RemoveTriggerById};
 pub use exec::{
-    trigger_depth, ExecBRDeleteTriggers, ExecBRInsertTriggers, ExecBRInsertTriggersIn, ExecBRUpdateTriggers,
+    trigger_depth, ExecBRInsertTriggers, ExecBRInsertTriggersIn,
     ExecBSInsertTriggers, ExecBSTruncateTriggers, ExecCallTriggerFunc, ExecIRInsertTriggers, ExecIRInsertTriggersIn,
     TriggerEnabled, TriggerFmgrCache, TriggerWhenCache, TriggerWhenEval,
 };
@@ -23,6 +24,7 @@ pub use queue::{
     ChildToRoot, ExecASTruncateTriggers, ExecASUpdateTriggers, MakeTransitionCaptureState,
     TransitionCaptureState, TrigTargetDesc,
 };
+pub use row::{delete_row_triggers, update_row_triggers};
 pub use state::AfterTriggerSetState;
 
 pub fn init_seams() {

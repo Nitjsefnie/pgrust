@@ -123,3 +123,13 @@ heapam = { workspace = true }
 reloptions = { workspace = true }
 orderedsetaggs = { workspace = true }
 
+nodemodifytable = { workspace = true }
+execindexing = { workspace = true }
+relcache_seams = { workspace = true }
+rewrite_manip = { workspace = true }
+pg_inherits = { workspace = true }
+lmgr = { workspace = true }
+execreplication_seams = { workspace = true }
+matview_seams = { workspace = true }
+catalog = { workspace = true }
+types_trigger_call = { workspace = true }

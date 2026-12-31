@@ -1485,12 +1485,10 @@ fn do_update<'mcx>(
     if let Some(t) = trig.as_mut() {
         if t.td.trig_update_before_row {
             let td = t.td.clone();
-            let mut when = trigger::TriggerWhenEval {
+            let mut when =
+                trigger::TriggerWhenEval { mcx, cache: &mut t.when, modified_cols: Some(all_updated_cols) };
+            if !trigger::update_row_triggers(
                 mcx,
-                cache: &mut t.when,
-                modified_cols: Some(all_updated_cols),
-            };
-            if !trigger::ExecBRUpdateTriggers(
                 mcx,
                 rel,
                 &td,
@@ -1499,6 +1497,7 @@ fn do_update<'mcx>(
                 searchslot,
                 slot,
                 Some(all_updated_cols),
+                false,
             )? {
                 execindexing::ExecCloseIndices(index_state)?;
                 exectuples::exec_clear_tuple(searchslot, mcx);
@@ -1632,7 +1631,7 @@ fn do_delete<'mcx>(
             let td = t.td.clone();
             let mut when =
                 trigger::TriggerWhenEval { mcx, cache: &mut t.when, modified_cols: None };
-            if !trigger::ExecBRDeleteTriggers(mcx, rel, &td, &mut t.fmgr, &mut when, searchslot)? {
+            if !trigger::delete_row_triggers(mcx, mcx, rel, &td, &mut t.fmgr, &mut when, searchslot, false)? {
                 execindexing::ExecCloseIndices(index_state)?;
                 exectuples::exec_clear_tuple(searchslot, mcx);
                 return Ok(());

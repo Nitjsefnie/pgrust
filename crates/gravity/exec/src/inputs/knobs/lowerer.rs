@@ -5,7 +5,7 @@ use core::cell::Cell;
 use super::{Kind, Knob};
 
 pub static KNOBS: &[Knob] = &[
-    Knob { name: "pgrust.gravity_admit", kind: Kind::Builtin, default: "graph", doc: "graph = decompose the plan and admit from its graph; shape = graph admission off: a SELECT runs by rows (crate rowexec), every other statement is refused by name" },
+    Knob { name: "pgrust.gravity_admit", kind: Kind::Builtin, default: "graph", doc: "graph = decompose the plan and admit from its graph; shape = graph admission off: a statement runs by rows (crate rowexec)" },
     Knob { name: "pgrust.gravity_lowerer", kind: Kind::Builtin, default: "auto", doc: "auto = the registered lowerer (none until lowerv4 M0: every graph refused by name, lowerer v4 not built yet) | v1, v2, v3 removed (tags ladder-final, lowerv2-final, lowerv3-final)" },
     Knob { name: crate::admit::lean::SWITCH, kind: Kind::Env, default: "unset (on)", doc: "D4600: 0 = every admission steady-state cut (admit/lean.rs) back on its former road (the cuts' internal A/B switch; any other value or unset = on, read once)" },
     Knob { name: LIST_SALT_ENV, kind: Kind::Env, default: "unset (off)", doc: "D4786: 1 = a program that read a class-keyed list's image (tier=miss:no_cache.list, never filed under its content key) is filed under the key salted with the graph's class-keyed lists' bytes (admit list_salted), in its backend (tier=local:list-filed, then local:list) and, as any other program, process-wide (published:list, then hit:list), so a warm session stops lowering it at every execution and a new session at its first" },
@@ -33,7 +33,7 @@ pub enum Mode {
     Graph,
 }
 
-/// `pgrust.gravity_admit`: `graph` (the default) = admit from the graph; `shape` = SELECTs by rows, every other statement refused by name. The GUC is an enum (`guc_tables`): only those two spellings reach here; without GUCs: the default.
+/// `pgrust.gravity_admit`: `graph` (the default) = admit from the graph; `shape` = every statement by rows. The GUC is an enum (`guc_tables`): only those two spellings reach here; without GUCs: the default.
 pub fn mode() -> Mode {
     let v = &guc_tables::vars::pgrust_gravity_admit;
     if v.installed() && v.read() == guc_tables::consts::GRAVITY_ADMIT_SHAPE {

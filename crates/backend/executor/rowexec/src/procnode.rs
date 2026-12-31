@@ -79,6 +79,7 @@ pub enum PlanStateNode<'mcx> {
     Group(PgBox<'mcx, GroupNode<'mcx>>),
     Limit(LimitNode<'mcx>),
     LockRows(PgBox<'mcx, LockRowsNode<'mcx>>),
+    ModifyTable(PgBox<'mcx, crate::modify::ModifyNode<'mcx>>),
     BitmapHeapScan(PgBox<'mcx, BitmapHeapPlanState<'mcx>>),
     BitmapIndexScan(::nodebitmapindexscan::BitmapIndexScanState<'mcx>),
     BitmapAnd(PgBox<'mcx, BitmapCombineState<'mcx>>),
@@ -205,6 +206,9 @@ pub fn exec_init_node<'mcx>(
         NodeTag::T_LockRows => {
             stack_depth_core::with_own_frame(|| init_lock_rows(node, estate, eflags))?
         }
+        NodeTag::T_ModifyTable => {
+            stack_depth_core::with_own_frame(|| init_modify_table(node, estate, eflags))?
+        }
         NodeTag::T_Agg => stack_depth_core::with_own_frame(|| init_agg(node, estate, eflags))?,
         NodeTag::T_WindowAgg => {
             stack_depth_core::with_own_frame(|| init_window_agg(node, estate, eflags))?
@@ -252,13 +256,8 @@ pub fn exec_init_node<'mcx>(
             })?
         }
         tag => unported_nodes!(tag, {
-            T_ValuesScan => "nodeValuesscan.c",
-            T_NamedTuplestoreScan => "nodeNamedtuplestorescan.c",
             T_CustomScan => "nodeCustom.c",
-            T_Material => "nodeMaterial.c",
-            T_WindowAgg => "nodeWindowAgg.c",
             T_Hash => "nodeHash.c",
-            T_LockRows => "nodeLockRows.c",
         }),
     };
     for sp_node in &node.as_plan().expect("plan-tree node").initPlan {
@@ -306,6 +305,7 @@ fn instrument_node<'mcx>(
     match &mut inner {
         PlanStateNode::Group(g) => g.state.instr_idx = Some(idx as u32),
         PlanStateNode::WindowAgg(w) => w.state.instr_idx = Some(idx as u32),
+        PlanStateNode::ModifyTable(m) => m.instr = Some(idx as u32),
         _ => {}
     }
     let mut init_plan_ids = ::mcx::PgVec::new_in(estate.es_query_cxt);
@@ -380,6 +380,7 @@ pub fn exec_proc_node<'mcx>(
         PlanStateNode::Group(g) => group_arm(g, estate),
         PlanStateNode::Limit(l) => limit_arm(l, estate),
         PlanStateNode::LockRows(l) => lockrows_arm(l, estate),
+        PlanStateNode::ModifyTable(m) => modify_table_arm(m, estate),
         PlanStateNode::BitmapHeapScan(b) => bitmap_heap_scan_arm(b, estate),
         // nodeBitmapIndexscan.c:41 / nodeBitmapAnd.c:44 / nodeBitmapOr.c:45:
         // the pro-forma ExecProcNode stubs are elog(ERROR), never a panic.
@@ -489,7 +490,7 @@ pub(crate) fn with_eval_slots_outer<'mcx, R>(
         ForeignScan(x), CteScan(x),
         IndexScan(x), TidScan(x), TidRangeScan(x), IndexOnlyScan(x), Agg(x), Sort(x), Material(x),
         IncrementalSort(x), Unique(x), Group(x), Limit(x), BitmapHeapScan(x),
-        BitmapIndexScan(x), Append(x), MergeAppend(x), SubqueryScan(x), SetOp(x), LockRows(x),
+        BitmapIndexScan(x), Append(x), MergeAppend(x), SubqueryScan(x), SetOp(x), LockRows(x), ModifyTable(x),
         BitmapAnd(x), BitmapOr(x), NestLoop(x), HashJoin(x),
         MergeJoin(x), WindowAgg(x), ProjectSet(x), Memoize(x),
         RecursiveUnion(x), WorkTableScan(x), NamedTuplestoreScan(x),

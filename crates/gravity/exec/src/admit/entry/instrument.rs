@@ -946,7 +946,7 @@ fn workers_launched(qd: &QueryDesc, id: i32) -> Option<i32> {
 }
 
 pub(crate) fn query_desc_merge_instrument(h: QueryDescHandle, id: i32) -> Option<(f64, f64, f64)> {
-    route(h, |qd| merge_instrument(qd, id))
+    either(h, |r| r.extra(id).and_then(|x| if let InstrExtra::MergeCounts([i, u, d]) = x { Some((i, u, d)) } else { None }), |qd| merge_instrument(qd, id))
 }
 
 /// A served MERGE's rows its actions inserted, updated and deleted (PostgreSQL's mt_merge_inserted / _updated /

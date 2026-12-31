@@ -4,6 +4,14 @@ use super::*;
 
 impl<'mcx> PlanStateNode<'mcx> {
     #[inline]
+    /// The node's place among the EXPLAIN ANALYZE counts.
+    pub fn instr_idx(&self) -> Option<u32> {
+        match self {
+            PlanStateNode::Instrumented(w) => Some(w.instr_idx),
+            _ => None,
+        }
+    }
+
     pub fn ps_expr_context(&self) -> Option<EcxtId> {
         match self {
             // None: the wrapper defers to inner's rescan/reset (execami arm).
@@ -33,6 +41,8 @@ impl<'mcx> PlanStateNode<'mcx> {
             PlanStateNode::Group(g) => Some(g.state.ps_ExprContext),
             PlanStateNode::Limit(l) => Some(l.state.ps_ExprContext),
             PlanStateNode::LockRows(_) => None,
+            // its own, reset for each row
+            PlanStateNode::ModifyTable(_) => None,
             PlanStateNode::NestLoop(nl) => Some(nl.state.ps_ExprContext),
             PlanStateNode::HashJoin(hj) => Some(hj.state.ps_ExprContext),
             PlanStateNode::MergeJoin(mj) => Some(mj.state.ps_ExprContext),
@@ -83,6 +93,7 @@ impl<'mcx> PlanStateNode<'mcx> {
             | PlanStateNode::TidRangeScan(_)
             | PlanStateNode::Limit(_)
             | PlanStateNode::LockRows(_)
+            | PlanStateNode::ModifyTable(_)
             | PlanStateNode::BitmapHeapScan(_)
             | PlanStateNode::Append(_)
             | PlanStateNode::MergeAppend(_)
@@ -90,8 +101,6 @@ impl<'mcx> PlanStateNode<'mcx> {
             | PlanStateNode::RecursiveUnion(_)
             | PlanStateNode::WorkTableScan(_)
             | PlanStateNode::NamedTuplestoreScan(_) => crate::exec_type_from_tl(&plan.targetlist),
-            // The tlist is NIL (empty type) without RETURNING, else the first
-            // RETURNING list setrefs installed.
             PlanStateNode::Agg(aps) => Ok(aps
                 .agg
                 .ps_ResultTupleDesc

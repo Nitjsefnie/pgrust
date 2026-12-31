@@ -140,12 +140,29 @@ pub fn trigger_report(pstmt: &PlannedStmt<'_>, instrument_options: i32) -> PgRes
     if twice {
         return Ok(TriggerReport::Refuse("entry: EXPLAIN ANALYZE of a statement that writes one relation with triggers twice (its trigger lines per write)"));
     }
+    Ok(TriggerReport::Level(counters(rels.into_iter().map(|r| r.0), instrument_options)?))
+}
+
+fn counters(rels: impl Iterator<Item = Oid>, instrument_options: i32) -> PgResult<Vec<trigger::instr::StmtTrigRel>> {
     let ctx = gravity_driver::mem::root::Root::new("GravityTriggerReport"); // alloc: Cold
-    let level = rels.iter().map(|(relid, desc)| {
-        let name = lsyscache::relation::get_rel_name(ctx.mcx(), *relid)?.map(|n| n.to_string()).unwrap_or_default(); // alloc: Cold
-        trigger::instr::StmtTrigRel::new(trigger::instr::TRIG_REL_OPENED, *relid, &name, desc.as_deref(), instrument_options)
-    });
-    Ok(TriggerReport::Level(level.collect::<PgResult<Vec<_>>>()?)) // alloc: Cold
+    rels.map(|relid| {
+        let name = lsyscache::relation::get_rel_name(ctx.mcx(), relid)?.map(|n| n.to_string()).unwrap_or_default(); // alloc: Cold
+        let desc = relcache_seams::relation_get_trigger_desc::call(relid)?;
+        trigger::instr::StmtTrigRel::new(trigger::instr::TRIG_REL_OPENED, relid, &name, desc.as_deref(), instrument_options)
+    })
+    .collect() // alloc: Cold
+}
+
+/// The trigger level of a write by rows (rowexec), over the relations it opened; `None` for a statement that writes none.
+pub fn level_of(pstmt: &PlannedStmt<'_>, rels: &[(u32, Oid)], instrument_options: i32) -> PgResult<Option<u64>> {
+    if rels.is_empty() {
+        return Ok(None);
+    }
+    let mut level = counters(rels.iter().map(|r| r.1), instrument_options)?;
+    for (r, (rti, _)) in level.iter_mut().zip(rels) {
+        r.child = opened(pstmt).any(|(i, root)| i as u32 == *rti && root != 0);
+    }
+    trigger::instr::begin(instrument_options, level).map(Some)
 }
 
 #[cfg(test)]

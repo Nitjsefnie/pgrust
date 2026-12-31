@@ -254,6 +254,14 @@ pub(crate) fn lockrows_arm<'mcx>(
 }
 
 #[inline(never)]
+pub(crate) fn modify_table_arm<'mcx>(
+    m: &mut PgBox<'mcx, crate::modify::ModifyNode<'mcx>>,
+    estate: &mut EStateData<'mcx>,
+) -> ProcResult {
+    crate::modify::next(m, estate)
+}
+
+#[inline(never)]
 pub(crate) fn bitmap_heap_scan_arm<'mcx>(
     b: &mut PgBox<'mcx, BitmapHeapPlanState<'mcx>>,
     estate: &mut EStateData<'mcx>,

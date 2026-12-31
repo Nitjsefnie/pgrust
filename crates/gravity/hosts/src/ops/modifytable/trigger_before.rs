@@ -207,7 +207,7 @@ impl BeforeRow {
         let modified = self.modified.map(|m| m.1);
         let BeforeRow { fmgr, when, old, new, scratch, .. } = self;
         let mut w = TriggerWhenEval { mcx: scratch.mcx(), cache: when, modified_cols: modified };
-        if !trigger::ExecBRUpdateTriggers(row_mcx, heap, &desc, fmgr, &mut w, old, new, modified)? {
+        if !trigger::update_row_triggers(row_mcx, row_mcx, heap, &desc, fmgr, &mut w, old, new, modified, false)? {
             return Ok(Pre::Skip);
         }
         self.take_new(values, nulls);
@@ -247,7 +247,7 @@ impl BeforeRow {
         let desc = Rc::clone(&self.desc);
         let BeforeRow { fmgr, when, old, scratch, .. } = self;
         let mut w = TriggerWhenEval { mcx: scratch.mcx(), cache: when, modified_cols: None };
-        if !trigger::ExecBRDeleteTriggers(mcx, heap, &desc, fmgr, &mut w, old)? {
+        if !trigger::delete_row_triggers(mcx, mcx, heap, &desc, fmgr, &mut w, old, false)? {
             return Ok(Pre::Skip);
         }
         Ok(Pre::Go)
