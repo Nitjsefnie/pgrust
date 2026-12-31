@@ -28,8 +28,9 @@ pub struct PipeRun {
 }
 
 /// A participant's buffer counters as EXPLAIN's BUFFERS prints them, in PostgreSQL's BufferUsage order: shared hit,
-/// read, dirtied, written; local hit, read, dirtied, written; temp read, written.
-pub type Bufs = [i64; 10];
+/// read, dirtied, written; local hit, read, dirtied, written; temp read, written. Behind them its
+/// WAL: records, full pages, bytes, buffers full.
+pub type Bufs = [i64; 14];
 
 /// The counters' delta `now - then`.
 pub fn bufs_delta(now: &Bufs, then: &Bufs) -> Bufs {
@@ -102,14 +103,14 @@ impl Entry {
     /// probe); `None` without a record.
     pub fn record_mark(&self) -> Option<(u64, Bufs)> {
         let r = self.record.as_ref()?;
-        Some((now_ns().saturating_sub(r.t0), r.probe.map_or([0; 10], |p| p())))
+        Some((now_ns().saturating_sub(r.t0), r.probe.map_or([0; 14], |p| p())))
     }
 
     /// The buffer counters' delta since `then` (a `record_mark`'s), zero without a probe.
     pub fn record_bufs_since(&self, then: &Bufs) -> Bufs {
         match self.record.as_ref().and_then(|r| r.probe) {
             Some(p) => bufs_delta(&p(), then),
-            None => [0; 10],
+            None => [0; 14],
         }
     }
 
@@ -144,7 +145,7 @@ mod tests {
     use super::*;
 
     fn run(arm: &'static str, ns: u64) -> PipeRun {
-        PipeRun { pipeline: 0, arm, width: 0, ns, claims: 0, why: "", site: -1, at: 0, buf: [0; 10] }
+        PipeRun { pipeline: 0, arm, width: 0, ns, claims: 0, why: "", site: -1, at: 0, buf: [0; 14] }
     }
 
     #[test]

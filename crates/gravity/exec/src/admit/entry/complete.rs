@@ -43,9 +43,9 @@ pub fn run(qd: &mut QueryDesc, count: u64, dest: &mut DestReceiver<'_>) -> PgRes
         let nested = serve.nested.clone();
         // an EXPLAIN ANALYZE's run, and under PGRUST_GRAVITY_REPORT every run (serial census M0: the served line's `pipes=`):
         // its pipelines recorded (driver entry/record.rs, closed on every exit) and its wall time
-        // an EXPLAIN ANALYZE's record keeps each pipeline's buffer counters too, and the run's whole delta (its root's)
+        // an EXPLAIN ANALYZE's record keeps each pipeline's buffer and WAL counters too, and the run's whole delta (its root's)
         let probe = serve.report.is_some().then_some(crate::admit::entry::instrument::buffer_probe as fn() -> gravity_driver::entry::record::Bufs);
-        let b0 = probe.map(|_| ::instrument::pg_buffer_usage());
+        let b0 = probe.map(|_| ::instrument::instr_start_parallel_query());
         let token = (serve.report.is_some() || b.reporting()).then(|| b.entry.record_open_probed(&serve.a.program, probe));
         let sent = b.entry.sent.get_or_insert_default().clone();
         sent.set(0);
@@ -53,7 +53,7 @@ pub fn run(qd: &mut QueryDesc, count: u64, dest: &mut DestReceiver<'_>) -> PgRes
         serve.sent += sent.get();
         let runs = token.map(|t| b.entry.record_close(t));
         if let Some(b0) = b0 {
-            ::instrument::buffer_usage_accum_diff(&mut serve.bufusage, &::instrument::pg_buffer_usage(), &b0);
+            super::run::usage_accum(serve, &b0);
         }
         let ran = ran?;
         let pipes = match &runs {

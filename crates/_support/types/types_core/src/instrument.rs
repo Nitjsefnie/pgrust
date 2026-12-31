@@ -181,7 +181,7 @@ pub struct GravityPipeline {
     pub why: &'static str,
     pub site: i16,
     pub at: u64,
-    pub buf: [i64; 10],
+    pub buf: [i64; 14],
 }
 
 impl GravityPipeline {
@@ -412,7 +412,7 @@ mod gravity_pipeline_tests {
     use super::*;
 
     fn row(id: u16, arm: &'static str, width: u16, why: &'static str, site: i16) -> GravityPipeline {
-        GravityPipeline { id, arm, width, ns: 1_000_000, claims: 0, why, site, at: 0, buf: [0; 10] }
+        GravityPipeline { id, arm, width, ns: 1_000_000, claims: 0, why, site, at: 0, buf: [0; 14] }
     }
 
     #[test]

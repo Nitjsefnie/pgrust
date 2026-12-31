@@ -318,14 +318,18 @@ fn pipelines(runs: &[PipeRun]) -> Vec<GravityPipeline> {
     runs.iter().map(|r| GravityPipeline { id: r.pipeline, arm: r.arm, width: r.width, ns: r.ns, claims: r.claims, why: r.why, site: r.site, at: r.at, buf: r.buf }).collect() // alloc: Exec
 }
 
-/// The leader's buffer counters now (pgBufferUsage, in the record's `Bufs` order): the probe an EXPLAIN ANALYZE's record
+/// The leader's buffer and WAL counters now (pgBufferUsage, pgWalUsage, in the record's `Bufs` order): the probe an EXPLAIN ANALYZE's record
 /// reads at each pipeline's start and end (driver entry/record.rs `record_open_probed`).
 pub(crate) fn buffer_probe() -> gravity_driver::entry::record::Bufs {
-    let u = ::instrument::pg_buffer_usage();
-    [u.shared_blks_hit, u.shared_blks_read, u.shared_blks_dirtied, u.shared_blks_written, u.local_blks_hit, u.local_blks_read, u.local_blks_dirtied, u.local_blks_written, u.temp_blks_read, u.temp_blks_written]
+    let (u, w) = ::instrument::instr_start_parallel_query();
+    [u.shared_blks_hit, u.shared_blks_read, u.shared_blks_dirtied, u.shared_blks_written, u.local_blks_hit, u.local_blks_read, u.local_blks_dirtied, u.local_blks_written, u.temp_blks_read, u.temp_blks_written, w.wal_records, w.wal_fpi, w.wal_bytes as i64, w.wal_buffers_full]
 }
 
-fn buffer_usage(b: &[i64; 10]) -> types_core::instrument::BufferUsage {
+fn wal_usage(b: &gravity_driver::entry::record::Bufs) -> types_core::instrument::WalUsage {
+    types_core::instrument::WalUsage { wal_records: b[10], wal_fpi: b[11], wal_bytes: b[12] as u64, wal_buffers_full: b[13] }
+}
+
+fn buffer_usage(b: &gravity_driver::entry::record::Bufs) -> types_core::instrument::BufferUsage {
     types_core::instrument::BufferUsage { shared_blks_hit: b[0], shared_blks_read: b[1], shared_blks_dirtied: b[2], shared_blks_written: b[3], local_blks_hit: b[4], local_blks_read: b[5], local_blks_dirtied: b[6], local_blks_written: b[7], temp_blks_read: b[8], temp_blks_written: b[9], ..Default::default() }
 }
 
@@ -337,7 +341,7 @@ fn node_pipes(cells: &[(i32, u8)], id: i32) -> impl Iterator<Item = u16> + '_ {
 /// A served EXPLAIN ANALYZE's node as PostgreSQL's Instrumentation, so the printer takes PostgreSQL's one road for it:
 /// rows and loops where the run counts them (`gravity_node`); its time off its pipelines' runs on the run's clock (start
 /// and end since the run began, inclusive of the pipelines that ran before, as a node's time includes its children's;
-/// the root without a pipeline of its own: the last pipeline's start to the run's end); its buffers the leader's delta
+/// the root without a pipeline of its own: the last pipeline's start to the run's end); its buffers and WAL the leader's delta
 /// over every pipeline that counts a node at or under it (the root: the statement's whole delta when kept). `None` for a
 /// node not counted (printed `(actual: not counted)`) or a desc that is no served EXPLAIN ANALYZE.
 fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
@@ -361,7 +365,7 @@ fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
         v.sort_unstable();
         v.dedup();
     });
-    let mut buf = [0i64; 10];
+    let mut buf = [0i64; 14];
     for p in r.pipelines.iter().filter(|p| under.contains(&p.id)) {
         buf.iter_mut().zip(p.buf.iter()).for_each(|(a, b)| *a += b);
     }
@@ -369,6 +373,7 @@ fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
     if root && s.bufusage != types_core::instrument::BufferUsage::default() {
         bufusage = s.bufusage;
     }
+    let walusage = if root && s.walusage != types_core::instrument::WalUsage::default() { s.walusage } else { wal_usage(&buf) };
     let filtered = |c: u8| cells.iter().zip(s.instr.iter()).filter(|(x, _)| x.0 == id && x.1 == c).map(|(_, &v)| v).sum::<u64>() as f64;
     // D3814: a synthetic Materialize's node, whose quals ran once at its fill (lowerv4 `Ctr::SpoolRead`): its Rows Removed
     // are not PostgreSQL's per-rescan ones, so absent
@@ -391,6 +396,7 @@ fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
         // an Index Only Scan's Heap Fetches, an ON CONFLICT ModifyTable's conflicts (lowerv4 `Ctr::Tuples2`)
         ntuples2: heap_fetches(qd, id).map_or_else(|| filtered(18), |h| h as f64),
         bufusage,
+        walusage,
         ..Instrumentation::default()
     })
 }

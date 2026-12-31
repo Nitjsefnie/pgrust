@@ -77,8 +77,9 @@ pub struct Serve {
     /// an EXPLAIN ANALYZE execution's fresh count; 0 for any other site), every one a row the scan's qual removes.
     pub site_skipped: Vec<u64>,
     pub instr: Vec<u64>, // the counter cells read at completion (`Program.instr`'s order)
-    /// M12 Row D (D1717): pgBufferUsage's delta over this execution's runs (the lowering and compile are outside them).
+    /// M12 Row D (D1717): pgBufferUsage's and pgWalUsage's delta over this execution's runs (the lowering and compile are outside them).
     pub bufusage: types_core::instrument::BufferUsage,
+    pub walusage: types_core::instrument::WalUsage,
     /// An EXPLAIN ANALYZE's record (docs/gravity/entry.md §4): its admission's at the start, its run's at the end, read by the
     /// printer through instrument.rs; `None` for every other execution. The program and the road are the plain run's.
     pub report: Option<Box<types_core::instrument::GravityReport>>,
@@ -210,7 +211,7 @@ impl Serve {
         let nw = crate::runner::key_words(&a);
         let hosted = a.program.owner.is_some() || a.registry.owner_of().is_some() || a.graph.as_ref().is_some_and(|g| g.arms.iter().any(|x| x.program.owner.is_some()) || g.inits.iter().any(|x| x.program.owner.is_some()));
         crate::runner::install_held_hooks();
-        Ok(Box::new(Serve { sent: 0, started: false, home: 0, key: None, completion: false, fill_rows: false, nested: None, producers: None, pulled: None, serial: None, limited: false, rechecked: 0, via: VIA, hosted, cmd: a.cmd, shape: a.shape, run: PullAdapter::new(natts, cap), a, kparams: vec![0; nw], knulls: vec![0; nw], keys_done: false, arm: 0, snap: core::ptr::null(), cid, tupdesc, ctx, es_processed: 0, rows: 0, entries: 0, done: false, elapsed_ns: 0, site_rows: Vec::new(), site_rels: Vec::new(), site_fetches: Vec::new(), site_skipped: Vec::new(), fetch_base, workers: 0, site_bitmap: Vec::new(), bitmap_base, bitmap_leaves: Vec::new(), leaf_base: Vec::new(), instr: Vec::new(), bufusage: Default::default(), report: None, ident: false, last_tid: None, fetched: i64::MIN, rearmed: false, run_rows: None, root_bound: false, named_cursor: false, fetch_portal: false, images: Vec::new(), held: Default::default(), inits: Default::default(), soft: false, pin: crate::admit::reentry::Pin::NONE })) // alloc: Exec
+        Ok(Box::new(Serve { sent: 0, started: false, home: 0, key: None, completion: false, fill_rows: false, nested: None, producers: None, pulled: None, serial: None, limited: false, rechecked: 0, via: VIA, hosted, cmd: a.cmd, shape: a.shape, run: PullAdapter::new(natts, cap), a, kparams: vec![0; nw], knulls: vec![0; nw], keys_done: false, arm: 0, snap: core::ptr::null(), cid, tupdesc, ctx, es_processed: 0, rows: 0, entries: 0, done: false, elapsed_ns: 0, site_rows: Vec::new(), site_rels: Vec::new(), site_fetches: Vec::new(), site_skipped: Vec::new(), fetch_base, workers: 0, site_bitmap: Vec::new(), bitmap_base, bitmap_leaves: Vec::new(), leaf_base: Vec::new(), instr: Vec::new(), bufusage: Default::default(), walusage: Default::default(), report: None, ident: false, last_tid: None, fetched: i64::MIN, rearmed: false, run_rows: None, root_bound: false, named_cursor: false, fetch_portal: false, images: Vec::new(), held: Default::default(), inits: Default::default(), soft: false, pin: crate::admit::reentry::Pin::NONE })) // alloc: Exec
     }
 
     /// D761: the relations the plan's ExecutorStart opens, held from the served ExecutorStart on (before any key
@@ -291,6 +292,7 @@ impl Serve {
         self.done = false;
         self.elapsed_ns = 0;
         self.bufusage = Default::default();
+        self.walusage = Default::default();
         self.fetched = i64::MIN;
         self.inits = Default::default();
         self.soft = false;
@@ -1013,7 +1015,7 @@ pub fn executor_run(qd: &mut QueryDesc, direction: ScanDirection, count: u64, de
 fn run_measured(serve: &mut Serve, (home, hosted): (usize, bool), count: u64, dest: &mut DestReceiver<'_>, snap_ptr: *const Rc<types_snapshot::SnapshotData<'static>>, params: types_portal::ParamListHandle, instrumented: bool, rewindable: bool) -> Result<Option<PgResult<()>>, &'static str> {
     let t0 = instrumented.then(Instant::now);
     // D3620: boxed, the counters out of this frame
-    let b0 = instrumented.then(buffer_snapshot);
+    let b0 = instrumented.then(usage_snapshot);
     let recording = serve.report.is_some();
     let mut runs = None;
     let nested = serve.nested.clone();
@@ -1028,7 +1030,7 @@ fn run_measured(serve: &mut Serve, (home, hosted): (usize, bool), count: u64, de
         serve.elapsed_ns += t0.elapsed().as_nanos() as u64;
     }
     if let Some(b0) = b0 {
-        buffer_accum(&mut serve.bufusage, &b0);
+        usage_accum(serve, &b0);
     }
     if let (Some((runs, run_ns, _)), Some(report)) = (runs, serve.report.as_deref_mut()) {
         super::instrument::report_pull(report, runs, run_ns);
@@ -1048,18 +1050,20 @@ fn step_recorded(serve: &mut Serve, b: &mut crate::Backend, depth: usize, nested
     r
 }
 
-/// D3620: EXPLAIN ANALYZE's buffer counters since `b0` added to the run's, out of line (the counters now are a temporary
+/// D3620: EXPLAIN ANALYZE's buffer and WAL counters since `b0` added to the run's, out of line (the counters now are a temporary
 /// `executor_run`'s frame would hold).
 #[inline(never)]
-fn buffer_accum(acc: &mut types_core::instrument::BufferUsage, b0: &types_core::instrument::BufferUsage) {
-    instrument::buffer_usage_accum_diff(acc, &instrument::pg_buffer_usage(), b0);
+pub(super) fn usage_accum(serve: &mut Serve, b0: &(types_core::instrument::BufferUsage, types_core::instrument::WalUsage)) {
+    let (buf, wal) = instrument::instr_end_parallel_query(b0);
+    instrument::buffer_usage_add(&mut serve.bufusage, &buf);
+    instrument::wal_usage_add(&mut serve.walusage, &wal);
 }
 
-/// D3620: EXPLAIN ANALYZE's buffer-usage snapshot, boxed out of line, so `executor_run`'s frame (on every nested
+/// D3620: EXPLAIN ANALYZE's usage snapshot, boxed out of line, so `executor_run`'s frame (on every nested
 /// statement's stack path) does not hold the counters, not even as the box's staging copy.
 #[inline(never)]
-fn buffer_snapshot() -> Box<types_core::instrument::BufferUsage> {
-    Box::new(instrument::pg_buffer_usage()) // alloc: Cold
+fn usage_snapshot() -> Box<(types_core::instrument::BufferUsage, types_core::instrument::WalUsage)> {
+    Box::new(instrument::instr_start_parallel_query()) // alloc: Cold
 }
 
 /// End the execution: the adapter's node is unbound and parked (or torn down: an unkeyed exec). A run the caller's

@@ -635,4 +635,5 @@ test: pgrc-own-handler
 test: refused-once
 test: planner-error-keeps-session
 test: limit-stops-partitions
+test: explain-wal
 test: insert-error-order

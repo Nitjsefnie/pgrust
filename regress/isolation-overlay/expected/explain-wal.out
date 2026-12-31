@@ -1,0 +1,68 @@
+Parsed test spec with 1 sessions
+
+starting permutation: ins ret upd del mer sel
+step ins: select * from ew('insert into ew_t select g, g from generate_series(101, 150) g');
+ew                                                                  
+--------------------------------------------------------------------
+Insert on ew_t (actual rows=0.00 loops=1)                           
+  WAL: records=100                                                  
+  ->  Function Scan on generate_series g (actual rows=50.00 loops=1)
+(3 rows)
+
+step ret: select * from ew('with x as (insert into ew_t select g, g from generate_series(151, 160) g returning a) select count(*) from x');
+ew                                                                          
+----------------------------------------------------------------------------
+Aggregate (actual rows=1.00 loops=1)                                        
+  WAL: records=20                                                           
+  CTE x                                                                     
+    ->  Insert on ew_t (actual rows=10.00 loops=1)                          
+          WAL: records=20                                                   
+          ->  Function Scan on generate_series g (actual rows=10.00 loops=1)
+  ->  CTE Scan on x (actual rows=10.00 loops=1)                             
+        Storage: Memory  Maximum Storage: 17kB                              
+        WAL: records=20                                                     
+(9 rows)
+
+step upd: select * from ew('update ew_t set b = b + 1 where a <= 10');
+ew                                                
+--------------------------------------------------
+Update on ew_t (actual rows=0.00 loops=1)         
+  WAL: records=10                                 
+  ->  Seq Scan on ew_t (actual rows=10.00 loops=1)
+        Filter: (a <= 10)                         
+        Rows Removed by Filter: 150               
+(5 rows)
+
+step del: select * from ew('delete from ew_t where a between 101 and 120');
+ew                                                
+--------------------------------------------------
+Delete on ew_t (actual rows=0.00 loops=1)         
+  WAL: records=20                                 
+  ->  Seq Scan on ew_t (actual rows=20.00 loops=1)
+        Filter: ((a >= 101) AND (a <= 120))       
+        Rows Removed by Filter: 140               
+(5 rows)
+
+step mer: select * from ew('merge into ew_t t using generate_series(121, 125) g on t.a = g when matched then delete');
+ew                                                                             
+-------------------------------------------------------------------------------
+Merge on ew_t t (actual rows=0.00 loops=1)                                     
+  Tuples: deleted=5                                                            
+  WAL: records=5                                                               
+  ->  Hash Join (actual rows=5.00 loops=1)                                     
+        Hash Cond: (t.a = g.g)                                                 
+        ->  Seq Scan on ew_t t (actual rows=140.00 loops=1)                    
+        ->  Hash (actual rows=5.00 loops=1)                                    
+              Buckets: 1024  Batches: 1  Memory Usage: 9kB                     
+              ->  Function Scan on generate_series g (actual rows=5.00 loops=1)
+(9 rows)
+
+step sel: select * from ew('select count(*) from ew_t where b < 0');
+ew                                               
+-------------------------------------------------
+Aggregate (actual rows=1.00 loops=1)             
+  ->  Seq Scan on ew_t (actual rows=0.00 loops=1)
+        Filter: (b < 0)                          
+        Rows Removed by Filter: 135              
+(4 rows)
+
