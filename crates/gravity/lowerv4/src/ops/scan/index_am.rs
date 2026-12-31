@@ -13,9 +13,9 @@ use gravity_decompose::graph::KeyForm;
 use gravity_decompose::{IndexKey, Source};
 use gravity_ir::builder::{FunctionBuilder, ProgramBuilder};
 use gravity_ir::{Block, Value};
-use gravity_program::{limits, LaneDesc, Pipeline};
+use gravity_program::{limits, LaneDesc, LaneId as SiteLane, Pipeline};
 
-use crate::ops::scan::index_only::{only_site, remap, remapped, shape};
+use crate::ops::scan::index_only::{index_row, only_site, remap, shape};
 use crate::face::kinds::KindId;
 use crate::face::source::{Locator, SourceMech, WinConds};
 use crate::frame::env::Env;
@@ -90,7 +90,7 @@ fn make<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 'g> {
         None => shape(node, "an index-only scan over an index the catalog does not describe"),
     });
     let (mut s, ctid) = match &index_cols {
-        Some(_) => (only_site(px, site, *relid, &slots, &attnos, node), false),
+        Some(_) => (only_site(px, site, *relid, &slots, &attnos, node), site.lanes().iter().any(|l| l.id == SiteLane::RowId)),
         None => index_site(px, site, *relid, &slots, &attnos, node),
     };
     // D2665: the system columns the scan reads (V4R-88 lanes), filled from each fetched row's header (hosts heap_fetch.rs `project`)
@@ -132,11 +132,11 @@ impl<'g> SourceMech for IndexAm<'g> {
     }
 
     fn row<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, _win: &Win, j: Value, carry: Carry<'e>, next: Value) -> RowVals<'e> {
-        let mut r = self.rd.row(b, env, j, carry, next);
-        if let Some(ic) = &self.index_cols {
-            r.cols = remapped(&ic[..], &r.cols).collect_in(env.mcx);
+        let r = self.rd.row(b, env, j, carry, next);
+        match &self.index_cols {
+            Some(ic) => index_row(r, &ic[..], env),
+            None => r,
         }
-        r
     }
 
     /// A heap walk's row locator (an index-only walk fetches no row for a write).

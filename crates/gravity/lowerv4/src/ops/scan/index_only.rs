@@ -166,6 +166,17 @@ pub(crate) fn remapped<'a, T: Clone + 'a>(index_cols: &'a [i16], by_attno: &'a [
     index_cols.iter().map(move |&a| usize::try_from(a).ok().and_then(|a| a.checked_sub(1)).and_then(|i| by_attno.get(i).cloned().flatten()))
 }
 
+/// Row `r` of table attributes as the index's columns, and `ctid`.
+pub(crate) fn index_row<'e>(mut r: RowVals<'e>, index_cols: &[i16], env: &Env<'e, '_>) -> RowVals<'e> {
+    let ctid = r.cols.get(CTID_AT as usize - 1).copied().flatten();
+    r.cols = remapped(index_cols, &r.cols).collect_in(env.mcx);
+    if ctid.is_some() {
+        r.cols.resize_in(CTID_AT as usize, None);
+        r.cols[CTID_AT as usize - 1] = ctid;
+    }
+    r
+}
+
 impl<'g> SourceMech for IndexOnly<'g> {
     fn declare(&mut self, pb: &mut ProgramBuilder) {
         self.rd.declare(pb);
@@ -196,13 +207,6 @@ impl<'g> SourceMech for IndexOnly<'g> {
     }
 
     fn row<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, _win: &Win, j: Value, carry: Carry<'e>, next: Value) -> RowVals<'e> {
-        let mut r = self.rd.row(b, env, j, carry, next);
-        let ctid = r.cols.get(CTID_AT as usize - 1).copied().flatten();
-        r.cols = remapped(&self.index_cols[..], &r.cols).collect_in(env.mcx);
-        if ctid.is_some() {
-            r.cols.resize_in(CTID_AT as usize, None);
-            r.cols[CTID_AT as usize - 1] = ctid;
-        }
-        r
+        index_row(self.rd.row(b, env, j, carry, next), &self.index_cols[..], env)
     }
 }

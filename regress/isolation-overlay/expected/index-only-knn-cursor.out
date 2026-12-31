@@ -1,0 +1,27 @@
+Parsed test spec with 1 sessions
+
+starting permutation: begin open two mark marked two undo
+step begin: BEGIN;
+step open: DECLARE q NO SCROLL CURSOR FOR SELECT id, p <-> point(3, 4.5) AS d FROM near WHERE p IS NOT NULL AND id % 3 = 0 ORDER BY p <-> point(3, 4.5);
+step two: FETCH 2 FROM q;
+ id|                 d
+---+------------------
+  3|               1.5
+654|1.8027756377319948
+(2 rows)
+
+step mark: UPDATE near SET id = -id WHERE CURRENT OF q;
+step marked: SELECT id, p FROM near WHERE id < 0;
+  id|p    
+----+-----
+-654|(4,3)
+(1 row)
+
+step two: FETCH 2 FROM q;
+ id|                 d
+---+------------------
+501|2.0615528128088303
+255|3.2015621187164243
+(2 rows)
+
+step undo: ROLLBACK;
