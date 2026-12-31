@@ -4355,6 +4355,10 @@
     3649,
     18132
   ],
+  "crates/backend/executor/rowexec/src/epq.rs": [
+    2084,
+    13115
+  ],
   "crates/backend/executor/runtime/examples/dag_probe.rs": [
     1783,
     4436
