@@ -1,5 +1,5 @@
 //! Grouping sets: the Agg node with a grouping-sets chain, one walk per set (split out of `ops/agg/mod.rs`, v5 agg A2).
-use super::*;
+use super::*; mod states;
 
 /// A grouping-sets aggregate as the planner's rewrite would plan it (ruling 2026-09-12: rewrites go through the planner;
 /// decision 70): one hashed (or plain) group per grouping set of the node and its chain, each over its own walk of the
@@ -20,7 +20,7 @@ pub(super) fn map_sets<'p>(b: &mut Builder<'p, '_>, a: &'p Agg<'p>) -> Result<Op
     if arms.is_empty() {
         return Err(Refusal::shape(k, id, "a MIXED / chained aggregate without a grouping-set list"));
     }
-    let n = arms.len();
+    let n = arms.len(); states::bounded(b, a, k, id)?;
     // PG's parser caps a statement at 4096 sets (parse_agg.c); the arm index is u16
     if u16::try_from(n).is_err() {
         return Err(Refusal::shape(k, id, "more grouping sets than the u16 arm index holds"));

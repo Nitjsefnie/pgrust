@@ -23,7 +23,13 @@ pub fn exec_init_agg<'mcx>(
         "AggContext"
     };
     let aggcontext = mcx.context().new_child_wholesale(agg_ctx_name);
-    let agg_node = make_agg_state_node(mcx, aggcontext)?;
+    let mut agg_node = make_agg_state_node(mcx, aggcontext)?;
+    if has_grouping_sets {
+        // SAFETY: just made; no other pointer to it is in use before the programs are compiled.
+        unsafe { agg_node.as_mut() }.add_set_contexts(gsets::max_sorted_sets(node), || {
+            mcx.context().new_child_wholesale("AggContext")
+        });
+    }
     let fm_agg_node: FmNodePtr = Some(agg_node.cast());
     let tmpcontext = estate.create_expr_context();
     let ps_ExprContext = estate.exec_assign_expr_context();

@@ -13,6 +13,16 @@ pub(crate) fn phase_aggnode<'mcx>(node: &'mcx Agg<'mcx>, phaseidx: usize) -> &'m
     }
 }
 
+/// The most sets one sorted phase groups by at once: each has an aggcontext of its own (C aggcontexts[maxsets]).
+pub(crate) fn max_sorted_sets<'mcx>(node: &'mcx Agg<'mcx>) -> usize {
+    (0..=node.chain.len())
+        .map(|i| phase_aggnode(node, i))
+        .filter(|a| matches!(a.aggstrategy, AGG_SORTED | AGG_PLAIN))
+        .map(|a| a.groupingSets.len().max(1))
+        .max()
+        .unwrap_or(0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn init_grouping_sets<'mcx>(
     node: &'mcx Agg<'mcx>,

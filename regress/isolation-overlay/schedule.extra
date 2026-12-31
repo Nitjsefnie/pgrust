@@ -621,4 +621,5 @@ test: write-by-rows
 test: recheck-subplans
 test: recheck-reads-with
 test: window-results-freed
+test: grouping-sets-freed
 test: session-holds-no-statements

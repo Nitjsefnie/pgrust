@@ -125,9 +125,11 @@ pub(crate) fn initialize_aggregates_sets(
             .expect("sortstate restart");
     }
     // SAFETY: read of the once-allocated node; no &mut is live to it.
-    let aggctx = unsafe { node.agg_node.as_ref() }.aggcontext();
+    let agg = unsafe { node.agg_node.as_ref() };
     let gs = node.gsets.as_mut().expect("grouping-sets retrieve");
     for setno in 0..num_reset {
+        agg.select_set(Some(setno));
+        let aggctx = agg.aggcontext();
         let base = gs.pergroup_bases[setno];
         for (transno, init) in node.trans_init.iter().enumerate() {
             let typ = node.trans_typ[transno];
@@ -148,6 +150,7 @@ pub(crate) fn initialize_aggregates_sets(
             }
         }
     }
+    agg.select_set(None);
     Ok(())
 }
 
@@ -173,6 +176,10 @@ where
             };
             (n, r)
         };
+        for setno in 0..num_reset {
+            // SAFETY: the groups these sets held are projected, and their row was handed on before this call.
+            unsafe { node.agg_node.as_ref() }.reset_set(setno);
+        }
 
         let mut switch_to_hash = false;
         {
@@ -305,8 +312,12 @@ where
         let current_set = node.gsets.as_ref().unwrap().projected_set as usize;
         prepare_projection_slot(node.gsets.as_mut().unwrap(), current_set);
         let pergroup = node.gsets.as_ref().unwrap().pergroup_bases[current_set];
+        // SAFETY: once-allocated node, read only.
+        unsafe { node.agg_node.as_ref() }.select_set(Some(current_set));
         crate::process_ordered_aggregates_set(node, estate, current_set, pergroup)?;
         crate::finalize_aggregates(node, estate, pergroup)?;
+        // SAFETY: as above.
+        unsafe { node.agg_node.as_ref() }.select_set(None);
 
         // Qual/tlist SubPlans need the suspension drivers (node-ecxt), same
         // as the plain and sorted retrieval paths.
