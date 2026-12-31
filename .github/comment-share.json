@@ -4196,8 +4196,8 @@
     1424
   ],
   "crates/backend/commands/trigger/src/exec.rs": [
-    7291,
-    29751
+    5396,
+    23700
   ],
   "crates/backend/commands/trigger/src/instr.rs": [
     3351,
@@ -11544,8 +11544,8 @@
     3143
   ],
   "crates/gravity/exec/src/admit/entry/mod.rs": [
-    36156,
-    82672
+    36128,
+    82615
   ],
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
@@ -11656,8 +11656,8 @@
     77237
   ],
   "crates/gravity/exec/src/inputs/knobs/lowerer.rs": [
-    1800,
-    6230
+    1774,
+    6172
   ],
   "crates/gravity/exec/src/inputs/knobs/mod.rs": [
     1234,
