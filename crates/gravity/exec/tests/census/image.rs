@@ -21,7 +21,7 @@ pub(super) fn twin(f: &Front<'_>, p: u32) -> bool {
     let image = |q: usize| {
         f.nodes[q]
             .as_const()
-            .filter(|k| k.constlen == -1)
+            .filter(|k| k.constlen == -1 && !k.constisnull)
             .and_then(|k| unsafe {
                 payload(k.constvalue.as_usize() as *mut u8)
                     .map(|(b, n)| core::slice::from_raw_parts(b, n))
