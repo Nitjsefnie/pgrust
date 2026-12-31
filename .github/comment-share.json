@@ -9908,8 +9908,8 @@
     49100
   ],
   "crates/gravity/decompose/src/effects/read.rs": [
-    29011,
-    52887
+    28851,
+    52764
   ],
   "crates/gravity/decompose/src/effects/scales.rs": [
     167,
@@ -10248,8 +10248,8 @@
     1462
   ],
   "crates/gravity/decompose/src/ops/subplan/mod.rs": [
-    19797,
-    56786
+    19708,
+    56532
   ],
   "crates/gravity/decompose/src/ops/subplan/started.rs": [
     676,
@@ -12104,8 +12104,8 @@
     6849
   ],
   "crates/gravity/exec/src/runner/admission.rs": [
-    11198,
-    25643
+    11172,
+    25586
   ],
   "crates/gravity/exec/src/runner/context.rs": [
     1599,
