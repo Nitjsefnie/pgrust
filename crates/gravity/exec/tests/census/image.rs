@@ -18,8 +18,8 @@ pub(super) unsafe fn payload(p: *mut u8) -> Option<(*mut u8, usize)> {
 /// Another literal equals `p`'s.
 pub(super) fn twin(f: &Front<'_>, p: u32) -> bool {
     // SAFETY: the plan's own images.
-    let image = |q: u32| {
-        f.nodes[q as usize]
+    let image = |q: usize| {
+        f.nodes[q]
             .as_const()
             .filter(|k| k.constlen == -1)
             .and_then(|k| unsafe {
@@ -27,5 +27,6 @@ pub(super) fn twin(f: &Front<'_>, p: u32) -> bool {
                     .map(|(b, n)| core::slice::from_raw_parts(b, n))
             })
     };
-    f.byref.iter().any(|&q| q != p && image(q) == image(p))
+    let p = p as usize;
+    (0..f.nodes.len()).any(|q| q != p && image(q).is_some() && image(q) == image(p))
 }
