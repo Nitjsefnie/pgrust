@@ -1044,7 +1044,7 @@
     "crates/backend/utils/sort/tuplesort/src/ssup.rs": 1084,
     "crates/backend/utils/sort/tuplesort/src/tape.rs": 1086,
     "crates/backend/utils/sort/tuplesort/src/tests.rs": 3564,
-    "crates/backend/utils/sort/tuplestore/src/lib.rs": 1034,
+    "crates/backend/utils/sort/tuplestore/src/lib.rs": 948,
     "crates/backend/utils/sort/tuplestore/src/tests.rs": 1035,
     "crates/backend/utils/time/snapmgr/src/lib.rs": 1372,
     "crates/backend/utils/time/snapmgr/src/tests.rs": 748,
