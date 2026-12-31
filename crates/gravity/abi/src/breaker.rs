@@ -5102,7 +5102,7 @@ pub const SORTRUN_PIECES: u8 = 0x10;
 /// Beside `SORTRUN_PIECES`: each piece's by-reference copies lie in its rows' order, one block.
 pub const SORTRUN_COPIES_IN_ORDER: u8 = 0x20;
 const SORTRUN_PIECE_COUNT: u32 = 8;
-pub const SORTRUN_PIECE_FLOOR_BYTES: u32 = 2 << 20;
+pub const SORTRUN_PIECE_FLOOR_BYTES: u32 = 1 << 20;
 
 /// D17: the least rows a sized sort run opens with: one page of them, so a wide row's run starts no larger than others.
 pub const SORTRUN_FLOOR_BYTES: u32 = 4096;
