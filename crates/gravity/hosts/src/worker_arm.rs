@@ -60,8 +60,7 @@ pub fn temp_file_limit_bytes() -> Option<u64> {
 /// C7 (b): one kind of session-derived thread state a pool claim takes from its leader, as PostgreSQL's parallel worker
 /// restores its leader's state piece by piece (ParallelWorkerMain): captured on the leader at submit (`Lead`), armed on
 /// the claim's thread for the claim (`Armed`, whose drop puts the thread's own back). Every member is a row of
-/// `claim_registry!` below; the thread-state registry (lint/THREAD-STATE, rule RT) names the member of each thread-local a
-/// claim reads (`claim_census_is_pinned`).
+/// `claim_registry!` below; lint/THREAD-STATE names the member of each thread-local a claim reads (`claim_census_is_pinned`).
 trait ClaimState {
     /// The member's name in the thread-state registry's claim rows.
     const NAME: &'static str;
@@ -345,6 +344,7 @@ impl ClaimState for Gucs {
         "backend/parser/scan_fgram/src/lib.rs\tBACKSLASH_QUOTE",
         "backend/parser/scan_fgram/src/lib.rs\tESCAPE_STRING_WARNING",
         "backend/parser/scan_fgram/src/lib.rs\tSTANDARD_CONFORMING_STRINGS",
+        "contrib/passwordcheck/src/lib.rs\tPWC_GUCS",
         "contrib/pgvector_hnsw/src/lib.rs\tEF_SEARCH",
         "contrib/pgvector_hnsw/src/lib.rs\tITERATIVE_SCAN",
         "contrib/pgvector_hnsw/src/lib.rs\tMAX_SCAN_TUPLES",
