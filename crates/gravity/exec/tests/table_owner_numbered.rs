@@ -91,9 +91,18 @@ fn numbered_pairs_answer_their_groups_words() {
 fn a_high_estimate_opens_the_least_region() {
     let pair = pair_layout(false);
     let data = rows(12, 0, 8, 5, 7);
-    let d = OwnerDesc::distinct(pair, OwnerDesc::accumulator_of(&pair, 1), 1, 12_649_337, ORDER_NONE, 0, [(REP_NONE, 0); MAX_REPS]);
+    let d = OwnerDesc::distinct(
+        pair,
+        OwnerDesc::accumulator_of(&pair, 1),
+        1,
+        12_649_337,
+        ORDER_NONE,
+        0,
+        [(REP_NONE, 0); MAX_REPS],
+    );
     let fns = owner_fns(&d, 3);
-    let bytes = (fns.min_bytes)(fns.params.as_ptr(), 1, 12 * pair.size() as u64).next_multiple_of(8) as usize;
+    let bytes = (fns.min_bytes)(fns.params.as_ptr(), 1, 12 * pair.size() as u64).next_multiple_of(8)
+        as usize;
     assert!(bytes < 256 << 10, "a small region ({bytes})");
     let (got, _) = own(&d, &fns, &data, 3, 1, bytes, fill_none);
     assert_eq!(got.concat(), oracle(&data, false));

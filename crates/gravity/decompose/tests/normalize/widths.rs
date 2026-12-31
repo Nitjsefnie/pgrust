@@ -76,7 +76,8 @@ fn an_included_column_orders_no_rows() {
         let ctx = MemoryContext::new("normalize");
         let fx = gravity_decompose::corpus::load(ctx.mcx(), &text).unwrap();
         let arena = gravity_program::Arena::new(1 << 22);
-        let g = gravity_decompose::decompose_in(arena.handle(), fx.stmt, &fx.facts, fx.mcx).expect("the grouping maps");
+        let g = gravity_decompose::decompose_in(arena.handle(), fx.stmt, &fx.facts, fx.mcx)
+            .expect("the grouping maps");
         let mut out = String::new();
         gravity_decompose::dump::dump(&g, &mut out).unwrap();
         out.contains(" presorted=")

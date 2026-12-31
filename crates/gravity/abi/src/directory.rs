@@ -16,7 +16,10 @@ mod tests {
 
     #[test]
     fn a_directory_takes_an_eighth_of_its_region_at_most() {
-        assert_eq!([192 << 10, 191 << 10, 4096, 0].map(|r| directory_bits(11, r)), [11, 10, 5, 3]);
+        assert_eq!(
+            [192 << 10, 191 << 10, 4096, 0].map(|r| directory_bits(11, r)),
+            [11, 10, 5, 3]
+        );
         assert_eq!(directory_bits(4, 1 << 20), 4);
     }
 }
