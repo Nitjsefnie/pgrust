@@ -14964,12 +14964,12 @@
     8912
   ],
   "crates/gravity/lowerv4/src/effects.rs": [
-    51040,
-    140614
+    51012,
+    140540
   ],
   "crates/gravity/lowerv4/src/effects/agreement.rs": [
-    8027,
-    45054
+    7844,
+    44364
   ],
   "crates/gravity/lowerv4/src/effects/end_check.rs": [
     2543,
@@ -14980,8 +14980,8 @@
     6425
   ],
   "crates/gravity/lowerv4/src/effects/fx.rs": [
-    12456,
-    27318
+    12141,
+    26637
   ],
   "crates/gravity/lowerv4/src/effects/raise_free.rs": [
     3312,
@@ -15060,8 +15060,8 @@
     19095
   ],
   "crates/gravity/lowerv4/src/effects/visible/nestloop.rs": [
-    6248,
-    12613
+    6016,
+    12295
   ],
   "crates/gravity/lowerv4/src/effects/visible/pgrc.rs": [
     1516,
@@ -17288,8 +17288,8 @@
     3075
   ],
   "crates/gravity/lowerv4/src/rerun/epq/epq_ir.rs": [
-    34047,
-    87362
+    34045,
+    87380
   ],
   "crates/gravity/lowerv4/src/rerun/epq/inits.rs": [
     3944,
@@ -17312,8 +17312,8 @@
     8314
   ],
   "crates/gravity/lowerv4/src/rerun/epq/ref_nest.rs": [
-    21361,
-    44944
+    21360,
+    45152
   ],
   "crates/gravity/lowerv4/src/rerun/epq/set_lock.rs": [
     4048,
@@ -17372,8 +17372,8 @@
     6205
   ],
   "crates/gravity/lowerv4/src/rerun/params_key.rs": [
-    11318,
-    24098
+    9990,
+    21274
   ],
   "crates/gravity/lowerv4/src/rerun/pull.rs": [
     448,
@@ -17432,8 +17432,8 @@
     7405
   ],
   "crates/gravity/lowerv4/src/rerun/store_read.rs": [
-    9335,
-    32544
+    9114,
+    32361
   ],
   "crates/gravity/lowerv4/src/rerun/union_arms.rs": [
     42368,
