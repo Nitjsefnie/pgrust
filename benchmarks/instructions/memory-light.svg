@@ -2,226 +2,226 @@
 <style>text{font:13px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#191919}.r,.v{text-anchor:end}.v,.t{font-variant-numeric:tabular-nums}.h{font-weight:600}.t{text-anchor:middle;fill:#666666;font-size:12px}.s{fill:#666666}.b{font-size:17px;font-weight:600}</style>
 <rect width="900" height="1046" fill="#ffffff"/>
 <text x="16" y="26" class="b">Peak memory of the server, MiB</text><text x="16" y="47" class="s">Anonymous and shared memory of all its processes, without the page cache; of a kind of SQL, its highest query. Further left is less.</text>
-<circle cx="21" cy="67" r="5" fill="#00b894"/><text x="32" y="71" class="l">PostgreSQL 18.7</text><circle cx="163.0" cy="67" r="5" fill="#f47230"/><text x="174.0" y="71" class="l">pgrust v0.4-beta (upstream)</text><circle cx="391.4" cy="67" r="5" fill="#257de0"/><text x="402.4" y="71" class="l">pgrust v0.4-beta-fork.52 (this repository)</text><line x1="390.0" x2="390.0" y1="104" y2="1032" stroke="#e3e3e3"/><text x="390.0" y="98" class="t">0</text><line x1="455.9" x2="455.9" y1="104" y2="1032" stroke="#e3e3e3"/><text x="455.9" y="98" class="t">250</text><line x1="521.7" x2="521.7" y1="104" y2="1032" stroke="#e3e3e3"/><text x="521.7" y="98" class="t">500</text><line x1="587.6" x2="587.6" y1="104" y2="1032" stroke="#e3e3e3"/><text x="587.6" y="98" class="t">750</text><line x1="653.4" x2="653.4" y1="104" y2="1032" stroke="#e3e3e3"/><text x="653.4" y="98" class="t">1,000</text><line x1="719.3" x2="719.3" y1="104" y2="1032" stroke="#e3e3e3"/><text x="719.3" y="98" class="t">1,250</text><line x1="785.2" x2="785.2" y1="104" y2="1032" stroke="#e3e3e3"/><text x="785.2" y="98" class="t">1,500</text><text x="888" y="80" class="v s">this repository</text>
+<circle cx="21" cy="67" r="5" fill="#00b894"/><text x="32" y="71" class="l">PostgreSQL 18.7</text><circle cx="163.0" cy="67" r="5" fill="#f47230"/><text x="174.0" y="71" class="l">pgrust v0.4-beta (upstream)</text><circle cx="391.4" cy="67" r="5" fill="#257de0"/><text x="402.4" y="71" class="l">pgrust v0.4-beta-fork.53 (this repository)</text><line x1="390.0" x2="390.0" y1="104" y2="1032" stroke="#e3e3e3"/><text x="390.0" y="98" class="t">0</text><line x1="455.9" x2="455.9" y1="104" y2="1032" stroke="#e3e3e3"/><text x="455.9" y="98" class="t">250</text><line x1="521.7" x2="521.7" y1="104" y2="1032" stroke="#e3e3e3"/><text x="521.7" y="98" class="t">500</text><line x1="587.6" x2="587.6" y1="104" y2="1032" stroke="#e3e3e3"/><text x="587.6" y="98" class="t">750</text><line x1="653.4" x2="653.4" y1="104" y2="1032" stroke="#e3e3e3"/><text x="653.4" y="98" class="t">1,000</text><line x1="719.3" x2="719.3" y1="104" y2="1032" stroke="#e3e3e3"/><text x="719.3" y="98" class="t">1,250</text><line x1="785.2" x2="785.2" y1="104" y2="1032" stroke="#e3e3e3"/><text x="785.2" y="98" class="t">1,500</text><text x="888" y="80" class="v s">this repository</text>
 <text x="16" y="124" class="h">Kinds of SQL</text>
 <text x="376" y="145.0" class="r">Reports over joins</text>
-<line x1="452.7" x2="535.4" y1="141.0" y2="141.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="452.2" x2="535.4" y1="141.0" y2="141.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="455.9" cy="141.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="535.4" cy="141.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="452.7" cy="141.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="145.0" class="v">238</text>
+<circle cx="452.2" cy="141.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="145.0" class="v">236</text>
 <text x="376" y="167.0" class="r">Reports against a total</text>
-<line x1="463.5" x2="540.4" y1="163.0" y2="163.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="464.8" x2="540.4" y1="163.0" y2="163.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="540.4" cy="163.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="524.4" cy="163.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="463.5" cy="163.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="167.0" class="v">279</text>
+<circle cx="464.8" cy="163.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="167.0" class="v">284</text>
 <text x="376" y="189.0" class="r">Reports with conditions</text>
 <line x1="437.7" x2="500.4" y1="185.0" y2="185.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="437.7" cy="185.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="500.4" cy="185.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="441.6" cy="185.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="189.0" class="v">196</text>
+<circle cx="442.7" cy="185.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="189.0" class="v">200</text>
 <text x="376" y="211.0" class="r">Scans</text>
-<line x1="433.2" x2="462.4" y1="207.0" y2="207.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="432.7" x2="462.4" y1="207.0" y2="207.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="436.9" cy="207.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="462.4" cy="207.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="433.2" cy="207.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="211.0" class="v">164</text>
+<circle cx="432.7" cy="207.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="211.0" class="v">162</text>
 <text x="376" y="233.0" class="r">Grouping</text>
 <line x1="464.3" x2="689.3" y1="229.0" y2="229.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="464.3" cy="229.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="689.3" cy="229.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="471.9" cy="229.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="233.0" class="v">311</text>
+<circle cx="464.8" cy="229.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="233.0" class="v">284</text>
 <text x="376" y="255.0" class="r">Joins</text>
-<line x1="452.4" x2="537.3" y1="251.0" y2="251.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="451.4" x2="537.3" y1="251.0" y2="251.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="465.3" cy="251.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="537.3" cy="251.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="452.4" cy="251.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="255.0" class="v">237</text>
+<circle cx="451.4" cy="251.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="255.0" class="v">233</text>
 <text x="376" y="277.0" class="r">Sorting</text>
-<line x1="450.1" x2="609.2" y1="273.0" y2="273.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="448.2" x2="609.2" y1="273.0" y2="273.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="453.5" cy="273.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="609.2" cy="273.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="450.1" cy="273.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="277.0" class="v">228</text>
+<circle cx="448.2" cy="273.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="277.0" class="v">221</text>
 <text x="376" y="299.0" class="r">Window functions</text>
 <line x1="448.7" x2="603.6" y1="295.0" y2="295.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="448.7" cy="295.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="603.6" cy="295.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="454.5" cy="295.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="299.0" class="v">245</text>
+<circle cx="453.5" cy="295.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="299.0" class="v">241</text>
 <text x="376" y="321.0" class="r">Set operations</text>
 <line x1="445.3" x2="496.7" y1="317.0" y2="317.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="445.3" cy="317.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="496.7" cy="317.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="448.2" cy="317.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="321.0" class="v">221</text>
+<circle cx="446.4" cy="317.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="321.0" class="v">214</text>
 <text x="376" y="343.0" class="r">WITH</text>
-<line x1="489.3" x2="602.1" y1="339.0" y2="339.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="486.9" x2="602.1" y1="339.0" y2="339.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="497.2" cy="339.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="602.1" cy="339.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="489.3" cy="339.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="343.0" class="v">377</text>
+<circle cx="486.9" cy="339.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="343.0" class="v">368</text>
 <text x="376" y="365.0" class="r">Subqueries</text>
-<line x1="449.0" x2="519.6" y1="361.0" y2="361.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="448.2" x2="519.6" y1="361.0" y2="361.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="459.0" cy="361.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="519.6" cy="361.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="449.0" cy="361.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="365.0" class="v">224</text>
+<circle cx="448.2" cy="361.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="365.0" class="v">221</text>
 <text x="376" y="387.0" class="r">Grouping sets</text>
-<line x1="464.6" x2="566.0" y1="383.0" y2="383.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="462.7" x2="566.0" y1="383.0" y2="383.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="483.0" cy="383.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="566.0" cy="383.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="464.6" cy="383.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="387.0" class="v">283</text>
+<circle cx="462.7" cy="383.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="387.0" class="v">276</text>
 <text x="376" y="409.0" class="r">Statistics</text>
-<line x1="448.2" x2="600.0" y1="405.0" y2="405.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="446.1" x2="600.0" y1="405.0" y2="405.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="448.7" cy="405.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="600.0" cy="405.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="448.2" cy="405.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="409.0" class="v">221</text>
+<circle cx="446.1" cy="405.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="409.0" class="v">213</text>
 <text x="376" y="431.0" class="r">JSON</text>
 <line x1="439.0" x2="509.6" y1="427.0" y2="427.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="439.0" cy="427.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="509.6" cy="427.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="442.7" cy="427.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="431.0" class="v">200</text>
+<circle cx="441.9" cy="427.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="431.0" class="v">197</text>
 <text x="376" y="453.0" class="r">Text</text>
-<line x1="434.5" x2="502.2" y1="449.0" y2="449.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="433.7" x2="502.2" y1="449.0" y2="449.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="449.5" cy="449.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="502.2" cy="449.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="434.5" cy="449.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="453.0" class="v">169</text>
+<circle cx="433.7" cy="449.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="453.0" class="v">166</text>
 <text x="376" y="475.0" class="r">Arrays and series</text>
-<line x1="444.0" x2="687.4" y1="471.0" y2="471.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="440.8" x2="687.4" y1="471.0" y2="471.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="453.8" cy="471.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="687.4" cy="471.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="444.0" cy="471.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="475.0" class="v">205</text>
+<circle cx="440.8" cy="471.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="475.0" class="v">193</text>
 <text x="376" y="497.0" class="r">Dates</text>
-<line x1="437.2" x2="528.8" y1="493.0" y2="493.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="436.4" x2="528.8" y1="493.0" y2="493.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="437.2" cy="493.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="528.8" cy="493.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="437.7" cy="493.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="497.0" class="v">181</text>
+<circle cx="436.4" cy="493.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="497.0" class="v">176</text>
 <text x="376" y="519.0" class="r">Partitioned tables</text>
-<line x1="455.3" x2="535.4" y1="515.0" y2="515.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="454.0" x2="535.4" y1="515.0" y2="515.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="455.3" cy="515.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="535.4" cy="515.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="456.9" cy="515.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="519.0" class="v">254</text>
+<circle cx="454.0" cy="515.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="519.0" class="v">243</text>
 <text x="376" y="541.0" class="r">Indexes</text>
-<line x1="452.2" x2="520.9" y1="537.0" y2="537.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="454.3" x2="520.9" y1="537.0" y2="537.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="456.1" cy="537.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="520.9" cy="537.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="452.2" cy="537.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="541.0" class="v">236</text>
+<circle cx="454.3" cy="537.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="541.0" class="v">244</text>
 <text x="376" y="563.0" class="r">Writing</text>
 <line x1="440.8" x2="591.0" y1="559.0" y2="559.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="440.8" cy="559.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="591.0" cy="559.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="443.5" cy="559.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="563.0" class="v">203</text>
+<circle cx="442.7" cy="559.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="563.0" class="v">200</text>
 <text x="376" y="585.0" class="r">Constraints and triggers</text>
 <line x1="436.9" x2="555.4" y1="581.0" y2="581.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="436.9" cy="581.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="555.4" cy="581.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="437.9" cy="581.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="585.0" class="v">182</text>
+<circle cx="437.2" cy="581.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="585.0" class="v">179</text>
 <text x="376" y="607.0" class="r">Functions</text>
 <line x1="436.9" x2="532.8" y1="603.0" y2="603.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="436.9" cy="603.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="532.8" cy="603.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="437.9" cy="603.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="607.0" class="v">182</text>
+<circle cx="436.9" cy="603.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="607.0" class="v">178</text>
 <text x="376" y="629.0" class="r">Column store</text>
-<line x1="461.4" x2="706.6" y1="625.0" y2="625.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="456.9" x2="706.6" y1="625.0" y2="625.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="465.6" cy="625.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="706.6" cy="625.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="461.4" cy="625.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="629.0" class="v">271</text>
+<circle cx="456.9" cy="625.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="629.0" class="v">254</text>
 <text x="376" y="651.0" class="r">Little memory</text>
 <line x1="433.2" x2="743.3" y1="647.0" y2="647.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="433.2" cy="647.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="743.3" cy="647.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="443.5" cy="647.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="651.0" class="v">203</text>
+<circle cx="440.3" cy="647.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="651.0" class="v">191</text>
 <text x="376" y="673.0" class="r">Definitions</text>
-<line x1="475.9" x2="666.9" y1="669.0" y2="669.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="473.8" x2="666.9" y1="669.0" y2="669.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="577.6" cy="669.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="666.9" cy="669.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="475.9" cy="669.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="673.0" class="v">326</text>
+<circle cx="473.8" cy="669.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="673.0" class="v">318</text>
 <text x="16" y="700" class="h">All queries, first run</text>
 <text x="376" y="721.0" class="r">every query</text>
-<line x1="488.0" x2="813.1" y1="717.0" y2="717.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="487.5" x2="813.1" y1="717.0" y2="717.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="576.0" cy="717.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="813.1" cy="717.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="488.0" cy="717.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="721.0" class="v">372</text>
+<circle cx="487.5" cy="717.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="721.0" class="v">370</text>
 <text x="16" y="748" class="h">Bulk work</text>
 <text x="376" y="769.0" class="r">COPY lineitem</text>
 <line x1="419.8" x2="445.8" y1="765.0" y2="765.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="419.8" cy="765.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="445.8" cy="765.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="421.9" cy="765.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="769.0" class="v">121</text>
+<circle cx="421.6" cy="765.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="769.0" class="v">120</text>
 <text x="376" y="791.0" class="r">build 6 indexes</text>
-<line x1="442.7" x2="471.4" y1="787.0" y2="787.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="442.2" x2="471.4" y1="787.0" y2="787.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="444.8" cy="787.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="471.4" cy="787.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="442.7" cy="787.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="791.0" class="v">200</text>
+<circle cx="442.2" cy="787.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="791.0" class="v">198</text>
 <text x="376" y="813.0" class="r">VACUUM ANALYZE</text>
 <line x1="426.4" x2="464.0" y1="809.0" y2="809.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="426.4" cy="809.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="464.0" cy="809.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="428.7" cy="809.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="813.0" class="v">147</text>
+<circle cx="428.2" cy="809.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="813.0" class="v">145</text>
 <text x="376" y="835.0" class="r">INSERT .. SELECT all orders</text>
 <line x1="430.0" x2="632.1" y1="831.0" y2="831.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="430.0" cy="831.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="632.1" cy="831.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="441.1" cy="831.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="835.0" class="v">194</text>
+<circle cx="438.7" cy="831.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="835.0" class="v">185</text>
 <text x="376" y="857.0" class="r">UPDATE all orders</text>
 <line x1="429.8" x2="604.4" y1="853.0" y2="853.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="429.8" cy="853.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="604.4" cy="853.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="439.3" cy="853.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="857.0" class="v">187</text>
+<circle cx="437.4" cy="853.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="857.0" class="v">180</text>
 <text x="376" y="879.0" class="r">DELETE half the orders</text>
 <line x1="429.8" x2="604.2" y1="875.0" y2="875.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="429.8" cy="875.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="604.2" cy="875.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="437.7" cy="875.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="879.0" class="v">181</text>
+<circle cx="435.8" cy="875.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="879.0" class="v">174</text>
 <text x="16" y="906" class="h">Transactions</text>
 <text x="376" y="927.0" class="r">point reads</text>
 <line x1="430.0" x2="608.7" y1="923.0" y2="923.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="430.0" cy="923.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="608.7" cy="923.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="437.9" cy="923.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="927.0" class="v">182</text>
+<circle cx="436.1" cy="923.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="927.0" class="v">175</text>
 <text x="376" y="949.0" class="r">read-write</text>
 <line x1="429.8" x2="608.7" y1="945.0" y2="945.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="429.8" cy="945.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="608.7" cy="945.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="438.7" cy="945.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="949.0" class="v">185</text>
+<circle cx="436.9" cy="945.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="949.0" class="v">178</text>
 <text x="376" y="971.0" class="r">point reads, 50 connections</text>
 <line x1="448.7" x2="632.9" y1="967.0" y2="967.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="448.7" cy="967.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="632.9" cy="967.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="451.6" cy="967.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="971.0" class="v">234</text>
+<circle cx="449.8" cy="967.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="971.0" class="v">227</text>
 <text x="16" y="998" class="h">Idle, freshly started</text>
 <text x="376" y="1019.0" class="r">idle</text>
-<line x1="394.5" x2="419.8" y1="1015.0" y2="1015.0" stroke="#e3e3e3" stroke-width="2"/>
+<line x1="394.2" x2="419.8" y1="1015.0" y2="1015.0" stroke="#e3e3e3" stroke-width="2"/>
 <circle cx="395.3" cy="1015.0" r="5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
 <circle cx="419.8" cy="1015.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="394.5" cy="1015.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="888" y="1019.0" class="v">17</text>
+<circle cx="394.2" cy="1015.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="888" y="1019.0" class="v">16</text>
 </svg>
