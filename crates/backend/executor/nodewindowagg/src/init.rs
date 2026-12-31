@@ -59,11 +59,13 @@ pub fn exec_init_window_agg<'mcx>(
     let mut peragg_wfuncno: PgVec<'mcx, u16> = PgVec::new_in(mcx);
     let mut peragg: PgVec<'mcx, PerAggData<'mcx>> = PgVec::new_in(mcx);
     let mut agg_node: Option<NonNull<AggStateNode>> = None;
+    let saved_results =
+        make_agg_state_node(mcx, mcx.context().new_child_wholesale("WindowAgg Results"))?;
     for &(_, wfunc) in wfuncs.iter() {
         if wfunc.winagg {
             agg_node = Some(make_agg_state_node(
                 mcx,
-                mcx.context().new_child_bump("WindowAgg Aggregates"),
+                mcx.context().new_child_wholesale("WindowAgg Aggregates"),
             )?);
             break;
         }
@@ -383,6 +385,7 @@ pub fn exec_init_window_agg<'mcx>(
         trans_byval,
         default_final,
         agg_node,
+        saved_results,
         _pergroup: pergroup,
         pergroup_base,
         peragg_wfuncno,

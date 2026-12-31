@@ -16,7 +16,7 @@ use types_fmgr::{AggStateNode, FmgrInfo, LocalFcinfo};
 use types_nodes::rawnodes::*;
 
 use crate::ops::window::object::{bad, Rt, WinSpec, CHUNK_ROWS};
-use crate::ops::window::raw::{bind, datum_copy, read_only, result_into};
+use crate::ops::window::raw::{bind, datum_copy, read_only, replace, result_into};
 
 const ACL_EXECUTE: u64 = 1 << 7;
 const PROCEDURE_RELATION_ID: Oid = 1255;
@@ -110,6 +110,8 @@ pub(crate) struct Aggs {
     /// The initconds (the execution's), and each transition call's result context (reset after the call).
     _keep: MemoryContext,
     call_cx: MemoryContext,
+    /// The by-reference results of the last row finished.
+    res_cx: MemoryContext,
 }
 
 /// ExecInitWindowAgg / initialize_peragg's EXECUTE check of `f` as `user`, then the function-execute hook.
@@ -140,7 +142,7 @@ impl Aggs {
             }
         }
         let folds = v.iter().all(|a: &Agg| a.fold.is_some());
-        Ok(Aggs { v, folds, base: 0, upto: 0, _keep: keep, call_cx: root.new_child_wholesale("gravity window aggregate call") })
+        Ok(Aggs { v, folds, base: 0, upto: 0, _keep: keep, call_cx: root.new_child_wholesale("gravity window aggregate call"), res_cx: root.new_child_wholesale("gravity window aggregate results") })
     }
 
     pub(crate) fn any(&self) -> bool {
@@ -301,11 +303,9 @@ impl Agg {
     }
 
     /// The new state `v` kept: a by-reference value other than the old state copied into the aggregate context.
-    fn keep_state(&mut self, v: NullableDatum) -> PgResult<()> {
-        let mut v = v;
-        if !self.transbyval && v.value.as_u64() != self.trans.value.as_u64() && !v.isnull {
-            // a non-NULL by-reference transition result, alive in the call context
-            v.value = datum_copy(self.node.aggcontext(), v.value, self.translen)?;
+    fn keep_state(&mut self, mut v: NullableDatum) -> PgResult<()> {
+        if !self.transbyval && v.value.as_u64() != self.trans.value.as_u64() {
+            v.value = replace(self.node.aggcontext(), v, self.trans, self.translen)?;
         }
         self.trans = v;
         Ok(())
@@ -581,16 +581,16 @@ impl Rt {
             self.aggs.upto += 1;
         }
         // bounded("other: the WindowAgg node's aggregates, one step each: the query text bounds them, as PG's eval_windowaggregates walks the same aggregates per row with no poll")
+        self.aggs.res_cx.reset();
         for a in 0..na {
             let r = self.aggs.v[a].finalize(&self.row_cx)?;
             let ag = &mut self.aggs.v[a];
             ag.result = match !ag.resbyval && !r.isnull {
                 // a non-NULL by-reference final result, alive in the row context
-                true => NullableDatum { value: datum_copy(ag.node.aggcontext(), r.value, ag.reslen)?, isnull: false },
+                true => NullableDatum { value: datum_copy(self.aggs.res_cx.mcx(), r.value, ag.reslen)?, isnull: false },
                 false => r,
             };
-            let fno = ag.fno;
-            self.set_res(fno, r);
+            self.set_res(self.aggs.v[a].fno, r);
         }
         Ok(())
     }

@@ -220,6 +220,8 @@ pub struct WindowAggStateData<'mcx> {
     trans_byval: PgVec<'mcx, bool>,
     default_final: PgVec<'mcx, DefaultFinal>,
     agg_node: Option<NonNull<AggStateNode>>,
+    /// The by-reference results of the last row the aggregates were finished for.
+    saved_results: NonNull<AggStateNode>,
     _pergroup: PgVec<'mcx, AggPerGroup>,
     pergroup_base: NonNull<AggPerGroup>,
     peragg_wfuncno: PgVec<'mcx, u16>,
@@ -392,7 +394,7 @@ mcx::forget_safe_struct!(
     WindowAggStateData<'_> { plan, frameOptions, default_frame, instr_idx,
         ps_ExprContext, tmpcontext,
         ps_ResultTupleSlot, first_part_valid, first_part_mcx, agg_row_valid, perfunc, peragg,
-        trans_init, trans_typlen, trans_byval, agg_node, _pergroup, pergroup_base,
+        trans_init, trans_typlen, trans_byval, agg_node, saved_results, _pergroup, pergroup_base,
         peragg_wfuncno, agg_saved,
         agg_readptr, agg_markptr, agg_markpos, agg_mark_active,
         agg_values_base, agg_nulls_base, numaggs, currentpos, frameheadpos,

@@ -138,8 +138,7 @@ impl<'mcx> WindowAggStateData<'mcx> {
         let per_tuple = estate.ecxt(self.ps_ExprContext).per_tuple_mcx();
         let an = self.agg_node.expect("aggs imply agg_node");
         let agg_fm = Some(an.cast());
-        // SAFETY: shared read of the node's context handle.
-        let agg_mcx = unsafe { an.as_ref() }.aggcontext();
+        let saved_mcx = self.clear_saved();
         for aggno in 0..self.numaggs {
             let wfuncno = self.peragg_wfuncno[aggno] as usize;
             // SAFETY: as the initialize loop above.
@@ -174,7 +173,7 @@ impl<'mcx> WindowAggStateData<'mcx> {
                 // SAFETY: non-null by-ref finalfn result, live this call.
                 NullableDatum {
                     value: unsafe {
-                        ::execexpr::agg_datum_copy(agg_mcx, result.value, df.resulttype_len)?
+                        ::execexpr::agg_datum_copy(saved_mcx, result.value, df.resulttype_len)?
                     },
                     isnull: false,
                 }
@@ -185,5 +184,14 @@ impl<'mcx> WindowAggStateData<'mcx> {
             self.write_agg_result(wfuncno, result);
         }
         Ok(())
+    }
+
+    /// The context of the saved results, emptied of the last row's.
+    pub(super) fn clear_saved(&mut self) -> ::mcx::Mcx<'mcx> {
+        // SAFETY: the node's own, which lives for 'mcx; the row that read them is over.
+        unsafe {
+            self.saved_results.as_mut().reset();
+            self.saved_results.as_ref().aggcontext()
+        }
     }
 }

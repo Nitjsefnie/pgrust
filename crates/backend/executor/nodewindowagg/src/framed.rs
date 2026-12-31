@@ -188,14 +188,8 @@ impl<'mcx> WindowAggStateData<'mcx> {
                 if fcinfo.isnull && pa.has_inverse {
                     return Err(moving_transfn_returned_null());
                 }
-                if !pa.trans_byval
-                    && !fcinfo.isnull
-                    && newval.as_usize() != pa.trans_value.value.as_usize()
-                {
-                    // SAFETY: shared read of the per-agg context handle.
-                    let ctx = unsafe { pa.agg_state.as_ref() }.aggcontext();
-                    // SAFETY: non-null by-ref transfn result, live this call.
-                    newval = unsafe { ::execexpr::agg_datum_copy(ctx, newval, pa.trans_typlen)? };
+                if !pa.trans_byval && newval.as_usize() != pa.trans_value.value.as_usize() {
+                    newval = Self::replace_trans(pa, newval, fcinfo.isnull)?;
                 }
                 pa.trans_count += 1;
                 pa.trans_value = NullableDatum {
@@ -205,6 +199,24 @@ impl<'mcx> WindowAggStateData<'mcx> {
             }
         }
         Ok(())
+    }
+
+    /// The by-reference state `new` kept in place of `pa`'s, which is freed.
+    fn replace_trans(pa: &PerAggData<'mcx>, new: Datum, isnull: bool) -> PgResult<Datum> {
+        let old = pa.trans_value;
+        // SAFETY: `new` lives this call, `old` is this node's own copy, read by nothing after it.
+        unsafe {
+            let ctx = pa.agg_state.as_ref().aggcontext();
+            ::execexpr::agg_copy_trans_value(
+                ctx,
+                new,
+                isnull,
+                old.value,
+                old.isnull,
+                pa.trans_typlen,
+                true,
+            )
+        }
     }
 
     // advance_windowaggregate_base: remove the oldest row via the inverse transition.
@@ -277,10 +289,7 @@ impl<'mcx> WindowAggStateData<'mcx> {
                     return Ok(false);
                 }
                 if !pa.trans_byval && newval.as_usize() != pa.trans_value.value.as_usize() {
-                    // SAFETY: shared read of the per-agg context handle.
-                    let ctx = unsafe { pa.agg_state.as_ref() }.aggcontext();
-                    // SAFETY: non-null by-ref invtransfn result, live this call.
-                    newval = unsafe { ::execexpr::agg_datum_copy(ctx, newval, pa.trans_typlen)? };
+                    newval = Self::replace_trans(pa, newval, false)?;
                 }
                 pa.trans_count -= 1;
                 pa.trans_value = NullableDatum {
@@ -466,16 +475,15 @@ impl<'mcx> WindowAggStateData<'mcx> {
         }
         debug_assert!(aggregatedupto_nonrestarted <= self.aggregatedupto);
 
+        let saved_mcx = self.clear_saved();
         for aggno in 0..numaggs {
             let result = self.finalize_windowaggregate(estate, aggno)?;
             let pa = &self.peragg[aggno];
             let saved = if !result.isnull && !pa.resulttype_byval {
-                // SAFETY: shared read of the per-agg context handle.
-                let ctx = unsafe { pa.agg_state.as_ref() }.aggcontext();
                 NullableDatum {
                     // SAFETY: non-null by-ref finalfn result, live this call.
                     value: unsafe {
-                        ::execexpr::agg_datum_copy(ctx, result.value, pa.resulttype_len)?
+                        ::execexpr::agg_datum_copy(saved_mcx, result.value, pa.resulttype_len)?
                     },
                     isnull: false,
                 }

@@ -372,7 +372,7 @@ pub(super) fn initialize_peragg_framed<'mcx>(
     // C gives each moving aggregate a private aggcontext (independent restart resets).
     let (agg_state, private_ctx) = if use_ma_code {
         (
-            make_agg_state_node(mcx, mcx.context().new_child_bump("WindowAgg Per Agg"))?,
+            make_agg_state_node(mcx, mcx.context().new_child_wholesale("WindowAgg Per Agg"))?,
             true,
         )
     } else {

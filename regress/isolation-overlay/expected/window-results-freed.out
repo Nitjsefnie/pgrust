@@ -1,0 +1,86 @@
+Parsed test spec with 1 sessions
+
+starting permutation: agg state framed view again seen seq opts both opt
+step agg: select length(s), held from (select id, string_agg('xxxxxxxxxxxxxxxxxxxx', ',') over (order by id) s, case when id = 3000 then wr_held() end held from wr_t) q where id = 3000;
+length|held
+------+----
+ 62999|t   
+(1 row)
+
+step state: select length(s), held from (select id, wr_text('xxxxxxxxxxxxxxxxxxxx') over (order by id) s, case when id = 3000 then wr_held() end held from wr_t) q where id = 3000;
+length|held
+------+----
+ 60000|t   
+(1 row)
+
+step framed: select length(s), held from (select id, wr_text('xxxxxxxxxxxxxxxxxxxx') over (order by id rows unbounded preceding) s, case when id = 3000 then wr_held() end held from wr_t) q where id = 3000;
+length|held
+------+----
+ 60000|t   
+(1 row)
+
+step view: insert into wr_v values (1, 'a'), (2, 'b') on conflict do nothing returning *;
+id|v
+--+-
+ 1|a
+ 2|b
+(2 rows)
+
+step again: insert into wr_v values (2, 'c'), (3, 'c') on conflict do nothing;
+step seen: select * from wr_b order by id;
+id|v 
+--+--
+ 1|a!
+ 2|b!
+ 3|c!
+(3 rows)
+
+step seq: update wr_s set last_value = 5;
+ERROR:  cannot change sequence "wr_s"
+step opts: alter table wr_b alter v set (pg_attver = 3);
+step both: alter table wr_b alter v set (n_distinct = 5, pg_attver = 3);
+step opt: select o from pg_attribute, unnest(attoptions) o where attrelid = 'wr_b'::regclass and o not like 'pg_attver%';
+o           
+------------
+n_distinct=5
+(1 row)
+
+
+starting permutation: rows agg state framed view again seen seq
+step rows: set pgrust.gravity_admit = shape;
+step agg: select length(s), held from (select id, string_agg('xxxxxxxxxxxxxxxxxxxx', ',') over (order by id) s, case when id = 3000 then wr_held() end held from wr_t) q where id = 3000;
+length|held
+------+----
+ 62999|t   
+(1 row)
+
+step state: select length(s), held from (select id, wr_text('xxxxxxxxxxxxxxxxxxxx') over (order by id) s, case when id = 3000 then wr_held() end held from wr_t) q where id = 3000;
+length|held
+------+----
+ 60000|t   
+(1 row)
+
+step framed: select length(s), held from (select id, wr_text('xxxxxxxxxxxxxxxxxxxx') over (order by id rows unbounded preceding) s, case when id = 3000 then wr_held() end held from wr_t) q where id = 3000;
+length|held
+------+----
+ 60000|t   
+(1 row)
+
+step view: insert into wr_v values (1, 'a'), (2, 'b') on conflict do nothing returning *;
+id|v
+--+-
+ 1|a
+ 2|b
+(2 rows)
+
+step again: insert into wr_v values (2, 'c'), (3, 'c') on conflict do nothing;
+step seen: select * from wr_b order by id;
+id|v 
+--+--
+ 1|a!
+ 2|b!
+ 3|c!
+(3 rows)
+
+step seq: update wr_s set last_value = 5;
+ERROR:  cannot change sequence "wr_s"

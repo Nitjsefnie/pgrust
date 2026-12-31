@@ -20,6 +20,9 @@ use types_fmgr::FmgrInfo;
 use types_nodes::rawnodes::*;
 use types_portal::params::ParamExternData;
 
+mod state;
+pub(super) use state::{datum_copy, replace};
+
 use crate::ops::window::aggs::{Fold, Frame as Fcinfo};
 use crate::ops::window::frame::Frame;
 use crate::ops::window::object::{abi, bad, WinObj, WinSpec, CHUNK_ROWS};
@@ -559,15 +562,6 @@ pub(super) fn read_only(v: NullableDatum, typlen: i16) -> Datum {
     }
     // SAFETY: a non-NULL varlena datum points at a live image.
     unsafe { datum::expandeddatum::make_expanded_object_read_only_internal(v.value) }
-}
-
-/// By-reference datum `v` of a type of length `typlen` copied into `mcx` (PG `datumCopy`). Every caller passes a
-/// non-NULL by-reference value alive for the call: an initcond its type's input function made (alive while its
-/// FmgrInfo is) or kept for the execution, an argument cell, a transition result in the call context, or a final
-/// result in the row context.
-pub(super) fn datum_copy(mcx: Mcx<'_>, v: Datum, typlen: i16) -> PgResult<Datum> {
-    // SAFETY: as above: `v` is a live by-reference datum of its type's length `typlen`.
-    unsafe { execexpr::agg_datum_copy(mcx, v, typlen) }
 }
 
 /// The function call frame `fc` returns its by-reference result into `mcx`. Every caller's context lives across the
