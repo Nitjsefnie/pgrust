@@ -208,6 +208,7 @@ pub(crate) fn zstd_compress_block_at(input: &[u8], out: &mut Vec<u8>, level: i32
     let mut dst = std::io::Cursor::new(&mut *out);
     dst.set_position(start as u64);
     let r = cctx.compress_to_buffer(input, &mut dst);
+    ZSTD_USED.store(true, core::sync::atomic::Ordering::Relaxed);
     let mut idle = pgsync::lock(&ZSTD_IDLE);
     if idle.len() < ZSTD_IDLE_MAX {
         idle.push((cctx, at));
@@ -234,67 +235,65 @@ pub(crate) fn zstd_decompress_block(src: &[u8], dst: &mut [u8]) -> FormatResult<
     r.map_err(|_| FormatError::Corrupt { at: "zstd block" })
 }
 
-/// D4632: the zstd contexts, kept process-wide and reused. zstd-sys allocates them with C malloc (glibc), outside every
-/// account. Before: `bulk::decompress_to_buffer` created and freed a DCtx per granule block (220,767 a fast drift leg),
-/// and each thread's compressor freed its ~1 MiB CCtx workspace when the thread ended; glibc's arenas kept the freed
-/// bytes (G3n +0.85..1.32 MiB a round with glibc's live bytes flat: alloclint's trace, D4632 NOTE). Now a context is
-/// taken from the pool for one block and put back (a pool lock per block, beside a block's decompress or compress), so
-/// the contexts allocated are about the peak number of threads using zstd at once, and none is freed while the pool
-/// keeps it. At most `KEEP` of each kind are kept; a context put back past that is freed.
-/// `PGRUST_ZSTD_POOL=0`: off (the old per-block DCtx and per-thread CCtx), the A/B switch.
+/// The zstd decompression contexts, kept process-wide: one is taken for a block and put back, so there are about as many as
+/// threads that decompress at once, and no block makes and frees one (the C allocator keeps what that churn frees). One
+/// put back past `KEEP` is freed, and all are once no block has used one for a while (`release_idle_contexts`).
+/// `PGRUST_ZSTD_POOL=0`: off, a context a block.
 #[cfg(not(target_family = "wasm"))]
 mod zpool {
     use pgsync::Mutex;
 
-    /// The most contexts of a kind the pool keeps (a DCtx is ~100 KiB, a level-3 CCtx ~1 MiB once used): fixed slots, so
-    /// the pool itself never allocates.
+    /// The most contexts the pool keeps (~100 KiB each): fixed slots, so the pool itself never allocates.
     const KEEP: usize = 64;
 
     static DCTX: Mutex<[Option<zstd::bulk::Decompressor<'static>>; KEEP]> = Mutex::new([const { None }; KEEP]);
-    static CCTX: Mutex<[Option<zstd::bulk::Compressor<'static>>; KEEP]> = Mutex::new([const { None }; KEEP]);
 
     pub(super) fn on() -> bool {
         static ON: pgsync::OnceLock<bool> = pgsync::OnceLock::new();
         *ON.get_or_init(|| !std::env::var("PGRUST_ZSTD_POOL").is_ok_and(|v| v.trim() == "0"))
     }
 
-    fn take<T>(pool: &Mutex<[Option<T>; KEEP]>) -> Option<T> {
-        pgsync::lock(pool).iter_mut().find_map(Option::take)
-    }
-
-    /// Back into a free slot; with every slot taken the context is freed.
-    fn put<T>(pool: &Mutex<[Option<T>; KEEP]>, c: T) {
-        if let Some(s) = pgsync::lock(pool).iter_mut().find(|s| s.is_none()) {
-            *s = Some(c);
-        }
+    fn take() -> Option<zstd::bulk::Decompressor<'static>> {
+        pgsync::lock(&DCTX).iter_mut().find_map(Option::take)
     }
 
     pub(super) fn decompress(src: &[u8], dst: &mut [u8]) -> std::io::Result<usize> {
-        let taken = take(&DCTX);
+        let taken = take();
         let mut d = match taken {
             Some(d) => d,
             None => zstd::bulk::Decompressor::new()?,
         };
         let r = d.decompress_to_buffer(src, dst);
         // a context that failed a frame is not put back (the next block starts from a fresh one)
+        super::ZSTD_USED.store(true, core::sync::atomic::Ordering::Relaxed);
         if r.is_ok() {
-            put(&DCTX, d);
+            // into a free slot; with every slot taken the context is freed
+            if let Some(s) = pgsync::lock(&DCTX).iter_mut().find(|s| s.is_none()) {
+                *s = Some(d);
+            }
         }
         r
     }
 
-    pub(super) fn compress(input: &[u8]) -> std::io::Result<Vec<u8>> {
-        let taken = take(&CCTX);
-        let mut c = match taken {
-            Some(c) => c,
-            None => zstd::bulk::Compressor::new(super::zstd_level())?,
-        };
-        let r = c.compress(input);
-        if r.is_ok() {
-            put(&CCTX, c);
-        }
-        r
+    /// The kept contexts freed; how many.
+    pub(super) fn clear() -> usize {
+        core::iter::from_fn(take).count()
     }
+}
+
+/// Whether a block went through a kept context since `release_idle_contexts` last asked.
+#[cfg(not(target_family = "wasm"))]
+static ZSTD_USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The kept zstd contexts freed, unless one was used since the last call (the idle loop's, every few seconds): one
+/// column table written once would hold a MiB a writer for the server's life. How many were freed.
+pub fn release_idle_contexts() -> usize {
+    #[cfg(not(target_family = "wasm"))]
+    if !ZSTD_USED.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        let kept = core::mem::take(&mut *pgsync::lock(&ZSTD_IDLE));
+        return kept.len() + zpool::clear();
+    }
+    0
 }
 
 #[cfg(target_family = "wasm")]
