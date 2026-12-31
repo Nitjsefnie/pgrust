@@ -614,3 +614,4 @@ test: index-knn-far-page
 test: index-only-knn-cursor
 test: outer-acts-before-key
 test: store-subquery
+test: lock-exists-range

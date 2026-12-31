@@ -805,8 +805,8 @@ fn redo_n<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, j: usize, node: i32, sys: Shape
             }
             // lockrows REFNEST (rerun/epq/ref_nest.rs): an INNER nest over the REFERENCE-marked relation's own scan, its row
             // refetched, the inner's redo up to its Memoize under the nest's parameters, then the join qual at the nest's node
-            // D3560 REFNEST-LEFT: or a LEFT nest's (`Fetch::left`)
-            Op::Join(JoinDesc::Nest { jointype: jt @ (JoinType::JOIN_INNER | JoinType::JOIN_LEFT), params, qual, .. }) if nf < fetch.len() => {
+            // D3560: or a LEFT nest's (`Fetch::left`), or a SEMI's
+            Op::Join(JoinDesc::Nest { jointype: jt @ (JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI), params, qual, .. }) if nf < fetch.len() => {
                 let (q, col, relid) = fetch[nf];
                 nf += 1;
                 nested = true;

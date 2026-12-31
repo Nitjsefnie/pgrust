@@ -1,0 +1,179 @@
+Parsed test spec with 3 sessions
+
+starting permutation: b2 all nowait c2
+step b2: BEGIN;
+step all: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need AND NOT w.busy) FOR UPDATE;
+id|need|state
+--+----+-----
+ 1|  10|new  
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(4 rows)
+
+step nowait: SELECT id FROM job WHERE id < 6 ORDER BY id FOR UPDATE SKIP LOCKED;
+id
+--
+ 5
+(1 row)
+
+step c2: COMMIT;
+
+starting permutation: b1 grow all c1
+step b1: BEGIN;
+step grow: UPDATE job SET need = 100 WHERE id = 1;
+step all: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need AND NOT w.busy) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step all: <... completed>
+id|need|state
+--+----+-----
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(3 rows)
+
+
+starting permutation: b1 touch all c1
+step b1: BEGIN;
+step touch: UPDATE job SET state = 'seen' WHERE id = 1;
+step all: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need AND NOT w.busy) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step all: <... completed>
+id|need|state
+--+----+-----
+ 1|  10|seen 
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(4 rows)
+
+
+starting permutation: b1 touch shift all c1
+step b1: BEGIN;
+step touch: UPDATE job SET state = 'seen' WHERE id = 1;
+step shift: UPDATE worker SET busy = true;
+step all: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need AND NOT w.busy) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step all: <... completed>
+id|need|state
+--+----+-----
+ 1|  10|seen 
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(4 rows)
+
+
+starting permutation: b1 gone all c1
+step b1: BEGIN;
+step gone: DELETE FROM job WHERE id = 1;
+step all: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need AND NOT w.busy) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step all: <... completed>
+id|need|state
+--+----+-----
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(3 rows)
+
+
+starting permutation: b1 grow first c1
+step b1: BEGIN;
+step grow: UPDATE job SET need = 100 WHERE id = 1;
+step first: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) ORDER BY id LIMIT 1 FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step first: <... completed>
+id|need|state
+--+----+-----
+ 2|  20|new  
+(1 row)
+
+
+starting permutation: b1 touch first c1
+step b1: BEGIN;
+step touch: UPDATE job SET state = 'seen' WHERE id = 1;
+step first: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) ORDER BY id LIMIT 1 FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step first: <... completed>
+id|need|state
+--+----+-----
+ 1|  10|seen 
+(1 row)
+
+
+starting permutation: b1 grow b2 skip nowait c1 c2
+step b1: BEGIN;
+step grow: UPDATE job SET need = 100 WHERE id = 1;
+step b2: BEGIN;
+step skip: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+id|need|state
+--+----+-----
+ 2|  20|new  
+(1 row)
+
+step nowait: SELECT id FROM job WHERE id < 6 ORDER BY id FOR UPDATE SKIP LOCKED;
+id
+--
+ 3
+ 4
+ 5
+(3 rows)
+
+step c1: COMMIT;
+step c2: COMMIT;
+
+starting permutation: b1 grow sorted c1
+step b1: BEGIN;
+step grow: UPDATE job SET need = 100 WHERE id = 1;
+step sorted: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) ORDER BY state, id LIMIT 2 FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step sorted: <... completed>
+id|need|state
+--+----+-----
+ 2|  20|new  
+ 3|  30|new  
+(2 rows)
+
+
+starting permutation: b1 touch sorted c1
+step b1: BEGIN;
+step touch: UPDATE job SET state = 'seen' WHERE id = 1;
+step sorted: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) ORDER BY state, id LIMIT 2 FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step sorted: <... completed>
+id|need|state
+--+----+-----
+ 1|  10|seen 
+ 2|  20|new  
+(2 rows)
+
+
+starting permutation: b1 grow twice c1
+step b1: BEGIN;
+step grow: UPDATE job SET need = 100 WHERE id = 1;
+step twice: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) AND EXISTS (SELECT FROM worker v WHERE v.room < j.need) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step twice: <... completed>
+id|need|state
+--+----+-----
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(3 rows)
+
+
+starting permutation: b1 touch twice c1
+step b1: BEGIN;
+step touch: UPDATE job SET state = 'seen' WHERE id = 1;
+step twice: SELECT id, need, state FROM job j WHERE EXISTS (SELECT FROM worker w WHERE w.room > j.need) AND EXISTS (SELECT FROM worker v WHERE v.room < j.need) FOR UPDATE; <waiting ...>
+step c1: COMMIT;
+step twice: <... completed>
+id|need|state
+--+----+-----
+ 1|  10|seen 
+ 2|  20|new  
+ 3|  30|new  
+ 4|  40|new  
+(4 rows)
+

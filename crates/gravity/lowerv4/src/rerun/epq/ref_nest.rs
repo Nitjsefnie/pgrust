@@ -98,8 +98,8 @@ pub(crate) fn form(gx: &Gx<'_, '_>, k: usize, j: usize, d: &LockDesc<'_>, limit:
     let plain = |o: &Op<'_>| matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_));
     let jn = p.ops[..j].iter().position(|o| !plain(o))?;
     // D3560 REFNEST-LEFT: or a LEFT nest (Django's select_related over a nullable FK): epq_ir.rs's redo null-extends the row
-    // when the refetch finds no row (a NULL junk ctid) or the inner's redo or the join qual fails, as the nest loop does
-    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER | JoinType::JOIN_LEFT, inner, .. }) = &p.ops[jn] else { return None };
+    // when the refetch finds no row or the inner's redo or the join qual fails. Or a SEMI nest: its first match's ctid
+    let Op::Join(JoinDesc::Nest { jointype: jt @ (JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI), inner, .. }) = &p.ops[jn] else { return None };
     // D3379 REFNEST-SUB (epq-subq-subplan joinv): or a per-row SubPlan step past the nest, evaluated again over the joined
     // row (epq_ir.rs `Redo::Sub`), as EvalPlanQual re-runs it with the newest version's arguments under the statement's
     // snapshot (D1478: its own scan never substituted)
@@ -127,7 +127,7 @@ pub(crate) fn form(gx: &Gx<'_, '_>, k: usize, j: usize, d: &LockDesc<'_>, limit:
     let end = inner_end(s);
     let memo = matches!(s.ops.get(end), Some(Op::Join(JoinDesc::Memo { .. })));
     let below = s.ops[..end].iter().all(|o| matches!(o, Op::Filter(_) | Op::Project(_))) && matches!(s.ops[..end].last(), Some(Op::Project(_)));
-    if heap(&s.source) != Some((r.rti, r.relid)) || !below || !s.ops[end..].iter().skip(1).all(pass_through) || !(memo || kept || feed > 0 || p.ops[j + 1..].iter().any(limit)) {
+    if heap(&s.source) != Some((r.rti, r.relid)) || !below || !s.ops[end..].iter().skip(1).all(pass_through) || !(memo || kept || feed > 0 || *jt == JoinType::JOIN_SEMI || p.ops[j + 1..].iter().any(limit)) {
         return None;
     }
     Some(RefNest { ctid: m.ctid_col, fetch: (q, r.ctid_col, r.relid) })
@@ -150,7 +150,7 @@ pub(crate) fn chain_form<'g>(gx: &Gx<'g, '_>, k: usize, j: usize, d: &LockDesc<'
     if !Census(gx).whole(k + 1) || p.desc.produces().is_some() || d.family().is_some() || d.family_top().is_some() || d.marks.len() < 3 {
         return None;
     }
-    if !p.ops[j + 1..].iter().all(|o| matches!(o, Op::Project(_)) || limit(o)) || !p.ops[j + 1..].iter().any(limit) {
+    if !p.ops[j + 1..].iter().all(|o| matches!(o, Op::Project(_)) || limit(o)) || !p.ops[j + 1..].iter().any(limit) && !p.ops[..j].iter().any(|o| matches!(o, Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_SEMI, .. }))) {
         return None;
     }
     let mut locking = d.marks.iter().filter(|m| m.lock != LockKind::None);
@@ -199,7 +199,7 @@ pub(crate) fn chain_form<'g>(gx: &Gx<'g, '_>, k: usize, j: usize, d: &LockDesc<'
 /// the spool: Some((that producer, the spool's slot)).
 pub(crate) fn ref_spool(gx: &Gx<'_, '_>, k: usize, i: usize) -> Option<(usize, u8)> {
     let ps = gx.pipelines();
-    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER | JoinType::JOIN_LEFT, inner, .. }) = ps[k].ops.get(i)? else { return None };
+    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI, inner, .. }) = ps[k].ops.get(i)? else { return None };
     let Source::Breaker { slot } = inner.source else { return None };
     let f = gx.life_of(k, slot).map(|l| l.0 as usize).filter(|&x| x < k)?;
     let pf = &ps[f];
@@ -253,7 +253,7 @@ pub(crate) fn sort_form(gx: &Gx<'_, '_>, k: usize, j: usize, d: &LockDesc<'_>, (
     }
     let plain = |o: &Op<'_>| matches!(o, Op::Filter(_) | Op::Gate(_) | Op::Project(_));
     let jn = pq.ops[..jq].iter().position(|o| !plain(o))?;
-    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER, inner, .. }) = &pq.ops[jn] else { return None };
+    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER | JoinType::JOIN_SEMI, inner, .. }) = &pq.ops[jn] else { return None };
     if !pq.ops[jn + 1..jq].iter().all(plain) {
         return None;
     }
@@ -671,7 +671,7 @@ fn limited_nest<'p>(gx: &Gx<'_, 'p>, k: usize, j: usize, d: &LockDesc<'_>, limit
 /// index), else none.
 pub(crate) fn ref_side(gx: &Gx<'_, '_>, q: usize, i: usize, r: &gravity_decompose::ops::shared::modifytable::RowMark) -> Option<usize> {
     let ps = gx.pipelines();
-    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER | JoinType::JOIN_LEFT, inner, .. }) = ps[q].ops.get(i)? else { return None };
+    let Op::Join(JoinDesc::Nest { jointype: JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI, inner, .. }) = ps[q].ops.get(i)? else { return None };
     if matches!(inner.source, Source::Breaker { .. }) || heap(&inner.source) != Some((r.rti, r.relid)) {
         return None;
     }
