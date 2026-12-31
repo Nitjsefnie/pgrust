@@ -1,0 +1,80 @@
+Parsed test spec with 3 sessions
+
+starting permutation: i f m b
+?column?
+--------
+       1
+(1 row)
+
+step i: select distinct x from (select row(0::int4) x union all select row((-2147483648)::int4)) s;
+  select distinct on (x) 1 from (select row(0::int4) x union all select row((-2147483648)::int4)) s;
+  select count(*) from (select row(0::int4) x union all select row((-2147483648)::int4)) s group by x;
+  select row(0::int4) intersect select row((-2147483648)::int4);
+  select row(0::int4) except select row((-2147483648)::int4);
+x            
+-------------
+(-2147483648)
+(0)          
+(2 rows)
+
+?column?
+--------
+       1
+       1
+(2 rows)
+
+count
+-----
+    1
+    1
+(2 rows)
+
+row
+---
+(0 rows)
+
+row
+---
+(0)
+(1 row)
+
+step f: select distinct x from (select row(0::float4) x union all select row('-0'::float4)) s;
+  select distinct on (x) 1 from (select row(0::float4) x union all select row('-0'::float4)) s;
+  select count(*) from (select row(0::float4) x union all select row('-0'::float4)) s group by x;
+  select row(0::float4) intersect select row('-0'::float4);
+  select row(0::float4) except select row('-0'::float4);
+x  
+---
+(0)
+(1 row)
+
+?column?
+--------
+       1
+(1 row)
+
+count
+-----
+    2
+(1 row)
+
+row
+---
+(0)
+(1 row)
+
+row
+---
+(0 rows)
+
+s3: NOTICE:  dissimilar
+step m: do $$ begin perform x from (values (row(16, 2)), (row(30, 9999999999))) v(x) union select x from (values (row(9999999999, 21)), (row(32, 10))) v(x); exception when datatype_mismatch then raise notice 'dissimilar'; end $$;
+step b: select x from (values (row('10'::varbit)), (row('11'::varbit))) v(x) union select x from (values (row('00'::varbit)), (row('01'::varbit))) v(x);
+x   
+----
+(00)
+(01)
+(10)
+(11)
+(4 rows)
+

@@ -22,6 +22,7 @@ use gravity_program::{ArenaRef, ArenaVec, ContentKey};
 use types_nodes::primnodes::ParamKind;
 use types_nodes::{Node, NodeTag};
 pub mod pair;
+mod record;
 
 struct Fnv128 {
     /// The key's two lanes: the hash home's content identity hash (abi `hash::Fnv128`, a byte at a time).
@@ -151,14 +152,13 @@ fn node<'p>(h: &mut Fnv128, v: Visit<'_, 'p>, n: Node<'p>) {
             let c = n.as_const().unwrap();
             (c.consttype, c.consttypmod, c.constisnull, c.constbyval).hash(h);
             coll(h, c.constcollid);
+            let rows = record::rows(h, c);
             if !c.constbyval && !c.constisnull {
-                if h.list != 0 && h.list == c.constvalue.as_usize() {
-                    // a list keyed by its class (`list_class`): its values are words
-                    h.list = 0;
-                } else if h.lit || h.refs.contains(&c.constvalue.as_usize()) {
-                    // a literal table's by-reference cell (`literal_table`), or NEW-72 entry B a pgrcolumnar comparand bound per
-                    // execution (`bound_refs`): keyed by its class, logged with the lists, so a lowering that baked it files no
-                    // program (`lowering_reads_lists`)
+                if !rows && h.list != 0 && h.list == c.constvalue.as_usize() {
+                    h.list = 0; // keyed by its class (`list_class`): its values are words
+                } else if !rows && (h.lit || h.refs.contains(&c.constvalue.as_usize())) {
+                    // a literal table's cell (`literal_table`) or a pgrcolumnar comparand bound per execution (`bound_refs`): keyed
+                    // by its class, logged with the lists, so a lowering that baked it files no program (`lowering_reads_lists`)
                     h.listed.push(c.constvalue.as_usize());
                 } else if c.constlen == -1 {
                     // SAFETY: a non-null by-reference constant of a varlena type points at its image.

@@ -628,3 +628,4 @@ test: replanned-once
 test: literals-of-one-shape
 test: spilled-join-late-read
 test: write-in-with-raises
+test: record-types-of-sessions

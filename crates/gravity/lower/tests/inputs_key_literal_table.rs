@@ -86,6 +86,23 @@ fn value_cells<'p>(g: &PipelineGraph<'p>) -> Vec<Node<'p>> {
     lists.iter().flat_map(|l| l.as_list().expect("a VALUES row").iter()).collect()
 }
 
+/// A record names its columns by a number of its session: no other session shares its key, nor another image.
+#[test]
+fn a_record_cells_key_is_its_sessions_and_its_images() {
+    let record = |s: &str| swap(&fixture(), 0, &cell(&TEXT.replace(":consttype 25", ":consttype 2249").replace(":constcollid 100", ":constcollid 0"), 40, s));
+    let (one, other) = (record("secret"), record("public"));
+    let here = key_of(&one);
+    assert!(here.1);
+    assert_eq!(here, key_of(&one));
+    assert_ne!(here, key_of(&other));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            assert_ne!(here, key_of(&one));
+            assert_eq!(key_of(&fixture()), key_of(&fixture()));
+        });
+    });
+}
+
 #[test]
 fn a_literal_tables_key_holds_its_cells_classes_not_their_text() {
     let text = fixture();

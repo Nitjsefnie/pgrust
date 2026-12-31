@@ -4,6 +4,7 @@ pub mod armed;
 pub mod domain;
 mod enum_cmp;
 mod invalidate;
+mod records;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +31,7 @@ pub use domain::{
 };
 pub use enum_cmp::{compare_values_of_enum, enum_label_count};
 pub use invalidate::{AtEOSubXact_TypeCache, AtEOXact_TypeCache};
+pub use records::{assign_record_type_typmod, record_registry_serial};
 
 // typcache.h
 pub const TYPECACHE_EQ_OPR: i32 = 0x00001;
@@ -1271,30 +1273,6 @@ fn row_types_equal(a: &types_tuple::TupleDescData<'_>, b: &[types_tuple::FormDat
         }
     }
     true
-}
-
-/// C: assign_record_type_typmod (typcache.c) over RecordCacheArray, played by
-/// [`typcache_seams::SharedRecordRegistry`] (a thread-native
-/// SharedRecordTypmodRegistry — see typcache_seams for why this piece, unlike
-/// the rest of session.c's DSM, needs an explicit cross-thread handle).
-pub fn assign_record_type_typmod(tupdesc: &mut types_tuple::TupleDescData<'_>) -> PgResult<()> {
-    debug_assert_eq!(tupdesc.tdtypeid, types_core::catalog::RECORDOID);
-    let handle = with_state(|st| std::sync::Arc::clone(&st.record_registry));
-    let mut reg = handle.lock().unwrap_or_else(|e| e.into_inner());
-    for (i, e) in reg.entries.iter().enumerate() {
-        if row_types_equal(tupdesc, &e.attrs) {
-            tupdesc.tdtypmod = i as i32;
-            return Ok(());
-        }
-    }
-    let attrs: Vec<_> = (0..tupdesc.natts as usize).map(|i| *tupdesc.attr(i)).collect();
-    let id = with_state(|st| {
-        st.tupledesc_id_counter += 1;
-        st.tupledesc_id_counter
-    });
-    tupdesc.tdtypmod = reg.entries.len() as i32;
-    reg.entries.push(typcache_seams::SharedRecordEntry { attrs, id });
-    Ok(())
 }
 
 /// typcache.h:157 `#define INVALID_TUPLEDESC_IDENTIFIER ((uint64) 1)`: zero

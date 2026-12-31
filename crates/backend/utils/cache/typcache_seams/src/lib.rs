@@ -17,9 +17,21 @@ pub struct SharedRecordEntry {
     pub id: u64,
 }
 
-#[derive(Default)]
+/// `serial`: no other registry of this process has it: a typmod names a row type in its own registry alone.
 pub struct SharedRecordRegistry {
     pub entries: Vec<SharedRecordEntry>,
+    pub serial: u64,
+}
+
+impl Default for SharedRecordRegistry {
+    fn default() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        SharedRecordRegistry {
+            entries: Vec::new(),
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 pub type RecordRegistryHandle = std::sync::Arc<std::sync::Mutex<SharedRecordRegistry>>;
