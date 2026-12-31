@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-DATA, PORT, NAME = Path(sys.argv[1]).resolve(), "55490", "pgrust-bench"
+DATA, PORT, NAME = Path(sys.argv[1]).resolve(), "25490", "pgrust-bench"
 SCRATCH = tempfile.TemporaryDirectory(prefix="pgrust-bench-")
 SETTINGS = ["work_mem=64MB", "max_wal_size=8GB", "checkpoint_timeout=1h", "autovacuum=off"]
 ENV = {**os.environ, "PGPASSWORD": "bench", "PGHOST": "127.0.0.1", "PGPORT": PORT, "PGUSER": "postgres", "PGDATABASE": "postgres"}
