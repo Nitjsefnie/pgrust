@@ -251,6 +251,9 @@ fn a_sections_runs_are_held_and_a_revoke_writes_them_out() {
         entry.close_section(open, &mut b, &NoMerge, true).unwrap();
         let runs = exec.node().spill_runs();
         assert!(runs.held_bytes(0) > 0 && runs.spilled_bytes() == 0);
+        // the workers' regions go, the runs stay
+        assert!(exec.node_mut().drop_shares() > 0);
+        assert_eq!(exec.node_mut().drop_shares(), 0);
         if revoked {
             mcx::revoke::request_self();
         }

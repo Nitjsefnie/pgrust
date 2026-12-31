@@ -94,6 +94,11 @@ impl Node {
         }
     }
 
+    /// Every worker's share region back to the pool: between sections, their rows put. Their bytes.
+    pub fn drop_shares(&mut self) -> usize {
+        self.workers.iter_mut().map(|w| w.drop_share()).sum()
+    }
+
     /// D4291: every run `own_spillable` names for pipeline `p`'s open put and given back (`put_sealed_sorts`). The bytes
     /// given back.
     fn put_own_sorts(&mut self, p: usize) -> Result<u64> {

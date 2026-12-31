@@ -11,6 +11,16 @@ unsafe impl Send for WorkerSlot {}
 unsafe impl Sync for WorkerSlot {}
 
 impl WorkerSlot {
+    /// The share region back to the pool, not parked: nothing reads it, and the statement goes on.
+    pub(crate) fn drop_share(&mut self) -> usize {
+        let mut region = core::mem::take(&mut self.share_buf);
+        if !region.is_empty() && self.state_ptr == region.as_mut_ptr() {
+            (self.state_ptr, self.state_bytes, self.state_arm, self.state_stale) = (core::ptr::null_mut(), 0, 0, false);
+        }
+        region.to_pool();
+        region.len()
+    }
+
     pub(crate) fn rewind(&mut self, out_rows: u32) {
         let a = self.arena.handle();
         a.reset_to(self.claim_mark);

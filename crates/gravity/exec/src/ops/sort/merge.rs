@@ -232,7 +232,7 @@ impl Live for Resident {
     fn after_pipeline(&self, pipeline: usize, exec: &mut Exec) -> Option<Result<()>> {
         let slot = self.over.filter(|_| self.arms.contains(&pipeline))?;
         let spilled = core::mem::take(&mut *self.spilled.lock().unwrap_or_else(|e| e.into_inner()));
-        (!spilled.is_empty()).then(|| self.put_over(exec, slot, spilled))
+        self.put_and_give(exec, slot, spilled)
     }
 }
 

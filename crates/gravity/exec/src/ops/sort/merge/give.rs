@@ -28,6 +28,20 @@ impl Groups {
 }
 
 impl Resident {
+    /// `spilled` put to `slot`'s stream; its workers' regions, whose rows all lie there, go back before they are merged.
+    pub(super) fn put_and_give(
+        &self,
+        exec: &mut Exec,
+        slot: u8,
+        spilled: Vec<(usize, usize)>,
+    ) -> Option<Result<()>> {
+        let put = (!spilled.is_empty()).then(|| self.put_over(exec, slot, spilled));
+        if exec.node().sort_runs(slot) > 0 {
+            exec.node_mut().drop_shares();
+        }
+        put
+    }
+
     /// The rows copied for a merged group, and a var row's copies where its run lays them in its rows' order.
     pub(super) fn give_back(
         &self,
