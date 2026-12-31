@@ -204,7 +204,7 @@ fn writable_target(heap: &Relation<'_>) -> bool {
     // decomposer's Targets member), an INSERT / ONLY write touches the named relation alone, and the flag outlives the children.
     // relhasrules is no condition either: the rewriter applied the rules before planning, so the plan's ModifyTable writes
     // exactly as PostgreSQL's does, and a rule's extra queries are statements of their own
-    // a materialized view is written by REFRESH ... CONCURRENTLY's diff (result_rel_error admits it only then)
+    // a materialized view is written by REFRESH ... CONCURRENTLY's diff (result_kind_error admits it only then)
     matches!(heap.rd_rel.relkind, RELKIND_RELATION | RELKIND_MATVIEW) && tableam_vocab::TableAm::of(heap) == Some(tableam_vocab::TableAm::Heap)
 }
 
@@ -234,26 +234,18 @@ const fn cmd_type(cmd: Cmd) -> Option<CmdType> {
     }
 }
 
-/// CheckValidResultRel's TOAST and materialized view arms (execMain.c): PostgreSQL raises these at ExecInitModifyTable,
-/// before any row; a matview is a result relation only under REFRESH ... CONCURRENTLY's incremental maintenance.
-fn result_rel_error(heap: &Relation<'_>) -> Option<Box<PgError>> {
-    let what = match heap.rd_rel.relkind {
-        RELKIND_TOASTVALUE => "TOAST relation",
-        RELKIND_MATVIEW if !matview_seams::matview_maintenance_is_enabled::call() => "materialized view",
-        _ => return None,
-    };
-    Some(Box::new(PgError::error(format!("cannot change {what} \"{}\"", String::from_utf8_lossy(heap.rd_rel.relname.name_str()))).with_sqlstate(ERRCODE_WRONG_OBJECT_TYPE))) // alloc: Cold
-}
-
-/// Every relkind arm of CheckValidResultRel that raises before its replica identity check, for an EXPLAIN that never
-/// binds a host: a sequence, a TOAST relation, a materialized view outside its maintenance and any relation but a table,
-/// a partitioned table, a view or a foreign table. A view's INSTEAD OF triggers are the rewriter's (it keeps a view as
-/// the result relation only with them), and a foreign table's EXPLAIN is its FDW's (entry explain.rs).
+/// Every relkind arm of CheckValidResultRel that raises before its replica identity check, at a write's bind before any
+/// row and for an EXPLAIN that never binds a host: a sequence, a TOAST relation, a materialized view outside its
+/// maintenance (REFRESH ... CONCURRENTLY's) and any relation but a table, a partitioned table, a view or a foreign
+/// table. A view's INSTEAD OF triggers are the rewriter's (it keeps a view as the result relation only with them), and a
+/// foreign table's EXPLAIN is its FDW's (entry explain.rs).
 pub fn result_kind_error(heap: &Relation<'_>) -> Option<Box<PgError>> {
     use types_rel::{RELKIND_FOREIGN_TABLE, RELKIND_SEQUENCE};
     let what = match heap.rd_rel.relkind {
         RELKIND_RELATION | RELKIND_PARTITIONED_TABLE | RELKIND_VIEW | RELKIND_FOREIGN_TABLE => return None,
-        RELKIND_TOASTVALUE | RELKIND_MATVIEW => return result_rel_error(heap),
+        RELKIND_TOASTVALUE => "TOAST relation",
+        RELKIND_MATVIEW if matview_seams::matview_maintenance_is_enabled::call() => return None,
+        RELKIND_MATVIEW => "materialized view",
         RELKIND_SEQUENCE => "sequence",
         _ => "relation",
     };
@@ -455,7 +447,7 @@ impl WriteHost {
             lmgr_seams::lock_relation_oid::call(root, RowExclusiveLock)?;
         }
         let heap = open_heap(mcx, &self.parked, self.recipe.heap)?;
-        if let Some(e) = result_rel_error(&heap) {
+        if let Some(e) = result_kind_error(&heap) {
             heap.close(NoLock)?;
             return Err(e);
         }
@@ -468,7 +460,11 @@ impl WriteHost {
         }
         if heap.rd_rel.relkind == RELKIND_VIEW {
             // member TargetView: the INSTEAD OF row trigger is the write (INSERT: write_view.rs; UPDATE / DELETE:
-            // write_view_rows.rs, H-d; MERGE: each subcommand's, H-f); ON CONFLICT into a view is the lowerer's refusal
+            // write_view_rows.rs, H-d; MERGE: each subcommand's, H-f). A view has no index for DO NOTHING to ask
+            // (ExecInsert); DO UPDATE names one, so the parser raises
+            if self.recipe.conflict == Conflict::Nothing {
+                self.recipe.conflict = Conflict::None;
+            }
             if self.recipe.cmd == Cmd::Select || self.recipe.conflict != Conflict::None {
                 heap.close(NoLock)?;
                 return Ok(false);
