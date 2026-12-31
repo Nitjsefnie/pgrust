@@ -16,6 +16,7 @@
 mod tests;
 
 use std::cell::Cell;
+use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
 use elog::ereport;
 use types_error::{PgResult, ERRCODE_STATEMENT_TOO_COMPLEX, ERROR};
@@ -79,6 +80,10 @@ thread_local! {
     static STACK_BASE_PTR: Cell<usize> = const { Cell::new(0) };
     // 0 is C's "not yet computed" sentinel (a real rlimit is never 0).
     static STACK_DEPTH_RLIMIT_CACHE: Cell<isize> = const { Cell::new(0) };
+    // Where the span of depths starts that `past_looked` has looked at.
+    static LOOKED: Cell<usize> = const { Cell::new(0) };
+    // The last `past_looked` said no for want of memory: `stack_depth_exceeded` says so.
+    static SHORT_OF_MEMORY: Cell<bool> = const { Cell::new(false) };
     // D3360: how many 54001 errors this thread has built (`stack_depth_exceeded`), read by `exceeded_count`.
     static EXCEEDED: Cell<u64> = const { Cell::new(0) };
     // D3763: the shadow bytes the guard adds to its depth for the nested statement levels running on this thread (`EngineLevel`).
@@ -230,8 +235,50 @@ pub fn restore_stack_base(base: pg_stack_base_t) {
 pub fn stack_is_too_deep() -> bool {
     let stack_base_ptr = STACK_BASE_PTR.get();
     let stack_depth = guarded_depth(stack_base_ptr.abs_diff(machine_stack_addr()) as isize);
+    if (stack_depth as usize).wrapping_sub(LOOKED.get()) > LOOK_STEP {
+        return past_looked(stack_depth, stack_base_ptr);
+    }
     // base != 0 (NULL) guard last: no wasted cycles in the normal case.
     stack_depth > MAX_STACK_DEPTH_BYTES.get() && stack_base_ptr != 0
+}
+
+/// Stack between two looks at the server's memory: some 8 levels of a recursion through a trigger, 1 MiB of memory.
+const LOOK_STEP: usize = 128 * 1024;
+/// The least depth that is looked at.
+const LOOK_FROM: isize = 1024 * 1024;
+
+/// Whether the server has memory for a deeper recursion (`set_memory_probe`); null: not asked.
+static MEMORY_PROBE: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+
+/// A level of a recursion holds far more memory than stack, so many sessions in one can use up the server's memory
+/// before any of them meets `max_stack_depth`, and faster than the memory watchdog's samples follow: from `LOOK_FROM` on
+/// a recursion asks `f` every `LOOK_STEP` of stack, and ends as at the depth limit where it answers false.
+pub fn set_memory_probe(f: fn() -> bool) {
+    MEMORY_PROBE.store(f as *mut (), Relaxed);
+}
+
+/// The depth left the span that was looked at (`LOOKED`, `LOOK_STEP` wide). The new span reaches a quarter of its width
+/// back, so a depth that goes up and down at its edge is not looked at each time.
+#[cold]
+#[inline(never)]
+fn past_looked(stack_depth: isize, stack_base_ptr: usize) -> bool {
+    if stack_base_ptr == 0 {
+        return false;
+    }
+    if stack_depth > MAX_STACK_DEPTH_BYTES.get() {
+        return true;
+    }
+    let deeper = stack_depth as usize > LOOKED.get();
+    LOOKED.set((stack_depth as usize).saturating_sub(LOOK_STEP / 4));
+    let probe = MEMORY_PROBE.load(Relaxed);
+    if !deeper || stack_depth < LOOK_FROM || probe.is_null() {
+        return false;
+    }
+    // SAFETY: only set_memory_probe stores here, always from fn() -> bool.
+    let room: fn() -> bool = unsafe { core::mem::transmute(probe) };
+    let short = !room();
+    SHORT_OF_MEMORY.set(short);
+    short
 }
 
 #[inline]
@@ -280,11 +327,15 @@ fn stack_depth_exceeded() -> Box<types_error::PgError> {
         ereport(ERROR)
             .errcode(ERRCODE_STATEMENT_TOO_COMPLEX)
             .errmsg("stack depth limit exceeded")
-            .errhint(format!(
-                "Increase the configuration parameter \"max_stack_depth\" (currently {}kB), \
-                 after ensuring the platform's stack depth limit is adequate.",
-                max_stack_depth()
-            ))
+            .errhint(if SHORT_OF_MEMORY.replace(false) {
+                "The server is short of memory for a deeper recursion.".to_owned()
+            } else {
+                format!(
+                    "Increase the configuration parameter \"max_stack_depth\" (currently {}kB), \
+                     after ensuring the platform's stack depth limit is adequate.",
+                    max_stack_depth()
+                )
+            })
             .into_error(),
     )
 }

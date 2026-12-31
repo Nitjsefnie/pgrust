@@ -903,6 +903,7 @@ fn postgres_main_inner(dbname: &str, username: &str) -> PgResult<()> {
     mcx::governor::set_exempt_probe(|| init_small::globals::CritSectionCount() > 0);
     mcx::governor::set_sleep_probe(block_gate_may_sleep);
     mcx::governor::set_interrupt_probe(block_gate_interrupted);
+    stack_depth::set_memory_probe(mcx::governor::recursion_room);
 
     timeout_seams::initialize_timeouts::call(); /* establishes SIGALRM handler */
 

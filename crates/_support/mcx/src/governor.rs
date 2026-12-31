@@ -875,6 +875,38 @@ fn line_read(line: usize) -> Option<usize> {
     Some(read)
 }
 
+/// Memory a server can take between two samples (the watchdog's, 100 ms apart): a recursion this far from the cancel line
+/// goes by the last one.
+const RECURSION_FAR: usize = 2 << 30;
+
+/// Whether the server has memory for a deeper recursion (`stack_depth_core::set_memory_probe`): the resident memory, read
+/// now, is under the watchdog's cancel line. Past it the recursion waits as the block gate does, for what the ladder's
+/// pass gives back or another statement's end; still past it, the answer is no.
+#[cfg(any(feature = "std", test))]
+pub fn recursion_room() -> bool {
+    let line = crate::ladder::cancel_line() as usize;
+    if line == 0 || line.saturating_sub(gate_projected()) > RECURSION_FAR {
+        return true;
+    }
+    let over = || probe_resident().is_some_and(|read| read > line);
+    // under a critical section or held interrupts neither a wait nor an error is allowed: the next look decides
+    if !over() || !may_sleep() {
+        return true;
+    }
+    crate::ladder::block_hand_off();
+    let t0 = std::time::Instant::now();
+    while over() {
+        if interrupt_pending() {
+            return true;
+        }
+        if mempolicy::admit::block_gate_spent(t0.elapsed()) {
+            return false;
+        }
+        std::thread::sleep(mempolicy::admit::BLOCK_GATE_STEP);
+    }
+    true
+}
+
 /// D4812 (2), the block gate (`ladder_block_gate`): this thread's statement asks for a context block of `n` bytes (one
 /// the gate weighs, `mempolicy::admit::block_gated`) that takes the gate's projection (`gate_projected`: the
 /// ladder's read at its last sample and the context bytes taken since) past the watchdog's cancel line, which a ladder pass 100

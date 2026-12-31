@@ -211,3 +211,43 @@ fn shadow_heavy_check_is_the_plain_check_off_wasm() {
     set_enforced_stack_budget_for_tests(100 * 1024 * STACK_DEPTH_SCALE);
     restore_stack_base(0);
 }
+
+// A recursion past LOOK_FROM asks the memory probe every LOOK_STEP of stack and ends with 54001 when it answers no; one
+// that came back up is asked again on its next way down; a depth that is held or a shallow one is never asked.
+#[test]
+fn a_deep_recursion_ends_where_the_memory_does() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    static ROOM: AtomicBool = AtomicBool::new(true);
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    thread_local! { static MINE: Cell<bool> = const { Cell::new(false) }; }
+    let asked = || ASKED.swap(0, SeqCst);
+    let at = |depth: usize| {
+        restore_stack_base(machine_sp_here() + depth);
+        check_stack_depth()
+    };
+    MINE.set(true);
+    set_memory_probe(|| !MINE.get() || (ASKED.fetch_add(1, SeqCst), ROOM.load(SeqCst)).1);
+    set_enforced_stack_budget_for_tests(64 << 20);
+    const MIB: usize = 1 << 20;
+    let walk = |to: usize| (0..to / 4096).try_for_each(|i| at(i * 4096));
+    walk(MIB - 8192).unwrap();
+    assert_eq!(asked(), 0, "a shallow recursion is not asked");
+    walk(3 * MIB).unwrap();
+    let n = asked();
+    assert!((2 * MIB / LOOK_STEP..=4 * MIB / LOOK_STEP).contains(&n), "{n}");
+    (0..100).for_each(|i| at(3 * MIB - (i % 2) * 16384).unwrap());
+    assert!(asked() <= 1, "a depth held at the edge of a span");
+    at(0).unwrap();
+    ROOM.store(false, SeqCst);
+    let e = walk(3 * MIB).unwrap_err();
+    assert_eq!(e.sqlstate(), ERRCODE_STATEMENT_TOO_COMPLEX);
+    assert!(e.hint.as_deref().unwrap().contains("short of memory"));
+    assert!(asked() == 1 && at(2 * MIB + LOOK_STEP).is_err());
+    ROOM.store(true, SeqCst);
+    at(0).unwrap();
+    let e = at(65 << 20).unwrap_err();
+    assert!(e.hint.as_deref().unwrap().contains("max_stack_depth"));
+    MINE.set(false);
+    set_enforced_stack_budget_for_tests(100 * 1024 * STACK_DEPTH_SCALE);
+    restore_stack_base(0);
+}
