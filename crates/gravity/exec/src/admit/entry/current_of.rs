@@ -7,7 +7,7 @@
 //! `current` answers `exec_current_of` from the sidecar as the store-armed arm does. An index-only scan emits the index
 //! entry's heap tid (C5b-2); a named portal with row marks is C5b's (`current_rowmark`). D2281: a cursor with no store
 //! (not SCROLL) is served over the same copy; run.rs keeps its last row's identity, which `current` reads instead.
-mod written;
+pub mod written;
 use datum::Datum;
 use execmain_seams::{cursor_plan_current_of_eligible, cursor_store_fill_enabled};
 use mcx::Mcx;
@@ -189,7 +189,7 @@ pub(super) const HEAP_TABLE_AM_OID: Oid = 2;
 pub fn identity_plan(mcx: Mcx<'static>, pstmt: &PlannedStmt<'static>) -> PgResult<Option<&'static PlannedStmt<'static>>> {
     let copy = copyfuncs::copy_utility_planned_stmt(mcx, pstmt)?;
     let Some(root) = copy.planTree else { return Ok(None) };
-    let made = if written::root(pstmt).is_some_and(|r| scanrelid(r) == Some(pstmt.asWritten.scan)) { written::add(mcx, root, pstmt.asWritten.scan)? } else { add(mcx, root, false)? };
+    let made = if written::root(pstmt).is_some_and(|r| scanrelid(r) == Some(pstmt.asWritten.scan)) { written::add(mcx, root, pstmt.asWritten.scan, false)? } else { add(mcx, root, false)? };
     Ok(made.map(|_| copy))
 }
 
@@ -295,8 +295,7 @@ fn scans(pstmt: &PlannedStmt<'_>, n: Option<Node<'_>>, table_oid: Oid) -> bool {
 }
 
 /// execCurrentOf without FOR UPDATE / SHARE over a cursor Gravity serves: no scan of `table_oid` that execcurrent's
-/// `search_plan_tree` could reach (Result / Limit / SubqueryScan to their input, any Append arm, a scan node of the
-/// table), so PG's own error for certain; a reachable one is the typed refusal's (the position is M8's). D3723: a
+/// `search_plan_tree` could reach, so PG's own error for certain; a reachable one is the typed refusal's. D3723: a
 /// MergeAppend stops the search, as in execCurrent.c (its inputs are all active, so none is known to hold the cursor's
 /// row): a NO SCROLL cursor over one is not simply updatable either.
 pub fn no_scan_of(pstmt: &PlannedStmt<'_>, table_oid: Oid) -> bool {

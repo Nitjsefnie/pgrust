@@ -17,6 +17,7 @@ use ::types_scan::sdir::ScanDirection;
 use ::types_slot::{SlotData, EXEC_FLAG_BACKWARD, EXEC_FLAG_SKIP_TRIGGERS};
 use ::types_tuple::TupleDescData;
 
+use crate::position::Position;
 use crate::procnode::{
     exec_end_node, exec_init_node, exec_proc_node, exec_shutdown_node, PlanStateNode,
 };
@@ -58,6 +59,8 @@ pub struct Request {
     pub params: ParamListHandle,
     pub query_env: QueryEnvHandle,
     pub instrument: i32,
+    /// The plan's root ends in two junk columns, the ctid and the tableoid of the row WHERE CURRENT OF names.
+    pub identity: bool,
 }
 
 /// The execution between its start and its end; dropped on an error, it frees what it holds.
@@ -66,6 +69,8 @@ pub struct RowRun {
     pstmt: &'static PlannedStmt<'static>,
     tup_desc: Rc<TupleDescData<'static>>,
     triggers: bool,
+    identity: bool,
+    pub(crate) last: Option<Position>,
 }
 
 /// Whether this executor may run the plan.
@@ -145,6 +150,8 @@ pub fn start(req: Request, mut eflags: i32) -> PgResult<RowRun> {
         pstmt,
         tup_desc,
         triggers,
+        identity: req.identity,
+        last: None,
     })
 }
 
@@ -169,13 +176,14 @@ impl RowRun {
         let operation = self.pstmt.commandType;
         let send = operation == CmdType::CMD_SELECT || self.pstmt.hasReturning;
         let desc = self.tup_desc.clone();
+        let last = self.identity.then_some(&mut self.last);
         self.exec.with_mut(|data| {
             data.estate.es_processed = 0;
             if send && !started {
                 dest.startup(operation as i32, &desc)?;
             }
             if !::types_scan::sdir::ScanDirectionIsNoMovement(direction) {
-                execute_plan(data, operation, send, count, direction, dest)?;
+                execute_plan(data, operation, send, count, direction, dest, last)?;
             }
             data.estate.es_total_processed += data.estate.es_processed;
             if send {
@@ -249,6 +257,7 @@ fn execute_plan<'m, 'mcx>(
     count: u64,
     direction: ScanDirection,
     dest: &mut DestReceiver<'m>,
+    mut last: Option<&mut Option<Position>>,
 ) -> PgResult<()> {
     let ExecData { estate, planstate } = data;
     let planstate = planstate.as_mut().expect("started");
@@ -261,6 +270,9 @@ fn execute_plan<'m, 'mcx>(
         let Some(mut slot_id) = exec_proc_node(planstate, estate)? else {
             break;
         };
+        if let Some(last) = last.as_deref_mut() {
+            *last = crate::position::carried(estate.slot_mut(slot_id));
+        }
         if estate.es_junkFilter.is_some() {
             slot_id = execjunk::exec_filter_junk(estate, slot_id);
         }
@@ -273,7 +285,11 @@ fn execute_plan<'m, 'mcx>(
                 break;
             }
             if let Some(store) = sidecar {
-                let (rel, tid) = crate::position::scanned(planstate, estate).unwrap_or((0, 0));
+                let at = match last.as_deref() {
+                    Some(last) => *last,
+                    None => crate::position::scanned(planstate, estate),
+                };
+                let (rel, tid) = at.unwrap_or((0, 0));
                 ::tuplestore::hold::tidstore_put(store, rel, tid)?;
             }
         }

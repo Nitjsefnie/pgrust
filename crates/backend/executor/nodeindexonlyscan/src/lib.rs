@@ -157,6 +157,11 @@ impl<'mcx> ScanNode<'mcx> for IndexOnlyScanState<'mcx> {
                 };
             }
 
+            // the row's address, which a cursor's plan reads for WHERE CURRENT OF
+            let rel = ss.ss_currentRelation.as_ref().expect("IOS has a relation");
+            let base = estate.slot_mut(slot_id).base_mut();
+            (base.tts_tid, base.tts_tableOid) = (scandesc.xs_heaptid, rel.rd_id);
+
             // Lossy index: recheck the index quals (ExecQualAndReset shape).
             if scandesc.xs_recheck {
                 let passes =

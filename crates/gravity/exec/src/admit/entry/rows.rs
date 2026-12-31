@@ -27,9 +27,19 @@ pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
     if let Some(serve) = qd.serve.take() {
         keyed::release(serve.home, serve.key, qd.cplan, qd.plannedstmt(), serve.a);
     }
+    let pstmt = qd.plannedstmt();
+    let named =
+        qd.ident.is_some() || matches!(current_of::cursor(pstmt), current_of::Cursor::Identity);
     (qd.ident, qd.ident_held, qd.pinned, qd.shelf_ok) = (None, None, None, false);
+    let mut copy = None;
+    if named && pstmt.asWritten.scan != 0 && qd.instrument_options == 0 {
+        let ctx = Rc::new(gravity_driver::mem::root::Root::new("GravityEntryIdentity"));
+        copy = current_of::written::junk_plan(raw::identity_mcx(&ctx), pstmt)?;
+        qd.ident = copy.is_some().then_some(ctx);
+    }
     let request = rowexec::Request {
-        pstmt: qd.plannedstmt(),
+        pstmt: copy.unwrap_or(pstmt),
+        identity: copy.is_some(),
         source: qd.source_text(),
         snapshot: qd.snapshot.clone(),
         crosscheck: qd.crosscheck.clone(),
@@ -140,7 +150,7 @@ pub(super) fn current(
             table,
             table_name,
         )
-    } else if materialized(portal, pstmt) {
+    } else if qd.ident.is_none() && materialized(portal, pstmt) {
         Err(current_of::not_simply_updatable(name, table_name))
     } else {
         current_of::current(portal, pstmt, rows.position(), name, table, table_name)

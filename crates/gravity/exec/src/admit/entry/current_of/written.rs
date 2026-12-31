@@ -34,6 +34,23 @@ fn inputs<'a>(n: Node<'a>) -> [Option<Node<'a>>; 2] {
     }
 }
 
+/// The plan copy of a statement the planner rewrote, the two columns resjunk at its root; `None` for any other.
+pub fn junk_plan(
+    mcx: Mcx<'static>,
+    pstmt: &PlannedStmt<'static>,
+) -> PgResult<Option<&'static PlannedStmt<'static>>> {
+    let rel = pstmt.asWritten.scan;
+    let scan = root(pstmt).filter(|n| rel != 0 && scanrelid(*n) == Some(rel));
+    if scan.is_none() || pstmt.planTree.and_then(scanrelid) == Some(rel) {
+        return Ok(None);
+    }
+    let copy = copyfuncs::copy_utility_planned_stmt(mcx, pstmt)?;
+    let Some(top) = copy.planTree else {
+        return Ok(None);
+    };
+    Ok(add(mcx, top, rel, true)?.map(|_| copy))
+}
+
 fn find(n: Node<'_>, rel: u32) -> Option<Node<'_>> {
     stack_depth_core::check_stack_depth_or_panic();
     if scanrelid(n) == Some(rel) {
@@ -43,27 +60,33 @@ fn find(n: Node<'_>, rel: u32) -> Option<Node<'_>> {
 }
 
 /// Thread the identity of the scan of `rel` up to `n`: the resno of its `ctid` column (`tableoid` the next).
-pub(super) fn add(mcx: Mcx<'static>, n: Node<'static>, rel: u32) -> PgResult<Option<i16>> {
+/// `junk`: the two at `n` are resjunk.
+pub(super) fn add(
+    mcx: Mcx<'static>,
+    n: Node<'static>,
+    rel: u32,
+    junk: bool,
+) -> PgResult<Option<i16>> {
     stack_depth_core::check_stack_depth()?;
     if scanrelid(n) == Some(rel) {
         let (ctid, toid) = (
             var(mcx, rel as i32, -1, TIDOID)?,
             var(mcx, rel as i32, -6, OIDOID)?,
         );
-        return append(mcx, n, ctid, toid, false);
+        return append(mcx, n, ctid, toid, junk);
     }
     for (c, varno) in inputs(n).into_iter().zip([OUTER_VAR, INNER_VAR]) {
         let Some(c) = c.filter(|c| find(*c, rel).is_some()) else {
             continue;
         };
-        let Some(at) = add(mcx, c, rel)? else {
+        let Some(at) = add(mcx, c, rel, false)? else {
             return Ok(None);
         };
         let (ctid, toid) = (
             var(mcx, varno, at, TIDOID)?,
             var(mcx, varno, at + 1, OIDOID)?,
         );
-        return append(mcx, n, ctid, toid, false);
+        return append(mcx, n, ctid, toid, junk);
     }
     Ok(None)
 }

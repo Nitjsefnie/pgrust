@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets explain error current marked
+starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets gist explain error current marked joined scrolled
 step first: select * from jr limit 3;
    v|pad                                         
 ----+--------------------------------------------
@@ -168,6 +168,12 @@ g|unnest
 2|     4
 (4 rows)
 
+step gist: set enable_seqscan = off; set enable_bitmapscan = off; select lower(r) = repeat('7', 200)::numeric, upper(r) = repeat('8', 200)::numeric from gi where r && numrange(null, null); reset enable_seqscan; reset enable_bitmapscan;
+?column?|?column?
+--------+--------
+t       |t       
+(1 row)
+
 step explain: explain (analyze, costs off, timing off, summary off, buffers off) with w as materialized (select k from u) select k, row_number() over (order by k) from w limit 5;
 QUERY PLAN                                                   
 -------------------------------------------------------------
@@ -218,5 +224,48 @@ id|k
 id
 --
  5
+(1 row)
+
+step joined: begin; set local pgrust.gravity_admit = shape; declare c cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; fetch 1 from c; delete from t where current of c returning id; rollback;
+id|count
+--+-----
+ 1|    1
+ 2|    1
+(2 rows)
+
+id
+--
+ 2
+(1 row)
+
+id|count
+--+-----
+ 3|    1
+(1 row)
+
+id
+--
+ 3
+(1 row)
+
+step scrolled: begin; set local pgrust.gravity_admit = shape; declare c scroll cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 5 from c; fetch backward 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback;
+id|count
+--+-----
+ 1|    1
+ 2|    1
+ 3|    1
+ 4|    1
+ 5|    1
+(5 rows)
+
+id|count
+--+-----
+ 4|    1
+ 3|    1
+(2 rows)
+
+id
+--
+ 3
 (1 row)
 

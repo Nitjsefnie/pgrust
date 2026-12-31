@@ -16,6 +16,9 @@ setup
   create table bu (id int primary key, pad text) with (autovacuum_enabled = off);
   insert into bu select i, 'p' || i from generate_series(1, 100) i;
   insert into pr select i, (i * 7919) % 5003 from generate_series(1, 5000) i;
+  create table gi (a inet, r numrange);
+  insert into gi values ('::1', numrange(repeat('7', 200)::numeric, repeat('8', 200)::numeric));
+  create index on gi using gist (a inet_ops, r);
 }
 setup { analyze t; analyze u; analyze pr; analyze bu; }
 setup
@@ -29,7 +32,7 @@ teardown
 {
   drop function jf(int);
   drop view jr;
-  drop table t, u, pr, bu;
+  drop table t, u, pr, bu, gi;
   drop operator class rint using btree;
   drop operator family rint using btree;
   drop operator <# (int, int);
@@ -60,6 +63,9 @@ step sets { select g, unnest(array[g, g * 2]) from generate_series(1, 2) g, late
 step explain { explain (analyze, costs off, timing off, summary off, buffers off) with w as materialized (select k from u) select k, row_number() over (order by k) from w limit 5; }
 step current { begin; declare c cursor for select id, k from t where id > 3; fetch 2 from c; reset pgrust.gravity_admit; update t set k = 100 where current of c returning id; fetch 1 from c; delete from t where current of c returning id; rollback; }
 step marked { begin; set local pgrust.gravity_admit = shape; declare c cursor for select id, k from t where id > 3 for update; fetch 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback; }
+step joined { begin; set local pgrust.gravity_admit = shape; declare c cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; fetch 1 from c; delete from t where current of c returning id; rollback; }
+step scrolled { begin; set local pgrust.gravity_admit = shape; declare c scroll cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 5 from c; fetch backward 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback; }
+step gist { set enable_seqscan = off; set enable_bitmapscan = off; select lower(r) = repeat('7', 200)::numeric, upper(r) = repeat('8', 200)::numeric from gi where r && numrange(null, null); reset enable_seqscan; reset enable_bitmapscan; }
 step error { select 1 / (k - 3) from t order by id; }
 
-permutation first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets explain error current marked
+permutation first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets gist explain error current marked joined scrolled

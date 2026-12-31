@@ -3,6 +3,7 @@
 use ::execscan::ScanState;
 use ::executils::EStateData;
 use ::types_core::Oid;
+use ::types_slot::SlotData;
 use ::types_tuple::itemptr::ItemPointerGetBlockNumberNoCheck;
 use ::types_tuple::ItemPointerData;
 
@@ -19,6 +20,9 @@ fn pack(tid: &ItemPointerData) -> u64 {
 impl RowRun {
     /// The row that `search_plan_tree`'s scan stands on, in the input of an Append that gave the last row.
     pub fn position(&mut self) -> Option<Position> {
+        if self.last.is_some() {
+            return self.last;
+        }
         self.exec
             .with_mut(|data| scanned(data.planstate.as_ref()?, &data.estate))
     }
@@ -33,6 +37,20 @@ impl RowRun {
                 .next()
         })
     }
+}
+
+/// The position in the last two columns of a row (`Request::identity`).
+pub(crate) fn carried(slot: &mut SlotData<'_>) -> Option<Position> {
+    let n = slot.base().tts_tupleDescriptor.as_ref()?.natts;
+    let (mut no_tid, mut no_rel) = (false, false);
+    let tid = ::exectuples::slot_getattr(slot, n - 1, &mut no_tid);
+    let rel = ::exectuples::slot_getattr(slot, n, &mut no_rel);
+    if no_tid || no_rel {
+        return None;
+    }
+    // SAFETY: a tid column's datum points at the slot's ItemPointerData.
+    let tid = unsafe { *(tid.as_usize() as *const ItemPointerData) };
+    Some((rel.as_oid(), pack(&tid)))
 }
 
 pub(crate) fn scanned<'mcx>(
