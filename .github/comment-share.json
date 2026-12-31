@@ -11548,8 +11548,8 @@
     3143
   ],
   "crates/gravity/exec/src/admit/entry/mod.rs": [
-    36128,
-    82615
+    36077,
+    82502
   ],
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
@@ -12192,8 +12192,8 @@
     13693
   ],
   "crates/gravity/exec/src/runner/portal.rs": [
-    16430,
-    36680
+    16218,
+    36211
   ],
   "crates/gravity/exec/src/runner/producers.rs": [
     13086,
@@ -13108,8 +13108,8 @@
     18513
   ],
   "crates/gravity/hosts/src/ops/modifytable/write.rs": [
-    24504,
-    74846
+    24387,
+    74496
   ],
   "crates/gravity/hosts/src/ops/modifytable/write_check.rs": [
     8619,
@@ -13464,8 +13464,8 @@
     5129
   ],
   "crates/gravity/hosts/src/ops/window/aggs.rs": [
-    5501,
-    21416
+    5486,
+    21507
   ],
   "crates/gravity/hosts/src/ops/window/frame.rs": [
     5085,
@@ -13488,8 +13488,8 @@
     14359
   ],
   "crates/gravity/hosts/src/ops/window/raw.rs": [
-    11581,
-    29697
+    11204,
+    29251
   ],
   "crates/gravity/hosts/src/ops/window/store.rs": [
     7340,
@@ -16356,8 +16356,8 @@
     14976
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/lazy.rs": [
-    1876,
-    2969
+    1846,
+    2939
   ],
   "crates/gravity/lowerv4/src/ops/modifytable/merge/admit.rs": [
     12353,
