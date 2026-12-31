@@ -47,7 +47,9 @@ pub mod raise {
     /// D2349: `date - date` over `infinity` / `-infinity` (PG's `date_mi`).
     pub const DATE_NOT_FINITE: u8 = 10;
     pub const INTERVAL_RANGE: u8 = 11;
-    pub const CODES: u8 = 12;
+    /// `date_bin` from an infinite origin.
+    pub const ORIGIN_RANGE: u8 = 12;
+    pub const CODES: u8 = 13;
 
     pub const fn bit(code: u8) -> u64 {
         1 << code
@@ -71,6 +73,7 @@ pub mod raise {
             STEP_ZERO => Some((b"22023", "step size cannot equal zero")),
             DATE_NOT_FINITE => Some((b"22008", "cannot subtract infinite dates")),
             INTERVAL_RANGE => Some((b"22008", "interval out of range")),
+            ORIGIN_RANGE => Some((b"22008", "origin out of range")),
             _ => None,
         }
     }

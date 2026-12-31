@@ -167,6 +167,7 @@ fn raise_masks_name_the_incumbent_error() {
     assert_eq!(raise::describe(raise::TS_RANGE), Some((b"22008", "timestamp out of range")));
     assert_eq!(raise::describe(raise::STEP_ZERO), Some((b"22023", "step size cannot equal zero")));
     assert_eq!(raise::describe(raise::DATE_NOT_FINITE), Some((b"22008", "cannot subtract infinite dates")));
+    assert_eq!(raise::describe(raise::ORIGIN_RANGE), Some((b"22008", "origin out of range")));
     assert_eq!(raise::describe(raise::HOST), None);
     assert_eq!(raised(0), ERROR);
     assert!(raised(m) < 0);

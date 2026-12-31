@@ -5,7 +5,7 @@
 //! product one `umulh`, IntBinOp::Umulh).
 
 use gravity_ir::builder::FunctionBuilder;
-use gravity_ir::{ConvOp, IntBinOp, IntCond, Type, Value};
+use gravity_ir::{ConvOp, IntBinOp, IntCond, IntOvfOp, Type, Value};
 
 use super::{from_float, Out};
 use crate::nodes::func::Call;
@@ -775,12 +775,13 @@ fn shift_name(name: &str) -> Option<bool> {
     }
 }
 
-/// A timestamp function whose interval is a constant of plain microseconds: no calendar and no time zone enters it.
+/// A timestamp function whose interval is a constant of plain microseconds (by reference: its image is logged as baked):
+/// no calendar and no time zone enters it.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Span {
-    /// `date_bin(stride, ts, origin)`: `ts` floored to `base + k * stride`, `base` the origin's grid point at or below
-    /// `MIN_TS`; past `last`, `ts - origin` leaves 64 bits (PostgreSQL's "interval out of range").
-    Bin { stride: i64, base: i64, last: i64 },
+    /// `date_bin(stride, ts, origin)`: `ts` floored to `origin + k * stride`. The origin is a word read per row: no key
+    /// holds a by-value constant's value, so none may enter the code.
+    Bin { stride: i64 },
     /// `ts + by`.
     Shift { by: i64 },
 }
@@ -808,18 +809,8 @@ impl Span {
         }
         let (time, day, 0) = const_interval(p, call, 0).filter(|_| call.nargs == 3)? else { return None };
         let stride = (day as i64).checked_mul(USECS_PER_DAY)?.checked_add(time)?;
-        let ExprNode::Const(c) = &p.nodes[p.kids[call.args.start as usize + 2].0 as usize] else { return None };
-        if c.is_null() {
-            return None;
-        }
-        let origin = crate::percode::with_const_bytes(c, &mut |b| Some(i64::from_ne_bytes(b.try_into().ok()?)))?;
         let k = stride.trailing_zeros();
-        if stride <= 0 || !(MIN_TS..END_TS).contains(&origin) || MIN_TS.checked_sub(origin).is_none() || (stride >> k != 1 && magic_hi((stride >> k) as u64, 64 - k).is_none()) {
-            return None;
-        }
-        let base = MIN_TS.checked_sub((MIN_TS - origin).rem_euclid(stride))?;
-        // the biased word `ts - base` stays in 64 bits
-        ((END_TS as i128 - base as i128) < 1 << 64).then_some(Span::Bin { stride, base, last: i64::MAX.saturating_add(origin) })
+        (stride > 0 && (stride >> k == 1 || magic_hi((stride >> k) as u64, 64 - k).is_some())).then_some(Span::Bin { stride })
     }
 
     pub(super) fn emit(self, b: &mut FunctionBuilder<'_>, a: &[Value]) -> Out {
@@ -836,25 +827,30 @@ impl Span {
                 let err = super::raise(dt.b, bad, gravity_abi::status::raise::TS_RANGE);
                 Out { value: dt.b.select(finite, t, ts), err }
             }
-            Span::Bin { stride, base, last } => {
-                let ts = a[1];
-                let finite = dt.finite(ts);
-                let x = dt.addk(ts, base.wrapping_neg());
-                let q = dt.udiv64(x, stride as u64);
+            Span::Bin { stride } => {
+                let (ts, origin) = (a[1], a[2]);
+                let (finite, placed) = (dt.finite(ts), dt.finite(origin));
+                let (x, over) = (dt.sub(ts, origin), dt.b.int_ovf(IntOvfOp::SsubOvf, ts, origin));
+                // floor(x / stride) of the signed word: `!(!x / stride)` below zero
+                let k63 = dt.k(63);
+                let sign = dt.bin(IntBinOp::Sshr, x, k63);
+                let m = dt.bin(IntBinOp::Xor, x, sign);
+                let q = dt.udiv64(m, stride as u64);
+                let q = dt.bin(IntBinOp::Xor, q, sign);
                 let qd = dt.mulk(q, stride);
                 let r = dt.sub(x, qd);
                 let t = dt.sub(ts, r);
-                let min = dt.k(MIN_TS);
-                let low = dt.b.icmp(IntCond::Slt, t, min);
-                let bad = dt.b.int_bin(IntBinOp::And, finite, low);
-                let mut err = super::raise(dt.b, bad, gravity_abi::status::raise::TS_RANGE);
-                if last < END_TS - 1 {
-                    let last = dt.k(last);
-                    let past = dt.b.icmp(IntCond::Sgt, ts, last);
-                    let bad = dt.b.int_bin(IntBinOp::And, finite, past);
-                    let over = super::raise(dt.b, bad, gravity_abi::status::raise::INTERVAL_RANGE);
-                    err = dt.b.int_bin(IntBinOp::Or, err, over);
-                }
+                // the first error in PostgreSQL's order: no origin, a difference past 64 bits, a bin before `MIN_TS` (`r` past
+                // `ts - MIN_TS`, compared unsigned, so a wrapped `t` is found too)
+                let room = dt.addk(ts, MIN_TS.wrapping_neg());
+                let low = dt.b.icmp(IntCond::Ult, room, r);
+                let err = super::raise(dt.b, low, gravity_abi::status::raise::TS_RANGE);
+                let far = dt.k(gravity_abi::status::raise::bit(gravity_abi::status::raise::INTERVAL_RANGE) as i64);
+                let err = dt.b.select(over, far, err);
+                let astray = dt.k(gravity_abi::status::raise::bit(gravity_abi::status::raise::ORIGIN_RANGE) as i64);
+                let err = dt.b.select(placed, err, astray);
+                let none = dt.k(0);
+                let err = dt.b.select(finite, err, none);
                 Out { value: dt.b.select(finite, t, ts), err }
             }
         }
