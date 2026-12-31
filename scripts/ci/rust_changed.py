@@ -20,9 +20,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LINTS = "crates/_support/seams_init/tests/"
-# seams_init's tests run the two scripts, but build the workspace first
-SCANS = (["bash", LINTS + "lint-determinism.sh"], ["bash", LINTS + "lint-alloc.sh"],
-         ["cargo", "test", "--locked", "-p=gravity_lint"], ["cargo", "test", "--locked", "-p=session", "--lib", "census"])
+# every test that reads other crates' sources: a change to those crates does not run it
+# seams_init's and catalog_index's tests run the scripts, but build the workspace first
+SCANS = (["bash", LINTS + "lint-determinism.sh"], ["bash", LINTS + "lint-alloc.sh"], ["bash", LINTS + "lint-seam-installs.sh"],
+         ["bash", "crates/backend/catalog/catalog_index/tests/lint-inplace-locks.sh"],
+         ["cargo", "test", "--locked", "-p=gravity_lint"],
+         ["cargo", "test", "--locked", "-p=session", "-p=gravity_hosts", "-p=fd", "--lib", "--", "census", "zero_raw_fs_sites"],
+         ["cargo", "test", "--locked", "-p=pagegive", "-p=gravity_dict", "-p=gravity_expr", "-p=pgrc_ingest_par",
+          *(f"--test={t}" for t in ("no_raw_dontneed", "pinned_spawn_lint", "fp_strength", "emit", "runtime_binding")),
+          "--", "no_raw_madv", "every_production_spawn", "every_fp128_producer", "nullable_byval", "rtpool_only"])
 RECORDS = ".github/size-baseline.json"
 SOURCES = ("*.rs", ":!third_party", ":!crates/postgres-*-reference/*")
 
