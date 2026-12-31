@@ -10668,8 +10668,8 @@
     656
   ],
   "crates/gravity/driver/src/entry.rs": [
-    42091,
-    94338
+    42082,
+    94396
   ],
   "crates/gravity/driver/src/entry/post.rs": [
     1438,
@@ -10844,8 +10844,8 @@
     1600
   ],
   "crates/gravity/driver/src/node/mod.rs": [
-    46346,
-    98355
+    46212,
+    98276
   ],
   "crates/gravity/driver/src/node/ownspill.rs": [
     4143,
@@ -11560,8 +11560,8 @@
     55990
   ],
   "crates/gravity/exec/src/admit/entry/shelf.rs": [
-    5420,
-    9865
+    5372,
+    9817
   ],
   "crates/gravity/exec/src/admit/entry/start.rs": [
     650,
