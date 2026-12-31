@@ -1,5 +1,4 @@
 Parsed test spec with 2 sessions
-unused step name: b
 
 starting permutation: ins ins2 ins3 ins4 rows none twice
 step ins: insert into t (id, k) values (100, 5) returning *, tableoid::regclass, xmin <> 0 as x; insert into t (id, k, s) select g, g, 'n' || g from generate_series(101, 105) g returning id, old.id, new.k, g;

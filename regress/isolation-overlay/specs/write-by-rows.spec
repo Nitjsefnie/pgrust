@@ -138,7 +138,6 @@ step exp2 { explain (analyze, costs off, timing off, summary off, buffers off) w
 step err { insert into t (id, k) select 700 + g, 10 / (3 - g) from generate_series(1, 5) g; }
 step err2 { insert into p values (1, 90, 'x'); }
 step err3 { insert into p2 (id, k, s) values (null, 12, 'x'); }
-step b { begin; }
 step brr { begin isolation level repeatable read; select 1 as one; }
 step c { commit; }
 step u1 { update t set k = k + 100 where id = 1 returning *; }
