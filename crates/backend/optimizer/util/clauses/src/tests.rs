@@ -1238,29 +1238,20 @@ fn mbms_int_members_and_is_member() {
     assert!(a.is_empty());
 }
 
-/// What `f` raises by `elog_error!`.
-fn raised(f: impl FnOnce()) -> String {
-    let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
-    types_error::pg_error_from_panic(e).expect("an error, no panic").message().to_string()
-}
-
 #[test]
-fn mbms_is_member_negative_is_loud() {
+fn mbms_negative_member_is_loud() {
+    let raised = |f: &dyn Fn()| {
+        let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
+        types_error::pg_error_from_panic(e).expect("an error, no panic").message().to_string()
+    };
     let ctx = MemoryContext::new_bump("clauses-test");
     let mcx = ctx.mcx();
     let mut a: MultiBitmapset<'_> = mcx::PgVec::new_in(mcx);
     mbms_add_member(mcx, &mut a, 0, 1).unwrap();
-    let e = raised(|| drop(mbms_is_member(0, -1, &a)));
-    assert_eq!(e, "negative multibitmapset member index not allowed");
-}
-
-#[test]
-fn mbms_add_member_negative_is_loud() {
-    let ctx = MemoryContext::new_bump("clauses-test");
-    let mcx = ctx.mcx();
-    let mut a: MultiBitmapset<'_> = mcx::PgVec::new_in(mcx);
-    let e = raised(|| drop(mbms_add_member(mcx, &mut a, -1, 1)));
-    assert_eq!(e, "negative multibitmapset member index not allowed");
+    let e = "negative multibitmapset member index not allowed";
+    assert_eq!(raised(&|| drop(mbms_is_member(0, -1, &a))), e);
+    let add = || drop(mbms_add_member(mcx, &mut mcx::PgVec::new_in(mcx), -1, 1));
+    assert_eq!(raised(&add), e);
 }
 
 fn nullif<'mcx>(mcx: Mcx<'mcx>, args: &[Node<'mcx>]) -> Node<'mcx> {

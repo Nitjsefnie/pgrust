@@ -7,7 +7,7 @@ use datum::Datum;
 use fmgr::{FmgrInfo, FunctionCallInfoBaseData};
 use mcx::{Mcx, PgString, PgVec};
 use types_core::{Oid, OidIsValid};
-use types_error::{PgResult, ERROR};
+use types_error::{elog_error, PgResult, ERROR};
 
 use cache_syscache::{ReleaseSysCache, SearchSysCache1, SysCacheGetAttr, SysCacheKey, PROCOID};
 
@@ -62,9 +62,9 @@ fn is_polymorphic(t: Oid) -> bool {
 // mid-call cache eviction can neither free storage under the invocation nor
 // have the decrement land on a different entry (funccache.c use_count).
 //
-// The entry carries nothing beyond what funccache.c's CachedFunction does: the
+// The entry carries what funccache.c's CachedFunction does: the
 // key (below) and the pg_proc xmin/tid stamp inside `func` decide reuse.
-// In particular there is NO search_path fingerprint: C resolves %TYPE,
+// There is NO search_path fingerprint: C resolves %TYPE,
 // %ROWTYPE and unqualified type names once, at compile time
 // (pl_comp.c plpgsql_compile_callback), and a later SET search_path keeps
 // serving the compiled body until the pg_proc row itself changes
@@ -1836,7 +1836,7 @@ pub(crate) fn compute_trigger_promise(
             } else if ev & TRIGGER_EVENT_TIMINGMASK == TRIGGER_EVENT_INSTEAD {
                 "INSTEAD OF"
             } else {
-                types_error::elog_error!("unrecognized trigger execution time: not BEFORE, AFTER, or INSTEAD OF")
+                elog_error!("unrecognized trigger execution time: not BEFORE, AFTER, or INSTEAD OF")
             };
             (text_datum(mcx, s.as_bytes())?, false)
         }
@@ -1854,7 +1854,7 @@ pub(crate) fn compute_trigger_promise(
             } else if ev & TRIGGER_EVENT_OPMASK == TRIGGER_EVENT_TRUNCATE {
                 "TRUNCATE"
             } else {
-                types_error::elog_error!("unrecognized trigger action: not INSERT, DELETE, UPDATE, or TRUNCATE")
+                elog_error!("unrecognized trigger action: not INSERT, DELETE, UPDATE, or TRUNCATE")
             };
             (text_datum(mcx, s.as_bytes())?, false)
         }
@@ -1863,7 +1863,7 @@ pub(crate) fn compute_trigger_promise(
         PROMISE_TG_TABLE_SCHEMA => {
             let nsp = lsyscache::misc::get_namespace_name(mcx, rel.rd_rel.relnamespace)?
                 .unwrap_or_else(|| {
-                    types_error::elog_error!("cache lookup failed for namespace {}", rel.rd_rel.relnamespace)
+                    elog_error!("cache lookup failed for namespace {}", rel.rd_rel.relnamespace)
                 });
             (name_datum(mcx, nsp.as_str().as_bytes())?, false)
         }
@@ -1894,7 +1894,7 @@ pub(crate) fn compute_trigger_promise(
                 (Datum::null(), true)
             }
         }
-        other => types_error::elog_error!("unrecognized promise type: {other}"),
+        other => elog_error!("unrecognized promise type: {other}"),
     })
 }
 
@@ -2017,7 +2017,7 @@ fn plpgsql_exec_trigger(
     } else if TRIGGER_FIRED_BY_DELETE(ev) {
         bind_trigger_tuple(&mut rows, &mut old_rv, trigdata.tg_trigtuple, &tupdesc);
     } else {
-        types_error::elog_error!("unrecognized trigger action: not INSERT, DELETE, or UPDATE");
+        elog_error!("unrecognized trigger action: not INSERT, DELETE, or UPDATE");
     }
     estate.datums[func.new_varno as usize] = crate::exec::DatumVal::Rec(Some(new_rv));
     estate.datums[func.old_varno as usize] = crate::exec::DatumVal::Rec(Some(old_rv));

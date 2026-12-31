@@ -3,7 +3,7 @@ use types_core::catalog::{
     ATTRIBUTE_IDENTITY_BY_DEFAULT, RELPERSISTENCE_PERMANENT, RELPERSISTENCE_TEMP,
     RELPERSISTENCE_UNLOGGED,
 };
-use types_error::PgResult;
+use types_error::{elog_error, PgResult};
 use types_nodes::parsenodes;
 use types_nodes::parsenodes::{
     AccessPriv, AlterDefaultPrivilegesStmt, AlterFunctionStmt, AlterOwnerStmt, AlterPolicyStmt,
@@ -1008,9 +1008,7 @@ impl<'mcx> Parser<'mcx> {
                             }
                             coll_clause = Some(q);
                         }
-                        other => types_error::elog_error!(
-                            "unexpected node type {other:?} in ColQualList"
-                        ),
+                        other => elog_error!("unexpected node type {other:?} in ColQualList"),
                     }
                 }
                 let mut n = Node::build::<ColumnDef>(mcx)?;
@@ -1043,9 +1041,7 @@ impl<'mcx> Parser<'mcx> {
                             }
                             coll_clause = Some(q);
                         }
-                        other => types_error::elog_error!(
-                            "unexpected node type {other:?} in ColQualList"
-                        ),
+                        other => elog_error!("unexpected node type {other:?} in ColQualList"),
                     }
                 }
                 let mut n = Node::build::<ColumnDef>(mcx)?;
@@ -1137,9 +1133,7 @@ impl<'mcx> Parser<'mcx> {
                             }
                             coll_clause = Some(q);
                         }
-                        other => types_error::elog_error!(
-                            "unexpected node type {other:?} in ColQualList"
-                        ),
+                        other => elog_error!("unexpected node type {other:?} in ColQualList"),
                     }
                 }
                 let mut n = Node::build::<CreateDomainStmt>(mcx)?;
@@ -11639,7 +11633,7 @@ fn make_a_const<'mcx>(
     } else if let Some(f) = v.as_float() {
         ValUnion::Float(Float { fval: f.fval })
     } else {
-        types_error::elog_error!("make_a_const: unexpected node type {:?}", v.node_tag())
+        elog_error!("make_a_const: unexpected node type {:?}", v.node_tag())
     };
     Ok(YYSTYPE::Node(Some(Node::mk_a_const(
         mcx,
@@ -12171,7 +12165,7 @@ fn int_to_cmd_type(v: i32) -> types_nodes::nodes_enums::CmdType {
         2 => CMD_UPDATE,
         3 => CMD_INSERT,
         4 => CMD_DELETE,
-        other => types_error::elog_error!("gram_core: unexpected CmdType value {other}"),
+        other => elog_error!("gram_core: unexpected CmdType value {other}"),
     }
 }
 
