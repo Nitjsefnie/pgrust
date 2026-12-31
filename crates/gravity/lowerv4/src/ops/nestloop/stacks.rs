@@ -13,18 +13,19 @@ impl Gx<'_, '_> {
         self.stacks(
             k,
             gravity_program::cost::compile::FILL_SHARE_MIN_PROBES,
-            |op| match op {
-                Op::Join(
-                    JoinDesc::Nest {
-                        jointype: JoinType::JOIN_LEFT,
-                        ..
-                    }
-                    | JoinDesc::Probe {
-                        jointype: JoinType::JOIN_LEFT | JoinType::JOIN_FULL,
-                        ..
-                    },
-                ) => true,
-                _ => false,
+            |op| {
+                matches!(
+                    op,
+                    Op::Join(
+                        JoinDesc::Nest {
+                            jointype: JoinType::JOIN_LEFT,
+                            ..
+                        } | JoinDesc::Probe {
+                            jointype: JoinType::JOIN_LEFT | JoinType::JOIN_FULL,
+                            ..
+                        },
+                    )
+                )
             },
         )
     }
