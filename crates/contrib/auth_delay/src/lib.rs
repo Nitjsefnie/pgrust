@@ -96,7 +96,12 @@ mod tests {
             lookup: |_| None,
             pg_init: None,
         });
-        dfmgr::load_file("/lib/auth_delay", false).unwrap();
+        let dir = std::env::temp_dir().join(format!("auth_delay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(LIBRARY);
+        std::fs::write(&file, "").unwrap();
+        dfmgr::load_file(file.to_str().unwrap(), false).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             (
                 waited(auth::STATUS_ERROR),

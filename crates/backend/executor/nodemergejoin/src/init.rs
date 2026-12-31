@@ -15,7 +15,7 @@ pub fn exec_init_merge_join<'mcx>(
 ) -> PgResult<MergeJoinState<'mcx>> {
     debug_assert!(eflags & (EXEC_FLAG_BACKWARD | EXEC_FLAG_MARK) == 0);
     // C has no RIGHT_SEMI merge-join arm (joinpath.c never builds one).
-    assert!(
+    types_error::elog_assert!(
         matches!(
             node.join.jointype,
             JoinType::JOIN_INNER

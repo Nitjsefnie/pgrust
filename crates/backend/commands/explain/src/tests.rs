@@ -67,6 +67,7 @@ fn install_proc_fixture() {
     g::SetMaxBackends(64 + 3 + 2 + 2 + 2);
     g::SetMyProcPid(777);
 
+    transam_xlog_seams::wal_usage::set(Default::default);
     pg_sema_seams::pg_semaphore_create::set(|_| {});
     pg_sema_seams::pg_semaphore_reset::set(|_| {});
     pg_sema_seams::pg_semaphore_lock::set(|_| {});

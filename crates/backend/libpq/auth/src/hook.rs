@@ -1,6 +1,5 @@
 //! `ClientAuthentication_hook`: contrib/auth_delay's.
-use std::sync::OnceLock;
-
+use pgsync::OnceLock;
 use types_error::PgResult;
 use types_startup::Port;
 
