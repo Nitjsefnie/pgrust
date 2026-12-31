@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use core::mem;
+use core::{mem, ptr};
 
 use ::datum::Datum;
 use ::mcx::{bind, Allocator, Mcx, McxOwned, MemoryContext, PgVec};
@@ -14,6 +14,7 @@ use fd::buffile::SEEK_SET;
 use fd::BufFile;
 
 pub mod hold;
+mod position;
 
 #[cfg(test)]
 mod tests;
@@ -66,7 +67,9 @@ enum TupStoreStatus {
 #[derive(Clone, Copy)]
 struct ReadPointer {
     eflags: i32,
+    // The fields below hold only while !eof_reached; `row` counts every tuple stored since begin or clear.
     eof_reached: bool,
+    row: i64,
     current: usize,
     file: i32,
     offset: i64,
@@ -80,7 +83,9 @@ pub struct TuplestoreData<'m> {
     backward: bool,
     inter_xact: bool,
     resowner: types_resowner::ResourceOwner,
-    truncated: bool,
+    // The absolute row of the oldest tuple kept, and the last one trimmed, which a slot may still borrow.
+    rowstrimmed: i64,
+    heldtuple: *mut MinimalTupleData,
     used_disk: bool,
     allowed_mem: i64,
     avail_mem: i64,
@@ -131,7 +136,7 @@ fn cfi() -> PgResult<()> {
 }
 
 const RP0: ReadPointer =
-    ReadPointer { eflags: 0, eof_reached: false, current: 0, file: 0, offset: 0 };
+    ReadPointer { eflags: 0, eof_reached: false, row: 0, current: 0, file: 0, offset: 0 };
 
 #[track_caller]
 #[cold]
@@ -212,7 +217,8 @@ impl Tuplestore {
                 st.eflags = eflags;
                 st.inter_xact = inter_xact;
                 st.resowner = owner;
-                st.truncated = false;
+                st.rowstrimmed = 0;
+                st.heldtuple = ptr::null_mut();
                 st.used_disk = false;
                 st.allowed_mem = allowed_mem;
                 st.avail_mem = allowed_mem - aset_chunk_space(st.memtuples.capacity() * PTR_SIZE);
@@ -239,7 +245,8 @@ impl Tuplestore {
                 backward: false,
                 inter_xact,
                 resowner: owner,
-                truncated: false,
+                rowstrimmed: 0,
+                heldtuple: ptr::null_mut(),
                 used_disk: false,
                 allowed_mem,
                 avail_mem,
@@ -381,12 +388,14 @@ impl Tuplestore {
             st.tuplecontext.reset();
             st.avail_mem = st.allowed_mem - aset_chunk_space(st.memtuples.capacity() * PTR_SIZE);
             st.status = TupStoreStatus::InMem;
-            st.truncated = false;
+            st.rowstrimmed = 0;
+            st.heldtuple = ptr::null_mut();
             st.memtuples.clear();
             st.memtupdeleted = 0;
             st.tuples = 0;
             for rp in st.readptrs.iter_mut() {
                 rp.eof_reached = false;
+                rp.row = 0;
                 rp.current = 0;
             }
         })
@@ -396,7 +405,8 @@ impl Tuplestore {
         self.0.with_mut(|st| {
             let active = st.activeptr;
             debug_assert!(st.readptrs[active].eflags & EXEC_FLAG_REWIND != 0);
-            debug_assert!(!st.truncated);
+            debug_assert!(st.rowstrimmed == 0);
+            st.readptrs[active].row = 0;
             match st.status {
                 TupStoreStatus::InMem => {
                     let rp = &mut st.readptrs[active];
@@ -482,7 +492,7 @@ impl Tuplestore {
 
     pub fn set_eflags(&mut self, eflags: i32) -> PgResult<()> {
         self.0.with_mut(|st| {
-            if st.status != TupStoreStatus::InMem || !st.memtuples.is_empty() {
+            if st.status != TupStoreStatus::InMem || st.tuples != 0 {
                 return Err(Box::new(PgError::error("too late to call tuplestore_set_eflags")));
             }
             st.readptrs[0].eflags = eflags;
@@ -498,69 +508,20 @@ impl Tuplestore {
     /// New pointer copies pointer 0's position.
     pub fn alloc_read_pointer(&mut self, eflags: i32) -> PgResult<i32> {
         self.0.with_mut(|st| {
-            if (st.status != TupStoreStatus::InMem || !st.memtuples.is_empty())
+            if (st.status != TupStoreStatus::InMem || st.tuples != 0)
                 && (st.eflags | eflags) != st.eflags
             {
                 return Err(Box::new(PgError::error("too late to require new tuplestore eflags")));
             }
             let mut rp = st.readptrs[0];
             rp.eflags = eflags;
+            // The active pointer's position in a file being read is the file's own seek point.
+            if st.status == TupStoreStatus::ReadFile && st.activeptr == 0 && !rp.eof_reached {
+                (rp.file, rp.offset) = st.myfile.as_mut().expect("ReadFile without file").tell();
+            }
             st.readptrs.push(rp);
             st.eflags |= eflags;
             Ok((st.readptrs.len() - 1) as i32)
-        })
-    }
-
-    pub fn advance(&mut self, forward: bool) -> PgResult<bool> {
-        self.0
-            .with_mut(|st| Ok(!matches!(st.gettuple(forward)?, StoreTuple::None)))
-    }
-
-    pub fn skiptuples(&mut self, ntuples: i64, forward: bool) -> PgResult<bool> {
-        if ntuples <= 0 {
-            return Ok(true);
-        }
-        let n = ntuples as usize;
-        self.0.with_mut(|st| {
-            if st.status != TupStoreStatus::InMem {
-                for _ in 0..ntuples {
-                    if matches!(st.gettuple(forward)?, StoreTuple::None) {
-                        return Ok(false);
-                    }
-                    cfi()?;
-                }
-                return Ok(true);
-            }
-            let count = st.memtuples.len();
-            let memtupdeleted = st.memtupdeleted;
-            let rp = &mut st.readptrs[st.activeptr];
-            if forward {
-                if rp.eof_reached {
-                    return Ok(false);
-                }
-                if rp.current + n <= count {
-                    rp.current += n;
-                    return Ok(true);
-                }
-                rp.current = count;
-                rp.eof_reached = true;
-                Ok(false)
-            } else {
-                debug_assert!(rp.eflags & EXEC_FLAG_BACKWARD != 0);
-                // The first backward step from EOF re-reads the last tuple without moving; the floor is memtupdeleted, not 0.
-                let mut n = n;
-                if rp.eof_reached {
-                    rp.current = count;
-                    rp.eof_reached = false;
-                    n -= 1;
-                }
-                if rp.current - memtupdeleted > n {
-                    rp.current -= n;
-                    return Ok(true);
-                }
-                rp.current = memtupdeleted;
-                Ok(false)
-            }
         })
     }
 
@@ -604,60 +565,11 @@ impl Tuplestore {
         })
     }
 
-    pub fn trim(&mut self) {
-        self.0.with_mut(|st| {
-            if st.eflags & EXEC_FLAG_REWIND != 0 {
-                return;
-            }
-            if st.status != TupStoreStatus::InMem {
-                return;
-            }
-            let count = st.memtuples.len();
-            let mut oldest = count;
-            for rp in st.readptrs.iter() {
-                if !rp.eof_reached {
-                    oldest = oldest.min(rp.current);
-                }
-            }
-            let Some(nremove) = oldest.checked_sub(1).filter(|&n| n > 0) else {
-                return;
-            };
-            debug_assert!(nremove >= st.memtupdeleted && nremove <= count);
-            st.updatemax();
-            for i in st.memtupdeleted..nremove {
-                let tuple = st.memtuples[i];
-                // SAFETY: live tuplecontext image; header read.
-                let len = unsafe { (*tuple).t_len } as usize;
-                st.avail_mem += generation_chunk_space(len);
-                // SAFETY: the put paths allocate exactly t_len MAXALIGN'd
-                // bytes in tuplecontext (heaptuple alloc_image, extra 0); no
-                // reader can still reach this tuple (nremove < oldest).
-                unsafe {
-                    st.tuplecontext.mcx().deallocate(
-                        core::ptr::NonNull::new_unchecked(tuple.cast::<u8>()),
-                        core::alloc::Layout::from_size_align_unchecked(len, 8),
-                    )
-                };
-            }
-            st.memtupdeleted = nremove;
-            if nremove < count / 8 {
-                return;
-            }
-            st.memtuples.copy_within(nremove.., 0);
-            st.memtuples.truncate(count - nremove);
-            st.memtupdeleted = 0;
-            for rp in st.readptrs.iter_mut() {
-                if !rp.eof_reached {
-                    rp.current -= nremove;
-                }
-            }
-        })
-    }
-
     pub fn select_read_pointer(&mut self, ptr: i32) -> PgResult<()> {
         self.0.with_mut(|st| {
             let p = ptr as usize;
             debug_assert!(p < st.readptrs.len());
+            st.check_rows();
             if p == st.activeptr {
                 return Ok(());
             }
@@ -694,8 +606,7 @@ enum StoreTuple {
 
 impl<'m> TuplestoreData<'m> {
     fn puttuple_common(&mut self, tuple: *mut MinimalTupleData, used: i64) -> PgResult<()> {
-        self.tuples += 1;
-
+        self.check_rows();
         match self.status {
             TupStoreStatus::InMem => {
                 self.avail_mem -= used;
@@ -705,6 +616,7 @@ impl<'m> TuplestoreData<'m> {
                 for (i, rp) in self.readptrs.iter_mut().enumerate() {
                     if rp.eof_reached && i != self.activeptr {
                         rp.eof_reached = false;
+                        rp.row = self.tuples;
                         rp.current = count;
                     }
                 }
@@ -713,6 +625,7 @@ impl<'m> TuplestoreData<'m> {
                     debug_assert!(self.memtuples.len() < self.memtuples.capacity());
                 }
                 self.memtuples.push(tuple);
+                self.tuples += 1;
 
                 if self.memtuples.len() < self.memtuples.capacity() && self.avail_mem >= 0 {
                     return Ok(());
@@ -737,12 +650,14 @@ impl<'m> TuplestoreData<'m> {
                 for (i, rp) in self.readptrs.iter_mut().enumerate() {
                     if rp.eof_reached && i != self.activeptr {
                         rp.eof_reached = false;
+                        rp.row = self.tuples;
                         let (f, off) = file.tell();
                         rp.file = f;
                         rp.offset = off;
                     }
                 }
                 self.writetup(tuple)?;
+                self.tuples += 1;
                 self.tuplecontext.reset();
                 Ok(())
             }
@@ -762,11 +677,13 @@ impl<'m> TuplestoreData<'m> {
                 for (i, rp) in self.readptrs.iter_mut().enumerate() {
                     if rp.eof_reached && i != self.activeptr {
                         rp.eof_reached = false;
+                        rp.row = self.tuples;
                         rp.file = self.writepos_file;
                         rp.offset = self.writepos_offset;
                     }
                 }
                 self.writetup(tuple)?;
+                self.tuples += 1;
                 self.tuplecontext.reset();
                 Ok(())
             }
@@ -774,6 +691,7 @@ impl<'m> TuplestoreData<'m> {
     }
 
     fn dumptuples(&mut self) -> PgResult<()> {
+        self.release_heldtuple();
         let count = self.memtuples.len();
         for i in self.memtupdeleted..=count {
             let file = self.myfile.as_mut().expect("dumptuples without file");
@@ -929,23 +847,26 @@ impl<'m> TuplestoreData<'m> {
         debug_assert!(
             forward || self.readptrs[self.activeptr].eflags & EXEC_FLAG_BACKWARD != 0
         );
+        self.check_rows();
         match self.status {
             TupStoreStatus::InMem => {
                 let count = self.memtuples.len();
                 let rp = &mut self.readptrs[self.activeptr];
                 if !forward {
                     if rp.eof_reached {
+                        rp.row = self.tuples;
                         rp.current = count;
                         rp.eof_reached = false;
                     } else {
                         if rp.current <= self.memtupdeleted {
-                            debug_assert!(!self.truncated);
+                            debug_assert!(self.rowstrimmed == 0);
                             return Ok(StoreTuple::None);
                         }
+                        rp.row -= 1;
                         rp.current -= 1;
                     }
                     if rp.current <= self.memtupdeleted {
-                        debug_assert!(!self.truncated);
+                        debug_assert!(self.rowstrimmed == 0);
                         return Ok(StoreTuple::None);
                     }
                     return Ok(StoreTuple::Mem(self.memtuples[rp.current - 1]));
@@ -955,6 +876,7 @@ impl<'m> TuplestoreData<'m> {
                 }
                 if rp.current < count {
                     let t = self.memtuples[rp.current];
+                    rp.row += 1;
                     rp.current += 1;
                     return Ok(StoreTuple::Mem(t));
                 }
@@ -966,20 +888,7 @@ impl<'m> TuplestoreData<'m> {
                 if self.readptrs[active].eof_reached && forward {
                     return Ok(StoreTuple::None);
                 }
-                let file = self.myfile.as_mut().expect("WriteFile without file");
-                let (f, off) = file.tell();
-                self.writepos_file = f;
-                self.writepos_offset = off;
-                if !self.readptrs[active].eof_reached
-                    && file.seek(
-                        self.readptrs[active].file,
-                        self.readptrs[active].offset,
-                        SEEK_SET,
-                    )? != 0
-                {
-                    return Err(seek_failed());
-                }
-                self.status = TupStoreStatus::ReadFile;
+                self.switch_to_readfile()?;
                 self.gettuple_readfile(forward)
             }
             TupStoreStatus::ReadFile => self.gettuple_readfile(forward),
@@ -992,6 +901,7 @@ impl<'m> TuplestoreData<'m> {
             let tuplen = self.getlen(true)?;
             if tuplen != 0 {
                 self.readtup(tuplen)?;
+                self.readptrs[active].row += 1;
                 return Ok(StoreTuple::File);
             }
             self.readptrs[active].eof_reached = true;
@@ -1002,13 +912,15 @@ impl<'m> TuplestoreData<'m> {
         if file.seek(0, -(mem::size_of::<u32>() as i64), SEEK_CUR)? != 0 {
             // A failed backwards fetch clears eof state.
             self.readptrs[active].eof_reached = false;
-            debug_assert!(!self.truncated);
+            self.readptrs[active].row = self.rowstrimmed;
+            debug_assert!(self.rowstrimmed == 0);
             return Ok(StoreTuple::None);
         }
         let mut tuplen = self.getlen(false)?;
 
         if self.readptrs[active].eof_reached {
             self.readptrs[active].eof_reached = false;
+            self.readptrs[active].row = self.tuples;
         } else {
             let file = self.myfile.as_mut().expect("ReadFile without file");
             let back = (tuplen as i64) + 2 * mem::size_of::<u32>() as i64;
@@ -1018,10 +930,12 @@ impl<'m> TuplestoreData<'m> {
                 if file.seek(0, -back, SEEK_CUR)? != 0 {
                     return Err(seek_failed());
                 }
-                debug_assert!(!self.truncated);
+                self.readptrs[active].row = self.rowstrimmed;
+                debug_assert!(self.rowstrimmed == 0);
                 return Ok(StoreTuple::None);
             }
             tuplen = self.getlen(false)?;
+            self.readptrs[active].row -= 1;
         }
 
         let file = self.myfile.as_mut().expect("ReadFile without file");

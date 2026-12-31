@@ -9,12 +9,12 @@ use ::types_tuple::{
 
 use crate::*;
 
-fn leaked_mcx() -> Mcx<'static> {
+pub(crate) fn leaked_mcx() -> Mcx<'static> {
     let m: &'static MemoryContext = Box::leak(Box::new(MemoryContext::new("tuplestore-test")));
     m.mcx()
 }
 
-fn int4_desc(mcx: Mcx<'static>, natts: i32) -> Rc<TupleDescData<'static>> {
+pub(crate) fn int4_desc(mcx: Mcx<'static>, natts: i32) -> Rc<TupleDescData<'static>> {
     let mut attrs = PgVec::new_in(mcx);
     let mut compact = PgVec::new_in(mcx);
     for i in 0..natts {
@@ -41,13 +41,13 @@ fn int4_desc(mcx: Mcx<'static>, natts: i32) -> Rc<TupleDescData<'static>> {
     })
 }
 
-fn read_i32(slot: &mut SlotData<'_>) -> i32 {
+pub(crate) fn read_i32(slot: &mut SlotData<'_>) -> i32 {
     exectuples::slot_getallattrs(slot);
     assert!(!slot.base().tts_isnull[0]);
     slot.base().tts_values[0].as_i32()
 }
 
-fn put_i32(ts: &mut Tuplestore, desc: &TupleDescData<'_>, v: i32) {
+pub(crate) fn put_i32(ts: &mut Tuplestore, desc: &TupleDescData<'_>, v: i32) {
     ts.putvalues(desc, &[Datum::from_i32(v)], &[false]).unwrap();
 }
 
@@ -447,7 +447,7 @@ fn get_stats_tracks_chunk_space_maximum_across_clear() {
     ts.end();
 }
 
-mod spill {
+pub(crate) mod spill {
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::Once;
 
@@ -457,7 +457,7 @@ mod spill {
     static WAL_SYNC_METHOD: AtomicI32 = AtomicI32::new(0);
     static CWD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn enter_datadir(tag: &str) -> (std::sync::MutexGuard<'static, ()>, String) {
+    pub(crate) fn enter_datadir(tag: &str) -> (std::sync::MutexGuard<'static, ()>, String) {
         let guard = CWD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = format!(
             "{}/pgrust-tstorespill-{}-{}",
@@ -471,7 +471,7 @@ mod spill {
         (guard, dir)
     }
 
-    fn setup() {
+    pub(crate) fn setup() {
         SETUP.call_once(|| {
             guc_tables::init_seams();
             elog::init_seams();
