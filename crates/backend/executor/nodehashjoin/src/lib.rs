@@ -337,7 +337,7 @@ fn new_batch<'mcx>(
         return Ok(false);
     }
     table.curbatch = curbatch;
-    table.reset(estate);
+    table.reset(estate)?;
 
     let inner_file = hash_state
         .table

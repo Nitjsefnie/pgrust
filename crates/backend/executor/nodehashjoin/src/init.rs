@@ -149,10 +149,11 @@ pub fn exec_init_hash_join<'mcx>(
                 .es_instrumentation
                 .try_reserve(grow)
                 .map_err(|_| estate.es_query_cxt.oom(grow))?;
-            estate.es_instrumentation.resize(
+            ::mcx::pgvec_resize(
+                &mut estate.es_instrumentation,
                 idx + 1,
                 ::types_core::instrument::Instrumentation::default(),
-            );
+            )?;
         }
         ::instrument::instr_init(&mut estate.es_instrumentation[idx], estate.es_instrument);
         Some(idx as u32)

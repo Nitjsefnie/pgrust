@@ -171,7 +171,8 @@ fn fetch_cursor_param_value<'m>(
                     // execCurrentOf (execCurrent.c:70) can only miss: report
                     // its 34000 with the bytes verbatim, as C does.
                     Err(_) => {
-                        let mut msg = alloc::vec::Vec::with_capacity(bytes.len() + 24);
+                        let mut msg =
+                            ::mcx::std_vec_with_capacity("cursor name", bytes.len() + 24)?;
                         msg.extend_from_slice(b"cursor \"");
                         msg.extend_from_slice(bytes);
                         msg.extend_from_slice(b"\" does not exist");
@@ -216,7 +217,7 @@ impl<'mcx> TidScanState<'mcx> {
             .tss_TidSpare
             .take()
             .unwrap_or_else(|| PgVec::new_in(mcx));
-        tid_list.reserve(self.tss_tidexprs.len());
+        ::mcx::pgvec_reserve(&mut tid_list, self.tss_tidexprs.len())?;
         let ecxt = self.ss.ps_ExprContext;
         let table_oid = self.ss.ss_currentRelation.as_ref().expect("relation").rd_id;
 
@@ -260,7 +261,7 @@ impl<'mcx> TidScanState<'mcx> {
                         let (ipdatums, ipnulls) = ::arrayfuncs::deconstruct_array_builtin(
                             per_tuple, image, TIDOID, true,
                         )?;
-                        tid_list.reserve(ipdatums.len());
+                        ::mcx::pgvec_reserve(&mut tid_list, ipdatums.len())?;
                         for (d, isnull) in ipdatums.iter().zip(ipnulls.iter()) {
                             if *isnull {
                                 continue;

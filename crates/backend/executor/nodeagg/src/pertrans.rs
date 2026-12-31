@@ -262,7 +262,9 @@ pub(crate) fn restart_pertrans_sortstates(
             continue;
         }
         if ps.sortstates.len() <= setno {
-            ps.sortstates.resize_with(setno + 1, || None);
+            let grow = setno + 1 - ps.sortstates.len();
+            ::mcx::std_vec_reserve("sort states", &mut ps.sortstates, grow)?;
+            ps.sortstates.extend((0..grow).map(|_| None));
         }
         if let Some(old) = ps.sortstates[setno].take() {
             old.end();

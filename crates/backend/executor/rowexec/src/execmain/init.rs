@@ -68,7 +68,7 @@ pub(crate) fn init_plan<'mcx>(
     if !pstmt.rowMarks.is_nil() {
         let estate = &mut data.estate;
         let n = estate.es_range_table_size as usize;
-        estate.es_rowmarks.reserve(n);
+        ::mcx::pgvec_reserve(&mut estate.es_rowmarks, n)?;
         estate.es_rowmarks.extend(core::iter::repeat_n(None, n));
         for rc_node in &pstmt.rowMarks {
             let rc = rc_node

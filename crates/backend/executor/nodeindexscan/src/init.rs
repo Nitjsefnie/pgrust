@@ -205,9 +205,9 @@ pub(super) fn init_orderby_state<'mcx>(
         );
     }
     let mut values: PgVec<'mcx, Datum> = PgVec::new_in(mcx);
-    values.resize(n, Datum::null());
+    ::mcx::pgvec_resize(&mut values, n, Datum::null())?;
     let mut nulls: PgVec<'mcx, bool> = PgVec::new_in(mcx);
-    nulls.resize(n, true);
+    ::mcx::pgvec_resize(&mut nulls, n, true)?;
     let mut cmp_ssup: PgVec<'mcx, SortSupport> = PgVec::new_in(mcx);
     cmp_ssup.extend(sort_support.iter().copied());
     let cmp: ReorderCmp<'mcx> = Box::new(move |a, b| {

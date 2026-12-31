@@ -170,8 +170,8 @@ impl<'mcx> HashJoinTable<'mcx> {
             space_allowed_skew: space_allowed * SKEW_HASH_MEM_PERCENT / 100,
         };
         if nbatch > 1 {
-            table.inner_batch_file.resize_with(nbatch as usize, || None);
-            table.outer_batch_file.resize_with(nbatch as usize, || None);
+            batches::batch_files(&mut table.inner_batch_file, nbatch)?;
+            batches::batch_files(&mut table.outer_batch_file, nbatch)?;
             ::fd::buffile::PrepareTempTablespaces()?;
         }
         Ok(table)
@@ -284,13 +284,14 @@ impl<'mcx> HashJoinTable<'mcx> {
     }
 
     /// `ExecHashTableReset`.
-    pub fn reset(&mut self, estate: &mut EStateData<'mcx>) {
+    pub fn reset(&mut self, estate: &mut EStateData<'mcx>) -> PgResult<()> {
         estate.reset_aux_context(self.batch_cxt);
         self.tuples.clear();
         self.buckets.clear();
-        self.buckets
-            .resize(self.nbuckets as usize, core::ptr::null_mut());
+        let n = self.nbuckets as usize;
+        ::mcx::pgvec_resize(&mut self.buckets, n, core::ptr::null_mut())?;
         self.space_used = 0;
+        Ok(())
     }
 
     /// `ExecHashTableDestroy`: batch 0 never has files.

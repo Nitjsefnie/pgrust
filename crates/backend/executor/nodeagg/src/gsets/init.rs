@@ -50,14 +50,15 @@ pub(crate) fn init_grouping_sets<'mcx>(
     let mut pergroup_bases: PgVec<'mcx, NonNull<AggPerGroup>> = vec_with_capacity_in(mcx, maxsets)?;
     for _ in 0..maxsets {
         let mut pg: PgVec<'mcx, AggPerGroup> = vec_with_capacity_in(mcx, numtrans.max(1))?;
-        pg.resize(
+        ::mcx::pgvec_resize(
+            &mut pg,
             numtrans,
             AggPerGroup {
                 trans_value: ::datum::Datum::null(),
                 trans_value_is_null: true,
                 no_trans_value: true,
             },
-        );
+        )?;
         pergroup_bases.push(NonNull::new(pg.as_mut_ptr()).unwrap());
         pergroups.push(pg);
     }

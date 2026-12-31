@@ -239,7 +239,7 @@ pub(super) fn hashagg_batch_read(
         "hashagg batch tuple shorter than its length word"
     );
     read_buf.clear();
-    read_buf.resize(t_len.div_ceil(8), 0);
+    ::mcx::pgvec_resize(read_buf, t_len.div_ceil(8), 0)?;
     // SAFETY: t_len <= the freshly-sized buffer's bytes.
     let bytes =
         unsafe { core::slice::from_raw_parts_mut(read_buf.as_mut_ptr().cast::<u8>(), t_len) };

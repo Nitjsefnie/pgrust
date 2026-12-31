@@ -218,7 +218,9 @@ pub(crate) fn init_append<'mcx>(
             nasyncplans,
         )?;
         let mut pending_chg = ::mcx::PgVec::new_in(mcx);
-        pending_chg.resize_with(substates.len(), ::types_nodes::bitmapset::Bitmapset::empty);
+        ::mcx::pgvec_reserve(&mut pending_chg, substates.len())?;
+        let none = ::types_nodes::bitmapset::Bitmapset::empty;
+        pending_chg.extend(substates.iter().map(|_| none()));
         PlanStateNode::Append(::mcx::alloc_in(
             mcx,
             AppendNode {

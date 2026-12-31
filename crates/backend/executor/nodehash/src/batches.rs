@@ -98,8 +98,8 @@ impl<'mcx> HashJoinTable<'mcx> {
         if self.inner_batch_file.is_empty() {
             ::fd::buffile::PrepareTempTablespaces()?;
         }
-        self.inner_batch_file.resize_with(nbatch as usize, || None);
-        self.outer_batch_file.resize_with(nbatch as usize, || None);
+        batch_files(&mut self.inner_batch_file, nbatch)?;
+        batch_files(&mut self.outer_batch_file, nbatch)?;
         self.nbatch = nbatch;
 
         if self.nbuckets_optimal != self.nbuckets {
@@ -108,8 +108,8 @@ impl<'mcx> HashJoinTable<'mcx> {
             self.log2_nbuckets = self.log2_nbuckets_optimal;
         }
         self.buckets.clear();
-        self.buckets
-            .resize(self.nbuckets as usize, core::ptr::null_mut());
+        let n = self.nbuckets as usize;
+        ::mcx::pgvec_resize(&mut self.buckets, n, core::ptr::null_mut())?;
 
         let order = self.chunk_walk_order(mcx)?;
         // Relisting kept tuples in walk order reproduces C's re-dense_alloc order.
@@ -168,8 +168,8 @@ impl<'mcx> HashJoinTable<'mcx> {
         self.nbuckets = self.nbuckets_optimal;
         self.log2_nbuckets = self.log2_nbuckets_optimal;
         self.buckets.clear();
-        self.buckets
-            .resize(self.nbuckets as usize, core::ptr::null_mut());
+        let n = self.nbuckets as usize;
+        ::mcx::pgvec_resize(&mut self.buckets, n, core::ptr::null_mut())?;
         let order = self.chunk_walk_order(mcx)?;
         for &ix in order.iter() {
             let hdr = self.tuples[ix as usize];
@@ -204,6 +204,17 @@ pub fn save_tuple<'mcx>(
     Ok(())
 }
 
+/// `files` with a place for each of `nbatch` batches.
+pub(crate) fn batch_files<'mcx>(
+    files: &mut PgVec<'mcx, Option<BufFile<'mcx>>>,
+    nbatch: i32,
+) -> PgResult<()> {
+    let grow = (nbatch as usize).saturating_sub(files.len());
+    ::mcx::pgvec_reserve(files, grow)?;
+    files.extend((0..grow).map(|_| None));
+    Ok(())
+}
+
 /// `ExecHashJoinGetSavedTuple` (nodeHashjoin.c): None at EOF.
 pub fn get_saved_tuple<'mcx>(
     file: &mut BufFile<'mcx>,
@@ -221,7 +232,7 @@ pub fn get_saved_tuple<'mcx>(
     let t_len = u32::from_ne_bytes(header[4..8].try_into().unwrap());
     debug_assert!(t_len as usize >= SizeofMinimalTupleHeader);
     scratch.clear();
-    scratch.resize((t_len as usize).div_ceil(8), 0);
+    ::mcx::pgvec_resize(scratch, (t_len as usize).div_ceil(8), 0)?;
     // SAFETY: u64 backing reinterpreted as bytes; length covers t_len.
     let image: &mut [u8] =
         unsafe { core::slice::from_raw_parts_mut(scratch.as_mut_ptr().cast(), t_len as usize) };

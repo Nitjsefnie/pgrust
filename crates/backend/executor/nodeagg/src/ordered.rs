@@ -441,7 +441,7 @@ pub(super) fn copy_scratch_datum<'m>(
         }
     };
     buf.clear();
-    buf.reserve(size);
+    ::mcx::pgvec_reserve(buf, size)?;
     // SAFETY: reserved size bytes; src readable per above; regions disjoint.
     unsafe {
         core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), size);

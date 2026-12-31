@@ -56,14 +56,15 @@ pub fn exec_init_agg<'mcx>(
     }
 
     let mut pergroup: PgVec<'mcx, AggPerGroup> = vec_with_capacity_in(mcx, numtrans)?;
-    pergroup.resize(
+    ::mcx::pgvec_resize(
+        &mut pergroup,
         numtrans,
         AggPerGroup {
             trans_value: Datum::null(),
             trans_value_is_null: true,
             no_trans_value: true,
         },
-    );
+    )?;
     let pergroup_base = NonNull::new(pergroup.as_mut_ptr()).unwrap();
 
     hook_presorted(
@@ -75,8 +76,8 @@ pub fn exec_init_agg<'mcx>(
     )?;
     let (agg_values_base, agg_nulls_base) = {
         let ecxt = estate.ecxt_mut(ps_ExprContext);
-        ecxt.ecxt_aggvalues.resize(numaggs, Datum::null());
-        ecxt.ecxt_aggnulls.resize(numaggs, true);
+        ::mcx::pgvec_resize(&mut ecxt.ecxt_aggvalues, numaggs, Datum::null())?;
+        ::mcx::pgvec_resize(&mut ecxt.ecxt_aggnulls, numaggs, true)?;
         (
             NonNull::new(ecxt.ecxt_aggvalues.as_mut_ptr()).unwrap(),
             NonNull::new(ecxt.ecxt_aggnulls.as_mut_ptr()).unwrap(),

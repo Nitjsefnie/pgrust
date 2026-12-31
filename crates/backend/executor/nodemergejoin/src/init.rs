@@ -197,7 +197,7 @@ pub(super) fn examine_quals<'mcx>(
     let n = node.mergeclauses.len();
     assert_eq!(n, node.mergeFamilies.len());
     let mut out: ::mcx::PgVec<'mcx, MergeJoinClause<'mcx>> = ::mcx::PgVec::new_in(mcx);
-    out.reserve(n);
+    ::mcx::pgvec_reserve(&mut out, n)?;
     for (i, qual) in node.mergeclauses.iter().enumerate() {
         let op = qual
             .as_op_expr()

@@ -112,7 +112,7 @@ impl<'mcx> ScanNode<'mcx> for ValuesScanState<'mcx> {
             assert_eq!(row.len(), natts, "values row length vs scan tupdesc");
         }
 
-        let mut states = Vec::with_capacity(row.len());
+        let mut states = ::mcx::std_vec_with_capacity("ValuesScan", row.len())?;
         let pb = estate.param_bind();
         let mcx = estate.ecxt(self.rowcontext).per_tuple_mcx();
         for expr in row.iter() {
@@ -122,7 +122,7 @@ impl<'mcx> ScanNode<'mcx> for ValuesScanState<'mcx> {
             state.arm_result_mcx(mcx);
             states.push(state);
         }
-        let mut vals = Vec::with_capacity(states.len());
+        let mut vals = ::mcx::std_vec_with_capacity("ValuesScan", states.len())?;
         for state in states.iter_mut() {
             let mut slots = EvalSlots {
                 scan: None,
