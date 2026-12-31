@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets gist explain error current marked joined scrolled
+starting permutation: first all loop into function cursor scroll hold kept prepared volatile locks shape group join window recursive setop sets gist explain error current marked joined memo scrolled
 step first: select * from jr limit 3;
    v|pad                                         
 ----+--------------------------------------------
@@ -246,6 +246,12 @@ id|count
 id
 --
  3
+(1 row)
+
+step memo: set enable_hashjoin = off; set enable_mergejoin = off; select count(b.pad), sum(b.id) from t x join bu b on b.id = (select min(u.id) from u where u.k = x.k); reset enable_hashjoin; reset enable_mergejoin;
+count|sum
+-----+---
+  144|430
 (1 row)
 
 step scrolled: begin; set local pgrust.gravity_admit = shape; declare c scroll cursor for select id, (select count(*) from u where u.id = t.id) from t where id < 30; fetch 5 from c; fetch backward 2 from c; set local pgrust.gravity_admit = graph; update t set k = 100 where current of c returning id; rollback;

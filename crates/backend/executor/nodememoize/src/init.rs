@@ -60,7 +60,10 @@ pub fn exec_init_memoize<'mcx>(
         {
             Some(p) => param_exprs.push(KeyExpr::Param(p.paramid as u32)),
             None => param_exprs.push(KeyExpr::Expr(
-                execexpr::exec_init_expr(mcx, Some(expr), params)?.expect("cache key expr"),
+                ::executils::with_subplan_compile_env(estate, |env| {
+                    execexpr::exec_init_expr_subplans(mcx, Some(expr), params, env)
+                })?
+                .expect("cache key expr"),
             )),
         }
     }
