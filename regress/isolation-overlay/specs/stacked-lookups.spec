@@ -69,7 +69,7 @@ step pieces
 step lockrows
 {
   SELECT t.id, t.v, a.v, b.v, e.v, f.v FROM sl_t t LEFT JOIN sl_1 a ON a.id=t.r1 LEFT JOIN sl_2 b ON b.id=t.r2
-    LEFT JOIN sl_5 e ON e.id=t.r5 LEFT JOIN sl_6 f ON f.id=t.r6 WHERE t.id < 8 ORDER BY t.id FOR UPDATE OF t;
+    LEFT JOIN sl_5 e ON e.id=t.r5 LEFT JOIN sl_6 f ON f.id=t.r6 WHERE t.id < 8 ORDER BY t.id, e.v FOR UPDATE OF t;
 }
 step write
 {

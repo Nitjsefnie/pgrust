@@ -117,7 +117,7 @@ starting permutation: hold lockrows free
 step hold: BEGIN; UPDATE sl_t SET v = v||'+', r1 = CASE id WHEN 3 THEN 9 ELSE r1 END WHERE id IN (3, 5);
 step lockrows: 
   SELECT t.id, t.v, a.v, b.v, e.v, f.v FROM sl_t t LEFT JOIN sl_1 a ON a.id=t.r1 LEFT JOIN sl_2 b ON b.id=t.r2
-    LEFT JOIN sl_5 e ON e.id=t.r5 LEFT JOIN sl_6 f ON f.id=t.r6 WHERE t.id < 8 ORDER BY t.id FOR UPDATE OF t;
+    LEFT JOIN sl_5 e ON e.id=t.r5 LEFT JOIN sl_6 f ON f.id=t.r6 WHERE t.id < 8 ORDER BY t.id, e.v FOR UPDATE OF t;
  <waiting ...>
 step free: COMMIT;
 step lockrows: <... completed>
