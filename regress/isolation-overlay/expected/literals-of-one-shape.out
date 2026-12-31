@@ -1,0 +1,198 @@
+Parsed test spec with 2 sessions
+
+starting permutation: add add2 mul par hav del
+step add: select o from ls_t where 0 + b = 12; select o from ls_t where 8 + b = 12; select o from ls_t where 3 + b = 12;
+ o
+--
+12
+(1 row)
+
+o
+-
+4
+(1 row)
+
+o
+-
+9
+(1 row)
+
+step add2: select o from ls_t where 0::int2 + b = 12; select o from ls_t where 8::int2 + b = 12; select o from ls_t where 0::int2 + a = 12; select o from ls_t where 8::int2 + a = 12;
+ o
+--
+12
+(1 row)
+
+o
+-
+4
+(1 row)
+
+ o
+--
+12
+(1 row)
+
+o
+-
+4
+(1 row)
+
+step mul: select o from ls_t where 1 * b = 12; select o from ls_t where 4 * b = 12; select o from ls_t where 1::int2 * b = 12; select o from ls_t where 4::int2 * b = 12;
+ o
+--
+12
+(1 row)
+
+o
+-
+3
+(1 row)
+
+ o
+--
+12
+(1 row)
+
+o
+-
+3
+(1 row)
+
+step par: prepare p(int) as select count(*) from ls_t where $1 + b > 40; execute p(0); execute p(30); execute p(0); deallocate p;
+count
+-----
+   40
+(1 row)
+
+count
+-----
+   70
+(1 row)
+
+count
+-----
+   40
+(1 row)
+
+step hav: select count(*) from (select 1 from ls_t group by o % 3 having 0 + count(*) > 26) x; select count(*) from (select 1 from ls_t group by o % 3 having 1 + count(*) > 26) x;
+count
+-----
+    2
+(1 row)
+
+count
+-----
+    3
+(1 row)
+
+step del: begin; delete from ls_t where 0 + b = 70 returning o; delete from ls_t where 60 + b = 71 returning o; rollback;
+ o
+--
+70
+(1 row)
+
+ o
+--
+11
+(1 row)
+
+
+starting permutation: bin bin2 bind binw binp bini binf
+step bin: select date_bin('7 days', ts, timestamp '2001-01-01') from ls_t where o < 3; select date_bin('7 days', ts, timestamp '2001-01-04') from ls_t where o < 3;
+date_bin           
+-------------------
+2024-01-01 00:00:00
+2024-01-01 00:00:00
+(2 rows)
+
+date_bin           
+-------------------
+2023-12-28 00:00:00
+2023-12-28 00:00:00
+(2 rows)
+
+step bin2: select date_bin('7 days', ts, timestamp '2001-01-03') from ls_t where o < 3;
+date_bin           
+-------------------
+2023-12-27 00:00:00
+2023-12-27 00:00:00
+(2 rows)
+
+step bind: select date_bin('7 days', d, timestamp '2001-01-01') from ls_t where o < 3; select date_bin('7 days', d, timestamp '2001-01-04') from ls_t where o < 3;
+date_bin           
+-------------------
+2024-01-01 00:00:00
+2024-01-01 00:00:00
+(2 rows)
+
+date_bin           
+-------------------
+2023-12-28 00:00:00
+2023-12-28 00:00:00
+(2 rows)
+
+step binw: select count(*) from ls_t where date_bin('7 days', tz, timestamptz '2001-01-01 00:00+00') = '2024-01-08 00:00+00'; select count(*) from ls_t where date_bin('7 days', tz, timestamptz '2001-01-04 00:00+00') = '2024-01-08 00:00+00';
+count
+-----
+   24
+(1 row)
+
+count
+-----
+    0
+(1 row)
+
+step binp: prepare q(timestamp) as select date_bin('3 days', ts, $1) from ls_t where o = 9; execute q('2001-01-01'); execute q('2001-01-02'); execute q('2001-01-03'); deallocate q;
+date_bin           
+-------------------
+2024-01-01 00:00:00
+(1 row)
+
+date_bin           
+-------------------
+2024-01-02 00:00:00
+(1 row)
+
+date_bin           
+-------------------
+2024-01-03 00:00:00
+(1 row)
+
+step bini: select date_bin('7 days', ts, timestamp 'infinity') from ls_t where o < 3;
+ERROR:  origin out of range
+step binf: select date_bin('7 days', ts, timestamp '-infinity') from (values (timestamp 'infinity'), ('-infinity')) v(ts);
+date_bin 
+---------
+infinity 
+-infinity
+(2 rows)
+
+
+starting permutation: arr num whr ok null
+step arr: select a, array_agg(distinct nullif(ar, array[]::text[])) from ls_c group by a;
+ERROR:  cannot accumulate null arrays
+step num: select a, sum(distinct (n * 1e10)::numeric(12,2)) from ls_c group by a;
+ERROR:  numeric field overflow
+step whr: select n % 3, sum(distinct n), count(distinct (n % 1 || 'x')::int) from ls_c group by 1;
+ERROR:  invalid input syntax for type integer: "0x"
+step ok: select a, count(distinct n), array_agg(distinct n % 3) from ls_c group by a order by a;
+a|count|array_agg
+-+-----+---------
+0|   20|{0,1,2}  
+1|   20|{0,1,2}  
+2|   20|{0,1,2}  
+3|   20|{0,1,2}  
+4|   20|{0,1,2}  
+(5 rows)
+
+step null: select a, array_agg(distinct array[n % 2]), count(distinct nullif(n % 4, 0)) from ls_c group by a order by a;
+a|array_agg|count
+-+---------+-----
+0|{{0},{1}}|    3
+1|{{0},{1}}|    3
+2|{{0},{1}}|    3
+3|{{0},{1}}|    3
+4|{{0},{1}}|    3
+(5 rows)
+

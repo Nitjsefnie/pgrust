@@ -625,3 +625,5 @@ test: grouping-sets-freed
 test: session-holds-no-statements
 test: many-subqueries-planned
 test: replanned-once
+test: literals-of-one-shape
+test: spilled-join-late-read

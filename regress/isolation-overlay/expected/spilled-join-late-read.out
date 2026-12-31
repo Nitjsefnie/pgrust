@@ -1,0 +1,54 @@
+Parsed test spec with 1 sessions
+
+starting permutation: sub sub cte cnt
+step sub: select y.id from sj_a x join sj_b y on x.a = y.a and y.p < x.p % 3 order by y.d, x.p % 3, (select max(id) from sj_b), y.id, y.a, y.p, y.b, y.c;
+ id
+---
+  1
+  1
+481
+481
+161
+161
+641
+641
+321
+321
+(10 rows)
+
+step sub: select y.id from sj_a x join sj_b y on x.a = y.a and y.p < x.p % 3 order by y.d, x.p % 3, (select max(id) from sj_b), y.id, y.a, y.p, y.b, y.c;
+ id
+---
+  1
+  1
+481
+481
+161
+161
+641
+641
+321
+321
+(10 rows)
+
+step cte: with m as materialized (select max(id) v from sj_b) select y.id from sj_a x join sj_b y on x.a = y.a and y.p < x.p % 3 order by y.d, x.p % 3, (select v from m), y.id, y.a, y.p, y.b, y.c;
+ id
+---
+  1
+  1
+481
+481
+161
+161
+641
+641
+321
+321
+(10 rows)
+
+step cnt: select count(*), sum(y.id), max((select max(id) from sj_b)) from sj_a x join sj_b y on x.a = y.a where y.p < x.p % 3 or y.id = (select min(id) from sj_a);
+count| sum|max
+-----+----+---
+   16|3216|800
+(1 row)
+
