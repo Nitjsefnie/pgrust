@@ -1712,7 +1712,7 @@ impl Node {
             if kept || !self.holds_life(q as usize, slot) || self.waits_ahead(q as usize, slot, p) {
                 continue;
             }
-            if flags & crate::lives::DUE_END != 0 && self.spill.stream(slot).life != 0 {
+            if self.slot_life.stream_due(slot, flags) && self.spill.stream(slot).life != 0 {
                 self.spill.end_life(slot);
             }
             if flags & crate::lives::DUE_FREE != 0 {

@@ -1,0 +1,23 @@
+Parsed test spec with 1 sessions
+
+starting permutation: empty rows
+step empty: 
+  WITH w AS (SELECT r.id, sum(r.k) OVER (ORDER BY r.id) FROM item o JOIN part r ON r.id = o.k
+    WHERE 9 = (SELECT max(m.id) FROM (SELECT k id, sum(id)::int k FROM item GROUP BY k) m WHERE m.k = r.k))
+  SELECT count(*), (SELECT count(*) FROM w) FROM w, item i WHERE 25 > (SELECT count(v.id) FROM sold v WHERE v.k = i.k);
+
+count|count
+-----+-----
+    0|    0
+(1 row)
+
+step rows: 
+  WITH w AS (SELECT r.id, sum(r.k) OVER (ORDER BY r.id) s FROM item o JOIN part r ON r.id = o.k
+    WHERE 11 = (SELECT max(m.id) FROM (SELECT k id, count(id)::int - 10 k FROM item GROUP BY k) m WHERE m.k = r.k))
+  SELECT count(*), sum(w.s), (SELECT max(s) FROM w) FROM w, item i WHERE 25 > (SELECT count(v.id) FROM sold v WHERE v.k = i.k);
+
+count|   sum|max
+-----+------+---
+ 5400|777600|144
+(1 row)
+

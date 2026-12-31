@@ -5,6 +5,7 @@
 //! fields are this module's own, so no other driver function sets one by hand; the region, its grant and its stream stay
 //! the Node's (`SlotRegion`, the spill table).
 
+use crate::lives::{DUE_END, DUE_FREE};
 use crate::mem::arena::{ArenaRef, ArenaVec};
 
 /// A set of slots (CAP-35): a bit per `u8` slot, so every slot a program names fits (the old `u64` masks refused slots
@@ -63,6 +64,8 @@ pub(super) struct SlotLives {
     /// cut laid its claims' row ranges over them, `Node::hold_as_laid`): no give-back puts them (`own_spillable`). Until the
     /// slot's next open or free, or the statement's end.
     laid: SlotSet,
+    /// The slots whose stream was due to end before their readers ran (`stream_due`): it ends with the slot's free.
+    owed: SlotSet,
 }
 
 impl SlotLives {
@@ -73,7 +76,7 @@ impl SlotLives {
         let mut opener: ArenaVec<u32> = ArenaVec::with_capacity_in(nslots, a);
         opener.resize(nslots, u32::MAX);
         let (pending, kept, unrun, reset) = (SlotSet::EMPTY, SlotSet::EMPTY, SlotSet::EMPTY, SlotSet::EMPTY);
-        SlotLives { live, opener, pending, kept, unrun, reset, owners: Vec::new(), readers_left: Vec::new(), deferred: 0, laid: SlotSet::EMPTY } // alloc: Node
+        SlotLives { live, opener, pending, kept, unrun, reset, owners: Vec::new(), readers_left: Vec::new(), deferred: 0, laid: SlotSet::EMPTY, owed: SlotSet::EMPTY } // alloc: Node
     }
 
     pub(super) fn is_live(&self, slot: u8) -> bool {
@@ -110,15 +113,28 @@ impl SlotLives {
         gravity_program::laneset::set(&mut self.live, slot as usize);
         self.unrun.unset(slot);
         self.laid.unset(slot);
+        self.owed.unset(slot);
         if slot < 64 {
             self.deferred &= !(1u64 << slot);
         }
+    }
+
+    /// Whether slot `slot`'s stream ends at a due entry of `flags` (`lives::FreeSchedule`). One due to end alone while its
+    /// slot is live still has readers: a set pulled on demand runs after the spill-partition pipe behind it in program order.
+    pub(super) fn stream_due(&mut self, slot: u8, flags: u8) -> bool {
+        let (end, free) = (flags & DUE_END != 0, flags & DUE_FREE != 0);
+        if end && !free && self.is_live(slot) {
+            self.owed.set(slot);
+            return false;
+        }
+        end || (free && self.owed.has(slot))
     }
 
     /// Slot `slot`'s region is given back (a live slot; the caller frees the region).
     pub(super) fn free(&mut self, slot: u8) {
         gravity_program::laneset::unset(&mut self.live, slot as usize);
         self.laid.unset(slot);
+        self.owed.unset(slot);
     }
 
     /// D4358: slot `slot`'s run is read as it lies by a cut laid over it before its reader opened (`Node::hold_as_laid`).
@@ -277,6 +293,7 @@ impl SlotLives {
     pub(super) fn clear(&mut self) {
         self.live.fill(0);
         (self.pending, self.kept, self.unrun, self.reset, self.laid) = (SlotSet::EMPTY, SlotSet::EMPTY, SlotSet::EMPTY, SlotSet::EMPTY, SlotSet::EMPTY);
+        self.owed = SlotSet::EMPTY;
         self.owners.clear();
         self.readers_left.clear();
         self.deferred = 0;
@@ -377,5 +394,20 @@ mod tests {
         assert!(!l.is_held_as_laid(2), "a reopened slot holds a new run no cut was laid over");
         l.clear();
         assert!(!l.is_held_as_laid(66), "the statement's end clears every hold");
+    }
+
+    #[test]
+    fn a_stream_due_before_its_readers_ran_ends_with_its_slot() {
+        let arena = Arena::new(1 << 14);
+        let mut l = SlotLives::new_in(4, arena.handle());
+        l.open(1);
+        assert!(!l.stream_due(1, DUE_END), "a live slot's readers have not run");
+        assert!(!l.stream_due(2, DUE_FREE), "another slot's stream is not owed an end");
+        assert!(l.stream_due(1, DUE_FREE), "its last reader is done");
+        l.free(1);
+        assert!(l.stream_due(1, DUE_END), "in program order the slot is freed before its stream ends");
+        l.open(1);
+        assert!(!l.stream_due(1, DUE_FREE), "a new life owes nothing");
+        assert!(l.stream_due(1, DUE_END | DUE_FREE));
     }
 }
