@@ -7184,8 +7184,8 @@
     3022
   ],
   "crates/backend/utils/cache/typcache/src/lib.rs": [
-    7077,
-    40682
+    6973,
+    40874
   ],
   "crates/backend/utils/cache/typcache_seams/src/lib.rs": [
     1951,
@@ -18474,6 +18474,10 @@
   "crates/pl/plpgsql/src/exec/carry.rs": [
     319,
     579
+  ],
+  "crates/pl/plpgsql/src/exec/leaf/ints.rs": [
+    667,
+    4183
   ],
   "crates/pl/plpgsql/src/gram_audit_b081_tests.rs": [
     1599,
