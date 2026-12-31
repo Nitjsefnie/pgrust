@@ -5,7 +5,7 @@ use gravity_program::Cmd;
 use mcx::Mcx;
 use trigger::{TransitionCaptureState, TrigTargetDesc, TriggerFmgrCache, TriggerWhenCache, TriggerWhenEval};
 use types_core::Oid;
-use types_error::{PgError, PgResult, ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED, ERRCODE_UNIQUE_VIOLATION};
+use types_error::{PgError, PgResult, ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED, ERRCODE_INSUFFICIENT_PRIVILEGE, ERRCODE_UNIQUE_VIOLATION};
 use types_nodes::nodes_enums::CmdType;
 use types_rel::Relation;
 use types_storage::lock::NoLock;
@@ -270,11 +270,11 @@ fn put_later() -> PgResult<()> {
 }
 
 /// The error a statement's row raised, or the conflict of an earlier row whose unique entry still waits (index_later.rs):
-/// PostgreSQL meets that one first. Only an error of the row's data can stand behind one: after any other the transaction
-/// is no longer fit to write.
+/// PostgreSQL meets that one first. Only an error of the row's data, a policy's among them, can stand behind one: after any
+/// other the transaction is no longer fit to write.
 pub fn earlier_conflict(e: Box<PgError>) -> Box<PgError> {
     const ROW: [[u8; 2]; 5] = [*b"21", *b"22", *b"23", *b"44", *b"P0"];
-    if !LATER.with(|x| x.borrow().iter().any(|h| matches!(&h.1, Held::Entries(l) if l.borrow().is_unique()))) || !ROW.iter().any(|c| types_error::unpack_sqlstate(e.sqlstate()).starts_with(c)) {
+    if !LATER.with(|x| x.borrow().iter().any(|h| matches!(&h.1, Held::Entries(l) if l.borrow().is_unique()))) || e.sqlstate() != ERRCODE_INSUFFICIENT_PRIVILEGE && !ROW.iter().any(|c| types_error::unpack_sqlstate(e.sqlstate()).starts_with(c)) {
         return e;
     }
     match put_later() {

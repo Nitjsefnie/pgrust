@@ -1,0 +1,28 @@
+Parsed test spec with 1 sessions
+
+starting permutation: dup1 dup2 dup3 dup4 dup5 later1 later2 view1 view2 view3 see1
+step dup1: insert into io_t values (1, 5), (2, 100);
+ERROR:  duplicate key value violates unique constraint "io_t_pkey"
+step dup2: insert into io_t select g, g * 30 from generate_series(1, 5) g;
+ERROR:  duplicate key value violates unique constraint "io_t_pkey"
+step dup3: insert into io_t values (3, 5), (1, 5), (2, 100);
+ERROR:  duplicate key value violates unique constraint "io_t_pkey"
+step dup4: insert into io_t values (1, 5), (2, null);
+ERROR:  duplicate key value violates unique constraint "io_t_pkey"
+step dup5: insert into io_t select g, 10 / (3 - g) from generate_series(1, 5) g;
+ERROR:  duplicate key value violates unique constraint "io_t_pkey"
+step later1: insert into io_t values (3, 5), (4, 100), (1, 5);
+ERROR:  new row violates row-level security policy for table "io_t"
+step later2: insert into io_t values (3, null), (1, 5);
+ERROR:  new row violates row-level security policy for table "io_t"
+step view1: reset role;
+step view2: insert into io_v values (1, 5), (2, 100);
+ERROR:  duplicate key value violates unique constraint "io_t_pkey"
+step view3: insert into io_v values (2, 100), (1, 5);
+ERROR:  new row violates check option for view "io_v"
+step see1: select * from io_t order by id;
+id|n
+--+-
+ 1|1
+(1 row)
+
