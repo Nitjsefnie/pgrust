@@ -228,7 +228,8 @@ ENV PG_MAJOR=18 \
 VOLUME /var/lib/postgresql/data
 STOPSIGNAL SIGINT
 EXPOSE 5432
-HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
-    CMD psql -U "${POSTGRES_USER:-postgres}" -d postgres -Atqc 'select 1' || exit 1
+# The entrypoint marks the server that runs the init scripts. A Docker before 25 has no start interval and checks first after a minute.
+HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
+    CMD psql -U "${POSTGRES_USER:-postgres}" -d postgres -Atqc "select current_setting('docker_entrypoint.initializing', true) is null" | grep -qx t
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["postgres"]

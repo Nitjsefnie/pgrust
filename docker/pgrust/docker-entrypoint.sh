@@ -320,7 +320,7 @@ docker_temp_server_start() {
 		shift
 	fi
 
-	set -- "$@" -c listen_addresses='' -p "${PGPORT:-5432}"
+	set -- "$@" -c listen_addresses='' -c docker_entrypoint.initializing=on -p "${PGPORT:-5432}"
 
 	# a new database has no base backup yet, so nothing can use its WAL (see https://github.com/docker-library/postgres/pull/1439)
 	if [ -z "${DATABASE_ALREADY_EXISTS:-}" ]; then
