@@ -2572,8 +2572,8 @@
     15791
   ],
   "crates/backend/access/pgrcolumnar/pgrc_codec/src/wrapper.rs": [
-    11899,
-    35213
+    11730,
+    35200
   ],
   "crates/backend/access/pgrcolumnar/pgrc_colcache/src/block.rs": [
     1402,
