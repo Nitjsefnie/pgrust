@@ -223,9 +223,9 @@ pub fn admit_unkeyed(b: &mut Backend, pstmt: &'static PlannedStmt<'static>, para
     admit_kept(b, pstmt, params, !completion, counted)
 }
 
-/// Re-plan and retry (planner replan.rs): how the decomposition and the lowering take `pstmt`, asked at the end of
+/// Re-plan and retry (replan.rs): how the decomposition and the lowering take `pstmt`, asked at the end of
 /// its planning as an EXPLAIN asks (nothing runs; the lowered program stays in the cache for the execution). A refusal of any
-/// later stage is this execution's, no other plan's to cure, and an error that comes again there is left to the execution.
+/// later stage is no other plan's to cure; an error that comes again there is left to the execution.
 pub fn plan_fit(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<gravity_entry_seams::Fit> {
     use gravity_entry_seams::Fit;
     struct Restore(bool);
@@ -238,7 +238,7 @@ pub fn plan_fit(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<gr
     }
     let _mark = Restore(admit::explain_only(true));
     match crate::with_backend(|b| admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true)).map(|a| a.map(|a| a.program.write.unrechecked))) {
-        Some(Ok(None)) if REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s))) => Ok(Fit::Refused),
+        Some(Ok(None)) if REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s)) && !r.borrow().contains(gravity_decompose::ops::subplan::MANY_INIT_PLANS)) => Ok(Fit::Refused),
         Some(Ok(Some(true))) => Ok(Fit::Unrechecked),
         Some(Err(e)) if gravity_hosts::comes_once(&e) => Err(e),
         _ => Ok(Fit::Served),

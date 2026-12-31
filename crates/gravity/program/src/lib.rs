@@ -63,6 +63,8 @@ pub mod limits {
     /// (`EXEC_KEY`) and fits an `i16` param slot (lowerv4 ops/scan/tid.rs asserts both); an InitPlan's handle word must also
     /// fit its place's 14-bit field, which lowerv4 rerun/params.rs `place` checks where the handle is made.
     pub const PARAM_WORDS: usize = 1 << 15;
+    /// D1036: the runs nested in one outer row.
+    pub const NESTED_LANES: u16 = 64;
     /// The kernel words (`WordsDesc` slots, `u16`) are the first words of the word plan (lower rerun/words.rs `reserve`),
     /// so their bound is the word plan's.
     pub const KERNEL_WORDS: usize = PARAM_WORDS;

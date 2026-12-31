@@ -1,0 +1,17 @@
+Parsed test spec with 1 sessions
+
+starting permutation: answers memory
+step answers: SELECT n, msp_answer(msp_side(n)) AS side, msp_answer(msp_nested(n)) AS nested FROM unnest(ARRAY[64, 65, 150]) n;
+  n| side|nested
+---+-----+------
+ 64| 2080|    65
+ 65| 2145|    66
+150|11325|   151
+(3 rows)
+
+step memory: SELECT msp_memory(msp_side(66)) < 3 * msp_memory(msp_side(62)) AS side, msp_memory(msp_nested(66)) < 3 * msp_memory(msp_nested(62)) AS nested;
+side|nested
+----+------
+t   |t     
+(1 row)
+

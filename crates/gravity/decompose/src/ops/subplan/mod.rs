@@ -1,5 +1,7 @@
+mod bound;
 mod cap;
 mod started;
+pub use bound::{map_stmt, MANY_INIT_PLANS};
 use started::{gated, read_never, read_on_demand, reruns_over_a_run};
 
 use core::fmt::{self, Write};
@@ -48,17 +50,7 @@ fn first_param(l: &IntList<'_>) -> i32 {
     }
 }
 
-pub fn map_stmt(b: &mut Builder<'_, '_>) -> Result<(), Refusal> {
-    for n in b.stmt.subplans.iter().flatten() {
-        if n.as_plan().is_none() {
-            return Err(Refusal::shape(Kind::SubPlan, STMT_NODE, "a subplans entry that is not a plan node"));
-        }
-    }
-    Ok(())
-}
-
-/// `Plan.initPlan`: a CTE's tree is mapped and spooled into a slot every `CteScan` reads; any other
-/// InitPlan is a pipeline run once, its rows folded into the exec parameter `setParam` names.
+/// A CTE's tree is spooled into a slot its `CteScan`s read; another InitPlan is run once.
 pub fn map_init_plans<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind) -> Result<(), Refusal> {
     let plan = node.as_plan().unwrap();
     let id = plan.plan_node_id;

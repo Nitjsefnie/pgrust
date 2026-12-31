@@ -35,7 +35,7 @@ pub use gravity_abi::Partials;
 /// M8 (D1036): the hosted lanes (lowerv4 hir.rs, one per worker ordinal) a run nested inside an outer row takes, the
 /// innermost deepest: ordinal `NESTED_LANE_TOP + 1 - depth`, `NESTED_LANES` deep at most (`Node::nested_lane`).
 pub const NESTED_LANE_TOP: u16 = 255;
-pub const NESTED_LANES: u16 = 64;
+pub use gravity_program::limits::NESTED_LANES;
 pub const NESTED_LANE_FIRST: u16 = NESTED_LANE_TOP + 1 - NESTED_LANES;
 pub use entry::{current_or, Current, CurrentCell, Entry, EntryStats, Exec, ExecState, Frame, OnDemand, Pending, Pulled, Recheck, Rerun, RowBuf, Step, Widths, END_US, TIMED};
 pub use gravity_abi::{MorselRange, ScanPos};

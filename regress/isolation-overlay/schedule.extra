@@ -623,3 +623,4 @@ test: recheck-reads-with
 test: window-results-freed
 test: grouping-sets-freed
 test: session-holds-no-statements
+test: many-subqueries-planned
