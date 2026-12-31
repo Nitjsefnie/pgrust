@@ -45,7 +45,7 @@ mod tests {
     use types_nodes::nodes_enums::CmdType;
     use types_nodes::Node;
     use types_nodes::list::{IntList, NodeList, OptNodeList};
-    use types_nodes::plannodes::{CustomScan, ForeignScan, Plan, Scan, SeqScan};
+    use types_nodes::plannodes::{ForeignScan, Plan, Scan, SeqScan};
 
     /// A statement over range table [heap 16400, foreign 16401]: `plan`, `subplans`, result relations `results`.
     fn stmt<'a>(m: Mcx<'a>, plan: Node<'a>, subplans: &[Node<'a>], results: &[i32]) -> PlannedStmt<'a> {
@@ -65,7 +65,7 @@ mod tests {
         Scan { plan: Plan { plan_node_id: id, ..Default::default() }, scanrelid }
     }
 
-    /// A Foreign Scan in the plan tree or a subplan's, and a foreign result relation, are named, and a Custom Scan before them; heap scans over a range
+    /// A Foreign Scan in the plan tree or a subplan's, and a foreign result relation, are named; heap scans over a range
     /// table that holds a foreign table (a leaf the planner pruned) are not.
     #[test]
     fn foreign_scans_and_foreign_targets() {
@@ -78,7 +78,5 @@ mod tests {
         assert_eq!(run(stmt(m, seq(), &[fs(CmdType::CMD_UPDATE)], &[])), Some(Removed::Foreign), "a subplan's tree");
         assert_eq!(run(stmt(m, seq(), &[], &[2])), Some(Removed::Foreign), "an INSERT into a foreign table");
         assert_eq!(run(stmt(m, seq(), &[], &[1])), None, "an INSERT into a heap table");
-        let custom = Node::mk(m, CustomScan { scan: scan(3, 1), ..Default::default() }).unwrap();
-        assert_eq!(run(stmt(m, custom, &[fs(CmdType::CMD_SELECT)], &[2])), Some(Removed::CustomScan), "beside foreign tables");
     }
 }

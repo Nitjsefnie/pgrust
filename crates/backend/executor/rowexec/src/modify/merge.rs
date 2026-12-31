@@ -87,6 +87,7 @@ impl<'mcx> ModifyNode<'mcx> {
                 }
                 self.fetch(estate, id, *tid, old, "failed to fetch the target tuple")?;
             }
+            Target::Absent => return Err(super::errors::internal("wholerow is NULL")),
         }
         let mut matched = true;
         let mut list = match self.joins(estate, id, ecxt)? {

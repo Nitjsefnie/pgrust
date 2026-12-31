@@ -92,7 +92,12 @@ pub(crate) fn init_foreign_scan<'mcx>(
             Some(o) => Some(::mcx::alloc_in(mcx, o)?),
             None => None,
         };
-        let state = ::nodeforeignscan::exec_init_foreign_scan(mcx, fs_plan, estate, eflags)?;
+        let mut state = ::nodeforeignscan::exec_init_foreign_scan(mcx, fs_plan, estate, eflags)?;
+        // a recheck writes nothing on the server
+        let writes = fs_plan.operation != ::types_nodes::nodes_enums::CmdType::CMD_SELECT;
+        if !(writes && estate.es_epq_active) {
+            ::nodeforeignscan::exec_begin_foreign_scan(&mut state, estate, eflags)?;
+        }
         PlanStateNode::ForeignScan(::mcx::alloc_in(mcx, ForeignScanNode { state, outer })?)
     })
 }
