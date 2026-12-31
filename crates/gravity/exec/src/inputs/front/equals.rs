@@ -54,3 +54,44 @@ pub(super) fn lone(plan: NodeTag, parent: NodeTag) -> bool {
                     | T_ModifyTable
             )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use types_nodes::primnodes::Const;
+
+    /// The places of the equal literals alone, not their values, are the key's, by pairs and by the sort alike.
+    #[test]
+    fn a_shapes_equal_literals_key_by_their_places() {
+        let ctx = mcx::MemoryContext::new("equals");
+        let key = |n: usize, twins: [(usize, i32); 4]| {
+            let lits: Vec<Node<'_>> = (0..n)
+                .map(|i| {
+                    let v = twins
+                        .iter()
+                        .find(|t| t.0 == i)
+                        .map_or(1000 + i as i32, |t| t.1);
+                    let k = Const {
+                        consttype: 23,
+                        consttypmod: -1,
+                        constcollid: 0,
+                        constlen: 4,
+                        constvalue: datum::Datum::from_i32(v),
+                        constisnull: false,
+                        constbyval: true,
+                        location: -1,
+                    };
+                    Node::mk(ctx.mcx(), k).unwrap()
+                })
+                .collect();
+            let mut h = Lane::new(0);
+            equals(&lits, &mut h);
+            h.get()
+        };
+        for n in [BY_PAIRS, BY_PAIRS + 1] {
+            let k = key(n, [(3, 7), (9, 7), (5, 8), (6, 8)]);
+            assert_eq!(k, key(n, [(3, 8), (9, 8), (5, 7), (6, 7)]), "{n}: other values");
+            assert_ne!(k, key(n, [(3, 7), (9, 8), (5, 7), (6, 8)]), "{n}: other places");
+        }
+    }
+}
