@@ -22,9 +22,13 @@ pub(super) fn equals(lits: &[Node<'_>], h: &mut Lane) {
             .map(|(i, n)| (value(n), i))
             .collect(); // alloc: Cold
         at.sort_unstable();
-        at.windows(2)
+        let mut pairs: Vec<_> = at
+            .windows(2)
             .filter(|w| w[0].0 == w[1].0)
-            .for_each(|w| (w[0].1, w[1].1).hash(h));
+            .map(|w| (w[1].1, w[0].1))
+            .collect(); // alloc: Cold
+        pairs.sort_unstable();
+        pairs.into_iter().for_each(|(i, j)| (j, i).hash(h));
         return;
     }
     for i in 1..lits.len() {
