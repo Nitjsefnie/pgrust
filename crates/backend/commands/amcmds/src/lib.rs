@@ -2,6 +2,9 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
+mod columnar;
+pub use columnar::take_own_handler;
+
 use cache_syscache::{ReleaseSysCache, SearchSysCache1, SysCacheGetAttrNotNull, SysCacheKey};
 use datum::Datum;
 use mcx::Mcx;
@@ -60,7 +63,13 @@ pub fn CreateAccessMethod<'mcx>(
         ));
     }
 
-    let amhandler = lookup_am_handler_func(mcx, &stmt.handler_name, stmt.amtype)?;
+    let amhandler = match columnar::named(amname, stmt.amtype, &stmt.handler_name) {
+        true => columnar::own(mcx)?,
+        false => {
+            let found = lookup_am_handler_func(mcx, &stmt.handler_name, stmt.amtype)?;
+            columnar::handler_of(mcx, amname, stmt.amtype, found)?
+        }
+    };
 
     let amoid = catalog::GetNewOidWithIndex(
         mcx,

@@ -4095,6 +4095,7 @@ dependencies = [
  "mcx",
  "parse_func",
  "pg_depend",
+ "pg_proc",
  "superuser",
  "table",
  "tableam_seams",
@@ -4103,6 +4104,7 @@ dependencies = [
  "types_nodes",
  "types_rel",
  "types_tuple",
+ "xact",
 ]
 
 [[package]]
@@ -16160,6 +16162,7 @@ name = "pgrc_maint"
 version = "0.0.0"
 dependencies = [
  "bgworker",
+ "commands_amcmds",
  "elog",
  "init_small",
  "injection_point",

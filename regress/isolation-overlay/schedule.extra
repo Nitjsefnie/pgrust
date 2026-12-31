@@ -631,3 +631,4 @@ test: write-in-with-raises
 test: record-types-of-sessions
 test: covering-index-order
 test: stacked-lookups
+test: pgrc-own-handler

@@ -1,0 +1,33 @@
+Parsed test spec with 1 sessions
+
+starting permutation: named rows older wait named rows again other
+step named: SELECT amhandler, prosrc, pronamespace::regnamespace FROM pg_am JOIN pg_proc p ON p.oid = amhandler WHERE amname = 'pgrcolumnar';
+amhandler          |prosrc             |pronamespace
+-------------------+-------------------+------------
+pgrcolumnar_handler|pgrcolumnar_handler|pg_catalog  
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM ownh;
+count|     sum
+-----+--------
+ 5000|12502500
+(1 row)
+
+step older: UPDATE pg_am SET amhandler = 'heap_tableam_handler'::regproc WHERE amname = 'pgrcolumnar';
+step wait: CALL ownh_wait();
+step named: SELECT amhandler, prosrc, pronamespace::regnamespace FROM pg_am JOIN pg_proc p ON p.oid = amhandler WHERE amname = 'pgrcolumnar';
+amhandler          |prosrc             |pronamespace
+-------------------+-------------------+------------
+pgrcolumnar_handler|pgrcolumnar_handler|pg_catalog  
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM ownh;
+count|     sum
+-----+--------
+ 5000|12502500
+(1 row)
+
+step again: CREATE ACCESS METHOD pgrcolumnar TYPE TABLE HANDLER pg_catalog.pgrcolumnar_handler;
+ERROR:  access method "pgrcolumnar" already exists
+step other: CREATE ACCESS METHOD othercol TYPE TABLE HANDLER pgrcolumnar_handler;
+ERROR:  access method handler function pgrcolumnar_handler is not supported

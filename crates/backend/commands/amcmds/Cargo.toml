@@ -29,3 +29,5 @@ format_type = { workspace = true }
 parse_func = { workspace = true }
 tableam_seams = { workspace = true }
 amapi = { workspace = true }
+pg_proc = { workspace = true }
+xact = { workspace = true }

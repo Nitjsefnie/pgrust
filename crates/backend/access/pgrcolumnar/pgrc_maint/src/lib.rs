@@ -1,6 +1,7 @@
 //! The front's maintenance worker: rotate, seal, compile and reclaim, each in its own transaction.
 
 mod activate;
+mod handler;
 mod rotator;
 
 use std::sync::Arc;
@@ -25,9 +26,7 @@ const DRAIN_NAP_MS: i64 = 10;
 const LINGER: Duration = Duration::from_secs(5);
 fn linger() -> Duration {
     static L: pgsync::OnceLock<Duration> = pgsync::OnceLock::new();
-    *L.get_or_init(|| {
-        std::env::var("PGRUST_PGRC_MAINT_LINGER_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map_or(LINGER, Duration::from_millis)
-    })
+    *L.get_or_init(|| std::env::var("PGRUST_PGRC_MAINT_LINGER_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map_or(LINGER, Duration::from_millis))
 }
 const LINGER_NAP_MS: i64 = 20;
 
@@ -182,8 +181,9 @@ fn worker_main(arg: u64) -> PgResult<()> {
     // waiting out its visit: every step is its own transaction, so a termination aborts at most one unpublished step.
     procarray::ProcSetStatusFlagDbMaintWorker()?;
     let mut relids = maint::take_due(db);
-    let due = relids.len();
+    let mut due = relids.len();
     if sweep {
+        handler::own()?;
         xact::StartTransactionCommand()?;
         for (spc, d, relfilenumber) in pgrc_am::catalog::slots() {
             let relid = if d == db { relfilenumbermap::RelidByRelfilenumber(spc, relfilenumber as Oid)? } else { InvalidOid };
@@ -193,7 +193,6 @@ fn worker_main(arg: u64) -> PgResult<()> {
         }
         xact::CommitTransactionCommand()?;
     }
-    let mut due = due;
     loop {
         for (i, relid) in relids.into_iter().enumerate() {
             if let Err(e) = maintain(relid, i < due) {

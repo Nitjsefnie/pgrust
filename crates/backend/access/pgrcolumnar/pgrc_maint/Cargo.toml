@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 pagepool = { workspace = true }
 bgworker = { workspace = true }
+commands_amcmds = { workspace = true }
 elog = { workspace = true }
 injection_point = { workspace = true }
 init_small = { workspace = true }
