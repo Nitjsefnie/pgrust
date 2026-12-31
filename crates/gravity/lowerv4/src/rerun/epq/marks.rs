@@ -713,7 +713,7 @@ fn hashed_sets<'g>(gx: &Gx<'g, '_>, k: usize, made: &[usize], skip: &[usize]) ->
         out.push_in(q);
     }
     let acts = |q: &usize| ps[*q].ops.iter().any(|o| matches!(o, Op::Write(_) | Op::Lock(_)));
-    if out.iter().any(acts) {
+    if out.iter().any(acts) || super::inits::late_over_cte(gx, &out[..]) {
         return PgVec::new_in(gx.mcx);
     }
     out

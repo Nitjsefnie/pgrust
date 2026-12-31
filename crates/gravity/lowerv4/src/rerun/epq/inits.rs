@@ -118,3 +118,11 @@ pub(crate) fn cte_write_recheck<'g>(px: &mut crate::frame::px::Px<'g, '_>, k: us
         .collect_in(mcx);
     Some((PgVec::new_in(mcx), arm, node as u32 + 1))
 }
+
+/// Whether one of the hashed sets of `sets` (with the producers only they read) is built at its first probe and one reads
+/// a CTE: such a build runs its members, and a CTE's store is none, so where that probe is the recheck's the store is gone.
+pub(crate) fn late_over_cte(gx: &Gx<'_, '_>, sets: &[usize]) -> bool {
+    let ps = gx.pipelines();
+    let cte = |s: u8| gx.graph.init_plans.iter().any(|i| matches!(i.link, SubLink::Cte) && ps[i.pipeline as usize].desc.produces() == Some(s));
+    sets.iter().any(|&q| crate::ops::subplan::hashed::on_demand(gx, q)) && sets.iter().any(|&q| ps[q].desc.consumes.iter().any(|&s| cte(s)))
+}

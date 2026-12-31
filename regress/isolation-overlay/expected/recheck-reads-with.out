@@ -1,0 +1,105 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b1 u1 lock c1
+step b1: begin;
+step u1: update rw_t set v = v + 1 where id < 3;
+step lock: with c as materialized (select v + 1 v from rw_o) select * from rw_t x where x.v % 10 = 0 or x.v in (select v from c) for update; <waiting ...>
+step c1: commit;
+step lock: <... completed>
+id| v
+--+--
+ 1|11
+ 2|21
+ 3|30
+ 4|40
+ 5|50
+(5 rows)
+
+
+starting permutation: b1 u1 rec c1
+step b1: begin;
+step u1: update rw_t set v = v + 1 where id < 3;
+step rec: with recursive c(v) as (select 11 union all select v + 10 from c where v < 50) select * from rw_t x where x.v % 10 = 0 or x.v in (select v from c) for update; <waiting ...>
+step c1: commit;
+step rec: <... completed>
+id| v
+--+--
+ 1|11
+ 2|21
+ 3|30
+ 4|40
+ 5|50
+(5 rows)
+
+
+starting permutation: b1 u1 upd c1 seen
+step b1: begin;
+step u1: update rw_t set v = v + 1 where id < 3;
+step upd: with c as materialized (select v + 1 v from rw_o) update rw_t x set v = v + 1000 where x.v % 10 = 0 or x.v in (select v from c) returning *; <waiting ...>
+step c1: commit;
+step upd: <... completed>
+id|   v
+--+----
+ 1|1011
+ 2|1021
+ 3|1030
+ 4|1040
+ 5|1050
+(5 rows)
+
+step seen: select * from rw_t order by id;
+id|   v
+--+----
+ 1|1011
+ 2|1021
+ 3|1030
+ 4|1040
+ 5|1050
+(5 rows)
+
+
+starting permutation: b1 u1 del c1 seen
+step b1: begin;
+step u1: update rw_t set v = v + 1 where id < 3;
+step del: with c as materialized (select v + 1 v from rw_o) delete from rw_t x where x.v % 10 = 0 or x.v not in (select v from c) returning *; <waiting ...>
+step c1: commit;
+step del: <... completed>
+id| v
+--+--
+ 3|30
+ 4|40
+ 5|50
+(3 rows)
+
+step seen: select * from rw_t order by id;
+id| v
+--+--
+ 1|11
+ 2|21
+(2 rows)
+
+
+starting permutation: b1 u1 rr upd c1 c2 seen
+step b1: begin;
+step u1: update rw_t set v = v + 1 where id < 3;
+step rr: begin isolation level repeatable read; select count(*) from rw_o;
+count
+-----
+    5
+(1 row)
+
+step upd: with c as materialized (select v + 1 v from rw_o) update rw_t x set v = v + 1000 where x.v % 10 = 0 or x.v in (select v from c) returning *; <waiting ...>
+step c1: commit;
+step upd: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step c2: commit;
+step seen: select * from rw_t order by id;
+id| v
+--+--
+ 1|11
+ 2|21
+ 3|30
+ 4|40
+ 5|50
+(5 rows)
+

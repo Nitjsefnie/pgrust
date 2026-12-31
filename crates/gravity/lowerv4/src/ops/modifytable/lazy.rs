@@ -9,9 +9,8 @@
 //!
 //! So a refused statement is lowered once more (lib.rs `lower_in`) with this mode on, and each write `takes` serves then
 //! runs with no marks and no recheck of either kind (the runner's, the IR's): a row that needs one (the host's
-//! `WRITE_RECHECK`) stops the statement with `UNSUPPORTED_RECHECK`, raised as SQLSTATE 40001 with a retry hint. A
-//! statement that meets no concurrently updated row behaves as PostgreSQL's; one that does fails where it was refused
-//! before its first row. Refused again in this mode, the statement keeps its first refusal.
+//! `WRITE_RECHECK`) stops the statement with `UNSUPPORTED_RECHECK`, raised as SQLSTATE 40001 with a retry hint. Under
+//! READ COMMITTED exec runs such a statement by rows (admit/entry/rows.rs `rechecks`), where it can. Refused again in this mode, the statement keeps its first refusal.
 //!
 //! Served: an UPDATE or DELETE of one result relation that is no view, the target's junk ctid in the child's
 //! projection. A MERGE, a row lock and a write of several result relations keep their forms and refusals.

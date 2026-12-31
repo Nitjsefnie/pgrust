@@ -10,22 +10,52 @@ pub fn takes(pstmt: &PlannedStmt<'_>) -> bool {
 
 /// Whether the desc, whose start or first run was refused by `e`, starts by rows.
 pub(super) fn falls(qd: &QueryDesc, eflags: i32, e: &types_error::PgError) -> bool {
-    crate::runner::refusal_of(e).is_some()
-        && refusal(
-            qd.plannedstmt().commandType,
-            eflags,
-            qd.snapshot.is_some(),
-            false,
-        )
-        .is_none()
+    crate::runner::refusal_of(e).is_some() && may(qd, eflags)
+}
+
+fn may(qd: &QueryDesc, eflags: i32) -> bool {
+    refusal(
+        qd.plannedstmt().commandType,
+        eflags,
+        qd.snapshot.is_some(),
+        false,
+    )
+    .is_none()
         && eflags & EXEC_FLAG_EXPLAIN_ONLY == 0
         && takes(qd.plannedstmt())
+}
+
+/// Whether a run of `a` ends at a changed row (`WritePlan::unrechecked`) that READ COMMITTED reads again.
+pub fn rechecks(a: &crate::Admitted) -> bool {
+    let arms = a.graph.iter().flat_map(|g| g.arms.iter());
+    let mut programs = core::iter::once(&a.program).chain(arms.map(|x| &x.program));
+    programs.any(|p| p.write.unrechecked) && !xact::IsolationUsesXactSnapshot()
+}
+
+/// The compiled start's answer `r`, or the start by rows a refusal or `rechecks` asks for.
+pub(super) fn started(qd: &mut QueryDesc, eflags: i32, r: PgResult<()>) -> PgResult<()> {
+    let turns = match &r {
+        Err(e) => falls(qd, eflags, e),
+        Ok(()) => qd.serve.as_ref().is_some_and(|s| rechecks(&s.a)) && may(qd, eflags),
+    };
+    if turns {
+        start(qd, eflags)
+    } else {
+        r
+    }
 }
 
 /// The desc started by rows, rid of what a refused start left.
 pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
     run::close(qd, false)?;
     if let Some(serve) = qd.serve.take() {
+        // the bracket the served start opened (`after_query::begin`): the rows' start opens its own
+        if qd.eflags & EXEC_FLAG_SKIP_TRIGGERS == 0 {
+            after_query::end(serve.cmd)?;
+        }
+        if let Some(t) = qd.trig_level.take() {
+            trigger::instr::take(t);
+        }
         keyed::release(serve.home, serve.key, qd.cplan, qd.plannedstmt(), serve.a);
     }
     let pstmt = qd.plannedstmt();

@@ -955,8 +955,7 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         return Err(foreign_error(h));
     }
     // D3198: C's ExecutorStart_hook runs before standard_ExecutorStart, so a consumer's instrument options (auto_explain's
-    // log_analyze) reach the admission and choose its instrumented program. Once per execution: the plan-order starts
-    // below and `run_counted`'s start the same execution again.
+    // log_analyze) reach the admission and choose its instrumented program. Once per execution: later starts repeat it.
     if with_desc(h, |qd| qd.state == State::Created && !core::mem::replace(&mut qd.hooked, true)) {
         es::tap_executor_start::call_if(|f| f(h));
     }
@@ -966,10 +965,7 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     let _nested = Nesting::enter(nested_now());
     let r = start_ours(h, eflags);
     let r = if r.is_ok() && with_desc(h, unserve_unrestartable) { start_unlicensed(h, eflags) } else { r };
-    match r {
-        Err(e) if with_desc(h, |qd| rows::falls(qd, eflags, &e)) => with_desc(h, |qd| rows::start(qd, eflags)),
-        r => r,
-    }
+    with_desc(h, |qd| rows::started(qd, eflags, r))
 }
 
 /// D421 / D2281: the identity copy of `pstmt` (its root emitting the capturable scan's row identity), in the desc's
