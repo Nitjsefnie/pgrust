@@ -336,6 +336,7 @@ mi_decl_export int    mi_reserve_huge_os_pages_at_ex(size_t pages, int numa_node
 mi_decl_export int    mi_reserve_os_memory_ex(size_t size, bool commit, bool allow_large, bool exclusive, mi_arena_id_t* arena_id) mi_attr_noexcept;
 mi_decl_export bool   mi_manage_os_memory_ex(void* start, size_t size, bool is_committed, bool is_pinned, bool is_zero, int numa_node, bool exclusive, mi_arena_id_t* arena_id) mi_attr_noexcept;
 mi_decl_export bool   mi_arena_contains(mi_arena_id_t arena_id, const void* p);
+mi_decl_export void   mi_base_pages_keep(void) mi_attr_noexcept;  // pgrust: what is mapped from here on is advised off huge pages (prim/unix/prim.c)
 mi_decl_export bool   mi_arena_purge_now(mi_arena_id_t arena_id, bool force) mi_attr_noexcept;  // pgrust: purge one arena now (arena.c)
 mi_decl_export bool   mi_arena_purge_now_busy(void) mi_attr_noexcept;  // pgrust: this thread's last mi_arena_purge_now met the guard held (arena.c)
 mi_decl_export void   mi_arena_set_purge_owned(mi_arena_id_t arena_id, bool owned) mi_attr_noexcept;  // pgrust: only mi_arena_purge_now purges it, per arena (arena.c)

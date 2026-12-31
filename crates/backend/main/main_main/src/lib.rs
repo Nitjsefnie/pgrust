@@ -577,13 +577,13 @@ pub enum HeapThp {
 }
 
 /// Everything mapped so far advised off huge pages, the page pool's blocks too; its regions are mapped as
-/// they are taken, free of advice. What maps memory later sees to itself (shared buffers, thread stacks). False: without
+/// they are taken, free of advice. What is mapped later sees to itself (buffers, stacks). False: without
 /// the pool.
 #[cfg(target_os = "linux")]
 fn regions_alone_huge() -> bool {
     #[cfg(feature = "pagepool-global")]
     if let (true, Ok(maps)) = (pool_allocates(), std::fs::read_to_string("/proc/self/maps")) {
-        base_pages::advise(&maps);
+        base_pages::keep(&maps);
         return pagepool::blocks_on_base_pages();
     }
     false

@@ -262,8 +262,21 @@ static int unix_madvise(void* addr, size_t size, int advice) {
   #endif
 }
 
+// pgrust (vendored): a mapping made over a decommitted range has lost the advice of the one it replaces, and on a THP=always
+// host the next small block there takes 2 MiB
+static _Atomic(uintptr_t) pgrust_base_pages; // = 0
+
+void mi_base_pages_keep(void) mi_attr_noexcept {
+  mi_atomic_store_release(&pgrust_base_pages, (uintptr_t)1);
+}
+
 static void* unix_mmap_prim(void* addr, size_t size, int protect_flags, int flags, int fd) {
   void* p = mmap(addr, size, protect_flags, flags, fd, 0 /* offset */);
+  #if defined(__linux__) && defined(MADV_NOHUGEPAGE)
+  if (p!=MAP_FAILED && p!=NULL && mi_atomic_load_acquire(&pgrust_base_pages) != 0) {
+    unix_madvise(p, size, MADV_NOHUGEPAGE);
+  }
+  #endif
   #if defined(__linux__) && defined(PR_SET_VMA)
   if (p!=MAP_FAILED && p!=NULL) {
     prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, p, size, "mimalloc");
