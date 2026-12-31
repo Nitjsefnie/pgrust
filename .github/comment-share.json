@@ -9395,6 +9395,10 @@
     283,
     1794
   ],
+  "crates/gravity/abi/src/ahead.rs": [
+    129,
+    469
+  ],
   "crates/gravity/abi/src/breaker.rs": [
     84876,
     208466
@@ -10731,6 +10735,10 @@
     5944,
     20176
   ],
+  "crates/gravity/driver/src/mem/fence/bulk.rs": [
+    242,
+    1002
+  ],
   "crates/gravity/driver/src/mem/giveback.rs": [
     14003,
     27866
@@ -10786,6 +10794,10 @@
   "crates/gravity/driver/src/mem/spill/ahead.rs": [
     1298,
     7874
+  ],
+  "crates/gravity/driver/src/mem/spill/ahead/window.rs": [
+    655,
+    3351
   ],
   "crates/gravity/driver/src/mem/spill/chunk.rs": [
     1065,
@@ -11934,6 +11946,10 @@
   "crates/gravity/exec/src/ops/sort/merge.rs": [
     8205,
     31012
+  ],
+  "crates/gravity/exec/src/ops/sort/merge/give.rs": [
+    329,
+    1883
   ],
   "crates/gravity/exec/src/ops/sort/mod.rs": [
     69,
