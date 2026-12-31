@@ -608,8 +608,8 @@
     15640
   ],
   "crates/_support/mcx/src/governor.rs": [
-    34660,
-    99192
+    34584,
+    99132
   ],
   "crates/_support/mcx/src/heap.rs": [
     6481,
@@ -6240,8 +6240,8 @@
     43914
   ],
   "crates/backend/tcop/postgres/src/main_loop.rs": [
-    10803,
-    36061
+    10752,
+    36080
   ],
   "crates/backend/tcop/postgres/src/passivate.rs": [
     5618,
@@ -7208,8 +7208,8 @@
     3022
   ],
   "crates/backend/utils/cache/typcache/src/lib.rs": [
-    6973,
-    40874
+    6711,
+    40030
   ],
   "crates/backend/utils/cache/typcache_seams/src/lib.rs": [
     1951,
@@ -7488,8 +7488,8 @@
     1156
   ],
   "crates/backend/utils/misc/stack_depth_core/src/lib.rs": [
-    12687,
-    21249
+    12623,
+    21149
   ],
   "crates/backend/utils/misc/stack_depth_core/src/tests.rs": [
     2892,
@@ -8792,12 +8792,8 @@
     18238
   ],
   "crates/contrib/passwordcheck/src/lib.rs": [
-    1142,
-    3419
-  ],
-  "crates/contrib/passwordcheck/src/tests.rs": [
-    322,
-    2042
+    1120,
+    3401
   ],
   "crates/contrib/pg_buffercache/extension/pg_buffercache--1.0--1.1.sql": [
     141,
@@ -9432,8 +9428,8 @@
     16035
   ],
   "crates/gravity/abi/src/host.rs": [
-    4807,
-    9137
+    4806,
+    9136
   ],
   "crates/gravity/abi/src/key.rs": [
     1657,
@@ -10060,8 +10056,8 @@
     13289
   ],
   "crates/gravity/decompose/src/normalize/mod.rs": [
-    29824,
-    70649
+    29822,
+    70686
   ],
   "crates/gravity/decompose/src/ops/agg/dropped.rs": [
     4146,
@@ -10452,8 +10448,8 @@
     3896
   ],
   "crates/gravity/decompose/tests/normalize_rules.rs": [
-    9936,
-    53501
+    9828,
+    53432
   ],
   "crates/gravity/decompose/tests/pg_demand.rs": [
     1311,
@@ -10668,8 +10664,8 @@
     656
   ],
   "crates/gravity/driver/src/entry.rs": [
-    42082,
-    94396
+    42080,
+    94441
   ],
   "crates/gravity/driver/src/entry/post.rs": [
     1438,
@@ -10852,8 +10848,8 @@
     6855
   ],
   "crates/gravity/driver/src/node/pull.rs": [
-    10684,
-    22724
+    10584,
+    22789
   ],
   "crates/gravity/driver/src/node/raw.rs": [
     17124,
@@ -11632,8 +11628,8 @@
     2101
   ],
   "crates/gravity/exec/src/inputs/front.rs": [
-    31786,
-    84335
+    31306,
+    84034
   ],
   "crates/gravity/exec/src/inputs/genp.rs": [
     2603,
@@ -11768,8 +11764,8 @@
     101
   ],
   "crates/gravity/exec/src/ops/ctescan/proto.rs": [
-    5685,
-    16169
+    5590,
+    16099
   ],
   "crates/gravity/exec/src/ops/ctescan/raw.rs": [
     1886,
@@ -12332,8 +12328,8 @@
     2528
   ],
   "crates/gravity/exec/tests/inputs_front_census.rs": [
-    9049,
-    35338
+    8976,
+    35205
   ],
   "crates/gravity/exec/tests/inputs_front_d1103_mod.rs": [
     556,
@@ -12480,8 +12476,8 @@
     6186
   ],
   "crates/gravity/expr/src/emit/prim/datetime.rs": [
-    8983,
-    29292
+    8882,
+    28981
   ],
   "crates/gravity/expr/src/emit/row.rs": [
     933,
@@ -12588,8 +12584,8 @@
     8517
   ],
   "crates/gravity/expr/src/percode.rs": [
-    25569,
-    94816
+    25463,
+    94679
   ],
   "crates/gravity/expr/src/siphash.rs": [
     505,
@@ -13488,8 +13484,8 @@
     14359
   ],
   "crates/gravity/hosts/src/ops/window/raw.rs": [
-    11204,
-    29251
+    10897,
+    28454
   ],
   "crates/gravity/hosts/src/ops/window/store.rs": [
     7340,
@@ -14720,8 +14716,8 @@
     2978
   ],
   "crates/gravity/lint/tests/front_bake_lint.rs": [
-    3878,
-    23169
+    3864,
+    23275
   ],
   "crates/gravity/lint/tests/gravity_lint_suite.rs": [
     1183,
@@ -14752,8 +14748,8 @@
     1440
   ],
   "crates/gravity/lower/src/inputs/key.rs": [
-    35790,
-    95703
+    34821,
+    95019
   ],
   "crates/gravity/lower/src/inputs/mod.rs": [
     66,
@@ -15236,8 +15232,8 @@
     20620
   ],
   "crates/gravity/lowerv4/src/frame/frame.rs": [
-    27332,
-    102915
+    27152,
+    102796
   ],
   "crates/gravity/lowerv4/src/frame/hoist.rs": [
     3103,
@@ -15380,8 +15376,8 @@
     1592
   ],
   "crates/gravity/lowerv4/src/graph.rs": [
-    18923,
-    49192
+    18062,
+    47686
   ],
   "crates/gravity/lowerv4/src/hir.rs": [
     26917,
@@ -15436,8 +15432,8 @@
     36107
   ],
   "crates/gravity/lowerv4/src/lifetime/nestloop.rs": [
-    6037,
-    10419
+    5945,
+    10271
   ],
   "crates/gravity/lowerv4/src/lifetime/setop.rs": [
     1084,
@@ -15732,8 +15728,8 @@
     8383
   ],
   "crates/gravity/lowerv4/src/ops/agg/trans/plain.rs": [
-    5563,
-    19078
+    5556,
+    19068
   ],
   "crates/gravity/lowerv4/src/ops/agg/trans/plain_drain.rs": [
     4280,
@@ -15840,8 +15836,8 @@
     1412
   ],
   "crates/gravity/lowerv4/src/ops/ctescan/lower.rs": [
-    28428,
-    60530
+    28331,
+    60464
   ],
   "crates/gravity/lowerv4/src/ops/ctescan/mod.rs": [
     72,
@@ -15988,8 +15984,8 @@
     3179
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/drain/spool_stream.rs": [
-    7712,
-    21460
+    7678,
+    21372
   ],
   "crates/gravity/lowerv4/src/ops/hashjoin/face.rs": [
     4496,
@@ -16496,8 +16492,8 @@
     6566
   ],
   "crates/gravity/lowerv4/src/ops/nestloop/lower.rs": [
-    7656,
-    27515
+    4759,
+    17118
   ],
   "crates/gravity/lowerv4/src/ops/nestloop/mod.rs": [
     73,
@@ -17344,8 +17340,8 @@
     3381
   ],
   "crates/gravity/lowerv4/src/rerun/inner.rs": [
-    24341,
-    55977
+    22686,
+    52172
   ],
   "crates/gravity/lowerv4/src/rerun/inner_arms.rs": [
     12898,
