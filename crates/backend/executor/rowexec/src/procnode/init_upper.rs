@@ -247,6 +247,7 @@ pub(crate) fn init_lock_rows<'mcx>(
             epq_param: lr_plan.epqParam,
             subplanstates: ::mcx::PgVec::new_in(estate.es_query_cxt),
             subplan_chg: ::mcx::PgVec::new_in(estate.es_query_cxt),
+            param_subplans: ::mcx::PgVec::new_in(estate.es_query_cxt),
             fresh_subplanstates: ::mcx::PgVec::new_in(estate.es_query_cxt),
         };
         PlanStateNode::LockRows(::mcx::alloc_in(

@@ -17,6 +17,8 @@ pub struct EpqState<'mcx> {
     /// subplan cells, swapped into the parent estate for the recheck's span.
     pub subplanstates: ::mcx::PgVec<'mcx, ::executils::SubplanStateCell>,
     pub subplan_chg: ::mcx::PgVec<'mcx, ::types_nodes::bitmapset::Bitmapset<'mcx>>,
+    /// What evaluates each InitPlan parameter in the recheck (`execPlan` of its `es_param_exec_vals`).
+    pub param_subplans: ::mcx::PgVec<'mcx, Option<::executils::SubplanStateCell>>,
     /// The fresh cells above, ended by `eval_plan_qual_end`.
     pub fresh_subplanstates: ::mcx::PgVec<'mcx, ::executils::SubplanStateCell>,
 }
@@ -34,6 +36,9 @@ pub fn eval_plan_qual<'mcx>(
         estate.epq_rtsize(),
         epq.result_rti,
     );
+    let mut params = ::mcx::PgVec::new_in(estate.es_query_cxt);
+    ::mcx::pgvec_reserve(&mut params, estate.es_param_exec_vals.len())?;
+    params.extend_from_slice(&estate.es_param_exec_vals);
     if epq.recheck.is_none() {
         init_recheck_subplans(epq, estate)?;
     }
@@ -42,22 +47,30 @@ pub fn eval_plan_qual<'mcx>(
     let saved_param = estate.es_epq_param;
     estate.es_epq_active = true;
     estate.es_epq_param = epq.epq_param;
-    let mcx = estate.es_query_cxt;
-    let saved_subplans = core::mem::replace(
-        &mut estate.es_subplanstates,
-        core::mem::replace(&mut epq.subplanstates, ::mcx::PgVec::new_in(mcx)),
-    );
-    let saved_chg = core::mem::replace(
-        &mut estate.es_subplan_chg,
-        core::mem::replace(&mut epq.subplan_chg, ::mcx::PgVec::new_in(mcx)),
-    );
-    let r = eval_plan_qual_guts(epq, estate, inputslot);
-    epq.subplanstates = core::mem::replace(&mut estate.es_subplanstates, saved_subplans);
-    epq.subplan_chg = core::mem::replace(&mut estate.es_subplan_chg, saved_chg);
+    swap_subplans(epq, estate);
+    let r = eval_plan_qual_begin(epq, estate, &params)
+        .and_then(|()| eval_plan_qual_guts(epq, estate, inputslot));
+    swap_subplans(epq, estate);
+    // the parent keeps its values, and what the recheck was the first to ask of its InitPlans
+    for (i, was) in params.iter().enumerate() {
+        let now = &mut estate.es_param_exec_vals[i];
+        let link = |links: &[Option<::executils::SubplanStateCell>]| links[i].map(|c| c.0);
+        let asked = was.exec_plan && !now.exec_plan;
+        if !asked || link(&epq.param_subplans) != link(&estate.es_param_subplans) {
+            *now = *was;
+        }
+    }
     estate.es_epq_active = saved_active;
     estate.es_epq_param = saved_param;
     *subs = core::mem::replace(&mut estate.es_epq, saved_subs);
     r
+}
+
+/// The recheck's subplans in the estate for the parent's, or back.
+fn swap_subplans<'mcx>(epq: &mut EpqState<'mcx>, estate: &mut EStateData<'mcx>) {
+    core::mem::swap(&mut epq.subplanstates, &mut estate.es_subplanstates);
+    core::mem::swap(&mut epq.subplan_chg, &mut estate.es_subplan_chg);
+    core::mem::swap(&mut epq.param_subplans, &mut estate.es_param_subplans);
 }
 
 fn eval_plan_qual_guts<'mcx>(
@@ -66,8 +79,6 @@ fn eval_plan_qual_guts<'mcx>(
     inputslot: ExecSlotId,
 ) -> PgResult<Option<ExecSlotId>> {
     let mcx = estate.es_query_cxt;
-    eval_plan_qual_begin(epq, estate)?;
-
     let idx = (epq.result_rti - 1) as usize;
     let testslot = eval_plan_qual_slot(epq, estate)?;
     if testslot != inputslot {
@@ -154,6 +165,7 @@ pub(crate) fn eval_plan_qual_next<'mcx>(
 pub(crate) fn eval_plan_qual_begin<'mcx>(
     epq: &mut EpqState<'mcx>,
     estate: &mut EStateData<'mcx>,
+    params: &[::types_portal::params::ParamExecData],
 ) -> PgResult<()> {
     if let Some(recheck) = epq.recheck.as_mut() {
         let subs = estate.es_epq.as_mut().expect("EPQ state installed");
@@ -168,7 +180,10 @@ pub(crate) fn eval_plan_qual_begin<'mcx>(
         }
         return crate::execami::exec_re_scan(recheck, estate);
     }
-    eval_plan_qual_start(epq, estate)
+    let r = eval_plan_qual_start(epq, estate);
+    // the InitPlans the new states came with are evaluated already, or by the parent's own
+    estate.es_param_exec_vals.copy_from_slice(params);
+    r
 }
 
 /// `EvalPlanQualStart` (execMain.c).
@@ -201,6 +216,10 @@ fn init_recheck_subplans<'mcx>(
     epq.subplanstates = ::mcx::PgVec::new_in(mcx);
     epq.subplan_chg = ::mcx::PgVec::new_in(mcx);
     epq.fresh_subplanstates = ::mcx::PgVec::new_in(mcx);
+    epq.param_subplans = ::mcx::PgVec::new_in(mcx);
+    ::mcx::pgvec_reserve(&mut epq.param_subplans, estate.es_param_subplans.len())?;
+    epq.param_subplans
+        .extend_from_slice(&estate.es_param_subplans);
     let saved_instrument = core::mem::replace(&mut estate.es_instrument, 0);
     let r = init_recheck_subplans_guts(epq, estate);
     estate.es_instrument = saved_instrument;
@@ -227,8 +246,11 @@ fn init_recheck_subplans_guts<'mcx>(
         });
         let cell = match fresh {
             Some(subplan) => {
-                let ps = exec_init_node(Some(subplan), estate, 0)?
-                    .expect("subplans cells are plan trees");
+                // a subplan's own subplans are the recheck's too
+                swap_subplans(epq, estate);
+                let ps = exec_init_node(Some(subplan), estate, 0);
+                swap_subplans(epq, estate);
+                let ps = ps?.expect("subplans cells are plan trees");
                 let mut cell = ::mcx::alloc_in(mcx, Some(ps))?;
                 let raw: *mut Option<PlanStateNode<'_>> = &mut *cell;
                 core::mem::forget(cell);
@@ -411,6 +433,7 @@ pub fn eval_plan_qual_end<'mcx>(
     let cells = core::mem::replace(&mut epq.fresh_subplanstates, ::mcx::PgVec::new_in(mcx));
     epq.subplanstates = ::mcx::PgVec::new_in(mcx);
     epq.subplan_chg = ::mcx::PgVec::new_in(mcx);
+    epq.param_subplans = ::mcx::PgVec::new_in(mcx);
     for i in 0..cells.len() {
         // SAFETY: init_recheck_subplans created this arena cell.
         let slot = unsafe { &mut *cells[i].0.cast::<Option<PlanStateNode<'mcx>>>().as_ptr() };
@@ -434,5 +457,6 @@ pub fn eval_plan_qual_end<'mcx>(
     epq_param,
     subplanstates,
     subplan_chg,
+    param_subplans,
     fresh_subplanstates
 });

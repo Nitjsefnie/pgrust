@@ -618,3 +618,4 @@ test: lock-exists-range
 test: pulled-window-store
 test: select-by-rows
 test: write-by-rows
+test: recheck-subplans

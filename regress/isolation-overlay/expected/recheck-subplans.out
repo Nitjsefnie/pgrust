@@ -1,0 +1,96 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b1 u1 cte c1
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step cte: with c1 as materialized (select id from eb where value = 'x'), c2 as (select * from ea where id = (select id from c1) for update) select * from c2; <waiting ...>
+step c1: commit;
+step cte: <... completed>
+id|k|value
+--+-+-----
+ 1|2|a2   
+(1 row)
+
+
+starting permutation: b1 u1 sub c1
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step sub: with c2 as (select * from ea where id = (select min(id) from eb) for update) select * from c2; <waiting ...>
+step c1: commit;
+step sub: <... completed>
+id|k|value
+--+-+-----
+ 1|2|a2   
+(1 row)
+
+
+starting permutation: b1 u1 deep c1
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step deep: with c2 as (select * from ea where id = (select min(id) from eb where k = (select min(k) from eb)) for update) select * from c2; <waiting ...>
+step c1: commit;
+step deep: <... completed>
+id|k|value
+--+-+-----
+ 1|2|a2   
+(1 row)
+
+
+starting permutation: b1 u1 corr c1
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step corr: with c2 as (select * from ea where exists (select from eb where eb.k = ea.k and eb.id >= (select max(id) from eb)) for update) select * from c2 order by id;
+id|k|value
+--+-+-----
+ 2|2|b    
+(1 row)
+
+step c1: commit;
+
+starting permutation: b1 u1 join c1
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step join: select a.id, a.k, a.value, b.id, b.value from ea a cross join lateral (select * from eb where eb.k = a.k offset 0) b for update of a; <waiting ...>
+step c1: commit;
+step join: <... completed>
+id|k|value|id|value
+--+-+-----+--+-----
+ 1|2|a2   | 1|x    
+ 1|2|a2   | 2|y    
+ 1|2|a2   | 3|z    
+ 2|2|b    | 4|w    
+(4 rows)
+
+
+starting permutation: b1 u1 writes c1 seen
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step writes: with w as (update ea set value = value || 'w' where id = 1 returning id) insert into ea select 9, 9, 'n' where not exists (select from w); <waiting ...>
+step c1: commit;
+step writes: <... completed>
+step seen: select * from ea order by id;
+id|k|value
+--+-+-----
+ 1|2|a2w  
+ 2|2|b    
+(2 rows)
+
+
+starting permutation: b1 u1 written c1 seen
+step b1: begin;
+step u1: update ea set value = value || '2', k = 2 where id = 1;
+step written: with w as (update ea set value = value || 'w' where id = (select min(id) from eb) returning *) select * from w; <waiting ...>
+step c1: commit;
+step written: <... completed>
+id|k|value
+--+-+-----
+ 1|2|a2w  
+(1 row)
+
+step seen: select * from ea order by id;
+id|k|value
+--+-+-----
+ 1|2|a2w  
+ 2|2|b    
+(2 rows)
+
