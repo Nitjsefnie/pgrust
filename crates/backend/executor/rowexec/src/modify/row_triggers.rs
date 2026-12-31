@@ -271,8 +271,8 @@ impl<'mcx> ModifyNode<'mcx> {
         recheck: &[Oid],
         mut capture: Option<&TransitionCaptureState>,
     ) -> PgResult<()> {
-        // a MERGE counts both halves of a row it moves as its INSERT's and its DELETE's
-        if self.plan.operation == CmdType::CMD_UPDATE {
+        // a moved row is the UPDATE's, in a MERGE too (PostgreSQL 84b3606)
+        if self.moves() {
             if capture.is_some_and(|c| c.tcs_update_new_table) {
                 self.capture_moved(estate, id, None, Some(tid), capture)?;
             }
@@ -359,7 +359,7 @@ impl<'mcx> ModifyNode<'mcx> {
         moving: bool,
         mut capture: Option<&TransitionCaptureState>,
     ) -> PgResult<()> {
-        if moving && self.plan.operation == CmdType::CMD_UPDATE {
+        if moving && self.moves() {
             if capture.is_some_and(|c| c.tcs_update_old_table) {
                 self.capture_moved(estate, id, Some(tid), None, capture)?;
             }
