@@ -33,6 +33,15 @@ pub(super) unsafe fn payload<'a>(p: *const u8) -> Option<&'a [u8]> {
     Some(core::slice::from_raw_parts(d, n))
 }
 
+/// Whether `text` holds a zero byte: eight bytes a step, exact (no borrow reaches a byte above the first zero).
+#[inline]
+fn holds_nul(text: &[u8]) -> bool {
+    const LOW: u64 = 0x0101_0101_0101_0101;
+    let (words, rest) = text.as_chunks::<8>();
+    let zero = |w: u64| w.wrapping_sub(LOW) & !w & (LOW << 7) != 0;
+    words.iter().any(|w| zero(u64::from_ne_bytes(*w))) || rest.contains(&0)
+}
+
 /// The non-null numeric datum `v` of a row being sent, rendered into `out` when the fast path takes it (`put_numeric`).
 #[inline]
 pub(super) fn numeric_text(v: u64, out: &mut [u8]) -> Option<usize> {
@@ -55,7 +64,8 @@ pub(super) fn bytea_image<'a>(out: Datum) -> PackedVarlena<'a> {
 }
 
 /// `frame_rows` for a format with `FAST_TEXT` / `FAST_NUMERIC` columns: the block's frame bytes measured first (a text cell's payload length, a numeric's
-/// `NUM_MAX`), then written; false when a text cell is compressed or external or a numeric cell is not the fast path's (the caller sends the block
+/// `NUM_MAX`), then written; false when a text cell is compressed, external or holds a zero byte (an empty `"char"` cast to a
+/// bpchar: the output function's cstring ends there) or a numeric cell is not the fast path's (the caller sends the block
 /// row by row through the output function), `out` untouched.
 pub fn frame_rows_text(out: &mut Vec<u8>, fmt: &WireFormat, values: &[u64], isnull: &[u8], rows: usize) -> bool {
     let natts = fmt.natts as usize;
@@ -70,8 +80,8 @@ pub fn frame_rows_text(out: &mut Vec<u8>, fmt: &WireFormat, values: &[u64], isnu
                 total += 4;
             } else if kind == FAST_TEXT {
                 // SAFETY: a non-null text datum of a pushed block points at a live image (the out region's copy).
-                let Some((_, n)) = (unsafe { text_payload(values[cell] as usize as *const u8) }) else { return false };
-                total += 4 + n;
+                let Some(text) = (unsafe { payload(values[cell] as usize as *const u8) }).filter(|t| !holds_nul(t)) else { return false };
+                total += 4 + text.len();
             } else if kind == FAST_NUMERIC {
                 // SAFETY: as a text cell's: a live numeric image.
                 if unsafe { payload(values[cell] as usize as *const u8) }.and_then(num_head).is_none() {
