@@ -1,0 +1,17 @@
+Parsed test spec with 1 sessions
+
+starting permutation: upd del sel chk see
+step upd: with x as (insert into wr_t values (12, 3) returning id) update wr_e t set v = 1 from x where t.id = x.id;
+ERROR:  duplicate key value violates unique constraint "wr_t_pkey"
+step del: with x as (insert into wr_t values (12, 3) returning id) delete from wr_e t using x where t.id = x.id;
+ERROR:  duplicate key value violates unique constraint "wr_t_pkey"
+step sel: with x as (insert into wr_t values (13, 3), (12, 3) returning id) select * from wr_e t join x on t.id = x.id;
+ERROR:  duplicate key value violates unique constraint "wr_t_pkey"
+step chk: with x as (update wr_t set v = v / (v - 1) returning id) update wr_e t set v = 1 from x where t.id = x.id;
+ERROR:  division by zero
+step see: select * from wr_t order by id;
+id|v
+--+-
+12|1
+(1 row)
+
