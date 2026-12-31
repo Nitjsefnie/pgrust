@@ -90,7 +90,7 @@ pub(crate) struct Kept<'g> {
     node: i32,
     /// LEFT / ANTI (a fill): a partition with no build record still hands its kept rows on, to miss (B4a).
     fill: bool,
-    /// `drain_of` the probe's join type: its partitions' drain parts (B4c).
+    /// `drain_of` the probe's join type: its partitions' drain parts (B4c); and `READ_AGAIN`.
     drain: u64,
     /// `P'`'s virtual pipeline id (`Px::add_pass`): a drain follows it (M7-DRAIN, `Follows`).
     pass: usize,
@@ -135,9 +135,9 @@ pub(crate) fn pair<'g>(px: &mut Px<'g, '_>, q: usize, j: usize, build: usize, sl
     }
     let bits = crate::ops::hashjoin::spill::build::build_bits(px, build, q, j)?;
     let gx = px.gx;
-    let p = &gx.pipelines()[q];
+    let drain = drain | crate::ops::hashjoin::spill::raw::spent::read_again(gx, slot);
+    let (p, run) = (&gx.pipelines()[q], crate::ops::hashjoin::spill::build::arm_run(gx, q));
     let node = p.node_id;
-    let run = crate::ops::hashjoin::spill::build::arm_run(px.gx, q);
     let v = px.pass_id();
     let layout = rows_of(px, build);
     let ends = breaker_of(&p.desc).filter(|b| b.kind == gravity_abi::breaker::BreakerKind::HashBuild).map(|b| b.slot);

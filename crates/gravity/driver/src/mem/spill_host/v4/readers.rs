@@ -76,3 +76,11 @@ pub unsafe fn close(ctx: *mut Ctx, handle: usize) -> i64 {
         Ok(0)
     })
 }
+
+/// # Safety
+/// `range` of `d` is dead.
+pub unsafe fn give_inside(d: *const u8, range: core::ops::Range<usize>) {
+    if pagepool::owns(d) && range.start < range.end {
+        crate::mem::region::give_pages_inside(d.add(range.start), range.len());
+    }
+}

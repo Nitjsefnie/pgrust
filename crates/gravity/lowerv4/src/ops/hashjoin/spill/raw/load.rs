@@ -213,14 +213,14 @@ gravity_abi::host! {
     /// `2^bits` (a serial run's claim is all of them). 0; 1 when the build never spilled (no pair); -1 with the error held.
     pub(crate) unsafe fn pair_open(ctx: *mut Ctx, stream: u64, consumed: u64, bits: u64, ncons: u64) -> i64 {
         let (pp, i) = ((*(*ctx).program.ptr()).partial.ptr(), consumed as usize);
-        if let Some(m) = meta_of(ctx, consumed_at(pp, i)) {
-            if close(ctx, pp, i, m, stream, bits, true) < 0 {
-                return v4::FAILED;
-            }
+        if meta_of(ctx, consumed_at(pp, i)).is_some_and(|m| close(ctx, pp, i, m, stream, bits, true) < 0) {
+            return v4::FAILED;
         }
-        if rd::<u64>(consumed_at(pp, i), SPILLED) == 0 {
+        let d = consumed_at(pp, i);
+        if rd::<u64>(d, SPILLED) == 0 {
             return 1;
         }
+        v4::give_inside(d, split::spent::spent(d, bits, (*ctx).claim.lo));
         let (lo, hi) = ((*ctx).claim.lo, (*ctx).claim.hi.min(1 << arg_bits(bits)));
         match open_pair(ctx, stream, i, bits, ncons as usize, lo.min(hi) as u32, hi) {
             Ok(()) => 0,

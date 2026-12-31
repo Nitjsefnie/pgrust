@@ -601,7 +601,7 @@ pub mod v4 {
     use crate::{Error, Result};
 
     mod readers;
-    pub use readers::{close, open, owners, part_bytes, read};
+    pub use readers::{close, give_inside, open, owners, part_bytes, read};
 
     pub const FAILED: i64 = -1;
 

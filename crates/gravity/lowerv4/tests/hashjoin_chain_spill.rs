@@ -21,14 +21,17 @@ fn passes(name: &str, rel: &str) -> (Vec<u8>, u8) {
     let build = l.descs.pipelines.iter().filter(scans).find_map(|p| p.breaker()).expect("the relation's build").slot;
     // each partition's copy of the regions a pair pass consumes holds all of them, a drain's later joins' too
     let regions: Vec<usize> = l.descs.pipelines.iter().filter(|p| matches!(p.claims, ClaimKind::SpillPartitions { .. })).map(|p| p.consumes.len()).collect();
-    assert_eq!(copied(&common::pin_ir(&l)), regions, "the regions a partition copies");
+    let ir = common::pin_ir(&l);
+    assert_eq!(opened(&ir, 0), regions, "the regions a partition copies");
+    let drained = matches!(name, "right-numeric-spill.plan" | "drain-chain-spill.plan");
+    assert!(opened(&ir, 1).iter().all(|a| (a >> 11 & 1 == 1) == drained), "a build is kept past its probe where a drain reads it");
     (pairs, build)
 }
 
-/// The last argument of each `m7_pair_open` call of `ir`, a constant right before it.
-fn copied(ir: &str) -> Vec<usize> {
+/// The argument `back` places before the last of each `m7_pair_open` call of `ir`, a constant right before it.
+fn opened(ir: &str, back: usize) -> Vec<usize> {
     let call = |(at, _): (usize, &str)| {
-        let v = ir[at..].split(')').next().and_then(|c| c.split(' ').next_back()).expect("its arguments");
+        let v = ir[at..].split(')').next().and_then(|c| c.split(' ').nth_back(back)).expect("its arguments");
         let def = format!("({v} (const i64 ");
         ir[..at].rfind(&def).and_then(|d| ir[d + def.len()..].split(')').next()?.parse().ok()).expect("a constant")
     };

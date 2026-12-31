@@ -11,9 +11,9 @@
 #![allow(unsafe_code)]
 /// The pair pipeline's runtime: the kept rows' host, each partition's reload (`spill::load`, re-exported there).
 pub(crate) mod load;
-/// The spilling build region's runtime: the build end's host entries and the merge's spill half (spill/build.rs re-exports
-/// what the rest of the family reads).
+/// The spilling build region's runtime: the build end's host entries and the merge's spill half (spill/build.rs re-exports it).
 pub(crate) mod region;
+pub(crate) mod spent;
 use gravity_abi::{word, PtrWord, Word};
 use gravity_abi::ctx::{Ctx, Partials};
 use gravity_abi::hash::KeyHash;
