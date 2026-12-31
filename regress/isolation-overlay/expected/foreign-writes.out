@@ -1,0 +1,112 @@
+Parsed test spec with 1 sessions
+
+starting permutation: ins far upd far del far
+s1: NOTICE:  INSERT: 0 rows
+s1: NOTICE:  INSERT: 1 rows
+s1: NOTICE:  INSERT: 2 rows
+step ins: WITH t AS (INSERT INTO fw_near VALUES ('a', 1), ('b', 2), ('c', 3) RETURNING *) INSERT INTO fw_t SELECT * FROM t;
+step far: SELECT * FROM fw_far ORDER BY a, b;
+a|b
+-+-
+a|1
+b|2
+c|3
+(3 rows)
+
+s1: NOTICE:  UPDATE: 3 rows
+s1: NOTICE:  UPDATE: 4 rows
+s1: NOTICE:  UPDATE: 5 rows
+step upd: WITH t AS (UPDATE fw_near SET b = b + 10 RETURNING *) INSERT INTO fw_t SELECT * FROM t;
+step far: SELECT * FROM fw_far ORDER BY a, b;
+a| b
+-+--
+a| 1
+a|11
+b| 2
+b|12
+c| 3
+c|13
+(6 rows)
+
+s1: NOTICE:  DELETE: 6 rows
+s1: NOTICE:  DELETE: 7 rows
+s1: NOTICE:  DELETE: 8 rows
+step del: WITH t AS (DELETE FROM fw_near RETURNING *) INSERT INTO fw_t SELECT * FROM t;
+step far: SELECT * FROM fw_far ORDER BY a, b;
+a| b
+-+--
+a| 1
+a|11
+a|11
+b| 2
+b|12
+b|12
+c| 3
+c|13
+c|13
+(9 rows)
+
+
+starting permutation: ret gone part
+step ret: UPDATE fw_part SET b = b * 2 WHERE b > 1 RETURNING tableoid::regclass, *;
+tableoid |a  |b
+---------+---+-
+fw_part_f|far|4
+fw_part_f|far|6
+(2 rows)
+
+step gone: DELETE FROM fw_part WHERE b = 3 RETURNING *;
+a|b
+-+-
+(0 rows)
+
+step part: SELECT tableoid::regclass, * FROM fw_part ORDER BY a, b;
+tableoid    |a   |b
+------------+----+-
+fw_part_f   |far |4
+fw_part_f   |far |6
+fw_part_near|near|1
+(3 rows)
+
+
+starting permutation: trans tins tupd tdel tnear part
+step trans: 
+  CREATE TRIGGER t1 AFTER INSERT ON fw_part REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION fw_seen();
+  CREATE TRIGGER t2 AFTER UPDATE ON fw_part REFERENCING OLD TABLE AS o NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION fw_seen();
+  CREATE TRIGGER t3 AFTER DELETE ON fw_part REFERENCING OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION fw_seen();
+
+step tins: INSERT INTO fw_part VALUES ('far', 4);
+ERROR:  cannot collect transition tuples from child foreign tables
+step tupd: UPDATE fw_part SET b = b + 1;
+ERROR:  cannot collect transition tuples from child foreign tables
+step tdel: DELETE FROM fw_part;
+ERROR:  cannot collect transition tuples from child foreign tables
+s1: NOTICE:  INSERT on fw_part
+step tnear: INSERT INTO fw_part VALUES ('near', 5);
+step part: SELECT tableoid::regclass, * FROM fw_part ORDER BY a, b;
+tableoid    |a   |b
+------------+----+-
+fw_part_f   |far |2
+fw_part_f   |far |3
+fw_part_near|near|1
+fw_part_near|near|5
+(4 rows)
+
+
+starting permutation: trans batch tins part
+step trans: 
+  CREATE TRIGGER t1 AFTER INSERT ON fw_part REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION fw_seen();
+  CREATE TRIGGER t2 AFTER UPDATE ON fw_part REFERENCING OLD TABLE AS o NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION fw_seen();
+  CREATE TRIGGER t3 AFTER DELETE ON fw_part REFERENCING OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION fw_seen();
+
+step batch: ALTER FOREIGN TABLE fw_part_f OPTIONS (ADD batch_size '10');
+step tins: INSERT INTO fw_part VALUES ('far', 4);
+ERROR:  cannot collect transition tuples from child foreign tables
+step part: SELECT tableoid::regclass, * FROM fw_part ORDER BY a, b;
+tableoid    |a   |b
+------------+----+-
+fw_part_f   |far |2
+fw_part_f   |far |3
+fw_part_near|near|1
+(3 rows)
+

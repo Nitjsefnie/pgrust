@@ -52,7 +52,7 @@ pub fn next<'mcx>(
             return Ok(returning);
         }
     }
-    mt.flush_foreign(estate)?;
+    estate.flush_pending_foreign_inserts()?;
     // a column table takes single rows in bulk, and the triggers must see them
     for r in mt.every() {
         if ::tableam_vocab::is_pgrcolumnar_am_oid(r.rel.rd_rel.relam) {

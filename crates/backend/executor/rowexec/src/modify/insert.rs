@@ -37,7 +37,7 @@ impl<'mcx> ModifyNode<'mcx> {
         let before = self.fires(id, |t| t.trig_insert_before_row);
         if before {
             // its function may look for the rows before this one
-            self.flush_foreign(estate)?;
+            estate.flush_pending_foreign_inserts()?;
         }
         if before && !self.insert_triggers(estate, id, slot, false)? {
             return Ok(Inserted::default());

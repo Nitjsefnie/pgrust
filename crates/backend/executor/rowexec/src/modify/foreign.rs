@@ -12,10 +12,21 @@ use super::errors::internal;
 use super::init::list_at;
 use super::state::{row_mcx, ModifyNode, RelId, ResultRel, Target};
 
-/// `ri_FdwRoutine` and `ri_FdwState`.
+/// `ri_FdwRoutine` and `ri_FdwState`, which the executor's state holds: another write's triggers may read the table too.
 pub struct Foreign {
     routine: &'static FdwModifyRoutine,
-    state: Option<Box<dyn core::any::Any>>,
+    state: Option<u32>,
+}
+
+impl Foreign {
+    fn new(
+        estate: &mut EStateData<'_>,
+        routine: &'static FdwModifyRoutine,
+        state: Option<Box<dyn core::any::Any>>,
+    ) -> Foreign {
+        let state = state.map(|state| estate.register_foreign_modify(state, routine.flush));
+        Foreign { routine, state }
+    }
 }
 
 impl<'mcx> ResultRel<'mcx> {
@@ -61,7 +72,7 @@ impl<'mcx> ModifyNode<'mcx> {
             if !r.direct {
                 let routine = r.routine(estate)?;
                 let state = (routine.begin)(self.plan, r.rti, r.list, estate, eflags)?;
-                r.foreign = Some(Foreign { routine, state });
+                r.foreign = Some(Foreign::new(estate, routine, state));
             }
         }
         Ok(())
@@ -89,7 +100,7 @@ impl<'mcx> ModifyNode<'mcx> {
         let state = begin(
             self.plan, estate, &rel, root, first, returning, options, own,
         )?;
-        self.r_mut(id).foreign = Some(Foreign { routine, state });
+        self.r_mut(id).foreign = Some(Foreign::new(estate, routine, state));
         Ok(())
     }
 
@@ -128,7 +139,7 @@ impl<'mcx> ModifyNode<'mcx> {
         let Some(Foreign {
             routine,
             state: Some(state),
-        }) = r.foreign.as_mut()
+        }) = r.foreign
         else {
             return Err(internal("a foreign table without its state"));
         };
@@ -137,7 +148,19 @@ impl<'mcx> ModifyNode<'mcx> {
             CmdType::CMD_UPDATE => routine.exec_update,
             _ => routine.exec_delete,
         };
-        if !write(state.as_mut(), estate, slot, plan)? {
+        let (wrote, waits) = estate.with_foreign_modify(state, |of, estate| {
+            let wrote = write(of, estate, slot, plan)?;
+            let batch = routine.batch_size.map_or(1, |size| size(of));
+            Ok((wrote, !wrote && command == CmdType::CMD_INSERT && batch > 1))
+        })?;
+        if waits {
+            // sent with its batch, whose end is where the triggers after it would run
+            estate.register_pending_foreign_insert(state);
+            if let Err(e) = self.may_capture(id) {
+                estate.defer_foreign_insert_error(state, e);
+            }
+        }
+        if !wrote {
             return Ok(false);
         }
         let mcx = estate.es_query_cxt;
@@ -149,20 +172,9 @@ impl<'mcx> ModifyNode<'mcx> {
         Ok(true)
     }
 
-    /// `ExecPendingInserts`.
-    pub(super) fn flush_foreign(&mut self, estate: &mut EStateData<'mcx>) -> PgResult<()> {
-        for r in self.every() {
-            if let Some(Foreign {
-                routine,
-                state: Some(state),
-            }) = r.foreign.as_mut()
-            {
-                if let Some(flush) = routine.flush {
-                    flush(state.as_mut(), estate)?;
-                }
-            }
-        }
-        Ok(())
+    /// A transition table takes no row of a foreign table.
+    fn may_capture(&self, id: RelId) -> PgResult<()> {
+        ::trigger::check_foreign_transition_capture(&self.r(id).rel, self.capture.is_some())
     }
 
     /// The triggers after a row of a foreign table: they are given the row itself, as it has no address.
@@ -173,6 +185,7 @@ impl<'mcx> ModifyNode<'mcx> {
         target: Option<&Target<'mcx>>,
         new: Option<ExecSlotId>,
     ) -> PgResult<()> {
+        self.may_capture(id)?;
         let event = match (target, new) {
             (None, _) => TRIGGER_EVENT_INSERT,
             (_, Some(_)) => TRIGGER_EVENT_UPDATE,
@@ -243,12 +256,12 @@ impl<'mcx> ModifyNode<'mcx> {
 }
 
 /// `EndForeignModify`, `EndForeignInsert`.
-pub(super) fn end(r: &mut ResultRel<'_>) -> PgResult<()> {
+pub(super) fn end(r: &mut ResultRel<'_>, estate: &mut EStateData<'_>) -> PgResult<()> {
     match r.foreign.take() {
         Some(Foreign {
             routine,
             state: Some(state),
-        }) => (routine.end)(state),
+        }) => (routine.end)(estate.take_foreign_modify(state)),
         _ => Ok(()),
     }
 }

@@ -189,6 +189,7 @@ impl<'mcx> ModifyNode<'mcx> {
         if !self.fires(id, |t| t.trig_delete_before_row) {
             return Ok(Before::Write);
         }
+        estate.flush_pending_foreign_inserts()?;
         if self.r(id).is_foreign() {
             let old = self.old_foreign(estate, id, target)?;
             return Ok(match self.fire_delete(estate, id, old, false)? {
@@ -224,6 +225,7 @@ impl<'mcx> ModifyNode<'mcx> {
         if !self.fires(id, |t| t.trig_update_before_row) {
             return Ok(Before::Write);
         }
+        estate.flush_pending_foreign_inserts()?;
         if self.r(id).is_foreign() {
             self.resolve_updated(estate, id)?;
             let old = self.old_foreign(estate, id, target)?;

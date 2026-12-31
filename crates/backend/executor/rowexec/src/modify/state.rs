@@ -429,7 +429,7 @@ pub fn end<'mcx>(mt: &mut ModifyNode<'mcx>, estate: &mut EStateData<'mcx>) -> Pg
         if let Some(indexes) = r.indexes.take() {
             ::execindexing::ExecCloseIndices(indexes)?;
         }
-        super::foreign::end(r)?;
+        super::foreign::end(r, estate)?;
     }
     mt.rels.clear();
     mt.leaves.clear();
