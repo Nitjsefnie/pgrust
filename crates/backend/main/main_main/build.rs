@@ -39,11 +39,11 @@ fn main() {
         .nth(3)
         .expect("OUT_DIR has the standard cargo build layout");
 
-    // on wasm32 the memory stops 1 MiB below 4 GiB (65520 pages): the top of the address space carries the
+    // on wasm32 the memory stops 2 MiB below 4 GiB (65504 pages): the top of the address space carries the
     // statuses a host answers as a pointer back to the program (gravity_abi host::words STATUS_WINDOW), so no allocation
     // may lie there. Every build of the server binary takes it, whichever script runs cargo.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
-        println!("cargo:rustc-link-arg-bins=--max-memory=4293918720");
+        println!("cargo:rustc-link-arg-bins=--max-memory=4292870144");
     }
     // D4503: DT_RELR on the x86_64 Linux server binary, dormant; see PACK_RELATIVE_RELOCS_X86_64.
     let target_is = |var: &str, want: &str| std::env::var(var).as_deref() == Ok(want);

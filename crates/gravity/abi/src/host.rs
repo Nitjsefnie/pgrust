@@ -198,10 +198,10 @@ pub mod words {
     /// A host that answers a pointer answers its failure as one too (`ERROR as *mut u8`, `guard!(ERROR as *mut u8, ..)`),
     /// and the IR reads the word below zero as that status (a sort's open: `> 0` the run, `0` done, else the status). On
     /// wasm32 the pointer holds the status's low 32 bits; zero-extended they read as a live pointer just below 4 GiB,
-    /// and the program ran on with the failure dropped. 1 MiB holds every status a 32-bit pointer can carry whole (a
+    /// and the program ran on with the failure dropped. 2 MiB hold every status a 32-bit pointer can carry whole (a
     /// raise mask of every code: `raised((1 << raise::CODES) - 1)`); the server binary's link caps a wasm32 memory below
     /// it (main_main build.rs `--max-memory`, 4 GiB less this window), so no live pointer is in it.
-    pub const STATUS_WINDOW: u32 = 1 << 20;
+    pub const STATUS_WINDOW: u32 = 1 << 21;
 
     /// A 32-bit pointer answer's word: zero-extended, or sign-extended back to its status inside `STATUS_WINDOW`.
     #[inline(always)]
