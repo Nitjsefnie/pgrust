@@ -1,6 +1,6 @@
 //! The publish ordering law (delta v2 design §7.3-7.4), witnessed on one timeline of vfs ops and sink events:
-//! every file the publish creates is logged and finished before `PUBLISH`; the part renames, the staged renames,
-//! the manifest and `CURRENT` happen inside the record's apply, before the directory's registration; nothing is
+//! every file the publish creates is finished before `PUBLISH`; the part renames, the staged renames, the manifest's
+//! and `CURRENT`'s happen inside the record's apply, before the directory's registration; nothing is
 //! fsynced. The clog fence and the `CURRENT` pointer are pinned as before.
 
 use super::*;
@@ -168,7 +168,10 @@ fn wal_first_ordering_holds_and_clog_fence_present() {
     // Inside the apply: the part patch + rename, the staged renames, then the manifest, then CURRENT.
     let part = idx(&t, "rename tmp-7-0.pgrct -> part-0.pgrc");
     let plane = idx(&t, "rename bankstats-1.pgrcbs.tmp -> bankstats-1.pgrcbs");
-    let manifest = idx(&t, "create manifest-1.pgrcm");
+    // the manifest and CURRENT are written before the record: the apply needs no room on the disk
+    let staged = [idx(&t, "create tmp-7-538968064.pgrct"), idx(&t, "create CURRENT.tmp")];
+    assert!(staged.iter().all(|&at| at < publish), "{t:#?}");
+    let manifest = idx(&t, "rename tmp-7-538968064.pgrct -> manifest-1.pgrcm");
     let current = idx(&t, "rename CURRENT.tmp -> CURRENT");
     assert!(apply < part && part < plane && plane < manifest && manifest < current && current < applied);
     assert!(t[applied..].iter().all(|l| l == "APPLIED" || l == "REGISTERED"));

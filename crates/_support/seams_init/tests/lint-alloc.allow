@@ -167,7 +167,7 @@ reserve	crates/backend/access/pgrcolumnar/pgrc_write/src/meta_standin.rs	1
 reserve	crates/backend/access/pgrcolumnar/pgrc_write/src/par.rs	1
 reserve	crates/backend/access/pgrcolumnar/pgrc_write/src/seal.rs	2
 reserve	crates/backend/access/pgrcolumnar/pgrc_write/src/shred.rs	1
-reserve	crates/backend/access/pgrcolumnar/pgrc_write/src/wvfs.rs	1
+reserve	crates/backend/access/pgrcolumnar/pgrc_write/src/memvfs.rs	1
 # --- crates/backend/backup/backup_copy (1 sites) ---
 reserve	crates/backend/backup/backup_copy/src/lib.rs	1
 # --- crates/backend/executor/executils (5 sites) ---

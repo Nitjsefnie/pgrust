@@ -4,6 +4,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::Relaxed;
 
+use pgrc_format::dirlayout::{ROWID_FILE_NAME, SEGEXT_FILE_NAME};
+use pgrc_format::rowid::encode_rowid_file;
 use pgrc_format::spool::spool_name;
 use pgrc_format::wal::{
     encode_dir, BulkRowsRec, DirLoc, FileRefRec, FileWriteRec, InstallRec, PublishRec, ReclaimRec, RowRec, RowidReserveRec, TupleImage,
@@ -12,8 +14,9 @@ use pgrc_format::wal::{
     XLOG_PGRC_ROWID_EXTENTS, XLOG_PGRC_ROWID_RESERVE, XLOG_PGRC_ROWID_SET, XLOG_PGRC_ROW_UPDATE, XLOG_PGRC_TRUNCATE,
 };
 use pgrc_write::plan::publish_touched;
+use pgrc_write::staged::Staged;
 use pgrc_write::walsink::{Apply, FileRef, NoWal, RefSync, WalSink, WAL_INSERT_FAILED};
-use pgrc_write::wvfs::WriteVfs;
+use pgrc_write::wvfs::{RealVfs, WriteVfs};
 use pgrc_write::{WriteError, WriteResult};
 use types_core::{ProcNumber, XLogRecPtr, RM_PGRC_ID};
 use types_error::{PgError, PgResult};
@@ -80,8 +83,8 @@ impl XlogSink {
             // record in, not flushed by the sink yet, nothing unlinked; only a wait may be attached.
             let _ = injection_point::injection_point("pgrc-reclaim-after-insert");
         }
-        // a PUBLISH logged by a transaction with no xid has no commit record to flush it, and its apply moves CURRENT
-        // at once, so it is flushed before its apply, as a RECLAIM is.
+        // a PUBLISH logged by a transaction without an xid has no commit record to flush it, and its apply moves CURRENT
+        // at once, so it is flushed before its apply.
         let no_xid_publish = info == XLOG_PGRC_PUBLISH && !xact::GetTopFullTransactionIdIfAny().is_valid();
         init_small::globals::StartCriticalSection();
         // WAL before data: a RECLAIM's unlinks cannot be undone, so its record is flushed first.
@@ -403,7 +406,7 @@ pub fn log_truncate(loc: DirLoc) -> PgResult<XLogRecPtr> {
     log_dir(XLOG_PGRC_TRUNCATE, loc)
 }
 
-/// A WAL-logged table inserts `ROWID_RESERVE`, then writes its `rowid` file and queues the file's sync, all under
+/// A WAL-logged table inserts `ROWID_RESERVE`, then writes `rowid` and queues the file's sync, all under
 /// `DELAY_CHKPT_START`: a checkpoint whose redo pointer follows the record syncs the file, and one before it replays the record.
 pub fn log_rowid_reserve(rel: &RelationData<'_>, dir: &str, high: u64) -> PgResult<()> {
     log_rowid_mark(rel, dir, high, XLOG_PGRC_ROWID_RESERVE)
@@ -411,18 +414,25 @@ pub fn log_rowid_reserve(rel: &RelationData<'_>, dir: &str, high: u64) -> PgResu
 
 fn log_rowid_mark(rel: &RelationData<'_>, dir: &str, high: u64, op: u8) -> PgResult<()> {
     let loc = crate::dir_loc(rel.rd_locator.get());
-    let write = || pgrc_am::rowid_alloc::write_file(&mut pgrc_write::wvfs::RealVfs, dir, high).map_err(pgrc_am::write_error);
-    let name = || [pgrc_format::dirlayout::ROWID_FILE_NAME.to_string()];
     if !relation_needs_wal(rel) {
-        write()?;
-        return unlogged_or_minimal_sync(rel, loc, name());
+        pgrc_am::rowid_alloc::write_file(&mut RealVfs, dir, high).map_err(pgrc_am::write_error)?;
+        return unlogged_or_minimal_sync(rel, loc, [ROWID_FILE_NAME.to_string()]);
     }
     let mut b = Vec::with_capacity(pgrc_format::wal::DIR_LOC_LEN + 8);
     RowidReserveRec { dir: loc, high }.encode(&mut b);
+    log_over(loc, dir, ROWID_FILE_NAME, op, &b, &encode_rowid_file(high))
+}
+
+/// Writes `name`, its room taken before the record.
+fn log_over(loc: DirLoc, dir: &str, name: &str, op: u8, rec: &[u8], image: &[u8]) -> PgResult<()> {
+    let mut file = Staged::over(&mut RealVfs, format!("{dir}/{name}"), image).map_err(pgrc_am::write_error)?;
     let _delay = DelayChkpt::start();
-    insert(op, &[&b])?;
+    if let Err(e) = insert(op, &[rec]) {
+        file.undo(&mut RealVfs);
+        return Err(e);
+    }
     init_small::globals::StartCriticalSection();
-    let critical = write().and_then(|()| crate::sync::register(loc, name()));
+    let critical = file.put(&mut RealVfs).map_err(pgrc_am::write_error).and_then(|()| crate::sync::register(loc, [name.to_string()]));
     if let Err(err) = &critical {
         elog::panic_on_crit_section_escape(err);
     }
@@ -446,24 +456,14 @@ pub fn log_rowid_set(rel: &RelationData<'_>, dir: &str, high: u64) -> PgResult<(
 
 pub fn log_rowid_extents(rel: &RelationData<'_>, dir: &str, image: &[u8]) -> PgResult<()> {
     let loc = crate::dir_loc(rel.rd_locator.get());
-    let write = || pgrc_am::rowid_alloc::write_segext(&mut pgrc_write::wvfs::RealVfs, dir, image).map_err(pgrc_am::write_error);
-    let name = || [pgrc_format::dirlayout::SEGEXT_FILE_NAME.to_string()];
     if !relation_needs_wal(rel) {
-        write()?;
-        return unlogged_or_minimal_sync(rel, loc, name());
+        pgrc_am::rowid_alloc::write_segext(&mut RealVfs, dir, image).map_err(pgrc_am::write_error)?;
+        return unlogged_or_minimal_sync(rel, loc, [SEGEXT_FILE_NAME.to_string()]);
     }
     let mut b = ::mcx::stdvec::try_vec(pgrc_format::wal::DIR_LOC_LEN + image.len(), "pgrc rowid extents WAL")?;
     loc.encode_into(&mut b);
     b.extend_from_slice(image);
-    let _delay = DelayChkpt::start();
-    insert(XLOG_PGRC_ROWID_EXTENTS, &[&b])?;
-    init_small::globals::StartCriticalSection();
-    let critical = write().and_then(|()| crate::sync::register(loc, name()));
-    if let Err(err) = &critical {
-        elog::panic_on_crit_section_escape(err);
-    }
-    init_small::globals::EndCriticalSection();
-    critical
+    log_over(loc, dir, SEGEXT_FILE_NAME, XLOG_PGRC_ROWID_EXTENTS, &b, image)
 }
 
 fn format_error(e: pgrc_format::FormatError) -> Box<PgError> {

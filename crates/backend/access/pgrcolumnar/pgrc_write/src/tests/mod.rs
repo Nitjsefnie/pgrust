@@ -25,6 +25,7 @@ mod dict_inherit;
 mod dict_tests;
 mod fold_fusion;
 mod freeze_tests;
+mod full_disk;
 mod genid;
 mod idburn;
 mod election;

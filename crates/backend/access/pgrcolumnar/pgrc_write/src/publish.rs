@@ -5,9 +5,9 @@
 //! [`publish_parts`] builds a [`PublishPlan`] over the base generation, stages the stats runs its stats plan writes
 //! (P-1: `crate::stats`; bounded by the merge policy, none for most publishes), the stats plane (an empty base only)
 //! and the Stats companions through the table's [`LoggedVfs`] (each a logged file, finished by `file_done`), then
-//! logs one `PUBLISH` whose apply closure — [`crate::plan::apply_planned`], redo's [`crate::plan::apply_publish`] over
-//! the image the plan encoded — patches and renames the parts, renames the staged files, writes `manifest-<gen>` (its
-//! `EXT_STATS` names the root run) and repoints `CURRENT`.
+//! writes the next `manifest-<gen>` (its `EXT_STATS` names the root run) and `CURRENT` under temporary names and logs one
+//! `PUBLISH` ([`crate::plan::log_planned`], redo's [`crate::plan::apply_publish`]) whose apply closure patches and renames
+//! the parts and renames the staged files, these two last.
 //! Nothing is fsynced here: the checkpointer syncs the registered directory, and redo rebuilds anything a crash lost.
 //! The caller's commit record makes the generation effective.
 //!
@@ -43,7 +43,7 @@ use pgrc_format::FormatError;
 
 pub use crate::effective::{effective_base, effective_manifest};
 use crate::effective::{read_manifest, without_current};
-use crate::plan::{apply_planned, PlanBuilder, PublishPlan};
+use crate::plan::{log_planned, PlanBuilder, PublishPlan};
 use crate::seal::{PartSpec, SealedPart};
 use crate::stats::{self, ident_of, FullTest, PartStats, Run, StatsState, LOOSE_MAX, SMALL_RUNS_MAX};
 use crate::walsink::{LoggedVfs, WalSink};
@@ -636,6 +636,8 @@ const FILE_TMP_SEQ: u32 = 0x2000_0000;
 /// SORTRUNS-E0 L2: the temp sequence space of a run job's staged files (`TableWriter::write_file`: the run's reverse),
 /// inside [`FILE_TMP_SEQ`]'s.
 pub const RUN_FILE_TMP_SEQ: u32 = FILE_TMP_SEQ | 0x0010_0000;
+/// The manifest's, inside [`FILE_TMP_SEQ`]'s too.
+const MANIFEST_TMP_SEQ: u32 = FILE_TMP_SEQ | 0x0020_0000;
 
 /// SORTRUNS-E0 L2, DV carry ([`publish_runs`]): given the publish's base, the ordinals of each member slot whose rows
 /// its inputs' DVs marked since the job read them.
@@ -1354,7 +1356,7 @@ fn publish_with_files(
     let (rec, manifest, bytes) = plan.into_parts();
     let pointer = CommitPointer::new(gen, bytes.len() as u64, rec.manifest_crc);
     let base = base.as_deref();
-    sink.publish(&rec, &mut || apply_planned(&mut *vfs, dir, base, &rec, &bytes))?;
+    log_planned(vfs, sink, dir, base, &rec, &bytes, &pgrc_format::dirlayout::temp_file_name(fxid, MANIFEST_TMP_SEQ))?;
     let mut enc = Vec::new();
     let rec_bytes = rec.encode(&mut enc).map_or(0, |()| enc.len() as u64);
     // the `births` column (its name kept for the scripts that read the counters by position): the row-ID directory's

@@ -1,17 +1,18 @@
 //! The publish plan and the file operations the primary and redo share (design §7.4, §7.6): one `apply_*` per record.
 
-use pgrc_format::dirlayout::{manifest_file_name, part_file_name, CURRENT_FILE_NAME, CURRENT_TMP_FILE_NAME};
+use pgrc_format::dirlayout::{manifest_file_name, part_file_name, CURRENT_FILE_NAME};
 use pgrc_format::class::ColSchema;
 use pgrc_format::ident::schema_fingerprint;
-use pgrc_format::manifest::{entries_of, has_tag, schemas, with_schemas, CommitPointer, Manifest, ManifestHeader, PartRecord, SchemaEntry, EXT_SCHEMAS, MANIFESTF_SCHEMAS, MANIFEST_MAGIC};
+use pgrc_format::manifest::{entries_of, has_tag, schemas, with_schemas, Manifest, ManifestHeader, PartRecord, SchemaEntry, EXT_SCHEMAS, MANIFESTF_SCHEMAS, MANIFEST_MAGIC};
 use pgrc_format::part::{FooterFixed, PartHeader, FOOTER_FIXED_LEN, PART_HEADER_LEN};
 use pgrc_format::spool::MaskedCrc;
 use pgrc_format::wal::{DirLoc, FileRefRec, InstallRec, PartInstall, PublishKind, PublishRec, ReclaimRec};
-use pgrc_format::wire::crc32c;
 use pgrc_format::{FormatError, FORMAT_VERSION};
 
 pub use crate::effective::read_manifest;
 use crate::seal::{PartSpec, SealedPart};
+use crate::staged::{check_image, pointer_bytes, stage_pointer, write_pointer, Staged};
+use crate::walsink::WalSink;
 use crate::wvfs::WriteVfs;
 use crate::{WriteError, WriteResult};
 
@@ -39,7 +40,7 @@ pub(crate) fn is_enoent(e: &WriteError) -> bool {
 pub struct PublishPlan {
     pub rec: PublishRec,
     pub manifest: Manifest,
-    /// `manifest`'s file image (encoded once for the record's crc; the publisher writes it: [`apply_planned`]).
+    /// `manifest`'s file image (encoded once for the record's crc; the publisher writes it: [`log_planned`]).
     bytes: Vec<u8>,
 }
 
@@ -346,7 +347,7 @@ fn schemas_ext(base: Option<&Manifest>, fp: u64, installs: &[PartInstall], descr
     Ok(with_schemas(&ext, &entries)?)
 }
 
-fn trailing_crc(manifest_bytes: &[u8]) -> u32 {
+pub(crate) fn trailing_crc(manifest_bytes: &[u8]) -> u32 {
     pgrc_format::sections::manifest_crc(manifest_bytes)
 }
 
@@ -401,24 +402,6 @@ pub fn publish_touched(rec: &PublishRec) -> Vec<String> {
     v.push(manifest_file_name(rec.header.gen));
     v.push(CURRENT_FILE_NAME.to_string());
     v
-}
-
-fn write_whole(vfs: &mut dyn WriteVfs, p: &str, bytes: &[u8]) -> WriteResult<()> {
-    let fd = vfs.create_rw(p)?;
-    vfs.pwrite_at(&fd, 0, bytes)?;
-    vfs.close_file(fd)
-}
-
-/// Point `CURRENT` at `header`'s generation (its manifest image is `mbytes`), through `CURRENT.tmp` and a rename.
-pub fn write_current(vfs: &mut dyn WriteVfs, dir: &str, header: &ManifestHeader, mbytes: &[u8]) -> WriteResult<()> {
-    write_pointer(vfs, dir, header, mbytes.len() as u64, crc32c(&mbytes[..mbytes.len() - 4]))
-}
-
-/// Point `CURRENT` at `header`'s generation, through `CURRENT.tmp` and a rename.
-fn write_pointer(vfs: &mut dyn WriteVfs, dir: &str, header: &ManifestHeader, len: u64, crc: u32) -> WriteResult<()> {
-    let tmp = path(dir, CURRENT_TMP_FILE_NAME);
-    write_whole(vfs, &tmp, &CommitPointer::new(header.gen, len, crc).encode_by(header.publisher_fxid))?;
-    vfs.rename_path(&tmp, &path(dir, CURRENT_FILE_NAME))
 }
 
 /// Whether the file at `p` is this install's part: its footer is the sealed image, patched or not. A tmp name
@@ -505,30 +488,55 @@ pub fn apply_publish(
 
 /// [`apply_publish`] by the publisher, which holds the image its plan encoded ([`PublishPlan::into_parts`]): the
 /// manifest is not rebuilt from the base and the record (P-1 L4a: one encode per publish). Redo rebuilds it; debug
-/// builds check here that the rebuild is this image.
-pub fn apply_planned(vfs: &mut dyn WriteVfs, dir: &str, base: Option<&Manifest>, rec: &PublishRec, bytes: &[u8]) -> WriteResult<()> {
+/// builds check here that the rebuild is this image. The manifest and `CURRENT` are on the disk as `tmp` and
+/// `CURRENT.tmp` before the record is: its apply patches and renames, and needs no room.
+pub fn log_planned(vfs: &mut dyn WriteVfs, sink: &mut dyn WalSink, dir: &str, base: Option<&Manifest>, rec: &PublishRec, bytes: &[u8], tmp: &str) -> WriteResult<()> {
     debug_assert!(try_manifest_of(base, rec)?.encode() == bytes, "redo's rebuild of the manifest is the plan's image");
-    apply_image(vfs, dir, rec, bytes, ApplyMode::Primary)
+    check_image(rec, bytes)?;
+    let pointer = pointer_bytes(&rec.header, bytes.len() as u64, rec.manifest_crc);
+    let mut manifest = Staged::whole(vfs, path(dir, tmp), path(dir, &manifest_file_name(rec.header.gen)), bytes)?;
+    let mut current = match stage_pointer(vfs, dir, &pointer) {
+        Ok(c) => c,
+        Err(e) => {
+            manifest.undo(vfs);
+            return Err(e);
+        }
+    };
+    let logged = sink.publish(rec, &mut || {
+        apply_files(vfs, dir, rec, ApplyMode::Primary)?;
+        manifest.put(vfs)?;
+        current.put(vfs)
+    });
+    if logged.is_err() {
+        manifest.undo(vfs);
+        current.undo(vfs);
+    }
+    logged
 }
 
 /// Install the parts, apply the renames, write the manifest image `bytes` (its crc the record's) and point `CURRENT`.
 fn apply_image(vfs: &mut dyn WriteVfs, dir: &str, rec: &PublishRec, bytes: &[u8], mode: ApplyMode) -> WriteResult<()> {
-    if trailing_crc(bytes) != rec.manifest_crc {
-        return Err(WriteError::Format(FormatError::Corrupt { at: "PUBLISH manifest crc" }));
-    }
+    check_image(rec, bytes)?;
     if mode == ApplyMode::Redo {
         prefetch_installs(vfs, dir, rec);
     }
+    apply_files(vfs, dir, rec, mode)?;
+    let fd = vfs.create_rw(&path(dir, &manifest_file_name(rec.header.gen)))?;
+    vfs.pwrite_at(&fd, 0, bytes)?;
+    vfs.close_file(fd)?;
+    // the image's trailing crc was checked against the record's: `CURRENT` takes that crc (P-1 L4a: not a second pass
+    // over the manifest)
+    write_pointer(vfs, dir, &rec.header, bytes.len() as u64, rec.manifest_crc)
+}
+
+fn apply_files(vfs: &mut dyn WriteVfs, dir: &str, rec: &PublishRec, mode: ApplyMode) -> WriteResult<()> {
     for i in &rec.installs {
         apply_part_install(vfs, dir, i, mode)?;
     }
     for (from, to) in &rec.renames {
         apply_rename(vfs, dir, from, to, mode)?;
     }
-    write_whole(vfs, &path(dir, &manifest_file_name(rec.header.gen)), bytes)?;
-    // the image's trailing crc was checked against the record's: `CURRENT` takes that crc (P-1 L4a: not a second pass
-    // over the manifest)
-    write_pointer(vfs, dir, &rec.header, bytes.len() as u64, rec.manifest_crc)
+    Ok(())
 }
 
 /// Redo of `PUBLISH`: the base generation is read back from the directory. `None` when it is gone, which is legal

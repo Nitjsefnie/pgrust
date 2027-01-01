@@ -12,7 +12,7 @@ use pgrc_format::sidecar::SidecarKind;
 use pgrc_format::wire::crc32c;
 
 use crate::effective::{read_manifest, recovered_manifest};
-use crate::plan::write_current;
+use crate::staged::write_current;
 use crate::publish::{TxnProbe, TxnVerdict};
 use crate::walsink::WalSink;
 use crate::wvfs::WriteVfs;
