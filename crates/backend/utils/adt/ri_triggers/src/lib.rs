@@ -29,6 +29,8 @@ use types_trigger::{
 };
 use types_tuple::HeapTupleData;
 
+mod initial_check;
+
 const RI_MAX_NUMKEYS: usize = INDEX_MAX_KEYS as usize;
 const RI_PLAN_CHECK_LOOKUPPK: i32 = 1;
 const RI_PLAN_CHECK_LOOKUPPK_FROM_PK: i32 = 2;
@@ -1045,70 +1047,6 @@ fn ri_Check_Pk_Match<'mcx>(
     Ok(found)
 }
 
-// ExecCheckOneRelPerms over an RTE whose selectedCols are the key columns:
-// table-level SELECT, else SELECT on every key column.
-fn ri_initial_check_select_ok(rel: &Relation<'_>, attnums: &[i16], userid: Oid) -> PgResult<bool> {
-    let select = types_nodes::parsenodes::ACL_SELECT;
-    if aclchk_seams::pg_class_aclcheck_ext::call(rel.rd_id, userid, select)?.0 == ACLCHECK_OK {
-        return Ok(true);
-    }
-    for &attnum in attnums {
-        if aclchk_seams::pg_attribute_aclcheck::call(rel.rd_id, attnum, userid, select)?
-            != ACLCHECK_OK
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn ri_initial_check_allowed(
-    pk_rel: &Relation<'_>,
-    fk_rel: &Relation<'_>,
-    riinfo: &RiConstraintInfo,
-) -> PgResult<bool> {
-    let userid = miscinit::GetUserId();
-    if !ri_initial_check_select_ok(pk_rel, &riinfo.pk_attnums[..riinfo.nkeys], userid)? {
-        return Ok(false);
-    }
-    if !ri_initial_check_select_ok(fk_rel, &riinfo.fk_attnums[..riinfo.nkeys], userid)? {
-        return Ok(false);
-    }
-    if aclchk_seams::has_bypassrls_privilege::call(userid)? {
-        return Ok(true);
-    }
-    let pk_owner = aclchk_seams::object_ownercheck::call(
-        RELATION_RELATION_ID,
-        pk_rel.rd_id,
-        userid,
-    )?;
-    let fk_owner = aclchk_seams::object_ownercheck::call(
-        RELATION_RELATION_ID,
-        fk_rel.rd_id,
-        userid,
-    )?;
-    if ri_rls_owner_blocks(
-        false,
-        pk_rel.rd_rel.relrowsecurity,
-        pk_owner,
-        fk_rel.rd_rel.relrowsecurity,
-        fk_owner,
-    ) {
-        return Ok(false);
-    }
-    Ok(true)
-}
-
-fn ri_rls_owner_blocks(
-    bypassrls: bool,
-    pk_rls: bool,
-    pk_owner: bool,
-    fk_rls: bool,
-    fk_owner: bool,
-) -> bool {
-    !bypassrls && ((pk_rls && !pk_owner) || (fk_rls && !fk_owner))
-}
-
 // RI_Initial_Check (ri_triggers.c): whole-table validation for ALTER TABLE
 // ADD FOREIGN KEY. False = caller falls back to the per-row trigger method.
 pub fn RI_Initial_Check<'mcx>(
@@ -1119,8 +1057,11 @@ pub fn RI_Initial_Check<'mcx>(
 ) -> PgResult<bool> {
     let riinfo = ri_FetchConstraintInfo(trigger, fk_rel, false)?;
 
-    if !ri_initial_check_allowed(pk_rel, fk_rel, &riinfo)? {
+    if !initial_check::allowed(pk_rel, fk_rel, &riinfo)? {
         return Ok(false);
+    }
+    if initial_check::no_blocks(fk_rel)? {
+        return Ok(true);
     }
 
     let mut querybuf = PgString::new_in(mcx);

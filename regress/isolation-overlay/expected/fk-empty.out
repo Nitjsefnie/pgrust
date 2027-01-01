@@ -1,0 +1,38 @@
+Parsed test spec with 1 sessions
+
+starting permutation: empty checks heap deleted columns parts same end
+step empty: 
+ BEGIN;
+ ALTER TABLE fke_e ADD CONSTRAINT fke_e_r FOREIGN KEY (r) REFERENCES fke_p;
+ SELECT count(*) AS index_opened FROM pg_locks WHERE relation = 'fke_e_i'::regclass;
+ COMMIT;
+ SELECT convalidated FROM pg_constraint WHERE conname = 'fke_e_r';
+
+index_opened
+------------
+           0
+(1 row)
+
+convalidated
+------------
+t           
+(1 row)
+
+step checks: INSERT INTO fke_e VALUES (2);
+ERROR:  insert or update on table "fke_e" violates foreign key constraint "fke_e_r"
+step heap: ALTER TABLE fke_h ADD CONSTRAINT fke_h_r FOREIGN KEY (r) REFERENCES fke_p;
+ERROR:  insert or update on table "fke_h" violates foreign key constraint "fke_h_r"
+step deleted: DELETE FROM fke_h; ALTER TABLE fke_h ADD CONSTRAINT fke_h_r FOREIGN KEY (r) REFERENCES fke_p;
+step columns: ALTER TABLE fke_c ADD CONSTRAINT fke_c_r FOREIGN KEY (r) REFERENCES fke_p;
+ERROR:  insert or update on table "fke_c" violates foreign key constraint "fke_c_r"
+step parts: ALTER TABLE fke_t ADD CONSTRAINT fke_t_r FOREIGN KEY (r) REFERENCES fke_p;
+ERROR:  insert or update on table "fke_t2" violates foreign key constraint "fke_t_r"
+step same: 
+ BEGIN;
+ CREATE TEMP TABLE fke_n (r int);
+ INSERT INTO fke_n VALUES (2);
+ CREATE TEMP TABLE fke_q (id int PRIMARY KEY);
+ ALTER TABLE fke_n ADD FOREIGN KEY (r) REFERENCES fke_q;
+
+ERROR:  insert or update on table "fke_n" violates foreign key constraint "fke_n_r_fkey"
+step end: ROLLBACK;

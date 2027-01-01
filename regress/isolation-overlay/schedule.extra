@@ -640,3 +640,4 @@ test: window-equal-calls
 test: epq-kept-inner
 test: insert-error-order
 test: foreign-writes
+test: fk-empty

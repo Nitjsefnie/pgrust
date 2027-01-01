@@ -2,6 +2,7 @@
 // regression these pin: without the callback, ALTER TABLE ... RENAME CONSTRAINT
 // left the pre-rename conname in the constraint cache and every later violation
 // in the session named a constraint that no longer existed.
+use super::initial_check::ri_rls_owner_blocks;
 use super::*;
 
 fn stub_info(constraint_oid: Oid, root: Oid, oid_hv: u32, root_hv: u32) -> RiConstraintInfo {
