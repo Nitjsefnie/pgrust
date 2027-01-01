@@ -25,7 +25,7 @@ use crate::ops::modifytable::index_maint::{IndexMaint, IndexRecipe};
 use crate::ops::modifytable::trigger::{Bound, StmtOf, TriggerHost};
 use crate::ops::modifytable::trigger_stmt::{MergeOps, StmtTriggers};
 use std::cell::RefCell;
-use crate::ops::modifytable::trigger_before::Pre;
+use crate::ops::modifytable::trigger_before::{insert_row, Pre};
 use crate::ops::modifytable::write_constraints::{ModifiedCols, WriteConstraints};
 
 use crate::ops::modifytable::write_partition::PartitionCheck;
@@ -1053,10 +1053,8 @@ impl WriteHost {
                     return self.row_end(mcx, heap, n, Outcome::Done);
                 }
                 let tid = if tableam_vocab::TableAm::of(heap) == Some(tableam_vocab::TableAm::Heap) {
-                    let mut tup = heaptuple::heap_form_row(mcx, &heap.rd_att, &self.values[..n], &self.nulls[..n])?;
-                    heapam::heap_insert(heap, tup.as_tuple_mut(), self.cid, 0, None)?;
-                    self.sys.from_tuple(tup.as_tuple(), heap.rd_id);
-                    tup.as_tuple().t_self
+                    let own = self.triggers.as_mut().filter(|_| self.generated.written().is_none()).and_then(|t| t.before.as_mut()?.tuple());
+                    insert_row(own, mcx, heap, self.cid, &self.values[..n], &self.nulls[..n], &mut self.sys)?
                 } else {
                     let tid = self.insert_via_am(mcx, heap, n)?;
                     self.sys.from_slot(self.slot.as_ref().expect("the leaf's slot"), heap.rd_id)?;

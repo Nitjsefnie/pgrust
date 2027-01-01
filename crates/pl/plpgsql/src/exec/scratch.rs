@@ -1,17 +1,18 @@
-//! A call's evaluation scratch and values' context, kept for the next call of the same statement.
+//! A call's evaluation scratch, values' context and variables' array, kept for the next call of the same statement.
 use core::cell::Cell;
 use core::mem::ManuallyDrop;
 use std::thread::LocalKey;
 
 use memledger::charge::{context, Owner};
 
-use super::Ctx;
+use super::{Ctx, DatumVal};
 
 type Spare = Cell<Option<(Owner, Ctx)>>;
 
 thread_local! {
     static SPARE: Spare = const { Cell::new(None) };
     static VALUES: Spare = const { Cell::new(None) };
+    static DATUMS: Cell<Option<(Owner, Vec<DatumVal>)>> = const { Cell::new(None) };
 }
 
 pub(super) struct Scratch {
@@ -62,9 +63,58 @@ impl Drop for Scratch {
     }
 }
 
+/// The variables of one call, emptied at its end.
+pub struct Datums {
+    vals: Vec<DatumVal>,
+    owner: Owner,
+}
+
+impl Datums {
+    pub(super) fn of(n: usize) -> types_error::PgResult<Datums> {
+        let owner = context().0;
+        let mut vals = match DATUMS.take() {
+            Some((o, v)) if o == owner => v,
+            _ => Vec::new(),
+        };
+        if vals.capacity() < n {
+            vals = ::mcx::std_vec_with_capacity("plpgsql", n)?;
+        }
+        Ok(Datums { vals, owner })
+    }
+
+    #[inline]
+    pub(super) fn push(&mut self, v: DatumVal) {
+        self.vals.push(v);
+    }
+}
+
+impl core::ops::Deref for Datums {
+    type Target = [DatumVal];
+    #[inline]
+    fn deref(&self) -> &[DatumVal] {
+        &self.vals
+    }
+}
+
+impl core::ops::DerefMut for Datums {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [DatumVal] {
+        &mut self.vals
+    }
+}
+
+impl Drop for Datums {
+    fn drop(&mut self) {
+        let mut vals = core::mem::take(&mut self.vals);
+        vals.clear();
+        let _ = DATUMS.try_with(|s| s.set(Some((self.owner, vals))));
+    }
+}
+
 pub(super) fn release() {
     SPARE.take();
     VALUES.take();
+    DATUMS.take();
 }
 
 #[cfg(test)]
@@ -91,5 +141,20 @@ mod tests {
         let again = Scratch::take();
         assert_eq!(at, core::ptr::from_ref(again.mcx().context()));
         assert_eq!(again.mcx().context().used(), 0);
+    }
+    #[test]
+    fn a_calls_variables_leave_their_room_to_the_next() {
+        release();
+        let mut first = Datums::of(3).unwrap();
+        (0..3).for_each(|_| first.push(DatumVal::Rec(None)));
+        let at = first.as_ptr();
+        let nested = Datums::of(3).unwrap();
+        assert_ne!(at, nested.as_ptr(), "a nested call has its own");
+        drop(nested);
+        drop(first);
+        let again = Datums::of(2).unwrap();
+        assert_eq!((again.as_ptr(), again.len()), (at, 0));
+        drop(again);
+        assert!(Datums::of(9).unwrap().vals.capacity() >= 9);
     }
 }

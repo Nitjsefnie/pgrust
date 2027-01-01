@@ -2112,7 +2112,7 @@ fn plpgsql_exec_trigger(
     // is: unchanged out-of-line fields keep their TOAST pointers, which
     // heap_update then reuses.
     let out_mcx = fcinfo.result_mcx();
-    let tup = heaptuple::heap_form_tuple(out_mcx, &tupdesc, values, nulls)?;
+    let tup = heaptuple::heap_form_row(out_mcx, &tupdesc, values, nulls)?;
     let (img, t_len) = (tup.header_ptr(), tup.t_len);
     core::mem::forget(tup);
     rows.keep_of(&mut estate, Some(rv));

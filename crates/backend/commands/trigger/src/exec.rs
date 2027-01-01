@@ -557,32 +557,8 @@ fn insert_row_triggers<'mcx>(
             None => return Ok(false),
             Some(p) if p == cur_nn => {}
             Some(p) => {
-                // SAFETY: the trigger's returned tuple, live in the per-call
-                // context; copied into the slot before reuse.
-                let returned = unsafe { p.as_ref() };
-                let nulled = check_modified_virtual_generated(per_tuple_mcx, rel, returned)?;
-                let returned = nulled.as_ref().map_or(returned, |t| t.as_tuple());
-                let img = unsafe {
-                    core::slice::from_raw_parts(returned.header_ptr(), returned.t_len as usize)
-                };
-                // The per-tuple copy the slot consumes within this row cycle
-                // (nodeModifyTable's row_mcx shape; C stores the trigger's own
-                // per-tuple tuple without copying): a heap slot copies it into
-                // `mcx` as its owned tuple, a virtual slot deforms it.
-                let mut buf = mcx::vec_with_capacity_in(per_tuple_mcx, img.len())?;
-                mcx::vec_append_bytes(&mut buf, img).map_err(|_| per_tuple_mcx.oom(img.len()))?;
-                let ptr = buf.as_ptr();
-                core::mem::forget(buf);
-                // SAFETY: fresh per-tuple copy of the returned image.
-                let copy = unsafe {
-                    HeapTupleData::from_raw_parts(
-                        ptr,
-                        returned.t_len,
-                        returned.t_self,
-                        returned.t_tableOid,
-                    )
-                };
-                exectuples::exec_force_store_heap_tuple(copy, slot, mcx)?;
+                // SAFETY: the trigger's returned tuple, live in the per-call context.
+                crate::row::store_returned_tuple(mcx, per_tuple_mcx, rel, unsafe { p.as_ref() }, slot)?;
                 // trigger.c:2527-2536: after a cloned trigger replaced the
                 // tuple, the row may no longer fit the partition it was
                 // routed to (or COPYed into directly). ExecPartitionCheck

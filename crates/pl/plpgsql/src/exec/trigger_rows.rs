@@ -131,8 +131,12 @@ impl TriggerRows {
 
     /// The records of a call that is over, with the one it returned.
     pub fn keep_of(&mut self, estate: &mut Estate<'_>, returned: Option<RecValue>) {
-        let held = [estate.func.new_varno, estate.func.old_varno].map(|v| estate.take_rec(v));
-        for rv in held.into_iter().chain([returned]).flatten() {
+        for v in [estate.func.new_varno, estate.func.old_varno] {
+            if let Some(rv) = estate.take_rec(v) {
+                self.keep(rv);
+            }
+        }
+        if let Some(rv) = returned {
             self.keep(rv);
         }
     }
@@ -150,7 +154,13 @@ impl TriggerRows {
         rv.empty = true;
         rv.fvalue_valid = false;
         // a blessed copy would lie in the call's own memory
-        rv.src_desc = Some(self.src_desc.clone());
+        if !rv
+            .src_desc
+            .as_ref()
+            .is_some_and(|d| Rc::ptr_eq(d, &self.src_desc))
+        {
+            rv.src_desc = Some(self.src_desc.clone());
+        }
         self.rows.push(rv);
     }
 }

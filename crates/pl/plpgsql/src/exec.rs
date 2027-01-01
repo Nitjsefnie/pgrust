@@ -1365,7 +1365,7 @@ pub struct RsiSnapshot {
 
 pub struct Estate<'a> {
     pub func: &'a PlFunction,
-    pub datums: Vec<DatumVal>,
+    pub datums: scratch::Datums,
     pub retval: Datum,
     // The calling assignment adopts this function's array result: RETURN of
     // an array variable hands its R/W object over instead of flattening.
@@ -1615,7 +1615,7 @@ impl<'mcx> nodes_core::NodeWalker<'mcx> for ExpandedReaderParams<'_> {
 
 impl<'a> Estate<'a> {
     pub fn new(func: &'a PlFunction, readonly_func: bool, atomic: bool) -> PgResult<Estate<'a>> {
-        let mut datums = ::mcx::std_vec_with_capacity("plpgsql", func.datums.len())?;
+        let mut datums = scratch::Datums::of(func.datums.len())?;
         for d in &func.datums {
             datums.push(match d {
                 PlDatum::Var(_) => {

@@ -35,8 +35,8 @@ fn fetch_raw<'mcx, 'r>(
     )
 }
 
-/// `ExecForceStoreHeapTuple`, by a copy in `row_mcx`.
-fn store_returned_tuple<'mcx>(
+/// `ExecForceStoreHeapTuple`, by a copy in `row_mcx` where the slot makes none.
+pub(crate) fn store_returned_tuple<'mcx>(
     mcx: Mcx<'mcx>,
     row_mcx: Mcx<'_>,
     rel: &Relation<'mcx>,
@@ -46,17 +46,20 @@ fn store_returned_tuple<'mcx>(
     let nulled = check_modified_virtual_generated(row_mcx, rel, returned)?;
     let returned = nulled.as_ref().map_or(returned, |t| t.as_tuple());
     // SAFETY: the returned tuple is a live image of `t_len` bytes.
+    let of = |p| unsafe {
+        HeapTupleData::from_raw_parts(p, returned.t_len, returned.t_self, returned.t_tableOid)
+    };
+    if matches!(slot, SlotData::BufferHeap(_)) {
+        return exectuples::exec_force_store_heap_tuple(of(returned.header_ptr()), slot, mcx);
+    }
+    // SAFETY: as above.
     let img =
         unsafe { core::slice::from_raw_parts(returned.header_ptr(), returned.t_len as usize) };
     let mut buf = mcx::vec_with_capacity_in(row_mcx, img.len())?;
     mcx::vec_append_bytes(&mut buf, img).map_err(|_| row_mcx.oom(img.len()))?;
     let ptr = buf.as_ptr();
     core::mem::forget(buf);
-    // SAFETY: the copy made above.
-    let copy = unsafe {
-        HeapTupleData::from_raw_parts(ptr, returned.t_len, returned.t_self, returned.t_tableOid)
-    };
-    exectuples::exec_force_store_heap_tuple(copy, slot, mcx)
+    exectuples::exec_force_store_heap_tuple(of(ptr), slot, mcx)
 }
 
 fn wanted(event: i16, instead: bool) -> (i16, u32) {

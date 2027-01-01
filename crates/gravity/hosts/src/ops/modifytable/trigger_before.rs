@@ -12,11 +12,12 @@ use types_rel::Relation;
 use types_slot::SlotData;
 use types_snapshot::SnapshotData;
 use types_trigger::TriggerDesc;
-use types_tuple::ItemPointerData;
+use types_tuple::{HeapTupleData, ItemPointerData};
 
 use crate::ops::shared::rel::pos_of;
 use crate::scratch::NodeScratch;
 use crate::ops::modifytable::write_constraints::ModifiedCols;
+use crate::ops::modifytable::write_sys::SysCols;
 
 /// What the BEFORE ROW prologue decided for the row: the write goes on (its cells possibly the trigger's), the row is
 /// skipped (a trigger returned NULL, or the locked row is gone), the old row moved under read committed and the
@@ -117,6 +118,14 @@ impl BeforeRow {
     /// The trigger's returned row of the row just written (`take_new`), the kernel's words.
     pub fn returned(&self) -> Option<(&[u64], &[u8])> {
         self.returned.then(|| (&self.words[..], &self.wnulls[..]))
+    }
+
+    /// The same row as the tuple the last trigger returned.
+    pub fn tuple(&mut self) -> Option<&mut HeapTupleData<'static>> {
+        match &mut self.new {
+            SlotData::BufferHeap(b) if self.returned => b.base.tuple.as_mut(),
+            _ => None,
+        }
     }
 
     fn store_new(&mut self, heap: &Relation<'static>, values: &[Datum], nulls: &[bool]) {
@@ -252,6 +261,21 @@ impl BeforeRow {
         }
         Ok(Pre::Go)
     }
+}
+
+/// ExecInsert's `heap_insert` of the row: `own`, its BEFORE ROW trigger's tuple, as it stands, else one formed of the cells.
+pub(crate) fn insert_row(own: Option<&mut HeapTupleData<'static>>, mcx: Mcx<'static>, heap: &Relation<'static>, cid: CommandId, values: &[Datum], nulls: &[bool], sys: &mut SysCols) -> PgResult<ItemPointerData> {
+    let mut formed;
+    let tup = match own.filter(|t| t.t_data().natts() as usize == values.len()) {
+        Some(t) => t,
+        None => {
+            formed = heaptuple::heap_form_row(mcx, &heap.rd_att, values, nulls)?;
+            formed.as_tuple_mut()
+        }
+    };
+    heapam::heap_insert(heap, tup, cid, 0, None)?;
+    sys.from_tuple(tup, heap.rd_id);
+    Ok(tup.t_self)
 }
 
 /// The BEFORE ROW kinds a command fires (`cmd_bits` over the descriptor's before-row flags).
