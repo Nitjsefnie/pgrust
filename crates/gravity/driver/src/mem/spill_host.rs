@@ -42,7 +42,7 @@ impl Inner {
     }
 
     /// The stream a host argument names: 0 the owner's own slot, `STREAM_CONSUMED | k` the running pipeline's consumed
-    /// slot `k` (D1324), else `slot + 1`.
+    /// slot `k`, else `slot + 1`.
     pub(crate) fn stream_of(&self, arg: u64) -> Result<u8> {
         // SAFETY: the table is a heap box the Node owns for its whole life.
         let nslots = unsafe { (*self.spill).streams.len() };
@@ -53,12 +53,12 @@ impl Inner {
             },
             a => a,
         };
-        // D1324 (debug): a slot named by number is the pipeline's own or one it consumes (S5: a spill-partition pipe reads
-        // the slots before it); a number baked before lowerv4 renumbered a deferred slot would read another life's runs
+        // debug: a slot named by number is the pipeline's own or one it consumes (a spill-partition pipe reads the
+        // slots before it); a number baked before lowerv4 renumbered a deferred slot would read another life's runs
         debug_assert!(arg == 0 || self.spill_parts || arg - 1 == self.own_slot as u64 || self.consumes.contains(&((arg - 1) as u8)), "gravity: spill: stream of slot {} the running pipeline does not consume (D1324)", arg.wrapping_sub(1));
         match arg {
             0 => Ok(self.own_slot),
-            // a consumed stream: only its live life's (S5: never one whose life ended or never began)
+            // a consumed stream: only its live life's
             n if (n as usize) <= nslots => unsafe { (*self.spill).live_stream(n as u8 - 1) }.map(|_| n as u8 - 1),
             n => Err(Error::host(format!("gravity: spill: stream {n} of {nslots} slots"))), // alloc: Cold
         }
@@ -77,8 +77,8 @@ fn census(k: usize, t0: std::time::Instant) {
     SPILL_CENSUS[k + 1].fetch_add(1, Relaxed);
 }
 
-/// spillopt #5 (hybrid T1): a kernel's full phase-1 pool writes some partitions and keeps the rest
-/// (`SpillTable::scatter_own_destaging`); `PGRUST_GRAVITY_T1_DESTAGE=0` writes whole pools as before. Read once.
+/// A kernel's full phase-1 pool writes some partitions and keeps the rest (`SpillTable::scatter_own_destaging`);
+/// `PGRUST_GRAVITY_T1_DESTAGE=0` writes whole pools. Read once.
 fn destaging() -> bool {
     static ON: pgsync::OnceLock<bool> = pgsync::OnceLock::new();
     *ON.get_or_init(|| crate::env::text("PGRUST_GRAVITY_T1_DESTAGE").is_none_or(|v| v.trim() != "0"))
@@ -94,8 +94,8 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             let region = n.own_region(0)?;
             let (index, slot) = (n.spill_index, n.own_slot);
             let t0 = std::time::Instant::now();
-            // spillopt #5 (hybrid T1): a phase-1 table's full pool keeps some partitions in memory; C5: a revoked one writes
-            // them all, so its pool's growth can be given back
+            // a phase-1 table's full pool keeps some partitions in memory; a revoked one writes them all, so its
+            // pool's growth can be given back
             let revoked = crate::mem::grow::home_cut(n);
             let destage = !revoked && destaging() && gravity_abi::breaker::table_kind(region) == gravity_abi::breaker::TABLE_T1;
             let r = if destage { n.spill_table().scatter_own_destaging(slot, index, region) } else { n.spill_table().scatter_own(slot, index, region, bits) };
@@ -127,7 +127,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             n.spill_table().split_held(slot, owner, token, region).map(|c| c as i64)
         }
         SPILL_RUN_PUT => {
-            // D1330: a non-zero arg is a var sort's big run (a buffer this owner drew, `merge_big`), else the own region
+            // a non-zero arg is a var sort's big run (a buffer this owner drew, `merge_big`), else the own region
             let region = if arg == 0 {
                 n.own_region(n.refill_off)?
             } else {
@@ -144,7 +144,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             RUN_CENSUS[1].fetch_add(bytes, core::sync::atomic::Ordering::Relaxed);
             r
         }
-        // D2572-c: a var sort's run rows' layout, before its puts (the words `[row bytes, rec_off, nvar, slot offsets]`)
+        // a var sort's run rows' layout, before its puts (the words `[row bytes, rec_off, nvar, slot offsets]`)
         SPILL_RUN_SHAPE => {
             // advisory (the kernel ignores the answer): a shape the codec cannot take leaves the rows as they lie
             let w = arg as usize as *const u32;
@@ -167,13 +167,13 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             let slot = n.stream_of(arg)?;
             Ok(n.spill_table().stream(slot).total_runs() as i64)
         }
-        // D3259: the leader's seal answer for this section end, the same for every worker
+        // the leader's seal answer for this section end, the same for every worker
         SPILL_SEAL_OVER => {
             let slot = n.stream_of(arg)?;
-            // D4373: with the rows the answer read (`Stream::seal_word`)
+            // with the rows the answer read (`Stream::seal_word`)
             Ok(n.spill_table().stream(slot).seal_word())
         }
-        // D1327: a merge pass's run (runmerge `merge_pass`), kept apart from the put runs
+        // a merge pass's run (runmerge `merge_pass`), kept apart from the put runs
         SPILL_MERGE_BEGIN => {
             let slot = n.stream_of(arg & 0xffff_ffff)?;
             n.spill_table().merge_begin(slot, ((arg >> 32) & 0x3fff_ffff) as u32, arg & (1 << 62) != 0).map(|i| i as i64)
@@ -194,7 +194,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             let reader = n.spill_table().run_open(slot, run)?;
             Ok(n.hold_reader(reader))
         }
-        // D3190: a co-split claim's slice of one put run (mem/fence.rs `slice_of`), a handle as `SPILL_RUN_OPEN`'s. The runs
+        // a co-split claim's slice of one put run (mem/fence.rs `slice_of`), a handle as `SPILL_RUN_OPEN`'s. The runs
         // are frozen past their producer and every worker reads them at once, so the table is borrowed shared.
         SPILL_RUN_SLICE => {
             let w = arg as usize as *const u64;
@@ -242,7 +242,8 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             }
             Ok(OK)
         }
-        // NEW-43: an INCSTREAM reader past its merge (kernels `SortStreamRearm`): the stream's runs dropped, its life kept
+        // an incremental stream's reader past its merge (kernels `SortStreamRearm`): the stream's runs dropped, its
+        // life kept
         gravity_abi::program::SPILL_RUN_DROP => {
             let slot = n.stream_of(arg)?;
             n.spill_table().drop_runs(slot);
@@ -264,7 +265,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
         SPILL_REGION_GROW => {
             // SAFETY: `arg` is the address of the IR host's `[need, head, tail]` (`gravity_abi::program::region_grow`).
             let [need, head, tail] = *(arg as usize as *const [u64; 3]);
-            // NR-6: a draw the debt lever refuses (`grow::debt_draw`) is the grow's error
+            // a draw the debt lever refuses (`grow::debt_draw`) is the grow's error
             Ok(match crate::mem::grow::uncapped_op(n, need, head, tail, None).and_then(|()| crate::mem::grow::region_grow(n, need, head, tail)) {
                 Ok(base) => base as i64,
                 Err(e) => {
@@ -274,7 +275,8 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
                 }
             })
         }
-        // C10: `SPILL_REGION_GROW` on a spilling breaker's road that names its debt (`gravity_abi::program::region_grow_debt`)
+        // `SPILL_REGION_GROW` on a spilling breaker's road that names its debt
+        // (`gravity_abi::program::region_grow_debt`)
         gravity_abi::program::SPILL_REGION_GROW_DEBT => {
             // SAFETY: `arg` is the address of the host's `[need, head, tail, why]` (`gravity_abi::program::region_grow_debt`).
             let [need, head, tail, why] = *(arg as usize as *const [u64; 4]);
@@ -289,7 +291,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
                 }
             })
         }
-        // D3105 (b): `SPILL_REGION_GROW` within the owner's limit (`grow::region_grow_in`): 1 when the limit refuses it
+        // `SPILL_REGION_GROW` within the owner's limit (`grow::region_grow_in`): 1 when the limit refuses it
         gravity_abi::program::SPILL_REGION_GROW_IN => {
             // SAFETY: `arg` is the address of the IR host's `[need, head, tail]` (`gravity_abi::program::region_grow_in`).
             let [need, head, tail] = *(arg as usize as *const [u64; 3]);
@@ -305,7 +307,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
                 }
             })
         }
-        // option c': the calling owner's reserved region asked (0) or committed in place (`grow::region_commit`); never an error
+        // the calling owner's reserved region asked (0) or committed in place (`grow::region_commit`); never an error
         SPILL_REGION_COMMIT => {
             let r = crate::mem::grow::region_commit(n, arg).unwrap_or(0);
             crate::mem::grow::note_spillable(n);
@@ -328,7 +330,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
     }
 }
 
-/// D3887: the poll-gap probe's label of each spill op, by op number (`gravity_abi::program::SPILL_*`).
+/// The poll-gap probe's label of each spill op, by op number (`gravity_abi::program::SPILL_*`).
 const OP_LABELS: [&str; 29] = [
     "spill scatter", "spill refill", "spill parts", "spill drop", "spill target", "spill run put", "spill runs",
     "spill run open", "spill run fill", "spill split", "spill run base", "spill run close", "spill run adopt",
@@ -338,23 +340,22 @@ const OP_LABELS: [&str; 29] = [
 ];
 const _: () = assert!(gravity_abi::program::SPILL_WORK_GIVE as usize == OP_LABELS.len() - 1);
 
-/// D3960: the spill ops that poll the statement's cancel at their start (each fails as its I/O would); the bookkeeping
-/// ops (a drop, a close, a target, a count) never do.
+/// The spill ops that poll the statement's cancel at their start (each fails as its I/O would); the bookkeeping ops (a
+/// drop, a close, a target, a count) never do.
 const POLLS: [u32; 9] = [SPILL_SCATTER, SPILL_REFILL, SPILL_SPLIT, SPILL_RUN_PUT, SPILL_RUN_OPEN, SPILL_RUN_SLICE, SPILL_RUN_FILL, SPILL_MERGE_BEGIN, SPILL_MERGE_WRITE];
 
 gravity_abi::host! {
-    /// `Program.spill(ctx, op, arg)` (`breakers.md`): `SCATTER bits` the own table into the owner's
-    /// file of its slot; `REFILL token | (slot + 1) << 32` refills that stream's token into the own
-    /// table (a split appends tokens); `SPLIT token | (slot + 1) << 32` splits the partition a refill
-    /// left in the target (the join pairs a build split with the outer's); `PARTS (slot + 1 | 0)` the
-    /// stream's token count; `DROP`.
+    /// `Program.spill(ctx, op, arg)`: `SCATTER bits` the own table into the owner's file of its slot; `REFILL token |
+    /// (slot + 1) << 32` refills that stream's token into the own table (a split appends tokens); `SPLIT token | (slot
+    /// + 1) << 32` splits the partition a refill left in the target (the join pairs a build split with the outer's);
+    /// `PARTS (slot + 1 | 0)` the stream's token count; `DROP`.
     /// # Safety — `ctx` is a bound ctx.
     pub unsafe fn spill(ctx: *mut Ctx, op: u32, arg: u64) -> i64 {
         guarded((*(*ctx).program.ptr()).env.ptr(), || {
-            // C9: the op's step labels the probe for its whole call (its own steps nest under it)
+            // the op's step labels the probe for its whole call (its own steps nest under it)
             let mut step = cancelpoll::step(OP_LABELS.get(op as usize).copied().unwrap_or("spill op"));
-            // D3960: an op that reads, writes or sorts spilled rows ticks at its start: a kernel's run of short ones (a
-            // merge's run opens and fills, ~150 ms each under reclaim) polled nowhere between them (11.9 s)
+            // an op that reads, writes or sorts spilled rows ticks at its start: a kernel's run of short ones (a
+            // merge's run opens and fills, ~150 ms each under reclaim) polls nowhere between them
             if POLLS.contains(&op) && step.tick().is_err() {
                 return fail(inner_of(ctx), Error::Cancelled);
             }
@@ -393,14 +394,13 @@ gravity_abi::host! {
     }
 }
 
-/// D645 (`SPILL_OUT_GROW`, never a hot path: a row wider than the whole out region): the out block's region swapped for one
-/// of at least `bytes` (twice the old at least), drawn as D641's result spill (`arena::spill_region`: W, else G, else D225's
-/// reserve past both) and held until the statement's end, where `settle_regions` puts the block's own region back
-/// (`Inner::rehome_out`). The sink pushed the rows before, so the swapped region holds no image. F5 (memlead's A5
-/// re-audit, R2): past the grant pool the region is a session temp file mapped shared (`v4::take`, D3021's road: D491's
-/// `map_owners`, temp_file_limit charged, held to the statement's end), as PostgreSQL's one row past work_mem is its own
-/// palloc. The new capacity, or 0 with OutOfMemory held when the session has no file road (the file's own error, 53400 past
-/// temp_file_limit, when it refuses; the error a refused draw stashed first stays).
+/// `SPILL_OUT_GROW`, never a hot path (a row wider than the whole out region): the out block's region swapped for one
+/// of at least `bytes` (twice the old at least), drawn as a result spill (`arena::spill_region`: W, else G, else the
+/// reserve past both) and held until the statement's end, where `settle_regions` puts the block's own region back. The
+/// sink pushed the rows before, so the swapped region holds no image. Past the grant pool the region is a session temp
+/// file mapped shared (`v4::take`: temp_file_limit charged). The new capacity, or 0 with OutOfMemory held when the
+/// session has no file road (the file's own error, 53400 past temp_file_limit, when it refuses; the error a refused
+/// draw stashed first stays).
 /// # Safety — `ctx` is a bound ctx; `spill_region` takes its owner (no borrow of it is live across the call).
 unsafe fn out_grow(ctx: *mut Ctx, bytes: u64) -> i64 {
     let o = (*ctx).out.ptr();
@@ -415,8 +415,8 @@ unsafe fn out_grow(ctx: *mut Ctx, bytes: u64) -> i64 {
     want as i64
 }
 
-/// C10 2b (D3582, `SPILL_OWNED_NEXT`): the running emit's first consumed slot, batched, refilled (mem/batch.rs `refill`):
-/// its batch's emit state, 0 past the last batch, or the error's status with the error held.
+/// `SPILL_OWNED_NEXT`: the running emit's first consumed slot, batched, refilled (mem/batch.rs `refill`): its batch's
+/// emit state, 0 past the last batch, or the error's status with the error held.
 /// # Safety — `ctx` is a bound ctx; `refill` takes its owner (no borrow of it is live across the call).
 unsafe fn owned_next(ctx: *mut Ctx, arg: u64) -> i64 {
     let at = {
@@ -429,11 +429,10 @@ unsafe fn owned_next(ctx: *mut Ctx, arg: u64) -> i64 {
     }
 }
 
-/// D1327 (`SPILL_MERGE_BIG`, never a hot path: a sort record longer than its run's share of the merge region): `arg` the
-/// address of `[merge region, bytes]`. `bytes` 0 frees the region's big buffers for reuse (a merge laid anew: its runs'
-/// buffers are its own); else a free buffer of at least `bytes`, or one drawn as `out_grow` draws (F5: a mapped temp file
-/// past the grant pool), held until the statement's end, so a sort run again (a rescan) reuses what its first run drew.
-/// Its address, or 0 with OutOfMemory (or the file's own error) held.
+/// `SPILL_MERGE_BIG`, never a hot path (a sort record longer than its run's share of the merge region): `arg` the
+/// address of `[merge region, bytes]`. `bytes` 0 frees the region's big buffers for reuse (a merge laid anew); else a
+/// free buffer of at least `bytes`, or one drawn as `out_grow` draws, held until the statement's end, so a sort run
+/// again (a rescan) reuses what its first run drew. Its address, or 0 with OutOfMemory (or the file's own error) held.
 /// # Safety — `ctx` is a bound ctx; `arg` points at two words.
 unsafe fn merge_big(ctx: *mut Ctx, arg: u64) -> i64 {
     let w = arg as usize as *const u64;
@@ -443,7 +442,7 @@ unsafe fn merge_big(ctx: *mut Ctx, arg: u64) -> i64 {
         n.bigs.iter_mut().filter(|b| b.0 == key).for_each(|b| b.0 = 0);
         return OK;
     }
-    // D1330: a lookup: the buffer `key` holds (a var sort's big run in flight), else 0
+    // a lookup: the buffer `key` holds (a var sort's big run in flight), else 0
     if bytes == usize::MAX {
         return n.bigs.iter().find(|b| b.0 == key).map_or(0, |b| b.1 as i64);
     }
@@ -463,8 +462,8 @@ unsafe fn merge_big(ctx: *mut Ctx, arg: u64) -> i64 {
     p as i64
 }
 
-/// LEDGER2 step 5: a free block of this owner's (`Inner::bigs`, a `spills` region or an `owner_maps` mapping) taken again
-/// for the running pipeline: charged to its slot's owner now (a block an earlier pipeline drew stays with whom it is lent to).
+/// A free block of this owner's (`Inner::bigs`, a `spills` region or an `owner_maps` mapping) taken again for the
+/// running pipeline: charged to its slot's owner now (a block an earlier pipeline drew stays with whom it is lent to).
 fn own_reused(n: &mut crate::node::Inner, p: usize) {
     let Some(o) = n.op_owner else { return };
     if let Some(c) = n.spills.iter_mut().find(|c| c.as_ptr() as usize == p) {
@@ -474,20 +473,19 @@ fn own_reused(n: &mut crate::node::Inner, p: usize) {
     }
 }
 
-/// LEDGER2 step 3 (`SPILL_ARENA_CHUNK`): an operator arena's chunk, drawn as `work_take`'s (`v4::take_unzeroed`: W, then G,
-/// then past G a mapped temp file) and held as its region until `arena_give` or the statement's end; its charge moves to
-/// the arena's owner (`arg`'s owner words) here, once per chunk, so every byte the arena carves from it is that owner's.
-/// Its address, 0 when refused (the refusal held for the raise) or the owner words are no owner's.
+/// `SPILL_ARENA_CHUNK`: an operator arena's chunk, drawn as `work_take`'s (W, then G, then past G a mapped temp file)
+/// and held as its region until `arena_give` or the statement's end; its charge moves to the arena's owner (`arg`'s
+/// owner words) here, once per chunk, so every byte the arena carves from it is that owner's. Its address, 0 when
+/// refused (the refusal held for the raise) or the owner words are no owner's.
 /// # Safety — `ctx` is a bound ctx; `arg` points at three words.
 unsafe fn arena_chunk(ctx: *mut Ctx, arg: u64) -> i64 {
     let [bytes, w0, w1] = *(arg as usize as *const [u64; 3]);
-    // LEDGER2 step 5 (`bytes` 0, `gravity_abi::program::arena_slot_owner`): the owner words of the breaker slot this
-    // program block's pipeline runs for, written into the arg; 1, or 0 when it has none. CONVERT wave 2 (R3): the slot the
-    // pipeline PRODUCES into (`Inner::feed_owner`), else the statement's (or the portal's) owner the Node took at its bind:
-    // a kernel emit feeding a sink is the statement's, never `own_slot_of`'s consumed slot or slot 0. Word 0 carries the
-    // ledger kind its bytes count under (`arena_slot_owner_kind`): the slot's breaker kind, `Kind::Region` for the statement.
-    // CONVERT wave 2 (commit 7): `w0` = `ARENA_ASK_OWN` asks the pipeline's OWN slot's owner and kind instead
-    // (`arena_own_owner_kind`: `Inner::op_owner`, the owner its grant-road blocks charge; an emit's is the breaker it reads)
+    // `bytes` 0 (`gravity_abi::program::arena_slot_owner`): the owner words of the breaker slot this program block's
+    // pipeline runs for, written into the arg; 1, or 0 when it has none: the slot the pipeline PRODUCES into
+    // (`Inner::feed_owner`), else the statement's (or the portal's) owner the Node took at its bind (a kernel emit
+    // feeding a sink is the statement's). Word 0 carries the ledger kind its bytes count under: the slot's breaker
+    // kind, `Kind::Region` for the statement. `w0` = `ARENA_ASK_OWN` asks the pipeline's OWN slot's owner and kind
+    // instead (`Inner::op_owner`, the owner its grant-road blocks charge; an emit's is the breaker it reads)
     if bytes == 0 {
         let n = inner_of(ctx);
         let ans = match w0 {
@@ -513,8 +511,8 @@ unsafe fn arena_chunk(ctx: *mut Ctx, arg: u64) -> i64 {
     p as i64
 }
 
-/// LEDGER2 step 3 (`SPILL_ARENA_GIVE`): an arena chunk back now (`v4::give`: a pool region dropped, its charge with it; a
-/// mapped file unmapped); a pointer this owner never took (a chunk the statement's end already dropped): nothing.
+/// `SPILL_ARENA_GIVE`: an arena chunk back now (a pool region dropped, its charge with it; a mapped file unmapped); a
+/// pointer this owner never took (a chunk the statement's end already dropped): nothing.
 /// # Safety — `ctx` is a bound ctx; nothing reads the chunk at `p` after.
 unsafe fn arena_give(ctx: *mut Ctx, p: usize) -> i64 {
     if p != 0 && v4::taken(ctx, p as *const u8) {
@@ -523,13 +521,12 @@ unsafe fn arena_give(ctx: *mut Ctx, p: usize) -> i64 {
     OK
 }
 
-/// D4373 (`SPILL_WORK_TRY`, `SPILL_WORK_WITHIN`): a sort's block within its grant: a free block of the statement's first,
-/// else W, else G (`arena::spill_region_within`), never the grant pool past G; 1 where mempolicy leaves it to the
-/// allocator. Past W and G, `SPILL_WORK_WITHIN` (`keep`: a block the sort cannot do without) takes the pool's room now when
-/// `seal` (`WORK_SEAL`: a run sealed in memory, as PostgreSQL's in-memory sort holds its rows), then the statement's mapped
-/// temp file (`map_owners`, the road `SPILL_WORK_TAKE` takes past the pool; with no temp-file road `SPILL_WORK_TAKE`'s own
-/// road), its refusal held for the emit's raise; `SPILL_WORK_TRY` (the permutation's copy) answers 0, nothing held: the
-/// rows are permuted in place.
+/// `SPILL_WORK_TRY`, `SPILL_WORK_WITHIN`: a sort's block within its grant: a free block of the statement's first, else
+/// W, else G, never the grant pool past G; 1 where mempolicy leaves it to the allocator. Past W and G,
+/// `SPILL_WORK_WITHIN` (`keep`: a block the sort cannot do without) takes the pool's room now when `seal`
+/// (`WORK_SEAL`: a run sealed in memory, as PostgreSQL's in-memory sort holds its rows), then the statement's mapped
+/// temp file (with no temp-file road `SPILL_WORK_TAKE`'s own road), its refusal held for the emit's raise;
+/// `SPILL_WORK_TRY` (the permutation's copy) answers 0, nothing held: the rows are permuted in place.
 /// # Safety — `ctx` is a bound ctx.
 unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i64 {
     if !mempolicy::grow::work_from_grant(bytes as u64) {
@@ -537,7 +534,7 @@ unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i6
     }
     let n = inner_of(ctx);
     // a sort's own free mapped block serves an ask of its size class only (at least half of it): a run's order index
-    // taking the free put block left the put copy to map a file of the run's bytes again
+    // taking the free put block would leave the put copy to map a file of the run's bytes again
     let (bigs, work_maps) = (&mut n.bigs, &n.work_maps);
     if let Some(b) = bigs.iter_mut().filter(|b| b.0 <= KEPT && b.2 >= bytes && (b.2 / 2 <= bytes || !work_maps.contains(&b.1))).min_by_key(|b| b.2) {
         b.0 = b.1;
@@ -588,11 +585,11 @@ unsafe fn work_within(ctx: *mut Ctx, bytes: usize, keep: bool, seal: bool) -> i6
     p as i64
 }
 
-/// M7-SPILL (V4R-359): the host side of a v4 kind-7 build's Grace spill over the S5 streams, called on the calling owner's
-/// ctx by lowerv4 join/build_spill.rs's IR hosts. `stream` names a stream as the spill op's argument does (0 the owner's own
-/// slot, else `slot + 1`, a live life's only); every file is the owner's stored file of that slot (`file_stored`: build
-/// partitions `0 .. 1 << bits`, kept probe rows past them). A failure returns `FAILED` with the error held on the owner for
-/// the IR's raise; a body that unwinds is caught (`guarded`).
+/// The host side of a v4 kind-7 build's Grace spill over the streams, called on the calling owner's ctx by the lowered
+/// build's IR hosts. `stream` names a stream as the spill op's argument does (0 the owner's own slot, else `slot + 1`,
+/// a live life's only); every file is the owner's stored file of that slot (`file_stored`: build partitions `0 .. 1 <<
+/// bits`, kept probe rows past them). A failure returns `FAILED` with the error held on the owner for the IR's raise;
+/// a body that unwinds is caught (`guarded`).
 pub mod v4 {
     use gravity_abi::{Ctx, PtrWord};
 
@@ -617,8 +614,8 @@ pub mod v4 {
         }, |_| FAILED)
     }
 
-    /// Decision 5 (a): the owner's produced region grown within its limit (grow.rs `region_grow_in`): the new base, 1 when
-    /// the limit refused it (nothing drawn, no error), `FAILED` on a real failure.
+    /// The owner's produced region grown within its limit (grow.rs `region_grow_in`): the new base, 1 when the limit
+    /// refused it (nothing drawn, no error), `FAILED` on a real failure.
     /// # Safety — `ctx` is bound, its running pipeline produces a region, head + tail <= its length.
     pub unsafe fn grow_in(ctx: *mut Ctx, need: u64, head: u64, tail: u64) -> i64 {
         run(ctx, |n| {
@@ -628,15 +625,15 @@ pub mod v4 {
         })
     }
 
-    /// D4265: the length a cut kind-7 build at `region` shrinks to before it gives its growth back (grow.rs `build_keep`):
-    /// 0 when the owner's home is not cut, or the build cannot give back (counted there).
+    /// The length a cut kind-7 build at `region` shrinks to before it gives its growth back (grow.rs `build_keep`): 0
+    /// when the owner's home is not cut, or the build cannot give back (counted there).
     /// # Safety — `ctx` is bound, `region` the build its running pipeline fills.
     pub unsafe fn cut_keep(ctx: *mut Ctx, region: *const u8) -> u64 {
         run(ctx, |n| Ok(crate::mem::grow::build_keep(n, region) as i64)).max(0) as u64
     }
 
-    /// D4265: a cut kind-7 build at `region`, every kept record and image within `keep` bytes when `fits`, gives back what
-    /// it committed past them (grow.rs `give_back_build`); the bytes given.
+    /// A cut kind-7 build at `region`, every kept record and image within `keep` bytes when `fits`, gives back what it
+    /// committed past them (grow.rs `give_back_build`); the bytes given.
     /// # Safety — `ctx` is bound, `region` the build its running pipeline fills, nothing of it read past `keep` from now.
     pub unsafe fn give_back(ctx: *mut Ctx, region: *mut u8, keep: u64, fits: bool) -> u64 {
         run(ctx, |n| Ok(crate::mem::grow::give_back_build(n, region, keep, fits) as i64)).max(0) as u64
@@ -646,8 +643,8 @@ pub mod v4 {
     /// # Safety — `ctx` is bound.
     pub unsafe fn put(ctx: *mut Ctx, stream: u64, bits: u8, part: u32, bytes: &[u8]) -> i64 {
         run(ctx, |n| {
-            // D3967 / D3968 / D3972: a put, flush or read ticks at its start: a build's reload or stage loop of calls
-            // that each fit one chunk polled nowhere between them (1.3 s on the stress run)
+            // a put, flush or read ticks at its start: a build's reload or stage loop of calls that each fit one chunk
+            // polls nowhere between them
             cancelpoll::step("spill v4 put: a chunk staged").tick()?;
             let (slot, index) = (n.stream_of(stream)?, n.spill_index);
             n.spill_table().stage_put(slot, index, bits, part, bytes).map(|()| 0)
@@ -664,28 +661,29 @@ pub mod v4 {
         })
     }
 
-    /// A region of `bytes` for a pair claim's reloaded partition or its kept rows, drawn as `arena::spill_region` draws (W,
-    /// else G, else D225's reserve past both: named growth) and held by the owner until `give` or the statement's end; null
-    /// with OutOfMemory held when the pool refuses and the session has no file road. D3021: past the pool the region is a
-    /// session temp file mapped shared (`arena::map_owners`: temp_file_limit charged), so a
-    /// partition no split separates (one join key whose rows pass the grant) reloads whole as PostgreSQL's batch file does.
+    /// A region of `bytes` for a pair claim's reloaded partition or its kept rows, drawn as `arena::spill_region`
+    /// draws (W, else G, else the reserve past both: named growth) and held by the owner until `give` or the
+    /// statement's end; null with OutOfMemory held when the pool refuses and the session has no file road. Past the
+    /// pool the region is a session temp file mapped shared (`arena::map_owners`: temp_file_limit charged), so a
+    /// partition no split separates (one join key whose rows pass the grant) reloads whole as PostgreSQL's batch file
+    /// does.
     /// # Safety — `ctx` is bound.
     pub unsafe fn take(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         take_road(ctx, bytes, true)
     }
 
-    /// D3644 (b): `take` whose pool region is not zeroed (a mapped file is zero as made).
+    /// `take` whose pool region is not zeroed (a mapped file is zero as made).
     /// # Safety — `ctx` is bound; the taker writes every byte it reads.
     pub unsafe fn take_unzeroed(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         take_road(ctx, bytes, false)
     }
 
-    /// D4425: a region of `bytes` for a spilled hash join's reload pass (lowerv4 hashjoin spill/raw/load.rs: a partition's
-    /// reload buffer, its kept rows' offsets, the pair's laid-out region; spill/raw.rs: the split's drain records), zeroed,
-    /// held as `take`'s until `give` or the statement's end. In a session with a temp-file road: W, else G, else the pool's
-    /// room as it is now (`arena::spill_region_now`: no wait, no refusal kept), else the statement's mapped temp file, as
-    /// D4373's sort block (`work_within`). On `take`'s road every reload past W and G waited out the pool's draw budget
-    /// (`GrantPool::take_wait`, 2 s) while another statement held the pool, then mapped the file. With no file road, `take`.
+    /// A region of `bytes` for a spilled hash join's reload pass (a partition's reload buffer, its kept rows' offsets,
+    /// the pair's laid-out region, the split's drain records), zeroed, held as `take`'s until `give` or the
+    /// statement's end. In a session with a temp-file road: W, else G, else the pool's room as it is now
+    /// (`arena::spill_region_now`: no wait, no refusal kept), else the statement's mapped temp file. On `take`'s road
+    /// every reload past W and G would wait out the pool's draw budget (`GrantPool::take_wait`, 2 s) while another
+    /// statement holds the pool, then map the file. With no file road, `take`.
     /// # Safety — `ctx` is bound.
     pub unsafe fn take_reload(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         if !crate::mem::spill::file_road() {
@@ -703,8 +701,8 @@ pub mod v4 {
         if !mcx::governor::large_fits(bytes) {
             return map_road(ctx, bytes);
         }
-        // ladder step 1.1 (`gate_now`): with a temp-file road past the pool the draw is the gate's `Spills` asker (no wait
-        // unless bytes are on their way, no refusal kept), then the mapped file
+        // with a temp-file road past the pool the draw is the gate's `Spills` asker (no wait unless bytes are on their
+        // way, no refusal kept), then the mapped file
         let p = if mempolicy::admit::gate_now() && crate::mem::spill::file_road() {
             crate::hostimpl::arena::spill_region_spills(ctx, bytes, zeroed)
         } else if zeroed {
@@ -718,8 +716,8 @@ pub mod v4 {
         map_road(ctx, bytes)
     }
 
-    /// D3021: `bytes` past the pool, the statement's temp file mapped shared (D491's `map_owners`); null with the error held
-    /// (OutOfMemory when the session has no file road, the file's own error when it refuses).
+    /// `bytes` past the pool, the statement's temp file mapped shared; null with the error held (OutOfMemory when the
+    /// session has no file road, the file's own error when it refuses).
     /// # Safety — `ctx` is bound.
     unsafe fn map_road(ctx: *mut Ctx, bytes: usize) -> *mut u8 {
         // making the file reads the catalog (temp_tablespaces), which raises when memory is refused
@@ -742,7 +740,7 @@ pub mod v4 {
         }, |_| core::ptr::null_mut())
     }
 
-    /// D3021: the `take`s the grant pool refused that a mapped temp file held instead (process-wide, for tests and reports).
+    /// The `take`s the grant pool refused that a mapped temp file held instead (process-wide, for tests and reports).
     pub static SPILL_MAPPED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
     /// Whether `p` is the base of a region this owner's `take` gave and no `give` returned yet (an address compare: nothing
@@ -753,8 +751,8 @@ pub mod v4 {
         n.spills.iter().any(|c| c.as_ptr() == p) || n.owner_maps.iter().any(|m| m.as_mut_ptr() as *const u8 == p)
     }
 
-    /// pagepool P3 witness: whether the region a `take` of this owner gave at `p` is the page pool's (`RegionBuf::is_pool`:
-    /// its give drops it back to the pool, never a give-back job); false for any other `p`.
+    /// Whether the region a `take` of this owner gave at `p` is the page pool's (its give drops it back to the pool,
+    /// never a give-back job); false for any other `p`.
     /// # Safety — `ctx` is bound.
     #[doc(hidden)]
     pub unsafe fn is_pool(ctx: *mut Ctx, p: *const u8) -> bool {
@@ -762,8 +760,8 @@ pub mod v4 {
         n.spills.iter().any(|c| c.as_ptr() == p && c.is_pool())
     }
 
-    /// A region `take` gave back before the statement's end: its pages returned, the buffer dropped. H3 step (4) C1-a
-    /// (give_back_spill): through the give-back service as one job when it takes it (`mem::giveback::give`), else here.
+    /// A region `take` gave back before the statement's end: its pages returned, the buffer dropped, through the
+    /// give-back service as one job when it takes it (`mem::giveback::give`), else here.
     /// # Safety — `ctx` is bound; `p` is a `take` of this owner no reader holds.
     pub unsafe fn give(ctx: *mut Ctx, p: *mut u8) {
         let n = inner_of(ctx);
@@ -772,7 +770,7 @@ pub mod v4 {
             n.unmapped(c.len() as u64);
             crate::mem::giveback::give(c);
         } else {
-            // D3021: a mapped temp file `take` drew past the pool: unmapped, its blocks given back
+            // a mapped temp file `take` drew past the pool: unmapped, its blocks given back
             crate::hostimpl::arena::unmap_owners(ctx, p);
         }
     }
