@@ -1,7 +1,6 @@
-//! One-time gates, kind `step.gate` (KEEP lowerv3 scan/gate.rs): a Result's constant qual, evaluated once per call before
-//! any row, in plan order and stopping at the first false or NULL (`ExecQual` over `resconstantqual`), its raise raised
-//! there. A false or NULL gate passes no row and pulls none (its window is done at once, D760); the end still opens and
-//! finishes, so an aggregate over no rows emits its empty result. Budget 267 lines. Owner M1-STEP.
+//! One-time gates: a Result's constant qual, evaluated once per call before any row, in plan order and stopping at the
+//! first false or NULL (`ExecQual` over `resconstantqual`), its raise raised there. A false or NULL gate passes no row
+//! and pulls none; the end still opens and finishes, so an aggregate over no rows emits its empty result.
 use std::cell::Cell;
 
 use gravity_abi::ctx::{hdr, RESUME_NONE};
@@ -32,18 +31,18 @@ pub(crate) const ROWS: crate::ops::Table = crate::ops::Table { kinds: &[(KindId:
 
 pub(crate) struct Gate<'g> {
     quals: PgVec<'g, ExId>,
-    /// D1914 / D1755: the checks of the nodes above the gate in its own pipeline (`Above`), made before its quals.
+    /// The checks of the nodes above the gate in its own pipeline, made before its quals.
     above: Above<'g>,
     node: i32,
     pass: Cell<Option<Value>>,
-    /// D2709: a calling qual's verdict (frame word byte offset), stored by the call that opens and read by a resumed one
-    /// (a FETCH past a suspended portal): PG evaluates it once per scan (rs_checkqual). Not an open word: the frame writes
-    /// those after the prologue.
+    /// A calling qual's verdict (frame word byte offset), stored by the call that opens and read by a resumed one (a
+    /// FETCH past a suspended portal): PostgreSQL evaluates it once per scan (rs_checkqual). Not an open word: the
+    /// frame writes those after the prologue.
     verdict: Option<i32>,
-    /// D2571 (fed): a calling gate a pipeline that is not quiet feeds alone. That pipeline's feeder evaluates the quals
-    /// before it runs, as PG does, and leaves the verdict in this word (1 true, 2 false; `true`: the feeder's check, which
-    /// evaluates only while the word is 0); the gate's own step reads it instead of evaluating and clears it (`false`), so a
-    /// call where no feeder ran evaluates here.
+    /// A calling gate a pipeline that is not quiet feeds alone. That pipeline's feeder evaluates the quals before it
+    /// runs, as PostgreSQL does, and leaves the verdict in this word (1 true, 2 false; `true`: the feeder's check,
+    /// which evaluates only while the word is 0); the gate's own step reads it instead of evaluating and clears it
+    /// (`false`), so a call where no feeder ran evaluates here.
     fed: Option<(i32, bool)>,
 }
 
@@ -59,8 +58,8 @@ fn verdict_word(px: &mut Px<'_, '_>, q: usize, j: usize) -> i32 {
     px.frame_word(WordKey::Open { face: Face::Step, k: q, j: crate::frame::px::key_j(j), i: 0 }) as i32 * 8
 }
 
-/// The fed verdict's word of pipeline `q`'s gate at op `j`. A remade pipeline keys its words apart, so its gate would not
-/// read the word the feeder writes: refused.
+/// The fed verdict's word of pipeline `q`'s gate at op `j`. A remade pipeline keys its words apart, so its gate would
+/// not read the word the feeder writes: refused.
 fn fed_word(px: &mut Px<'_, '_>, node: i32, q: usize, j: usize, writes: bool) -> (i32, bool) {
     if px.making.0 != px.making.1 {
         crate::refuse!(node, Reason::Shape { why: ShapeWhy(CALLING_GATE) });
@@ -77,7 +76,6 @@ fn fed_by(gx: &crate::graph::Gx<'_, '_>, q: usize, j: usize) -> bool {
     })
 }
 
-/// Pipeline `k`'s gate at op `j`, its quals compiled at the gate's node.
 fn gate<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> Gate<'g> {
     let mcx = px.mcx();
     let p = &px.gx.pipelines()[k];
@@ -91,14 +89,14 @@ fn gate<'g>(px: &mut Px<'g, '_>, k: usize, j: usize) -> Gate<'g> {
 }
 
 impl<'g> StepMech for Gate<'g> {
-    /// The gate's verdict, once per open (a resumed call reads the stored one): each qual evaluated only while every earlier
-    /// one was true.
+    /// The gate's verdict, once per open (a resumed call reads the stored one): each qual evaluated only while every
+    /// earlier one was true.
     fn prologue(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, _x: &Exits) {
         let stop = self.above.stop(b, env);
         let none = RowVals { row: crate::cell::Row::new_in(env.mcx), vals: PgVec::new_in(env.mcx), cols: PgVec::new_in(env.mcx), carry: Carry::new(env.zero, env.mcx), next: env.zero, at: env.zero };
         let l_done = b.create_block(&[Type::Bool]);
-        // D2056 / D1914 / D1755: under an outer check that stopped (the feeder's, a node's above in this pipeline), the
-        // quals are never evaluated
+        // under an outer check that stopped (the feeder's, a node's above in this pipeline), the quals are never
+        // evaluated
         if let Some(stop) = stop {
             let (l_eval, f) = (b.create_block(&[]), b.bconst(false));
             b.cond_br(stop, (l_done, &[f]), (l_eval, &[]));
@@ -158,8 +156,8 @@ impl<'g> StepMech for Gate<'g> {
         self.pass.set(Some(pass));
     }
 
-    /// A false or NULL gate's window is done at once: its source is never pulled, as PG's Result never pulls its outer
-    /// (a raising filter below it is not evaluated, a volatile call below it not made: D760).
+    /// A false or NULL gate's window is done at once: its source is never pulled, as PostgreSQL's Result never pulls
+    /// its outer (a raising filter below it is not evaluated, a volatile call below it not made).
     fn window(&self, b: &mut FunctionBuilder<'_>, _env: &mut Env, x: &Exits) {
         let Some(pass) = self.pass.get() else { crate::refuse!(self.node, Reason::Bug { payload: "a gate's window before its prologue" }) };
         let l_go = b.create_block(&[]);
@@ -167,13 +165,13 @@ impl<'g> StepMech for Gate<'g> {
         b.switch_to(l_go);
     }
 
-    /// D2152: a false or NULL gate closes the call: its source is never opened (an index key below it never evaluated).
+    /// A false or NULL gate closes the call: its source is never opened (an index key below it never evaluated).
     fn closes(&self, b: &mut FunctionBuilder<'_>, _env: &Env) -> Option<Value> {
         let (pass, t) = (self.pass.get()?, b.bconst(true));
         Some(b.int_bin(IntBinOp::Xor, pass, t))
     }
 
-    /// D2877: PG's Result evaluates its one-time qual at its first call whether or not its outer holds a row.
+    /// PostgreSQL's Result evaluates its one-time qual at its first call whether or not its outer holds a row.
     fn first_call(&self) -> bool {
         true
     }
@@ -187,50 +185,48 @@ impl<'g> StepMech for Gate<'g> {
 /// PostgreSQL's Result evaluates its one-time qual before it pulls its outer and, false or NULL, never pulls it;
 /// ExecLimit evaluates its bounds before it pulls its subplan and, at a zero count, never pulls it. So no node below
 /// runs, however many blocking children feed it. Every graph pipeline that feeds such a node's input alone
-/// (`feeds_alone`) gets this step: its prologue makes the node's check and, stopped, its window is done at once: it
-/// pulls no row and its end closes empty. Under several such nodes it makes every check, outermost first as PostgreSQL
-/// pulls, and the first that stops ends them. A gate over an InitPlan's parameter is checked here too, but in a
-/// pipeline a mask may skip: running the InitPlan there may raise where PostgreSQL never reaches the gate. A check
-/// read per open is left to its own step.
+/// (`feeds_alone`) gets this step: its prologue makes the node's check and, stopped, its window is done at once. Under
+/// several such nodes it makes every check, outermost first as PostgreSQL pulls, and the first that stops ends them. A
+/// gate over an InitPlan's parameter is checked here too, but in a pipeline a mask may skip: running the InitPlan
+/// there may raise where PostgreSQL never reaches the gate. A check read per open is left to its own step.
 struct Feeder<'g> {
     checks: PgVec<'g, Check<'g>>,
     stop: Cell<Option<Value>>,
 }
 
-/// One node's check: a Limit's (count, offset, soft: a negative bound stops and never raises), or a one-time gate's quals.
+/// One node's check: a Limit's (count, offset, soft: a negative bound stops and never raises), or a one-time gate's
+/// quals.
 enum Check<'g> {
     Limit(Lim, Lim, bool),
     Gate(Gate<'g>),
-    /// D1753 / D1752 (`full_check`): a streamed union's LIMIT whose rows are already read, from the union's words: the byte
-    /// offsets of the union's flag and of the LIMIT's skipped and emitted counts, and the rows it reads (count plus offset).
+    /// A streamed union's LIMIT whose rows are already read, from the union's words: the byte offsets of the union's
+    /// flag and of the LIMIT's skipped and emitted counts, and the rows it reads (count plus offset).
     Full { flag: i32, skipped: i32, emitted: i32, rows: i64 },
 }
 
-/// D2054: a check in a pipeline a mask may skip, made by a `k` that is not quiet, must not raise (PG may never reach it).
+/// A check in a pipeline a mask may skip, made by a `k` that is not quiet, must not raise (PostgreSQL may never reach
+/// it).
 const SKIPPED_GATE_RAISES: &str = "a one-time gate whose qual may raise in a pipeline an empty build or left skips, above a pipeline that runs anyway and is not quiet (D2054)";
 
-/// D2571: PG's Result evaluates its one-time qual once per call, before it pulls its outer, and the gate's own step does so
-/// here. A feeder's check is a second evaluation, which a qual that calls (`calls`) shows: such a gate makes no check in a
-/// quiet feeder, and one that is not quiet (PG never runs it past a false gate) makes the one evaluation, which the gate's
-/// step reads (`fed`). Refused where that feeder may run while a mask skips the gate's pipeline, over an InitPlan's
-/// parameter, or remade.
+/// PostgreSQL's Result evaluates its one-time qual once per call, before it pulls its outer, and the gate's own step
+/// does so here. A feeder's check is a second evaluation, which a qual that calls (`calls`) shows: such a gate makes
+/// no check in a quiet feeder, and one that is not quiet makes the one evaluation, which the gate's step reads
+/// (`fed`). Refused where that feeder may run while a mask skips the gate's pipeline, over an InitPlan's parameter, or
+/// remade.
 const CALLING_GATE: &str = "a one-time gate whose qual calls a user or VOLATILE function above a pipeline that feeds it alone and is not quiet (PG evaluates the qual once per call, before that pipeline runs; a check there would evaluate it once more: D2571)";
 
-/// step.gate's feeder row: step.limit's (`limit_feeder`) makes the gates' checks with the Limits' in one step (the frame
-/// takes one feeder per pipeline, frame/mechs.rs), so this row makes none.
+/// step.limit's row (`limit_feeder`) makes the gates' checks with the Limits' in one step (the frame takes one feeder
+/// per pipeline), so this row makes none.
 fn feeder_gate<'g>(_px: &mut Px<'g, '_>, _k: usize) -> Option<PgBox<'g, dyn StepMech + 'g>> {
     None
 }
 
-// `feeds_alone`, the feeder checks' one predicate, lives in rerun/union_arms.rs (with `full_feed` / `full_fed`, main
-// 2026-10-04).
-
-/// D1688: the pulled sets (the CTE's pipeline and every one feeding it) of the data-modifying CTEs that hold pipeline `k`.
-/// PG runs such a CTE's ModifyTable to its end at the statement's end whatever its readers read (ExecPostprocessPlan), so
-/// only a node inside the set (the CTE's own plan) stops `k`. A CTE is data-modifying when its own pipeline writes (the
-/// ModifyTable's, which it spools), not when it reads one: its readers gate it, as they gate any other. Every part of a
-/// union or a MergeAppend in it is in the set (`Gx::producers_of`): a part left out, a partition of the written table, would
-/// not run where the reader stops.
+/// The pulled sets (the CTE's pipeline and every one feeding it) of the data-modifying CTEs that hold pipeline `k`.
+/// PostgreSQL runs such a CTE's ModifyTable to its end at the statement's end whatever its readers read
+/// (ExecPostprocessPlan), so only a node inside the set stops `k`. A CTE is data-modifying when its own pipeline
+/// writes, not when it reads one: its readers gate it, as they gate any other. Every part of a union or a MergeAppend
+/// in it is in the set (`Gx::producers_of`): a part left out, a partition of the written table, would not run where
+/// the reader stops.
 fn drained<'g>(gx: &crate::graph::Gx<'g, '_>, k: usize) -> PgVec<'g, PgVec<'g, usize>> {
     let ps = gx.pipelines();
     let writes = |p: usize| p < ps.len() && ps[p].ops.iter().any(|op| matches!(op, Op::Write(_)));
@@ -239,10 +235,10 @@ fn drained<'g>(gx: &crate::graph::Gx<'g, '_>, k: usize) -> PgVec<'g, PgVec<'g, u
     sets.filter(|s| s.contains(&k)).collect_in(gx.mcx)
 }
 
-/// One run_empty mask (bit p = graph pipeline p) and the op that makes it, op `j` of pipeline `q`: a build-first probe's
-/// outer producers, skipped over an empty build (join_build_class::outer, D276; `q` itself when its own source runs only
-/// after the build), and a set operation's right side (lp, rp] over an empty left (setop.emptyleft, hashed or grouped
-/// sorted). PG never reaches a node there then. The runner skips only a masked pipeline with a driving site.
+/// One run_empty mask (bit p = graph pipeline p) and the op that makes it, op `j` of pipeline `q`: a build-first
+/// probe's outer producers, skipped over an empty build (`q` itself when its own source runs only after the build),
+/// and a set operation's right side (lp, rp] over an empty left. PostgreSQL never reaches a node there then. The
+/// runner skips only a masked pipeline with a driving site.
 #[derive(Clone, Copy)]
 struct Mask {
     bits: u64,
@@ -251,10 +247,9 @@ struct Mask {
 }
 
 impl Mask {
-    /// Whether the mask may skip op `j` of pipeline `q` where PG never reaches it. D2148: an op of the masking pipeline past
-    /// its probe (a Limit, an OFFSET or a one-time gate above the join) PG reaches whatever the build holds, as its Limit or
-    /// Result makes its check before it pulls the join; the runner skipping that pipeline whole over an empty build does not
-    /// make PG skip it.
+    /// Whether the mask may skip op `j` of pipeline `q` where PostgreSQL never reaches it. An op of the masking
+    /// pipeline past its probe (a Limit, an OFFSET or a one-time gate above the join) PostgreSQL reaches whatever the
+    /// build holds, as its Limit or Result makes its check before it pulls the join.
     fn skips(&self, q: usize, j: usize) -> bool {
         bit(self.bits, q) && !(q == self.q && j > self.j)
     }
@@ -271,8 +266,8 @@ fn masks<'g>(gx: &crate::graph::Gx<'g, '_>) -> PgVec<'g, Mask> {
         let all = gx.pipelines().iter().enumerate().flat_map(|(q, p)| p.ops.iter().enumerate().map(move |(j, op)| Mask { bits: of(q, j, op), q, j }));
         all.filter(|m| m.bits != 0).collect_in(gx.mcx)
     };
-    // D3585: in the graph's lowering the masks are found once (memo.rs `masks`), not by a walk of every op for each
-    // feeder (an Append's every arm under a LIMIT asked: quadratic in the arms)
+    // in the graph's lowering the masks are found once (memo.rs `masks`), not by a walk of every op for each feeder
+    // (an Append's every arm under a LIMIT asked: quadratic in the arms)
     let key = crate::memo::key_of(&gx.graph.pipelines);
     let over = gx.over.map_or(0, |o| o as *const _ as usize);
     let Some(kept) = crate::memo::read(key, |m| m.masks.clone()) else { return walk() };
@@ -289,14 +284,12 @@ fn masks<'g>(gx: &crate::graph::Gx<'g, '_>) -> PgVec<'g, Mask> {
 
 const WAITING_GATE: &str = "a one-time filter over a WITH query written after one that acts and that the filter would stop";
 
-/// D2115 x D1911 (semantics): a grouping-sets phase's spool walk computes every input row's aggregate arguments, a
-/// SubPlan's among them, as pipeline `k` runs (subplan/per_row.rs `order` reads such a SubPlan lazily there, in PG's
-/// per-row order). Under a Limit whose count may be zero (a constant 0 or a parameter: `limit_stopping`) PG runs none of it, as
-/// ExecLimit never pulls its subplan at a zero count; `k`'s feeder stops it before its first row only when it makes that
-/// Limit's check: the Limit sits in a pipeline after `k` whose input `k` feeds alone, no mask may skip it, and its bounds
-/// are read at bind (kit K18.x09 .l0 / .gl, two empty grouping sets with no Sort above: through every arm of the union
-/// they stream into the sink, `feeds_alone`). A spool walk whose SubPlan acts or may raise refuses by this name when one
-/// such Limit's check would not reach it.
+/// A grouping-sets phase's spool walk computes every input row's aggregate arguments, a SubPlan's among them, as
+/// pipeline `k` runs. Under a Limit whose count may be zero (`limit_stopping`) PostgreSQL runs none of it, as
+/// ExecLimit never pulls its subplan at a zero count; `k`'s feeder stops it before its first row only when it makes
+/// that Limit's check: the Limit sits in a pipeline after `k` whose input `k` feeds alone, no mask may skip it, and
+/// its bounds are read at bind. A spool walk whose SubPlan acts or may raise refuses by this name when one such
+/// Limit's check would not reach it.
 const SPOOL_ZERO: &str = "an aggregate argument's VOLATILE or raising SubPlan in a grouping-sets spool walk below a LIMIT that may count 0 and whose zero check does not reach the walk (D2115)";
 
 /// Pipeline `k` is a grouping-sets phase's spool walk: it ends in a key-less Sort the sets' groups read.
@@ -306,14 +299,15 @@ fn spool_walk(gx: &crate::graph::Gx<'_, '_>, k: usize) -> bool {
 }
 
 /// The feeder of graph pipeline `k`: the check of every Limit whose count may be zero or a bound negative and of every
-/// one-time gate whose input `k` feeds alone, outermost first; in a data-modifying CTE's pulled set, only the nodes inside
-/// it (D1688). A `quiet` `k` that runs over an empty build or left makes no check in a pipeline the mask skips then
-/// (`masks`): that node's own step makes it when its pipeline runs, as PG reaches it only then. A `k` that is not quiet
-/// makes it (a zero count or a false gate stops it: PG never runs it then, empty build or not) but never raises there:
-/// a negative bound stops it too (the node's own step raises when its pipeline runs), a gate whose qual may raise refuses.
+/// one-time gate whose input `k` feeds alone, outermost first; in a data-modifying CTE's pulled set, only the nodes
+/// inside it. A `quiet` `k` that runs over an empty build or left makes no check in a pipeline the mask skips then
+/// (`masks`): that node's own step makes it when its pipeline runs, as PostgreSQL reaches it only then. A `k` that is
+/// not quiet makes it (a zero count or a false gate stops it: PostgreSQL never runs it then, empty build or not) but
+/// never raises there: a negative bound stops it too (the node's own step raises when its pipeline runs), a gate whose
+/// qual may raise refuses.
 fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn StepMech + 'g>> {
     let gx = px.gx;
-    // D2115 x D1911: a spool walk's loud SubPlan runs only past every zero-capable Limit's check (`SPOOL_ZERO`)
+    // a spool walk's loud SubPlan runs only past every zero-capable Limit's check (`SPOOL_ZERO`)
     if spool_walk(gx, k) && crate::effects::arg_subplan_loud(gx, k) {
         let ps = gx.pipelines();
         for q in 0..ps.len() {
@@ -324,13 +318,12 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
             }
         }
     }
-    // D2907: no Limit and no gate after `k`, no check: `Reach`'s readings (`quiet` reads every source cell, a long VALUES
+    // no Limit and no gate after `k`, no check: `Reach`'s readings (`quiet` reads every source cell, a long VALUES
     // list's too) are not taken
     let ps = gx.pipelines();
     let checked = |op: &Op<'_>| limit_stopping(op).is_some() || crate::graph::step_kind(op) == KindId::StepLimit || matches!(op, Op::Gate(_));
-    // D3585: the ops that may make a check (only those can: the match below takes nothing else), in the graph's lowering
-    // found once (memo.rs `check_ops`), not by a walk of every later pipeline's ops for each feeder (an Append's every arm
-    // under a LIMIT: quadratic in the arms)
+    // the ops that may make a check, in the graph's lowering found once (memo.rs `check_ops`), not by a walk of every
+    // later pipeline's ops for each feeder (an Append's every arm under a LIMIT: quadratic in the arms)
     let walk = || (0..ps.len()).flat_map(|q| (0..ps[q].ops.len()).filter(move |&j| checked(&ps[q].ops[j])).map(move |j| (q as u32, j as u32))).collect::<std::rc::Rc<[(u32, u32)]>>(); // alloc: Program
     let key = crate::memo::key_of(&gx.graph.pipelines);
     let ops = match crate::memo::read(key, |m| m.check_ops.clone()) {
@@ -356,7 +349,7 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
             let check = match &qp.ops[j] {
                 op if limit_stopping(op).is_some() => limit_check(px, k, q, j, masked),
                 op if crate::graph::step_kind(op) == KindId::StepLimit => full_check(px, k, q, j),
-                // D2571: a qual that calls is evaluated once per call: by the gate's own step over a quiet `k`, else by this
+                // a qual that calls is evaluated once per call: by the gate's own step over a quiet `k`, else by this
                 // check, whose verdict the gate's step reads (`Gate::fed`)
                 Op::Gate(n) if feeds_alone(gx, k, q, j, false) && qual_calls(gx, *n) => {
                     let exec = n.as_list().map_or_else(|| has_exec(*n), |l| l.iter().any(has_exec));
@@ -373,8 +366,8 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
                         }
                     }
                 }
-                // D1755: a qual over a per-execution parameter (an InitPlan's) too, but not where a mask may skip `q`, nor one
-                // whose value `k` may not have (`held`): the gate's own step alone checks it then
+                // a qual over a per-execution parameter (an InitPlan's) too, but not where a mask may skip `q`, nor
+                // one whose value `k` may not have (`held`): the gate's own step alone checks it then
                 Op::Gate(n) if feeds_alone(gx, k, q, j, false) && held(&gx.graph, k, *n) => {
                     if waits(gx, k, *n) && waits(gx, crate::ops::ctescan::lower::runs_at(px, k), *n) {
                         if crate::effects::pipeline_acts(gx, px.arena, k) {
@@ -399,9 +392,9 @@ fn limit_feeder<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> Option<PgBox<'g, dyn S
     (!checks.is_empty()).then(|| mcx::pg_box_dyn!(px.mcx(), Feeder { checks, stop: Cell::new(None) } => dyn StepMech + 'g))
 }
 
-/// The later pipelines whose checks the feeder of graph pipeline `k` makes (`limit_feeder`): inside every data-modifying
-/// CTE's pulled set holding `k` (D1688) and, for a `quiet` `k`, none a mask skips (`skips`); `kept`, the masks that may skip
-/// a pipeline whose check a `k` that is not quiet still makes.
+/// The later pipelines whose checks the feeder of graph pipeline `k` makes: inside every data-modifying CTE's pulled
+/// set holding `k` and, for a `quiet` `k`, none a mask skips (`skips`); `kept`, the masks that may skip a pipeline
+/// whose check a `k` that is not quiet still makes.
 struct Reach<'g> {
     sets: PgVec<'g, PgVec<'g, usize>>,
     skips: PgVec<'g, Mask>,
@@ -430,11 +423,11 @@ impl<'g> Reach<'g> {
     }
 }
 
-/// Whether every executor parameter one-time qual `n` reads holds, whenever pipeline `k` runs, the value the gate's own
-/// step will read: an outer row's (a nest's or a correlated SubPlan's) only where `k` runs again at each of that owner's
-/// rows, an InitPlan's only where `k` runs again with every rerun set that re-arms the InitPlan. A `k` built once for all
-/// outer rows (a hash build, a Sort) runs ahead of the first one, its columns unset; one a set keeps (`graph.kept`) runs
-/// at the first row alone and fills what the later rows read.
+/// Whether every executor parameter one-time qual `n` reads holds, whenever pipeline `k` runs, the value the gate's
+/// own step will read: an outer row's (a nest's or a correlated SubPlan's) only where `k` runs again at each of that
+/// owner's rows, an InitPlan's only where `k` runs again with every rerun set that re-arms the InitPlan. A `k` built
+/// once for all outer rows (a hash build, a Sort) runs ahead of the first one, its columns unset; one a set keeps
+/// (`graph.kept`) runs at the first row alone and fills what the later rows read.
 fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_nodes::Node<'_>) -> bool {
     use gravity_decompose::graph::ParamOwner;
     let again = |r: &gravity_decompose::graph::Rerun| r.pipelines.contains(&(k as u16)) && !g.kept.contains(&(k as u16));
@@ -464,8 +457,9 @@ fn held(g: &gravity_decompose::graph::PipelineGraph<'_>, k: usize, n: types_node
     all
 }
 
-/// Whether one-time qual `n` reads, through InitPlans, a WITH query's store made past pipeline `k`: it opens as the runner
-/// steps past its filler, so a feeder at `k`'s place cannot ask yet. (What a rerun set keeps opens early: `step_early`.)
+/// Whether one-time qual `n` reads, through InitPlans, a WITH query's store made past pipeline `k`: it opens as the
+/// runner steps past its filler, so a feeder at `k`'s place cannot ask yet. (What a rerun set keeps opens early:
+/// `step_early`.)
 fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> bool {
     let (inits, ps) = (&gx.graph.init_plans, gx.pipelines());
     let later = inits.iter().any(|i| i.slot.is_some() && i.pipeline as usize > k);
@@ -497,26 +491,26 @@ fn waits(gx: &crate::graph::Gx<'_, '_>, k: usize, n: types_nodes::Node<'_>) -> b
     false
 }
 
-/// Bit `x` of a run_empty mask.
 fn bit(m: u64, x: usize) -> bool {
     x < 64 && m >> x & 1 == 1
 }
 
-/// The check `k`'s feeder makes for op `j` of pipeline `q` when it is a Limit whose count may be zero or a bound negative
-/// (`limit_stopping`) and `k` feeds its input alone, both bounds bound before the feeders run; `masked`: a kept mask may skip `q`.
+/// The check `k`'s feeder makes for op `j` of pipeline `q` when it is a Limit whose count may be zero or a bound
+/// negative and `k` feeds its input alone, both bounds bound before the feeders run; `masked`: a kept mask may skip
+/// `q`.
 fn limit_check<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, q: usize, j: usize, masked: bool) -> Option<Check<'g>> {
     let gx = px.gx;
     let (c, o) = limit_stopping(&gx.pipelines()[q].ops[j]).filter(|_| feeds_alone(gx, k, q, j, true))?;
     bind(px, q, c).zip(bind(px, q, o)).map(|(c, o)| Check::Limit(c, o, masked))
 }
 
-/// D1753 / D1752: PG's Append starts an arm only when its reader pulls past the previous one, so under a LIMIT whose rows
-/// are already read it never runs a later arm's children. Graph pipeline `k`'s check on op `j` of pipeline `q`, the LIMIT
-/// that reads a streamed union, when rerun/union_arms.rs `full_feed` takes it (its conditions live there): `k`'s prologue
-/// reads the union's words (limit/lower.rs: the skipped and emitted counts, written under the union's flag) and stops `k`
-/// when the flag is set and the rows are read. The flag is clear until the first arm opens in this execution, so a pipeline
-/// running before every arm never stops; one running after an earlier arm (frame/mechs.rs `arm_order`) stops only where PG
-/// never starts its arm. The arm's copies then pull nothing either (their `window`).
+/// PostgreSQL's Append starts an arm only when its reader pulls past the previous one, so under a LIMIT whose rows are
+/// already read it never runs a later arm's children. Graph pipeline `k`'s check on op `j` of pipeline `q`, the LIMIT
+/// that reads a streamed union, when rerun/union_arms.rs `full_feed` takes it: `k`'s prologue reads the union's words
+/// (the skipped and emitted counts, written under the union's flag) and stops `k` when the flag is set and the rows
+/// are read. The flag is clear until the first arm opens in this execution, so a pipeline running before every arm
+/// never stops; one running after an earlier arm (frame/mechs.rs `arm_order`) stops only where PostgreSQL never starts
+/// its arm. The arm's copies then pull nothing either.
 fn full_check<'g>(px: &mut Px<'g, '_>, k: usize, q: usize, j: usize) -> Option<Check<'g>> {
     let f = crate::rerun::union_arms::full_feed(px, k, q, j)?;
     let mut word = |i: u8| px.frame_word(WordKey::Union { union: f.union as u32, after: f.after, i }) as i32 * 8;
@@ -525,24 +519,21 @@ fn full_check<'g>(px: &mut Px<'g, '_>, k: usize, q: usize, j: usize) -> Option<C
     Some(Check::Full { flag, skipped, emitted, rows: f.rows })
 }
 
-/// Whether the feeder of graph pipeline `k` makes op `j` of pipeline `q`'s check at all (`Reach::holds`: inside every
-/// data-modifying CTE's pulled set holding `k`, D1688; for a quiet `k`, no mask skips it). rerun/union_arms.rs `full_fed`
-/// reads it beside `full_feed` (D1753 / D1752).
+/// Whether the feeder of graph pipeline `k` makes op `j` of pipeline `q`'s check at all (`Reach::holds`).
 pub(crate) fn reaches(gx: &crate::graph::Gx<'_, '_>, k: usize, q: usize, j: usize) -> bool {
     Reach::of(gx, k).holds(q, j)
 }
 
-/// Whether the feeder of graph pipeline `k` makes the check of Limit op `j` of pipeline `q` (`limit_feeder`'s verdict for
-/// that op): a zero count there then stops `k` before it pulls a row and a negative bound raises or stops there, as PG's
-/// Limit evaluates its bounds before it pulls its subplan (rerun/union_arms.rs: a union whose arms PG reads all or none).
+/// Whether the feeder of graph pipeline `k` makes the check of Limit op `j` of pipeline `q`: a zero count there then
+/// stops `k` before it pulls a row and a negative bound raises or stops there (rerun/union_arms.rs: a union whose arms
+/// PostgreSQL reads all or none).
 pub(crate) fn checks_limit(px: &mut Px<'_, '_>, k: usize, q: usize, j: usize) -> bool {
     let r = Reach::of(px.gx, k);
     q > k && r.holds(q, j) && limit_check(px, k, q, j, r.masked(q, j)).is_some()
 }
 
 /// Whether the feeder of graph pipeline `k` makes the check of one-time gate op `j` of pipeline `q` whose qual neither
-/// calls nor reads a per-execution parameter (`limit_feeder`'s verdict for that op): a false or NULL gate then stops `k`
-/// before it pulls a row, as PG's Result evaluates its one-time qual before it pulls its outer.
+/// calls nor reads a per-execution parameter: a false or NULL gate then stops `k` before it pulls a row.
 pub(crate) fn checks_gate(px: &mut Px<'_, '_>, k: usize, q: usize, j: usize) -> bool {
     let gx = px.gx;
     let Op::Gate(n) = gx.pipelines()[q].ops[j] else { return false };
@@ -551,11 +542,10 @@ pub(crate) fn checks_gate(px: &mut Px<'_, '_>, k: usize, q: usize, j: usize) -> 
     q > k && !exec && !qual_calls(gx, n) && r.holds(q, j) && !r.masked(q, j) && feeds_alone(gx, k, q, j, false)
 }
 
-/// Construct C2 (b), the run-ahead tracer's stamp only (frame/program.rs `checks_results`): whether the feeder of graph
-/// pipeline `k` makes the check of one-time gate op `j` of pipeline `q`, by `limit_feeder`'s own arms, wider than
-/// `checks_gate`. A qual that calls is checked there by a `k` that is not quiet (D2571; a quiet `k` leaves it to the
-/// gate's own step). A qual that does not call is checked there unless it reads a per-execution parameter in a
-/// pipeline a mask may skip (D1755: over an InitPlan's parameter, the InitPlan runs at that read).
+/// For the run-ahead tracer's stamp only (frame/program.rs `checks_results`): whether the feeder of graph pipeline `k`
+/// makes the check of one-time gate op `j` of pipeline `q`, by `limit_feeder`'s own arms, wider than `checks_gate`. A
+/// qual that calls is checked there by a `k` that is not quiet; one that does not call, unless it reads a
+/// per-execution parameter in a pipeline a mask may skip: an InitPlan runs at that read.
 pub(crate) fn feeder_checks_gate(px: &mut Px<'_, '_>, k: usize, q: usize, j: usize) -> bool {
     let gx = px.gx;
     let Op::Gate(n) = gx.pipelines()[q].ops[j] else { return false };
@@ -620,8 +610,8 @@ impl<'g> StepMech for Feeder<'g> {
         true
     }
 
-    /// D2877: the checks of the nodes above, which PG makes at their first call (over an empty build, PG still reaches a
-    /// gate above the join, whose check only this step makes then: D2148).
+    /// The checks of the nodes above, which PostgreSQL makes at their first call: over an empty build it still reaches
+    /// a gate above the join, whose check only this step makes then.
     fn first_call(&self) -> bool {
         true
     }
@@ -641,12 +631,12 @@ impl<'g> StepMech for Feeder<'g> {
         true
     }
 
-    /// D1753 / D1752: a count read from the union's words is the leader's (the arms' copies count there)
+    /// A count read from the union's words is the leader's (the arms' copies count there).
     fn serial(&self) -> bool {
         self.checks.iter().any(|c| matches!(c, Check::Full { .. }))
     }
 
-    /// D2152: a stopped feeder closes the call (no source open, no window: PG never pulls below the stopped node).
+    /// A stopped feeder closes the call (no source open, no window: PostgreSQL never pulls below the stopped node).
     fn closes(&self, _b: &mut FunctionBuilder<'_>, _env: &Env) -> Option<Value> {
         self.stop.get()
     }
@@ -662,9 +652,9 @@ mod tests {
     use types_nodes::primnodes::{Param, ParamKind};
     use types_nodes::Node;
 
-    /// G1: SubPlan 1 (param 0) runs pipelines 1 and 2 again at each outer row, 2 kept from the first; 0 is its hash build,
-    /// built once ahead of them; nest 7 (param 1) runs 1 again. InitPlan 3 (param 2) runs once, InitPlan 4 (param 3) again
-    /// with SubPlan 1. Only a pipeline that runs again with the owner reads the row's value.
+    /// SubPlan 1 (param 0) runs pipelines 1 and 2 again at each outer row, 2 kept from the first; 0 is its hash build,
+    /// built once ahead of them; nest 7 (param 1) runs 1 again. InitPlan 3 (param 2) runs once, InitPlan 4 (param 3)
+    /// again with SubPlan 1. Only a pipeline that runs again with the owner reads the row's value.
     #[test]
     fn a_pipeline_built_ahead_of_the_outer_row_checks_no_gate_over_its_columns() {
         let ctx = mcx::MemoryContext::new("gate");
