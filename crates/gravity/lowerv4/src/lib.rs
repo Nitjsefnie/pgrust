@@ -102,6 +102,14 @@ pub fn catch<T>(node: i32, f: impl FnOnce() -> T) -> Result<T, Refusal> {
     Err(crate::admit::refusal::bug(node, elog::refuse_panic(payload)))
 }
 
+/// A refused plan is served another way, so only `log_min_messages = debug1` shows it.
+#[cold]
+fn log_refused(how: &str, r: &Refusal) {
+    if elog::message_level_is_interesting(types_error::DEBUG1) {
+        let _ = elog::elog_own(types_error::DEBUG1, format!("gravity lowerv4: {how} node={} {}", r.node, r.reason)); // alloc: Cold
+    }
+}
+
 /// The lowerer hook (`gravity_lower`'s seam): the graph lowered, or its first refusal by name (field values logged once).
 pub fn lower_graph<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<'p>, facts: &dyn Facts, catalog: &dyn Catalog<'p>, plan: &mut dyn WordPlan<'p>, opts: gravity_lower::LowerOpts) -> gravity_lower::Result<Lowered> {
     lower_in(arena, mcx, graph, facts, catalog, plan, opts, frame::diag::on().then_some(&mut frame::diag::Report::default()))
@@ -117,7 +125,7 @@ pub(crate) fn lower_in<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<
     let first = gravity_decompose::facts::order::lowering(graph, || memo::scoped(graph, || lower_scoped(arena, mcx, graph, facts, catalog, plan, opts, diag.as_deref_mut(), false)));
     let named = |r: Refusal| {
         if !matches!(r.reason, Reason::NotBuilt { .. } | Reason::Interrupted) {
-            eprintln!("gravity lowerv4: refused node={} {}", r.node, r.reason);
+            log_refused("refused", &r);
         }
         r.to_seam()
     };
@@ -139,7 +147,7 @@ pub(crate) fn lower_in<'p>(arena: ArenaRef, mcx: Mcx<'_>, graph: &PipelineGraph<
                 // stopped, not refused: the caller serves the interrupt and lowers again
                 Err(again) if matches!(again.reason, Reason::Interrupted) => Err(named(again)),
                 Err(again) => {
-                    eprintln!("gravity lowerv4: refused again with no recheck node={} {}", again.node, again.reason);
+                    log_refused("refused again with no recheck", &again);
                     Err(named(r))
                 }
             }
