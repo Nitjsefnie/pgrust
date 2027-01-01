@@ -1,11 +1,10 @@
-//! M10's stored rows (window.agg): the window object's row store behind `m10_win_put` / `m10_win_argerr` /
-//! `m10_win_rec` (PG `spool_tuples`' tuplestore): fixed chunks of stored rows and their by-reference cells' copies, carved
-//! in order from the store's segments (a row's address lives until its partition is released, the fill's next open or the
-//! execution's end), each cell whose evaluation raised kept with its error
-//! (null byte 2) until the object reads it, each lazy cell (`CELL_LAZY`, D1232) evaluated at every read (m10_lazy.rs);
-//! and the result cells the IR reads. D3345: a new partition's first row releases every segment wholly below it (PG's
-//! release_partition), and past work_mem of heap segments the next ones are temp files mapped shared (PG's tuplestore
-//! spills past work_mem). Split from m10.rs. Created by M10-WINDOW.
+//! The window object's row store behind `m10_win_put` / `m10_win_argerr` / `m10_win_rec` (PostgreSQL's `spool_tuples`
+//! tuplestore): fixed chunks of stored rows and their by-reference cells' copies, carved in order from the store's
+//! segments (a row's address lives until its partition is released, the fill's next open or the execution's end), each
+//! cell whose evaluation raised kept with its error (null byte 2) until the object reads it, each lazy cell
+//! (`CELL_LAZY`) evaluated at every read (m10_lazy.rs); and the result cells the IR reads. A new partition's first row
+//! releases every segment wholly below it, and past work_mem of heap segments the next ones are temp files mapped
+//! shared.
 use datum::{Datum, NullableDatum};
 use gravity_abi::limits::{MAPPED_ROAD_MAX_BYTES, MAPPED_ROAD_MIN_BYTES};
 use gravity_abi::status::raise;
@@ -20,21 +19,20 @@ use memledger::Kind;
 
 use crate::ops::window::object::{abi, bad, Rt, CHUNK_ROWS};
 
-// D3345: a heap segment's bytes (the store's heap bytes halved, within these bounds); a streaming fill's largest pull
+// a heap segment's bytes (the store's heap bytes halved, within these bounds); a streaming fill's largest pull
 use gravity_program::cost::{WINDOW_PULL_MAX_ROWS as PULL_MAX, WINDOW_SEG_MAX_BYTES as SEG_MAX, WINDOW_SEG_MIN_BYTES as SEG_MIN};
 
-/// The stored rows, apart from the object's walk over them (`Rt`): the fill writes them (`m10_win_put` /
-/// `m10_win_argerr` / the fill's `m10_win_open`) while the object's call that pulled it is still running (the exact
-/// request: a pulled fill runs inside the object's spool), so they live in their own cell.
+/// The stored rows, apart from the object's walk over them (`Rt`): the fill writes them while the object's call that
+/// pulled it is still running, so they live in their own cell.
 pub(crate) struct Store {
-    /// CONVERT wave 2 (site 12): the heap segments' and the spare's bytes (`heap_bytes`) charged to the owner `own` gives at the
-    /// first stored row (the breaker the window's fill pipeline runs for), `charged` of them committed: re-synced at every
-    /// segment made, freed or kept (each >= SEG_MIN). A mapped segment is its `TempMap`'s own charge. Declared first, so
-    /// dropped first (door 1: the bytes move to the freeing thread's account, where the segments' frees land next).
+    /// The heap segments' and the spare's bytes (`heap_bytes`) charged to the owner `own` gives at the first stored
+    /// row, `charged` of them committed: re-synced at every segment made, freed or kept (each >= SEG_MIN). A mapped
+    /// segment is its `TempMap`'s own charge. Declared first, so dropped first: the bytes move to the freeing thread's
+    /// account, where the segments' frees land next.
     charge: Charge,
     charged: u64,
-    /// pagepool P3 (`PGRUST_POOL_GRAVITY=1`): the pool's segments and spare (`pool_bytes`) on the same owner, `Door::Pool`
-    /// (`pool`: `own` found the switch on); `pool_charged` of them committed. Dropped before the segments, as `charge`.
+    /// The page pool's segments and spare (`pool_bytes`) on the same owner, `Door::Pool`; `pool_charged` of them
+    /// committed. Dropped before the segments, as `charge`.
     pool_charge: Charge,
     pool_charged: u64,
     pool: bool,
@@ -47,8 +45,8 @@ pub(crate) struct Store {
     pub(super) byref: Vec<usize>, // alloc: Exec
     /// A row's chunk lies in the newest segment or one before it, which goes first: the newest outlives the row.
     pub(super) kept: Vec<crate::ops::window::raw::Kept>, // alloc: Exec
-    /// D3584: per cell, whether the object can evaluate it at a read (`WinSpec::lazy_cells`): `put` keeps such a cell's
-    /// wide value (`wide`) as `CELL_LAZY` instead of copying it.
+    /// Per cell, whether the object can evaluate it at a read: `put` keeps such a cell's wide value as `CELL_LAZY`
+    /// instead of copying it.
     pub(crate) defer: memledger::ChargedVec<bool>,
     /// Words per stored row (`abi::record_bytes(ncols) / 8`).
     pub(crate) rw: usize,
@@ -57,13 +55,13 @@ pub(crate) struct Store {
     chunks: VecDeque<*mut u64>, // alloc: Exec
     base: usize,
     pub(crate) nrows: u64,
-    /// D3345: rows below it are released (their partition ended); a read of one is refused.
+    /// Rows below it are released (their partition ended); a read of one is refused.
     pub(crate) released: u64,
     segs: VecDeque<Seg>, // alloc: Exec
-    /// D3345: the live heap segments' bytes, the work_mem bound past which a new segment is a mapped temp file, and the
-    /// bytes mapped so far (each new mapping as large, within the mapped road's bounds).
+    /// The live heap segments' bytes, the work_mem bound past which a new segment is a mapped temp file, and the bytes
+    /// mapped so far (each new mapping as large, within the mapped road's bounds).
     heap: usize,
-    /// pagepool P3: of `heap`, the pool's segments' bytes.
+    /// Of `heap`, the page pool's segments' bytes.
     pooled: usize,
     budget: usize,
     mapped: usize,
@@ -75,15 +73,15 @@ pub(crate) struct Store {
     /// The errors `m10_win_argerr` marked for the next row, and every stored row's by (row, cell).
     pub(crate) pending: Vec<(u32, Box<PgError>)>, // alloc: Exec
     pub(crate) errs: HashMap<(u64, u32), Box<PgError>>, // alloc: Exec
-    /// The rows a pull of the fill takes (the exact request): `put` answers 1 once `nrows` reaches it, the fill then
-    /// stopping resumably after that row; `u64::MAX` (an eager fill): never.
+    /// The rows a pull of the fill takes: `put` answers 1 once `nrows` reaches it, the fill then stopping resumably
+    /// after that row; `u64::MAX` (an eager fill): never.
     pub(crate) want: u64,
     /// The partitions worked out as their rows are stored.
     pub(crate) lead: Option<crate::ops::window::raw::Lead>,
 }
 
-/// D3345: one block the store carves in order: chunks and by-reference copies. `last` is the last row whose words or
-/// copy live in it, `chunks` the chunk numbers laid in it: it is released once every row it holds is.
+/// One block the store carves in order. `last` is the last row whose words or copy live in it, `chunks` the chunk
+/// numbers laid in it: it is released once every row it holds is.
 struct Seg {
     mem: SegMem,
     at: usize,
@@ -126,13 +124,13 @@ impl Store {
         (self.heap + self.spare.as_ref().map_or(0, |b| b.len() * 8)) as u64
     }
 
-    /// pagepool P3: of `heap_bytes`, the pool's.
+    /// Of `heap_bytes`, the page pool's.
     fn pool_bytes(&self) -> u64 {
         (self.pooled + self.spare.as_ref().filter(|b| b.pooled()).map_or(0, |b| b.len() * 8)) as u64
     }
 
-    /// The charge re-synced to `heap_bytes`: a commit of a segment just allocated (on this thread: the allocator counted it
-    /// here), a free of the segments just dropped (on this thread too). Nothing without an owner.
+    /// The charge re-synced to `heap_bytes`, on the thread that allocated or freed the segments (its allocator counted
+    /// them). Nothing without an owner.
     fn sync(&mut self) {
         if !self.on {
             return;
@@ -145,7 +143,7 @@ impl Store {
             self.charge.free(self.charged - h);
         }
         self.charged = h;
-        // pagepool P3: no door counted the pool's segments on this thread: on the owner as they come, off as they go
+        // no door counted the pool's segments on this thread: on the owner as they come, off as they go
         if q > self.pool_charged {
             self.pool_charge.commit(q - self.pool_charged);
         } else if q < self.pool_charged {
@@ -154,8 +152,8 @@ impl Store {
         self.pool_charged = q;
     }
 
-    /// The stored rows dropped (the fill's open, `m10_win_open`: its input runs again): their segments (a heap one kept
-    /// for the next fill), copies and kept errors freed.
+    /// The stored rows dropped (the fill's open: its input runs again): their segments (a heap one kept for the next
+    /// fill), copies and kept errors freed.
     pub(crate) fn clear(&mut self) {
         self.nrows = 0;
         self.pending.clear();
@@ -167,8 +165,8 @@ impl Store {
         (self.base, self.released) = (0, 0);
     }
 
-    /// D3345 (PG release_partition): rows below `j` are never read again (the partition starting at stored row `j`
-    /// began): every segment holding only such rows is freed, their kept errors too.
+    /// Rows below `j` are never read again (the partition starting at stored row `j` began): every segment holding
+    /// only such rows is freed, their kept errors too.
     pub(crate) fn release_before(&mut self, j: u64) {
         if j <= self.released {
             return;
@@ -208,9 +206,10 @@ impl Store {
         self.sync();
     }
 
-    /// D3345: `bytes` (rounded up to 8) carved from the newest segment for row `last`'s words or copy, a new segment when
-    /// it has no room: on the heap while the heap segments hold at most work_mem, else a temp file mapped shared
-    /// (`gravity_driver::map_temp`: temp_file_limit charged, 53400 past it), the heap when the session has no file road.
+    /// `bytes` (rounded up to 8) carved from the newest segment for row `last`'s words or copy, a new segment when it
+    /// has no room: on the heap while the heap segments hold at most work_mem, else a temp file mapped shared
+    /// (`gravity_driver::map_temp`: temp_file_limit charged, 53400 past it), the heap when the session has no file
+    /// road.
     pub(crate) fn carve(&mut self, bytes: usize, last: u64) -> PgResult<*mut u8> {
         let bytes = bytes.next_multiple_of(8);
         if let Some(s) = self.segs.back_mut().filter(|s| s.end - s.at >= bytes) {
@@ -270,7 +269,8 @@ impl Store {
         Ok(())
     }
 
-    /// Cell `col` of the next row raised: PG's error for the lowest code of `mask` (the host's stashed error for `HOST`).
+    /// Cell `col` of the next row raised: the error for the lowest code of `mask` (the host's stashed error for
+    /// `HOST`).
     pub(crate) fn argerr(&mut self, col: u64, mask: u64) -> PgResult<i64> {
         if col as usize >= self.cols.len() || mask == 0 {
             return Err(bad("m10_win_argerr: no such cell, or no error"));
@@ -296,9 +296,8 @@ impl Store {
         Ok(self.at(j))
     }
 
-    /// D3345: row `j` is not released. No PostgreSQL plan reaches a released row (a walk never reads back past its
-    /// partition's start, as nodeWindowAgg's positions after release_partition): a debug build asserts it, a release build
-    /// refuses by name rather than read freed memory.
+    /// Row `j` is not released. No PostgreSQL plan reaches a released row (a walk never reads back past its
+    /// partition's start): a debug build asserts it, a release build refuses rather than read freed memory.
     pub(crate) fn held(&self, j: u64) -> PgResult<()> {
         debug_assert!(j >= self.released, "D3345: stored row {j} read after its partition was released (rows below {} are)", self.released);
         if j < self.released {
@@ -314,12 +313,11 @@ impl Store {
 }
 
 impl Rt {
-    /// The exact request (PLAN-v5 §2.5; W4): one more row from a pulled fill (the store wants one past its rows, the fill
-    /// stops after storing it); false once the fill ended with no new row. An eager fill has ended. W10: a fill that
-    /// streams (`WinSpec::grow`) stores `budget` rows per pull, the budget doubling after each pull (1, 2, 4, ..): a consumer
-    /// that stops leaves under twice the rows PG's spool read, a whole read costs one pull per doubling. A row's error that
-    /// pull raised past the row the spool wanted (`holdable`) is held: the rows stored before it are answered, the next
-    /// pull raises it, as PG's spool raises it only when a row needs the row that raised.
+    /// One more row from a pulled fill (the store wants one past its rows); false once the fill ended with no new row.
+    /// An eager fill has ended. A fill that streams (`WinSpec::grow`) stores `budget` rows per pull, the budget
+    /// doubling after each (1, 2, 4, ..): a consumer that stops leaves under twice the rows PostgreSQL's spool read.
+    /// An error that pull raised past the row the spool wanted (`holdable`) is held: the rows stored before it are
+    /// answered and the next pull raises it, as PostgreSQL raises it only when a row needs the row that raised.
     pub(crate) fn more(&mut self) -> PgResult<bool> {
         if let Some(e) = self.held.take() {
             return Err(e);
@@ -329,7 +327,7 @@ impl Rt {
         }
         let budget = self.budget;
         if self.spec.grow {
-            // D3345: the read-ahead stops doubling at `WINDOW_PULL_MAX_ROWS`, so the rows stored ahead of the walk stay
+            // the read-ahead stops doubling at `WINDOW_PULL_MAX_ROWS`, so the rows stored ahead of the walk stay
             // bounded (a whole read pays a pull per that many rows past the doublings, ~0.25 us each)
             self.budget = budget.saturating_mul(2).min(PULL_MAX);
         }
@@ -395,9 +393,9 @@ impl Rt {
     }
 }
 
-/// W10: an error PostgreSQL raises at the row whose code raised it, which a budgeted pull reads ahead of the spool: not a
-/// cancel, a resource, system or internal error, nor a refusal, which the statement raises wherever it meets them (exec
-/// setop/generation.rs `holdable`'s rule).
+/// An error PostgreSQL raises at the row whose code raised it, which a budgeted pull reads ahead of the spool: not a
+/// cancel, a resource, system or internal error, nor a refusal, which the statement raises wherever it meets them (as
+/// exec setop/generation.rs `holdable`).
 fn holdable(e: &PgError) -> bool {
     use types_error::{errcode_to_category as class, ERRCODE_FEATURE_NOT_SUPPORTED, ERRCODE_INSUFFICIENT_RESOURCES, ERRCODE_INTERNAL_ERROR, ERRCODE_QUERY_CANCELED, ERRCODE_SYSTEM_ERROR};
     let c = class(e.sqlstate());
