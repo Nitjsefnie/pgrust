@@ -1,11 +1,7 @@
-# Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64 on a push to main, a branch
-# audit/** and a tag v*; a tag's build is trained (docker/pgrust/pgo-train.sh, by pgo-profile.yml ahead of it) and fully link-optimized. Every run keeps the binaries as the artifact `pgrust-bin`; a tag also publishes
-# the image to ghcr.io/<owner>/pgrust as <tag> and latest. A manual run builds another cargo
-# profile of a branch (`profiling`: release codegen with symbols, for perf attribution).
+# Builds the pgrust image (docker/pgrust/Dockerfile) for linux/amd64. A tag's build is trained (docker/pgrust/pgo-train.sh) and
+# fully link-optimized, and is published as ghcr.io/<owner>/pgrust:<tag> and :latest.
 #
-# The job that runs the repository's build holds no write token: `build` (image-build.yml) compiles the image and hands it over as
-# an artifact; `publish` loads that artifact and pushes it, `release` puts the binaries on a GitHub release, and neither runs
-# anything from the repository.
+# The job that runs the repository's build holds no write token: `publish` and `release` have one and run nothing of the repository.
 name: docker image
 
 on:
@@ -31,12 +27,11 @@ on:
         type: string
         default: ''
 
-# Without an explicit block the token inherits the repository default, which can be read/write.
 permissions:
   contents: read
 
 concurrency:
-  # The profile is in the group so a manual build of another profile does not cancel the ref's own run.
+  # the inputs are in the group so that a manual build does not cancel the ref's own run
   group: docker-image-${{ github.ref }}-${{ inputs.cargo_profile || 'release' }}-${{ inputs.pgo && 'pgo' || 'plain' }}-${{ inputs.features || 'default' }}
   cancel-in-progress: true
 
@@ -85,7 +80,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      # the attestation: a certificate issued against the job's token, and its record
+      # both for the attestation
       id-token: write
       attestations: write
     env:
