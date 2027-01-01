@@ -10088,8 +10088,8 @@
     87
   ],
   "crates/gravity/decompose/src/ops/append.rs": [
-    6098,
-    24998
+    6094,
+    25072
   ],
   "crates/gravity/decompose/src/ops/group/absorb.rs": [
     8998,
@@ -11536,8 +11536,8 @@
     5521
   ],
   "crates/gravity/exec/src/admit/entry/instrument.rs": [
-    15510,
-    46164
+    15433,
+    46072
   ],
   "crates/gravity/exec/src/admit/entry/keyed.rs": [
     1450,
