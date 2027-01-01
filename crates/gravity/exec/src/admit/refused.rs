@@ -192,7 +192,10 @@ mod tests {
     use gravity_program::Generation;
 
     fn key(handle: u64) -> PlanKey {
-        PlanKey { handle: Handle(handle), generation: Generation(7) }
+        PlanKey {
+            handle: Handle(handle),
+            generation: Generation(7),
+        }
     }
 
     /// Another session's commit this thread has not taken in: a refusal read behind it holds until the thread's views move.
@@ -201,7 +204,11 @@ mod tests {
         let r: u32 = 0xFFFF_E3C5;
         let read = || gravity_deps::recording(|| gravity_deps::note_rel(r)).1;
         let _ = read(); // this thread's view is there before the commit
-        std::thread::spawn(move || l2cache::invalidate_key(l2cache::Domain::Rel(r), l2cache::rel_key(r, 0))).join().unwrap();
+        std::thread::spawn(move || {
+            l2cache::invalidate_key(l2cache::Domain::Rel(r), l2cache::rel_key(r, 0))
+        })
+        .join()
+        .unwrap();
         assert!(read().lagged());
         let mut b = Backend::new_for_test();
         let mut refused = |began: u64| {
@@ -210,7 +217,11 @@ mod tests {
             b.follow_refusals();
             b.lookup(key(5))
         };
-        assert_eq!(refused(l2cache::view_moves().wrapping_sub(1)), None, "the views moved while it was made");
+        assert_eq!(
+            refused(l2cache::view_moves().wrapping_sub(1)),
+            None,
+            "the views moved while it was made"
+        );
         assert_eq!(refused(l2cache::view_moves()), Some(Verdict::Refused));
         assert!(l2cache::sync_view(l2cache::Domain::Rel(r)));
         b.follow_refusals();
