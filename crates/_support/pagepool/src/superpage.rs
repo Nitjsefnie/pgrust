@@ -293,7 +293,6 @@ fn is_pref(i: u32, pref: Pref) -> bool {
     }
 }
 
-/// The first superpage of `i..end` that is as `pref` asks; `end` for none.
 fn next_pref(i: u32, end: u32, pref: Pref) -> u32 {
     let maps = match pref {
         Pref::Warm => 1..3,
@@ -303,7 +302,12 @@ fn next_pref(i: u32, end: u32, pref: Pref) -> u32 {
     next_bit(i, end, |wi| maps.clone().fold(0, |w, b| w | bitmap(b)[wi].load(Relaxed)))
 }
 
-/// The first bit of `i..end` set in a map of 64-bit words; `end` for none.
+pub(crate) fn next_free(i: u32, end: u32, st: State) -> u32 {
+    let map = bitmap(bm(st));
+    next_bit(i, end, |wi| map[wi].load(Acquire))
+}
+
+/// The first bit set of `i..end`, else `end`.
 fn next_bit(i: u32, end: u32, word: impl Fn(usize) -> u64) -> u32 {
     let mut mask = u64::MAX << (i % 64);
     for wi in i as usize / 64..(end as usize).div_ceil(64) {

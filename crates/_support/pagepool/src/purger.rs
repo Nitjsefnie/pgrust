@@ -683,12 +683,10 @@ fn release_free(st: State, want: usize, min_age_ms: u32) -> usize {
         (age >= min_age_ms).then(|| 32 - (age | 1).leading_zeros())
     };
     let mut hist = [0usize; 33];
-    for i in 0..z.nsuper {
-        if superpage::meta(i).state() == st {
-            if let Some(b) = age_bin(i) {
-                hist[b as usize] += SUPER;
-            }
-        }
+    let mut i = superpage::next_free(0, z.nsuper, st);
+    while i < z.nsuper {
+        age_bin(i).into_iter().for_each(|b| hist[b as usize] += SUPER);
+        i = superpage::next_free(i + 1, z.nsuper, st);
     }
     let mut cut = 32usize;
     let mut acc = hist[32];
@@ -700,19 +698,20 @@ fn release_free(st: State, want: usize, min_age_ms: u32) -> usize {
     let mut got = 0;
     for c in 0..superpage::chunks() {
         let base = c * superpage::stride_slots();
-        let mut i = base;
-        while i < base + superpage::per_chunk() && got < want {
+        let end = base + superpage::per_chunk();
+        let mut i = superpage::next_free(base, end, st);
+        while i < end && got < want {
             let ok = |i: u32| age_bin(i).is_some_and(|b| b as usize >= cut) && superpage::meta(i).state() == st;
             if !ok(i) || !take_in(i, st) {
-                i += 1;
+                i = superpage::next_free(i + 1, end, st);
                 continue;
             }
             let mut j = i + 1;
-            while j < base + superpage::per_chunk() && j - i < batch && got + ((j - i) as usize) * SUPER < want && ok(j) && take_in(j, st) {
+            while j < end && j - i < batch && got + ((j - i) as usize) * SUPER < want && ok(j) && take_in(j, st) {
                 j += 1;
             }
             got += release_run(i, j - i, st);
-            i = j;
+            i = superpage::next_free(j, end, st);
         }
         if got >= want {
             break;
