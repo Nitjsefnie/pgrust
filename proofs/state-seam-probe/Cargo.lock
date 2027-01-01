@@ -2730,6 +2730,7 @@ dependencies = [
  "mcx",
  "parse_func",
  "pg_depend",
+ "pg_proc",
  "superuser",
  "table",
  "tableam_seams",
@@ -2738,6 +2739,7 @@ dependencies = [
  "types_nodes",
  "types_rel",
  "types_tuple",
+ "xact",
 ]
 
 [[package]]
