@@ -185,3 +185,35 @@ pub(super) fn deferred_held(params: ParamListHandle, held: &[i32]) -> bool {
             .all(|(i, _)| held.contains(&(i as i32 + 1)))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gravity_program::Generation;
+
+    fn key(handle: u64) -> PlanKey {
+        PlanKey { handle: Handle(handle), generation: Generation(7) }
+    }
+
+    /// Another session's commit this thread has not taken in: a refusal read behind it holds until the thread's views move.
+    #[test]
+    fn a_refusal_read_behind_another_sessions_commit_holds_until_it_is_taken_in() {
+        let r: u32 = 0xFFFF_E3C5;
+        let read = || gravity_deps::recording(|| gravity_deps::note_rel(r)).1;
+        let _ = read(); // this thread's view is there before the commit
+        std::thread::spawn(move || l2cache::invalidate_key(l2cache::Domain::Rel(r), l2cache::rel_key(r, 0))).join().unwrap();
+        assert!(read().lagged());
+        let mut b = Backend::new_for_test();
+        let mut refused = |began: u64| {
+            b.remember_refusal(key(5));
+            b.note_refused_reads(&read(), began);
+            b.follow_refusals();
+            b.lookup(key(5))
+        };
+        assert_eq!(refused(l2cache::view_moves().wrapping_sub(1)), None, "the views moved while it was made");
+        assert_eq!(refused(l2cache::view_moves()), Some(Verdict::Refused));
+        assert!(l2cache::sync_view(l2cache::Domain::Rel(r)));
+        b.follow_refusals();
+        assert_eq!(b.lookup(key(5)), None, "the commit is taken in");
+    }
+}
