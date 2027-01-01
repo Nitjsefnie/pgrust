@@ -1,59 +1,35 @@
-//! Kind `nest.cte` (CteScan over a shared lazy store, PULL form; M8-MEMO-CTE CT-2, on the recursive union's store design
-//! with the store and object changes below).
-//!
-//! PostgreSQL keeps one tuplestore per CTE (nodeCtescan.c): the first CteScan to read past the stored rows pulls the CTE's
-//! plan for one more row, and every reader has its own read pointer. Here:
-//! - The store: one per CTE, shared by its readers, never reset while the statement runs: nest.spool's record
-//!   (nest/spool_rec.rs `Rec`, M8-NEST's; the count word and three more zeroed-at-bind words: the pull's budget, the rows
-//!   it took, the end flag). The CTE object (`ProtoKind::Cte`, exec v4/m8_cte.rs, `arg` = the first of the three words)
-//!   is the handle `m8_cte_pull` takes.
-//! - The end (the CTE's Materialize): each row appended and counted; once the pull's budget is taken the pipeline stops
-//!   resumably after the row (a later pull resumes it). No reader's row is ever lost or produced twice.
-//! - The reader (each CteScan's source): its position is its own open word, reset at every (re)open. It reads the stored
-//!   rows by index and calls `m8_cte_pull(ctx, h, budget)` only past them (0: stopped, 1: the CTE ended, 2: an error held
-//!   behind the rows the pull stored, below 0: its error): the runtime runs the CTE's pulled set on through the leader's
-//!   frame (RT-2f), so a CTE no reader reaches never runs. The budget (`Pull`) is 1 when the CTE's plan calls user or
-//!   VOLATILE code, locks rows or writes: a reader that stops early (a LIMIT, a semi-join, a cursor) then never makes the
-//!   CTE run a row PG would not. A quiet CTE takes `WINDOW` rows per pull; one that only may raise takes as many rows as
-//!   are stored (doubling, up to WINDOW), its error held by the CTE object until a reader reads past the rows before it
-//!   (D2044's rule for a fetch, at the pull). D3256 (`cte.batch`): a plan that may raise whose pulled pipeline reads a
-//!   breaker and calls no user or VOLATILE code takes WINDOW rows, its error held as well: its producers run whole at the
-//!   first pull whatever the budget (`batches`). No pull goes past the reader's frame::iface bound (a Limit's count + offset
-//!   over it), unless the CteScan's own qual drops rows the bound never counts: it then grows as `Pull::Grow` (setop_rec-0043,
-//!   `make_source`). Every reader runs on the leader (its pull runs there), but D3256's (`cte.claims`): an order-free reader
-//!   of a store filled whole and sealed (D3040) reads it by record claims on the statement's workers. The reader keeps consuming the
-//!   CTE's slot, which the driver opens zeroed for the readers (`Entry::skip_pulled`); the rows are the store's.
-//! - A data-modifying CTE (D1496's follow-on): PG runs its ModifyTable to its end at the statement's end whatever its
-//!   readers read (ExecPostprocessPlan). The Cte proto's DRAIN bit names its pulled set to RT-2f's drain_at_end, which
-//!   pulls it to Done after the emit (exec v4/m8_cte.rs). A pull's budget word is cleared after each pull, so the drain's
-//!   run (no reader sets it) never stops before the CTE's end. A CTE that only reads a data-modifying CTE is not drained
-//!   (D2182): the writer drains on its own.
-//! - A row-locking CTE (FOR UPDATE / SHARE inside it; V4R-512, D1496's lock half): PG locks the rows its readers reach
-//!   (the CteScan pulls one row per miss), so its budget is 1 whatever its facts say; its lock rechecks in the IR
-//!   (write/lockrows.rs), the newer version going into the store.
-//! - A CTE a rescan re-runs (D1385; its plan reads a parameter a nest's or a SubPlan's re-open changes, so its pipeline is
-//!   a member of that rerun set): PostgreSQL's ExecReScanCteScan clears the store and re-runs the plan lazily. Here the
-//!   eager form: the set's `m8_rerun` runs the CTE's pipeline whole at every re-open, the set's owner zeroing the store's
-//!   count first (the lifetime home's owner-run words, `eager_resets`), and no pull object is declared (a rerun member is its owner's, never a pull's: exec v4/m8_cte.rs
-//!   `members`), so a reader takes the stored rows and ends past them. Only for a quiet plan (raise-free, no VOLATILE
-//!   call, no row lock: rows PG would not pull change nothing it shows) every reader of which is a later pipeline of the
-//!   same set (an embedded inner reading it, an EXISTS's, is not yet). Else (setop_rec-0043) the RE-ARM form when the
-//!   set re-runs the CTE's whole plan (`rearms`): the pull object is declared as for any CTE, and the set's run re-arms it
-//!   (exec ops/ctescan/proto.rs `rearm_ctes`: the pull and the store start again, the store's words the owner run's), so
-//!   every reader, an embedded inner too, pulls lazily as PG reads; else refused by D1385's name. A recursive union's
-//!   term set re-arms a CTE inside the term so at every generation (subselect#316 / #317: its plan reads the working
-//!   table, whose filler stays the driver's).
-//! - D2633: the store keeps only the CTE's columns some CteScan reads (decompose facts/demand/cte.rs: its quals and the
-//!   target entries its parent reads), as PostgreSQL's CteScan deforms only what its readers ask of the stored tuple
-//!   (PG stores the whole row; this is a cost choice, never an answer change). A reader's row carries those columns at
-//!   their attnos; a bare entry over another passes on as no cell (step/project.rs `carried`), and any other read of
-//!   one refuses by its own name as a column the row does not carry.
-//! - Refused by name: a CTE whose producer a pipeline outside it also reads
-//!   (frame/program.rs), and a CTE whose rerun set reads a once-run producer the pulls do not keep whole (D2081); a set's
-//!   read of an append.arms run reads every arm (a SubPlan inner's UNION ALL arms, the run time's rule).
-//! - D2059: a CTE whose rerun set reads a kept-whole once-run producer is served with any number of readers. A later
-//!   reader's pull resumes the parked plan at the exact row: the re-read heap page (2,184 rows for PG's 1,999) was D2178's
-//!   swept scan site, root-fixed by ROOTFIX-CTE-PARK (a parked pull keeps its sites across a reader's hold).
+//! Kind `nest.cte`: a CteScan over a shared lazy store, in pull form.
+//! As in PostgreSQL (nodeCtescan.c) the first CteScan to read past the stored rows pulls the CTE's plan, and every
+//! reader has its own read pointer.
+//! The store: one per CTE, never reset while the statement runs: nest.spool's record (nest/spool_rec.rs `Rec`) and
+//! three more words zeroed at bind: the pull's budget, the rows it took, the end flag. The CTE object
+//! (`ProtoKind::Cte`, exec v4/m8_cte.rs, `arg` = the first of the three words) is the handle `m8_cte_pull` takes.
+//! The end (the CTE's Materialize): each row is appended and counted; once the pull's budget is taken the pipeline
+//! stops resumably after the row, so no row is lost or produced twice.
+//! The reader: its position is its own open word, reset at every (re)open. Past the stored rows it calls
+//! `m8_cte_pull(ctx, h, budget)` (0: stopped, 1: the CTE ended, 2: an error held behind the rows the pull stored,
+//! below 0: its error), which runs the CTE's pulled set on through the leader's frame, so a CTE no reader reaches
+//! never runs. The budgets are `Pull`'s. No pull goes past the reader's frame::iface bound (a Limit's count + offset),
+//! unless the CteScan's own qual drops rows the bound never counts (`make_source`). Every reader runs on the leader,
+//! as its pull does, but an order-free reader of a store filled whole and sealed (`cte.claims`). The reader keeps
+//! consuming the CTE's slot, which the driver opens zeroed for it (`Entry::skip_pulled`); the rows are the store's.
+//! A data-modifying CTE runs to its end at the statement's end whatever its readers read (PostgreSQL's
+//! ExecPostprocessPlan): the proto's DRAIN bit names its pulled set to drain_at_end. A pull's budget word is cleared
+//! after each pull, so that run never stops early. A CTE that only reads a data-modifying one is not drained.
+//! A row-locking CTE has the budget 1 whatever its facts say: PostgreSQL locks only the rows its readers reach. Its
+//! lock rechecks in the IR (write/lockrows.rs), the newer version going into the store.
+//! A CTE a rescan re-runs (its plan reads a parameter a nest's or a SubPlan's re-open changes), where PostgreSQL
+//! clears the store and re-runs the plan lazily, has two forms. Eager (`eager`): the set's `m8_rerun` runs the CTE's
+//! pipeline whole at every re-open, the store's count zeroed first (`eager_resets`), and no pull object is declared,
+//! since a rerun member is its owner's. Only for a quiet plan, whose unread rows show nothing. Re-arm (`rearms`), when
+//! the set re-runs the CTE's whole plan: the set's run re-arms the pull object (exec ops/ctescan/proto.rs
+//! `rearm_ctes`) and every reader pulls lazily. Else refused. A recursive union's term set re-arms a CTE inside the
+//! term so at every generation.
+//! The store keeps only the columns some CteScan reads (decompose facts/demand/cte.rs), a cost choice. A reader's row
+//! carries them at their attnos; a bare entry over another passes on as no cell (step/project.rs `carried`), any other
+//! read of one is refused.
+//! Refused by name: a CTE whose producer a pipeline outside it also reads (frame/program.rs), and a CTE whose rerun
+//! set reads a once-run producer the pulls do not keep whole.
 mod rearm;
 pub(crate) use rearm::{rearm_set, rearmed_inner, rearms};
 
@@ -95,12 +71,11 @@ use crate::rep::CellRef;
 pub(crate) const ROWS: Table = Table { kinds: &[(KindId::NestCte, &EndMaker(make_end)), (KindId::NestCte, &SourceMaker(make_source))], ..crate::ops::NONE };
 
 crate::strategies! {
-    /// D3256: an order-free reader of a store filled whole and sealed (D3040) reads it by record claims on the statement's
-    /// workers (`claimable`); off (`gravity_road_off`), every reader reads the store on the leader.
+    /// An order-free reader of a store filled whole and sealed reads it by record claims on the statement's workers
+    /// (`claimable`); off, every reader reads it on the leader.
     CTE_CLAIMS = 133, "cte.claims", Cte;
-    /// D3256: a pulled CTE that may raise, whose pulled pipeline reads a breaker and calls no user or VOLATILE
-    /// code, takes WINDOW rows a pull, a raise held (`Pull::Batch`, `batches`); off, it pulls one row per miss, or
-    /// `Pull::Grow`'s doubling.
+    /// A pulled CTE that may raise, whose pulled pipeline reads a breaker and calls no user or VOLATILE code, takes
+    /// WINDOW rows a pull, a raise held (`batches`); off, it pulls as `Pull::One` or `Pull::Grow`.
     CTE_BATCH = 134, "cte.batch", Cte;
 }
 
@@ -131,17 +106,15 @@ pub(crate) fn fed<'g>(gx: &Gx<'g, '_>, k: usize) -> PgVec<'g, usize> {
     seen
 }
 
-/// Whether pipeline `k` or any pipeline feeding it has an op `hit` names (a data-modifying CTE's ModifyTable, a FOR UPDATE).
+/// Whether pipeline `k` or any pipeline feeding it has an op `hit` names.
 pub(crate) fn feeds(gx: &Gx<'_, '_>, k: usize, hit: fn(&Op<'_>) -> bool) -> bool {
     fed(gx, k).into_iter().any(|p| gx.pipelines()[p].ops.iter().any(hit))
 }
 
-/// D1385's eager form (the module doc): CTE `k` (InitPlan `i`) is a member of a nest's or a SubPlan's rerun set (not a
-/// recursive union's term set) and of no other, its plan quiet (F5 raise-free, no VOLATILE call, no row lock, no write) and
-/// holding no recursive union's term (rec-0004: the re-arm form's, `rearms`), and every pipeline reading its store re-runs
-/// in that set after it (no embedded inner reads it).
-/// The licence of its run ahead of its readers comes back: its quiet code shows nothing there
-/// (`effects::unobservable`).
+/// The eager form: CTE `k` (InitPlan `i`) is a member of one nest's or SubPlan's rerun set (not a recursive union's
+/// term set) and of no other, its plan quiet (raise-free, no VOLATILE call, no row lock, no write) and holding no
+/// recursive union's term, and every pipeline reading its store re-runs in that set after it. The licence of its run
+/// ahead of its readers comes back.
 pub(crate) fn eager(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<Licence> {
     let mut sets = gx.graph.reruns.iter().filter(|r| r.pipelines.contains(&(k as u16)));
     let (Some(r), None) = (sets.next(), sets.next()) else { return None };
@@ -149,27 +122,23 @@ pub(crate) fn eager(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<Licen
     let ps = gx.pipelines();
     let readers = (0..ps.len()).filter(|&p| p != k && reads(gx, p).contains(&k));
     let inner = ps.inners().iter().any(|(_, q)| q.desc.consumes_from.contains(&gravity_program::LifeId(k as u16)));
-    // surface rec-0004: a CTE whose plan holds a recursive union's term takes the re-arm form (`rearms`), never this one:
-    // run whole by the set, the term's members would be run by both sets (D_RERUN_SHARED)
+    // run whole by the set, a recursive union's term would have its members run by both sets: it takes the re-arm form
+    // (`rearms`)
     let term = fed(gx, k).into_iter().any(|q| gx.graph.reruns.iter().any(|t| t.plan_id == RECURSIVE_SET && t.pipelines.contains(&(q as u16))));
     let taken = r.plan_id != RECURSIVE_SET && quiet && !inner && !term && readers.into_iter().all(|p| p > k && r.pipelines.contains(&(p as u16)));
     taken.then(|| gravity_decompose::effects::unobservable(gravity_decompose::effects::Effects::NONE)).flatten()
 }
 
-/// D3037 (`CTE_PRODUCERS_AHEAD`): CTE `k`'s producers run ahead in program order, at their own widths, and only its own
-/// pipeline is pulled. Its plan is quiet (raise-free, no VOLATILE call, no lock, no write: running a producer PG would not
-/// run changes nothing it shows), no rerun set re-runs the CTE or a producer, its plan holds no other CTE and no
-/// recursive union's term, and every reader is a graph pipeline whose source is the CTE's store, which no rerun set
-/// re-opens and no InitPlan or lazy build runs on demand: it pulls at its first row, where PostgreSQL runs a breaker producer whole (a hashed group, a sort, a hash
-/// build reads all its input before its first row). Else the whole plan is pulled, leader-serial, as before.
-/// D3095: an InitPlan reader (a scalar SubPlan over the CTE, run on demand) is taken beside them when another reader is
-/// such a graph pipeline and reads the store whole (`whole`): that reader runs the producers whole where PostgreSQL's
-/// would, and the InitPlan's pull, whenever it runs, pulls only the CTE's own pipeline (a `(SELECT max(c) FROM cte)` filter over the CTE's own scan).
-/// Each producer's slot is held through the CTE's last reader; a whole reader has pulled the store to its end by then,
-/// so an InitPlan run later reads the store and pulls no producer.
-/// `Some(licence)`: the producers' run ahead, of a quiet plan whose run shows nothing (`effects::unobservable`);
-/// `Some(None)`: a plan that is not quiet runs at the statement's first fetch (`cte_whole_gate`'s `first_fetch`),
-/// PostgreSQL's own point, not ahead.
+/// CTE `k`'s producers run ahead in program order, at their own widths, and only its own pipeline is pulled
+/// (`CTE_PRODUCERS_AHEAD`). Its plan is quiet, no rerun set re-runs the CTE or a producer, its plan holds no other CTE
+/// and no recursive union's term, and every reader is a graph pipeline whose source is the CTE's store, which no rerun
+/// set re-opens and no InitPlan or lazy build runs on demand: it pulls at its first row, where PostgreSQL too runs a
+/// breaker producer whole. Else the whole plan is pulled, leader-serial. An InitPlan reader (a scalar SubPlan over the
+/// CTE) is taken beside them when another reader is such a graph pipeline and reads the store whole (`whole`): that
+/// one runs the producers whole where PostgreSQL's would. Each producer's slot is held through the CTE's last reader;
+/// an InitPlan run later finds the store at its end and pulls no producer. `Some(licence)`: the run ahead of a quiet
+/// plan; `Some(None)`: a plan that is not quiet runs at the statement's first fetch (`cte_whole_gate`'s
+/// `first_fetch`), PostgreSQL's own point.
 fn producers_ahead(px: &Px<'_, '_>, k: usize) -> Option<Option<Licence>> {
     let gx = px.gx;
     if fed(gx, k).len() <= 1 || !cte_whole_gate(gx, k, true, false, false) {
@@ -186,9 +155,8 @@ fn producers_ahead(px: &Px<'_, '_>, k: usize) -> Option<Option<Licence>> {
     Some(quiet.then(|| gravity_decompose::effects::unobservable(gravity_decompose::effects::Effects::NONE)).flatten())
 }
 
-/// D1: the exact licence of CTE `k`'s plan run from the statement's first fetch (`effects::visible::ctescan::first_fetch`'s
-/// D3097 proof, re-checked by the licence home's `Proof::first_fetch`): `None` for a quiet plan (no proof needed, its run
-/// shows nothing), a plan that acts (denied) or one whose CteScan is not the first fetch.
+/// The licence of CTE `k`'s plan run from the statement's first fetch: `None` for a quiet plan (no proof needed), a
+/// plan that acts, or one whose CteScan is not the first fetch.
 fn first_fetch_exact(gx: &Gx<'_, '_>, k: usize) -> Option<Licence> {
     let i = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte))?;
     if crate::effects::visible::ctescan::quiet(gx, k, i) {
@@ -198,10 +166,9 @@ fn first_fetch_exact(gx: &Gx<'_, '_>, k: usize) -> Option<Licence> {
     gravity_decompose::effects::exact(gravity_decompose::effects::Effects::of_init_plan(i), proof).ok()
 }
 
-/// The graph pipeline at whose place in program order pipeline `k` runs at the earliest: its own, but for one a pulled CTE's
-/// plan holds, which runs at the CTE's first reader. The innermost CTE with a store decides (one without is never pulled;
-/// one filled, or whose producers run ahead: program order), its readers by where they run themselves; a reader run on
-/// demand may pull at any time: `k`'s own place.
+/// The graph pipeline at whose place in program order pipeline `k` runs at the earliest: its own, but for one a pulled
+/// CTE's plan holds, which runs at the CTE's first reader. The innermost CTE with a store that is pulled decides; a
+/// reader run on demand may pull at any time: `k`'s own place.
 pub(crate) fn runs_at(px: &Px<'_, '_>, k: usize) -> usize {
     let (gx, ps) = (px.gx, px.gx.pipelines());
     let fills = fill_set(px);
@@ -237,7 +204,7 @@ pub(crate) fn runs_at(px: &Px<'_, '_>, k: usize) -> usize {
     at(px, &fills, &on, &mut known, k)
 }
 
-/// D3095: the pipelines reading CTE `k`'s store (graph pipelines and embedded inners).
+/// The pipelines reading CTE `k`'s store (graph pipelines and embedded inners).
 fn readers_of<'g>(gx: &Gx<'g, '_>, k: usize) -> PgVec<'g, usize> {
     (0..gx.pipelines().end()).filter(|&p| p != k && reads(gx, p).contains(&k)).collect_in(gx.mcx)
 }
@@ -247,33 +214,29 @@ fn on_demand<'g>(gx: &Gx<'g, '_>) -> PgVec<'g, usize> {
     gx.graph.init_plans.iter().filter(|j| !matches!(j.link, SubLink::Cte)).flat_map(|j| fed(gx, j.pipeline as usize)).collect_in(gx.mcx)
 }
 
-/// Whether graph pipeline `p`'s source is CTE `k`'s store.
 fn reads_from_start(gx: &Gx<'_, '_>, k: usize, p: usize) -> bool {
     let ps = gx.pipelines();
     p < ps.len() && matches!(ps[p].source, Source::Breaker { slot } if gx.life_of(p, slot).is_some_and(|l| l.0 as usize == k))
 }
 
-/// Whether reader pipeline `p` reads its source whole: no LIMIT bound over it (the Request's bound), no gate step in it.
+/// Whether reader pipeline `p` reads its source whole: no LIMIT bound over it, no gate step in it.
 fn whole(px: &Px<'_, '_>, p: usize) -> bool {
     let ps = px.gx.pipelines();
     let node = ps[p].node_ops.first().map_or(ps[p].node_id, |n| n.node_id);
     !matches!(px.request(node).bound, crate::frame::iface::Bound::Rows(_)) && !ps[p].ops.iter().any(|o| matches!(o, Op::Gate(_)))
 }
 
-/// D3037 / D3040's gate (`producers_ahead`, `fills_parallel`): CTE `k` is quiet (or, D3097, the statement's first fetch
-/// with a plan that neither acts nor locks: `first_fetch`), no rerun set touches it or its
-/// plan holds no other CTE, and every reader is a graph pipeline sourced from its store that no rerun set, InitPlan or
-/// lazy build runs on demand. D3095: under `demand`, a reader an InitPlan runs on demand (sourced from the store, no rerun
-/// set's, no lazy build's) is taken too, so long as another reader is such a graph pipeline (`producers_ahead` asks the
-/// rest). D3040's fill never takes one: the InitPlan's members would take in the filled store's pipeline. D3549: under
-/// `chain` (`fills_alone`) the plan may hold other CTEs: `fill_set` keeps it only where each of them fills ahead too.
-/// D3336 (A2 (iii), `loud`): a plan that may raise and is neither quiet nor the first fetch passes when `cte.wholefill`
-/// licenses its run ahead (wholefill.rs `licensable`).
+/// The gate of `producers_ahead` and `fills_parallel`: CTE `k` is quiet (or the statement's first fetch with a plan
+/// that neither acts nor locks), no rerun set touches it, its plan holds no other CTE, and every reader is a graph
+/// pipeline sourced from its store that no rerun set, InitPlan or lazy build runs on demand. `demand`: a reader an
+/// InitPlan runs on demand is taken too, so long as another reader is such a graph pipeline. A whole fill never takes
+/// one: the InitPlan's members would take in the filled store's pipeline. `chain`: the plan may hold other CTEs
+/// (`fill_set` asks that each of them fills ahead too). `loud`: a plan that may raise and is neither quiet nor the
+/// first fetch passes when `cte.wholefill` licenses its run ahead (wholefill.rs `licensable`).
 fn cte_whole_gate(gx: &Gx<'_, '_>, k: usize, demand: bool, chain: bool, loud: bool) -> bool {
     let Some(i) = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte)) else { return false };
     let rerun = |p: usize| gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(p as u16)));
     let ps = gx.pipelines();
-    // an InitPlan's run (a scalar SubPlan over the CTE) is on demand: its reader may pull later, or never
     let on_demand = on_demand(gx);
     let lazy = |p: usize| ps[p].desc.lazy_for >= 0 || on_demand.contains(&p);
     let reader = |p: usize| p < ps.len() && !rerun(p) && !lazy(p) && reads_from_start(gx, k, p);
@@ -287,12 +250,11 @@ fn cte_whole_gate(gx: &Gx<'_, '_>, k: usize, demand: bool, chain: bool, loud: bo
         && readers.iter().all(|&p| reader(p) || asks(p))
 }
 
-/// D3040 (`CTE_FILL_PARALLEL`): CTE `k` is filled whole in program order at its pipeline's width, into an owned spool, and
-/// never pulled: `cte_whole_gate`'s gate, and every reader reads it whole (no LIMIT bound over the reader (the Request's
-/// bound), no gate step in the reader's pipeline; D3450: none streaming to a named cursor's sink, unless the plan is quiet)
-/// and no reader is in another CTE's plan, so the fill runs only rows PostgreSQL's readers pull; and the statement neither
-/// writes nor locks rows (no recheck reruns the fill). D3549: a plan holding other CTEs, or a reader in another CTE's
-/// plan, when those CTEs fill ahead too (`fill_set`).
+/// CTE `k` is filled whole in program order at its pipeline's width, into an owned spool, and never pulled
+/// (`CTE_FILL_PARALLEL`): `cte_whole_gate`'s gate, every reader reads it whole (none streaming to a named cursor's
+/// sink, unless the plan is quiet), so the fill runs only rows PostgreSQL's readers pull, and the statement neither
+/// writes nor locks rows (no recheck reruns the fill). A plan holding other CTEs, or a reader in another CTE's plan,
+/// when those CTEs fill ahead too (`fill_set`).
 fn fills_parallel(px: &mut Px<'_, '_>, k: usize) -> bool {
     use crate::rerun::params::NestExt;
     if px.ext::<NestExt>(Face::Nest).is_none_or(|x| x.cte_fills.is_none()) {
@@ -300,31 +262,29 @@ fn fills_parallel(px: &mut Px<'_, '_>, k: usize) -> bool {
         px.ext_mut::<NestExt>(Face::Nest).cte_fills = Some(set);
     }
     let fill = px.ext::<NestExt>(Face::Nest).and_then(|x| x.cte_fills.as_ref()).is_some_and(|s| s.contains(&k));
-    // D4048: a plan that may raise, filled whole ahead of a reader streaming to the statement's sink, runs rows PostgreSQL's
-    // CteScan never pulls only for a reader that stops early, which D3450 reads for a named cursor alone: the program is
-    // served to a reader that takes every row (`Px::whole_read`), so a reader whose count shows only at its run (a SQL
-    // function's lazy row, an SPI execute's count) starts it again as a partial reader, whose CTE is pulled
+    // a plan that may raise, filled ahead of a reader streaming to the statement's sink, runs rows PostgreSQL never
+    // pulls if that reader stops early. The program is served to a reader that takes every row (`Px::whole_read`); one
+    // whose count shows only at its run (a SQL function's lazy row, an SPI execute's count) starts it again as a
+    // partial reader, whose CTE is pulled
     if fill && stop_sees_fill(px.gx, k) {
         px.whole_read(k);
     }
     fill
 }
 
-/// D4048: a reader that stops early would see CTE `k`'s fill run past its stop: the plan is not quiet
-/// (`effects::visible::ctescan::quiet`) and a reader of its store streams to the statement's sink (D3450's reader).
+/// A reader that stops early would see CTE `k`'s fill run past its stop: the plan is not quiet and a reader of its
+/// store streams to the statement's sink.
 fn stop_sees_fill(gx: &Gx<'_, '_>, k: usize) -> bool {
     let Some(i) = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte)) else { return true };
     let sink = |p: usize| p != k && gx.end_kind(p) == crate::graph::EndKind::Sink && reads(gx, p).contains(&k);
     !crate::effects::visible::ctescan::quiet(gx, k, i) && (0..gx.pipelines().len()).any(sink)
 }
 
-/// D3549 (Workers IO sig-e4133037cabe: 34 chained MATERIALIZED CTEs ran nested past the 32 hosted lanes): the CTEs filled
-/// ahead, the greatest set whose every CTE passes `fills_alone` and holds in it each CTE its plan holds and each CTE whose
-/// plan holds one of its readers. A filled CTE runs in program order after its producers (the CTEs its plan reads are
-/// filled first), so no reader pulls a plan from inside another plan's pull: a chain of `c_i AS (.. FROM c_{i-1})` runs
-/// as a sequence of fills where its pulls nested one hosted lane per link. Dropping a CTE that fails can only fail
-/// others, so the loop ends at the greatest fixpoint; a chain with one CTE out (a LIMIT reader, a raising plan's reader
-/// that may raise first, a rerun set) is pulled whole, as before.
+/// The CTEs filled ahead: the greatest set whose every CTE passes `fills_alone` and holds in it each CTE its plan
+/// holds and each CTE whose plan holds one of its readers. So a chain of `c_i AS (.. FROM c_{i-1})` runs as a sequence
+/// of fills, where its pulls would nest one hosted lane per link (a chain of 34 ran past the 32 lanes). Dropping a CTE
+/// that fails can only fail others, so the loop ends at the greatest fixpoint; a chain with one CTE out is pulled
+/// whole.
 fn fill_set(px: &Px<'_, '_>) -> Vec<usize> {
     let gx = px.gx;
     let mcx = px.mcx();
@@ -334,7 +294,7 @@ fn fill_set(px: &Px<'_, '_>) -> Vec<usize> {
         return set;
     }
     let plans: PgVec<'_, PgVec<'_, usize>> = ctes.iter().map(|&c| fed(gx, c)).collect_in(mcx);
-    // each candidate's CTE neighbours: the CTEs its plan holds, and the CTEs whose plans hold one of its readers
+    // each candidate's neighbours: the CTEs its plan holds, and the CTEs whose plans hold one of its readers
     let needs: PgVec<'_, (usize, PgVec<'_, usize>)> = ctes
         .iter()
         .zip(&plans)
@@ -357,9 +317,9 @@ fn fill_set(px: &Px<'_, '_>) -> Vec<usize> {
     }
 }
 
-/// `fills_parallel`'s test of CTE `k` alone: every condition but the CTE graph's (`fill_set` asks that). D3336 (A2 (iii)):
-/// or a plan that may raise whose run ahead `cte.wholefill` licenses (wholefill.rs `licensable`), every reader reading it
-/// whole and none streaming to a named cursor's sink.
+/// `fills_parallel`'s test of CTE `k` alone: every condition but the CTE graph's (`fill_set`). Or a plan that may
+/// raise whose run ahead `cte.wholefill` licenses, every reader reading it whole and none streaming to a named
+/// cursor's sink.
 fn fills_alone(px: &Px<'_, '_>, k: usize) -> bool {
     let gx = px.gx;
     // a write or a row lock reruns producers in its recheck (EvalPlanQual), which an owned spool sealed once cannot take
@@ -373,8 +333,8 @@ fn fills_alone(px: &Px<'_, '_>, k: usize) -> bool {
     reader_facts(px, k).is_some_and(|(quietly, whole, stops, early)| whole && (quietly || loud && !stops && !early))
 }
 
-/// Whether a hashed SubPlan's set that runs at its first probe holds one of CTE `k`'s readers and not all of them: the filled
-/// store's pipeline would be a member of the set that another pipeline also reads. Pulled, the CTE is no member.
+/// Whether a hashed SubPlan's set that runs at its first probe holds one of CTE `k`'s readers and not all of them: the
+/// filled store's pipeline would be a member of the set that another pipeline also reads.
 fn shared_with_a_set(gx: &Gx<'_, '_>, k: usize) -> bool {
     let readers = readers_of(gx, k);
     (0..gx.pipelines().len()).filter(|&kb| crate::ops::subplan::hashed::on_demand(gx, kb)).any(|kb| {
@@ -383,27 +343,26 @@ fn shared_with_a_set(gx: &Gx<'_, '_>, k: usize) -> bool {
     })
 }
 
-/// D3336 (A2 (iii)): CTE `k`'s fill (`fills_parallel`) is `cte.wholefill`'s alone: D3040's own gate and test refuse it, so
-/// its run ahead needs the road's licence (wholefill.rs `license`).
+/// CTE `k`'s fill is `cte.wholefill`'s alone: the quiet gate refuses it, so its run ahead needs that road's licence
+/// (wholefill.rs `license`).
 fn wholefill_only(px: &Px<'_, '_>, k: usize) -> bool {
     !(cte_whole_gate(px.gx, k, false, true, false) && reader_facts(px, k).is_some_and(|(quietly, whole, _, _)| quietly && whole))
 }
 
-/// `fills_alone`'s reading of CTE `k`'s readers: whether its plan fills ahead quietly (`fills_ahead_quietly`), whether every
-/// reader reads it whole, whether a reader streams to a named cursor's sink, and (D3336 A2 (iii)) whether a reader may
-/// stop its read at a count (wholefill.rs `stops_early`); `None` for no CTE InitPlan.
+/// CTE `k`'s readers: whether its plan fills ahead quietly, whether every reader reads it whole, whether a reader
+/// streams to a named cursor's sink, whether a reader may stop its read at a count; `None` for no CTE InitPlan.
 fn reader_facts(px: &Px<'_, '_>, k: usize) -> Option<(bool, bool, bool, bool)> {
     let gx = px.gx;
     let ps = gx.pipelines();
-    // D3097: a plan that may raise fills ahead of its readers only when no reader can raise first (PG's interleaved pulls)
+    // a plan that may raise fills ahead of its readers only when no reader can raise first (PostgreSQL interleaves the
+    // pulls)
     let readers: PgVec<'_, usize> = (0..ps.len()).filter(|&p| p != k && reads(gx, p).contains(&k)).collect_in(px.mcx());
     let i = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte))?;
-    // D3450: a named cursor's FETCH may stop the root's stream (graph.partial) where PostgreSQL's CteScan has pulled the
-    // plan only one row per miss, so a plan that is not quiet is never filled ahead of a reader streaming to that sink
-    // (the same-row rule's `row_first`)
+    // a named cursor's FETCH may stop the root's stream where PostgreSQL's CteScan has pulled the plan only one row
+    // per miss
     let stops = |p: usize| gx.graph.partial && gx.end_kind(p) == crate::graph::EndKind::Sink;
-    // a reader inside another CTE's plan is that CTE's pulled set's unless that CTE fills ahead too (`fill_set`): the
-    // filled store's pipeline would join the pulled set as a producer another pipeline also reads
+    // a reader inside another CTE's plan is that CTE's pulled set's unless that CTE fills ahead too: the filled
+    // store's pipeline would join the pulled set as a producer another pipeline also reads
     let whole_readers = readers.iter().all(|&p| whole(px, p));
     let stops = readers.iter().any(|&p| stops(p));
     let quietly = crate::effects::visible::ctescan::fills_ahead_quietly(gx, k, i, &readers[..], whole_readers, stops).is_some();
@@ -416,18 +375,17 @@ pub(crate) fn is_cte(gx: &Gx<'_, '_>, p: usize) -> bool {
     gx.graph.init_plans.iter().any(|i| i.pipeline as usize == p && matches!(i.link, SubLink::Cte))
 }
 
-/// Whether pipeline `p` fills a CTE's own store. A CTE whose plan ends in a sort or a DISTINCT, read as that breaker's rows
-/// (decompose `spool`), has none: a reader of the store finds it empty.
+/// Whether pipeline `p` fills a CTE's own store. A CTE whose plan ends in a sort or a DISTINCT, read as that breaker's
+/// rows (decompose `spool`), has none.
 pub(crate) fn stored(gx: &Gx<'_, '_>, p: usize) -> bool {
     is_cte(gx, p) && gx.end_kind(p) == crate::graph::EndKind::Breaker(BreakerKind::Materialize)
 }
 
-/// Whether CTE `k` takes D1385's eager form (`cte_of` admitted it): a member of a rerun set, not re-armed (`rearms`).
+/// Whether CTE `k` takes the eager form: a member of a rerun set, not re-armed.
 fn rerun_member(gx: &Gx<'_, '_>, k: usize) -> bool {
     gx.graph.reruns.iter().any(|r| r.pipelines.contains(&(k as u16))) && !rearms(gx, k)
 }
 
-/// The CTE whose pipeline is `k`: its InitPlan (link `Cte`).
 fn cte_of<'g, 'p>(px: &Px<'g, 'p>, k: usize, node: i32) -> &'g InitPlan<'p> {
     let gx = px.gx;
     let Some(i) = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte)) else { bug(node, "a nest.cte face over no CTE") };
@@ -437,10 +395,9 @@ fn cte_of<'g, 'p>(px: &Px<'g, 'p>, k: usize, node: i32) -> &'g InitPlan<'p> {
     i
 }
 
-/// A data-modifying CTE (its plan or a producer of it writes): drained to its end at the statement's end. D2182: the walk
-/// stops at another CTE's pipeline: a CTE that only reads a data-modifying CTE is not drained (PG's ExecPostprocessPlan runs
-/// only the ModifyTable on, so the reader's per-row work past its readers' stop never runs); the writer, its own pulled
-/// set, takes its own DRAIN bit.
+/// A data-modifying CTE (its plan or a producer of it writes): drained at the statement's end. The walk stops at
+/// another CTE's pipeline: a CTE that only reads a data-modifying one is not drained, since PostgreSQL's
+/// ExecPostprocessPlan runs only the ModifyTable on.
 pub(crate) fn drains(gx: &Gx<'_, '_>, k: usize) -> bool {
     let (mut todo, mut seen) = (mcx::pg_vec![in gx.mcx; k], PgVec::new_in(gx.mcx));
     while let Some(p) = todo.pop() {
@@ -452,9 +409,9 @@ pub(crate) fn drains(gx: &Gx<'_, '_>, k: usize) -> bool {
     seen.into_iter().any(|p| gx.pipelines()[p].ops.iter().any(|op| matches!(op, Op::Write(_))))
 }
 
-/// D2605 PULLED (ops/modifytable/rowop.rs `pulled_ends`): CTE pipeline `k` writes (INSERT / UPDATE / DELETE, with a
-/// RETURNING list) in its own pipeline and is pulled by its readers through the Cte object, drained at the statement's end
-/// (`object`'s DRAIN form): not D1385's eager form, its store's row its RETURNING projection, no Append arm.
+/// CTE pipeline `k` writes (with a RETURNING list) in its own pipeline and is pulled by its readers through the Cte
+/// object, drained at the statement's end: not the eager form, its store's row its RETURNING projection, no Append
+/// arm.
 pub(crate) fn pulled_write(gx: &Gx<'_, '_>, k: usize) -> bool {
     let p = &gx.pipelines()[k];
     let writes = p.ops.iter().filter(|o| matches!(o, Op::Write(w) if w.cmd != gravity_program::Cmd::Select)).count();
@@ -462,8 +419,8 @@ pub(crate) fn pulled_write(gx: &Gx<'_, '_>, k: usize) -> bool {
     is_cte(gx, k) && !rerun_member(gx, k) && drains(gx, k) && writes == 1 && returns && matches!(p.ops.last(), Some(Op::Project(_))) && !p.ops.iter().any(crate::graph::is_arm)
 }
 
-/// The row the CTE's pipeline `k` hands its end: its projection's entries, the pipeline's LAST op (as nest.spool's end
-/// requires): a projection before a later row-changing op (a join's probe, a set function) is not the stored row.
+/// The row the CTE's pipeline `k` hands its end: the entries of its LAST op, a projection; one before a later
+/// row-changing op (a join's probe, a set function) is not the stored row.
 pub(crate) fn cols<'g, 'p>(px: &Px<'g, 'p>, k: usize, node: i32) -> &'g NodeList<'p> {
     match px.gx.pipelines()[k].ops.last() {
         Some(Op::Project(cols)) => cols,
@@ -471,10 +428,9 @@ pub(crate) fn cols<'g, 'p>(px: &Px<'g, 'p>, k: usize, node: i32) -> &'g NodeList
     }
 }
 
-/// D2633: the CTE columns (1-based, ascending) CTE `k`'s store keeps, its row `ncols` wide: those some CteScan of the CTE
-/// reads (decompose `PipelineGraph::cte_reads`, one per CTE), or `None`, every column as before: a CteScan reading the
-/// whole row, a system column or an expression decompose does not know, no CteScan of the CTE, the union being every
-/// column, or a recursive union's CTE (fail closed).
+/// The CTE columns (1-based, ascending) CTE `k`'s store keeps, its row `ncols` wide: those some CteScan of the CTE
+/// reads, or `None`, every column: a CteScan reading the whole row, a system column or an expression decompose does
+/// not know, no CteScan of the CTE, the union being every column, or a recursive union's CTE.
 pub(crate) fn kept<'g>(gx: &Gx<'g, '_>, k: usize, ncols: usize) -> Option<PgVec<'g, i16>> {
     let i = gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte))?;
     if gx.pipelines()[k].ops.iter().any(|o| matches!(o, Op::SetOp(SetDesc::Iter(_)))) {
@@ -493,8 +449,8 @@ pub(crate) fn kept<'g>(gx: &Gx<'g, '_>, k: usize, ncols: usize) -> Option<PgVec<
     (any && out.len() < ncols && out.iter().all(|&a| a >= 1 && a as usize <= ncols)).then_some(out)
 }
 
-/// D2633: the columns reader pipeline `k`'s row carries when its source is a CteScan over a store `kept` narrows
-/// (step/project.rs `carried`: a bare entry over another passes on as no cell); `None` for any other pipeline.
+/// The columns reader pipeline `k`'s row carries when its source is a CteScan over a store `kept` narrows; `None` for
+/// any other pipeline.
 pub(crate) fn carried<'g>(gx: &Gx<'g, '_>, k: usize) -> Option<PgVec<'g, i16>> {
     let &Source::Breaker { slot } = &gx.pipelines()[k].source else { return None };
     let q = gx.life_of(k, slot)?.0 as usize;
@@ -505,7 +461,7 @@ pub(crate) fn carried<'g>(gx: &Gx<'g, '_>, k: usize) -> Option<PgVec<'g, i16>> {
     kept(gx, q, cols.len())
 }
 
-/// The record of the columns `keep` names (`None`: every column), each column's type facts (rerun/spool/rec.rs `types`).
+/// The record of the columns `keep` names (`None`: every column).
 fn kept_types<'g>(px: &Px<'g, '_>, node: i32, cols: &NodeList<'_>, keep: &[i16]) -> PgVec<'g, TypeFacts> {
     keep.iter().map(|&a| {
         let te = cols.iter().nth(a as usize - 1).and_then(|n| n.as_target_entry()).filter(|te| te.resno == a).unwrap_or_else(|| shape(node, "a stored CTE column out of resno order"));
@@ -514,8 +470,8 @@ fn kept_types<'g>(px: &Px<'g, '_>, node: i32, cols: &NodeList<'_>, keep: &[i16])
     }).collect_in(px.mcx())
 }
 
-/// The CTE's store (its record and the columns it keeps, `kept`) and its object's words (handle, first extra word),
-/// declared once per CTE by its end or its first reader.
+/// The CTE's store and its object's words (handle, first extra word), declared once per CTE by its end or its first
+/// reader.
 fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVec<'g, i16>>, u16, u16) {
     let cols = cols(px, k, node);
     let keep = kept(px.gx, k, cols.len());
@@ -534,7 +490,7 @@ fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVe
         let (h, x) = (p.words.base, p.arg as u16);
         return (find(px), keep, h, x);
     }
-    // D1385's eager form: the store alone (the count word sits before the extra words, rerun/spool/rec.rs `declare`)
+    // the store alone: the count word sits before the extra words (rerun/spool/rec.rs `declare`)
     if rerun_member(px.gx, k) {
         if let Some(p) = px.protos.iter().find(|p| p.kind == ProtoKind::Spool && p.peer as usize == k) {
             let x = p.words.base + 2;
@@ -548,16 +504,14 @@ fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVe
     let drain = if drains(px.gx, k) { DRAIN } else { 0 };
     let fill = fills_parallel(px, k);
     let rec = if fill { rec.owned(px, k) } else { rec };
-    // D3336 (A2 (iii)): a fill `cte.wholefill` alone takes runs ahead under v5 errorhold's licence (wholefill.rs)
     if fill && wholefill_only(px, k) {
         crate::ops::ctescan::wholefill::license(px, k, node);
     }
     let producers = if fill { None } else { producers_ahead(px, k) };
-    // D4203: a plan running a node mapping read ahead under a recheck licence that a reader may pull first after a row
-    // left (`Px::licensed_late`) runs its producers before any row can leave, under that licence (`licensed_first`).
-    // Where program order puts the pull after an emitting pipeline (`Late::Ordered`) and they cannot, the statement
-    // refuses: never pulled where the licence's plan-order run cannot answer. On a road the lowering cannot time
-    // (`Late::Unanswered`) it keeps the pull it had (C2 debt), never a refusal.
+    // a plan running a node mapping read ahead under a recheck licence that a reader may pull first after a row left
+    // (`Px::licensed_late`) runs its producers before any row can leave, under that licence. Where program order puts
+    // the pull after an emitting pipeline (`Late::Ordered`) and they cannot, the statement refuses: the licence's
+    // plan-order run could not answer. Where the lowering cannot time it (`Late::Unanswered`) it keeps the pull
     let producers = match (plan_late(px, k), producers) {
         (Late::No, p) => p,
         (Late::Ordered, None) => Some(Some(licensed_first(px, k).unwrap_or_else(|| shape(node, LICENSED_LATE)))),
@@ -571,8 +525,7 @@ fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVe
         false if producers.is_some() => gravity_program::protos::CTE_PRODUCERS_AHEAD,
         false => 0,
     };
-    // D3336 (A2 (iii)): under `cte.wholefill`, the form every other CTE took (its census: D3040's own fill, producers run
-    // ahead with the CTE's own pipeline pulled, or the whole plan pulled); the road's own fill fired `lower.cte.wholefill`
+    // the census of the forms every other CTE took; the road's own fill fired `lower.cte.wholefill`
     if crate::ops::ctescan::wholefill::road_on(px) && !(fill && wholefill_only(px, k)) {
         fires::fire(match (fill, producers.is_some()) {
             (true, _) => "lower.cte.wholefill.d3040", // shapecheck fire signal (D3336 A2 (iii)): D3040's own fill
@@ -580,25 +533,26 @@ fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVe
             (false, false) => "lower.cte.wholefill.no.pulled", // shapecheck fire signal (D3336 A2 (iii)): the whole plan pulled
         });
     }
-    // D1 exact (FirstFetch), PG 18.6 CteScanNext: the statement's first ExecProcNode reaches this CteScan first and pulls
-    // the CTE plan there, where a breaker producer (ExecSort, MultiExecHash, agg_fill_hash_table) reads its input whole
+    // PostgreSQL 18.6 CteScanNext: the statement's first ExecProcNode reaches this CteScan first and pulls the CTE
+    // plan there, where a breaker producer (ExecSort, MultiExecHash, agg_fill_hash_table) reads its input whole
     if let (Some(None), Some(l)) = (producers, first_fetch_exact(px.gx, k)) {
         fed(px.gx, k).into_iter().filter(|&q| q != k).for_each(|q| px.hold(q, &l));
     }
-    // D1 exact (FirstFetch), PG 18.6 CteScanNext: pulled from the statement's first fetch by readers that read it whole and
-    // raise nothing (`fills_ahead_quietly`), the plan's rows and its first error are the fill's
+    // pulled from the statement's first fetch by readers that read it whole and raise nothing, the plan's rows and its
+    // first error are the fill's
     if let (true, Some(l)) = (fill, first_fetch_exact(px.gx, k)) {
         fed(px.gx, k).into_iter().for_each(|q| px.hold(q, &l));
     }
-    // Construct C2, the accepted class: a fill whole in program order, or producers run ahead, that no licence above
-    // covers holds `Px::accept`'s, each pipeline asked with what it runs (tracer only; a held licence keeps its kind)
+    // a run ahead that no licence above covers holds `Px::accept`'s, each pipeline asked with what it runs (tracer
+    // only; a held licence keeps its kind)
     if crate::frame::program::stamps_on() && (fill || producers.is_some()) {
         for q in fed(px.gx, k).into_iter().filter(|&q| fill || q != k) {
             let e = crate::effects::pipeline_effects(px.gx, px.arena, q, false);
             let _ = px.accept(q, e);
         }
     }
-    // D2605: a drained CTE's rank, its plan id (the statement-end drain runs the higher first, as PG's es_auxmodifytables)
+    // a drained CTE's rank, its plan id: the statement-end drain runs the higher first, as PostgreSQL's
+    // es_auxmodifytables
     let rank = match drain {
         0 => 0,
         _ => px.gx.graph.init_plans.iter().find(|i| i.pipeline as usize == k && matches!(i.link, SubLink::Cte)).map_or(0, |i| (i.plan_id.clamp(0, 0xffff) as u64) << gravity_program::protos::CTE_RANK_SHIFT),
@@ -607,25 +561,19 @@ fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVe
     (rec, keep, h, x)
 }
 
-/// D4203: the Shape of a CTE whose plan runs a node mapping read ahead under a recheck licence, that a reader pulls
-/// first from a pipeline running after an emitting pipeline (`Px::licensed_late`'s `Late::Ordered`), and whose producers
-/// cannot all run before any row can leave (`licensed_first`).
 pub(crate) const LICENSED_LATE: &str = "a CTE whose plan reads a group or a window fill ahead under a recheck licence, first pulled where a row may already have left the statement (D4203)";
 
-/// D4203: the latest road (`Late`) by which a reader may pull CTE `k`'s own plan, where it runs a node
-/// `Px::licensed_late` names. A CTE read inside the plan answers for its own plan (its own lowering asks this of it), so
-/// its pipelines are not this one's to answer (a grouped CTE read inside an outer MATERIALIZED CTE whose own plan reads
-/// nothing ahead).
+/// The latest road by which a reader may pull CTE `k`'s own plan, where it runs a node `Px::licensed_late` names. A
+/// CTE read inside the plan answers for its own plan in its own lowering, so its pipelines are not asked here.
 pub(crate) fn plan_late(px: &Px<'_, '_>, k: usize) -> Late {
     let gx = px.gx;
     let inner: PgVec<'_, usize> = fed(gx, k).into_iter().filter(|&c| c != k && is_cte(gx, c)).flat_map(|c| fed(gx, c)).collect_in(px.mcx());
     fed(gx, k).into_iter().filter(|q| !inner.contains(q)).map(|q| px.licensed_late(q, false)).max().unwrap_or(Late::No)
 }
 
-/// D4203: CTE `k`'s producers (its plan's pipelines but its own) all come before the statement's first emitting pipeline
-/// (`Gx::ahead_of_rows`'s emit) and sit in no rerun set, its own pipeline in none either: run ahead in program order
-/// (D3037's `CTE_PRODUCERS_AHEAD`), they finish before any row can leave. None is another CTE's plan, and the CTE drains
-/// nothing (a data-modifying CTE's ModifyTable runs at the statement's end).
+/// CTE `k`'s producers (its plan's pipelines but its own) all come before the statement's first emitting pipeline and
+/// sit in no rerun set, its own pipeline in none either: run ahead in program order they finish before any row can
+/// leave. None is another CTE's plan, and the CTE drains nothing.
 fn producers_first(px: &Px<'_, '_>, k: usize) -> bool {
     let gx = px.gx;
     let ps = gx.pipelines();
@@ -637,16 +585,15 @@ fn producers_first(px: &Px<'_, '_>, k: usize) -> bool {
     !body.iter().any(|&p| p >= ps.len() || rerun(p) || is_cte(gx, p)) && !rerun(k) && !drains(gx, k) && !(0..=last).any(emits)
 }
 
-/// D4203: a CTE `Px::licensed_late` names, which D3037's own gate (`producers_ahead`) does not take, runs its producers
-/// ahead in program order (`CTE_PRODUCERS_AHEAD`) under the recheck licence its mapping took: the node read ahead (a sorted group folding every group before it hands the first on, where PostgreSQL's
-/// GroupAggregate hands each group on before it reads the next one's rows) runs before any row can leave, so its error
-/// finds nothing sent and the plan-order run answers (exec admit `recheck`), where the group streams as PostgreSQL's.
-/// Pulled at a reader's first row instead (a semi nest's inner behind a UNION ALL arm that sent a row), the fold's error
-/// on a group PostgreSQL's reader never reaches was the statement's. The producers come first (`producers_first`) and
-/// neither they nor what feeds them call user code (`effects::fed_user_code`, D2573: a PL raise can leave SPI state no
-/// plan-order run holds) nor hide a call from that class in a statement that calls user code (`Px::run_ahead`'s D3587);
-/// the licence is asked with the statement's acting set (`Px::batch_effects`: a VOLATILE call or a write anywhere denies
-/// it). `None`: refused by `LICENSED_LATE` on the `Late::Ordered` road, pulled as before on `Late::Unanswered`.
+/// A CTE `Px::licensed_late` names and `producers_ahead` does not take runs its producers ahead in program order under
+/// the recheck licence its mapping took. The node read ahead (a sorted group folding every group before it hands the
+/// first on, where PostgreSQL's GroupAggregate streams them) then runs before any row can leave, so its error finds
+/// nothing sent and the plan-order run answers (exec admit `recheck`). Pulled at a reader's first row instead, the
+/// fold's error on a group PostgreSQL's reader never reaches would be the statement's. Neither the producers nor what
+/// feeds them call user code (a PL raise can leave SPI state no plan-order run holds) nor hide a call from that class
+/// in a statement that calls user code; the licence is asked with the statement's acting set (`Px::batch_effects`: a
+/// VOLATILE call or a write anywhere denies it). `None`: refused by `LICENSED_LATE` on the `Late::Ordered` road,
+/// pulled on `Late::Unanswered`.
 fn licensed_first(px: &mut Px<'_, '_>, k: usize) -> Option<Licence> {
     use gravity_decompose::effects::{licence, Departure, Effects};
     let gx = px.gx;
@@ -683,12 +630,12 @@ fn serial(d: Pipeline, reason: Why) -> Pipeline {
 
 struct CteEnd<'g> {
     rec: Rec<'g>,
-    /// D3040 (`CTE_FILL_PARALLEL`): filled whole at its pipeline's width into an owned spool, never pulled (no budget).
+    /// Filled whole at its pipeline's width into an owned spool, never pulled (no budget).
     fill: bool,
-    /// D3336 (A2 (iii)): a `cte.wholefill` fill a reader reads in the store's order (effects::visible::ctescan
-    /// `order_free`): its own pipeline runs serial, so the store holds PostgreSQL's order.
+    /// A `cte.wholefill` fill a reader reads in the store's order: its own pipeline runs serial, so the store holds
+    /// PostgreSQL's order.
     ordered: bool,
-    /// D2633: the columns the store keeps (`kept`); `None`: every column.
+    /// The columns the store keeps (`kept`).
     keep: Option<PgVec<'g, i16>>,
     x: u16,
 }
@@ -703,17 +650,15 @@ fn make_end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
     mcx::pg_box_dyn!(px.mcx(), CteEnd { rec, fill, ordered, keep, x } => dyn EndMech + 'g)
 }
 
-/// The role of a CTE's eager store words (`eager_resets`).
 const EAGER_STORE: &str = "a CTE's eager store count and pull words (D1385)";
 
-/// D1385's eager form, PG ExecReScanCteScan's `tuplestore_clear` (the plan's chgParam set): every run of the rerun set
-/// holding CTE `k` (`eager`: one set) starts an empty store, its count and its pull's words (from `x`) zero. They are the
-/// lifetime home's words of that set's owner run (`Scope::OwnerRun`), stored by the owner just before each run (rerun/sets.rs
-/// `Rerun::run`), which then runs the CTE's pipeline whole, never resumed. The records' by-reference copies stay in the
-/// spool's arena to the statement's end (a value read from them may be held above).
+/// PostgreSQL ExecReScanCteScan's `tuplestore_clear`: every run of the rerun set holding CTE `k` starts with the
+/// store's count and its pull's words (from `x`) zero, stored by the owner just before each run (rerun/sets.rs
+/// `Rerun::run`). The records' by-reference copies stay in the spool's arena to the statement's end: a value read from
+/// them may be held above.
 fn eager_resets(px: &mut Px<'_, '_>, k: usize, x: u16, node: i32) {
     let Some(set) = px.gx.graph.reruns.iter().position(|r| r.pipelines.contains(&(k as u16))) else { return };
-    // a kept member runs at the set's first run only (graph.kept): its store would be cleared under its rows
+    // a kept member runs at the set's first run only: its store would be cleared under its rows
     if px.gx.graph.kept.contains(&(k as u16)) {
         bug(node, "a CTE in its rerun set's kept members (D1385's eager form re-runs the CTE whole at every run)");
     }
@@ -727,8 +672,8 @@ fn eager_resets(px: &mut Px<'_, '_>, k: usize, x: u16, node: i32) {
 }
 
 impl<'g> EndMech for CteEnd<'g> {
-    /// PG `tuplestore_puttupleslot` (CteScanNext's `eof_cte` read): the row stored and counted; the pull's budget taken, a
-    /// resumable stop after it. A zero budget (no reader's pull: the statement-end drain) never stops.
+    /// The row stored and counted; the pull's budget taken, a resumable stop after it. A zero budget (the
+    /// statement-end drain) never stops.
     fn lower<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, _x: &Exits) -> Carry<'e> {
         match &self.keep {
             None => self.rec.append(b, env, row),
@@ -738,7 +683,7 @@ impl<'g> EndMech for CteEnd<'g> {
             }
         }
         if self.fill {
-            // D3040: no pull, no budget; the parameter words are read-only to the fill's workers
+            // no pull, no budget; the parameter words are read-only to the fill's workers
             let out = b.int_bin(IntBinOp::Add, row.carry.out, env.one);
             return Carry { out, accs: mcx::to_vec_in(&row.carry.accs[..], env.mcx) };
         }
@@ -758,7 +703,7 @@ impl<'g> EndMech for CteEnd<'g> {
         carry
     }
 
-    /// One filler, in the plan's order; D3040's owned fill at the pipeline's own width.
+    /// One filler, in the plan's order; the owned fill at the pipeline's own width.
     fn pipeline_desc(&self, _px: &Px<'_, '_>, _k: usize, d: Pipeline) -> Pipeline {
         match self.fill && !self.ordered {
             true => d,
@@ -771,43 +716,40 @@ impl<'g> EndMech for CteEnd<'g> {
 
 struct CteRows<'g> {
     rec: Rec<'g>,
-    /// D2633: the columns the store keeps (`kept`), and the CTE row's width; `None`: every column.
+    /// The columns the store keeps (`kept`), and the CTE row's width.
     keep: Option<(PgVec<'g, i16>, usize)>,
     h: u16,
     x: u16,
     pull: Pull,
-    /// frame::iface's bound on the rows this reader reads (a Limit's count + offset over it): no pull goes past it.
+    /// frame::iface's bound on the rows this reader reads: no pull goes past it.
     bound: Option<u64>,
     cursor: i32,
     win: Once<bool>,
     node: i32,
-    /// D1385's eager form: the set ran the CTE whole before this reader; past the stored rows is the end (no pull).
+    /// The set ran the CTE whole before this reader: past the stored rows is the end (no pull).
     eager: bool,
-    /// D3256: a reader of a store filled whole and sealed (D3040 `CTE_FILL_PARALLEL`, an owned spool) whose rows no order
-    /// changes (`claimable`) reads it by record claims (`nest.spool.chunks`, as gsets_spool.rs's reader): the fill's site,
-    /// nominal; `None` reads the store in one stream on the leader.
+    /// The fill's site, nominal, of a reader that reads a sealed store by record claims (`claimable`); `None` reads
+    /// the store in one stream on the leader.
     chunks: Option<usize>,
     /// The fill's predicted rows (a claims reader's).
     rows: u64,
 }
 
-/// D3256: a claims reader's nominal driving site (exec reads no row through it, runner/plan.rs cuts it no claims): the
-/// fill's (`q`, the CTE's pipeline), else the first site of the CTE's plan, as a wide emit names its producer's: a fill out
-/// of a group's table or a union's slot has no site of its own.
+/// A claims reader's nominal driving site (exec reads no row through it, runner/plan.rs cuts it no claims): the fill's
+/// (`q`, the CTE's pipeline), else the first site of the CTE's plan: a fill out of a group's table or a union's slot
+/// has no site of its own.
 fn fill_site(px: &Px<'_, '_>, q: usize) -> Option<usize> {
     px.pipeline_site(q).or_else(|| fed(px.gx, q).into_iter().find_map(|p| px.pipeline_site(p)))
 }
 
-/// D3256: whether reader `k` of a sealed store may read it by record claims, on many workers: what it hands on no row order
-/// changes (a heap scan's rows come in any order at any width; the multiset ruling), so it ends in a hashed or plain fold
-/// whose result the order of the rows does not show (effects::visible `wide_visible`: an order-free fold, no LIMIT, lock,
-/// visible call, first-row or fold error) through filters, gates, projections and hash probes, or in a hash build through
-/// filters, gates and projections with no visible call: the ends a wide group emit takes over its nominal site too
-/// (table/emit_group.rs), and the grouping-set spool's readers. A sort or top-k end stays serial: its run takes section ends
-/// only from a claim-driven source or a wide emit (ops/sort/lower.rs `wide_row_end`), and a top's serial run under claims
-/// read a null run (R-KEEP c-random rnd-3914, SIGSEGV in sort_last_res at W0 and W8). No streamed group, merge join,
-/// window, set, SubPlan or append reads it: one may read the store's order (PostgreSQL 17+ carries a CTE's pathkeys up to
-/// its CteScan), and the client's sink keeps the reader serial (the rows' order there is the statement's).
+/// Whether reader `k` of a sealed store may read it by record claims, on many workers: no row order changes what it
+/// hands on. It ends in a hashed or plain fold whose result does not show the order of the rows (effects::visible
+/// `wide_visible`) through filters, gates, projections and hash probes, or in a hash build through filters, gates and
+/// projections with no visible call. A sort or top-k end stays serial: its run takes section ends only from a
+/// claim-driven source or a wide emit (ops/sort/lower.rs `wide_row_end`), and a top's serial run under claims would
+/// read a null run. No streamed group, merge join, window, set, SubPlan or append reads it: one may read the store's
+/// order (PostgreSQL 17+ carries a CTE's pathkeys up to its CteScan); nor does the client's sink, whose row order is
+/// the statement's.
 fn claimable(gx: &Gx<'_, '_>, k: usize) -> bool {
     use gravity_decompose::join::JoinDesc;
     let ops = &gx.pipelines()[k].ops;
@@ -823,8 +765,8 @@ fn claimable(gx: &Gx<'_, '_>, k: usize) -> bool {
     }
 }
 
-/// Whether reader `k` makes a `record` whole row (decompose record_row.rs): it is blessed in the leader's record cache, which
-/// a pool thread does not see: 'record type has not been registered' (v4/m8_cte_wholerow at W8).
+/// Whether reader `k` makes a `record` whole row: it is blessed in the leader's record cache, which a pool thread does
+/// not see ('record type has not been registered').
 fn record_row(gx: &Gx<'_, '_>, k: usize) -> bool {
     let p = &gx.pipelines()[k];
     gx.graph.record_rows.iter().any(|r| r.node_id == p.node_id || p.node_ops.iter().any(|n| n.node_id == r.node_id))
@@ -833,46 +775,45 @@ fn record_row(gx: &Gx<'_, '_>, k: usize) -> bool {
 /// The rows one pull asks of the CTE's plan.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pull {
-    /// One row per miss (PG's CteScanNext): a plan that calls user or VOLATILE code, locks rows or writes.
+    /// One row per miss (PostgreSQL's CteScanNext): a plan that calls user or VOLATILE code, locks rows or writes.
     One,
     /// A quiet plan: WINDOW rows.
     Window,
-    /// D3256 (`cte.batch`): WINDOW rows of a plan that may raise, whose pulled pipeline reads a breaker and calls no user or
-    /// VOLATILE code (`batches`): its producers run whole at the first pull whatever the budget, so only that pipeline's
-    /// rows run ahead of the readers, a raise among them held as `Grow`'s. The licence it runs ahead under (`grows`'s).
+    /// WINDOW rows of a plan that may raise (`batches`): its producers run whole at the first pull whatever the
+    /// budget, so only the pulled pipeline's rows run ahead of the readers, a raise among them held as `Grow`'s. The
+    /// licence it runs ahead under.
     Batch(gravity_decompose::effects::Licence),
-    /// A plan that may raise but runs no user or VOLATILE code, locks and writes nothing (`grows`): as many rows as are
-    /// stored (1 at the first pull, so the store doubles), at most WINDOW. Its plan never runs more than the rows its
-    /// readers read again ahead of PG's, and a raise past the read rows is held by the CTE object (exec ops/ctescan
-    /// proto.rs `pull`, answer `HELD`) until a reader reads past the rows stored before it, as PG raises it there.
-    /// Construct C2: the licence it runs ahead under (`grows`'s, or a quiet plan's `effects::unobservable`).
+    /// A plan that may raise but runs no user or VOLATILE code, locks and writes nothing (`grows`): as many rows as
+    /// are stored (1 at the first pull, so the store doubles), at most WINDOW. So its plan never runs further ahead of
+    /// PostgreSQL's than the rows its readers have read, and a raise is held by the CTE object (exec ops/ctescan
+    /// proto.rs `pull`) until a reader reads past the rows stored before it. The licence it runs ahead under
+    /// (`grows`'s, or a quiet plan's).
     Grow(gravity_decompose::effects::Licence),
 }
 
 /// The CTE object's answer for an error it holds behind the rows its pull stored (exec ops/ctescan/proto.rs `HELD`).
 const HELD: i64 = 2;
 
-/// `Pull::Grow` for CTE `k` (InitPlan `i`), not quiet: the effects licence to run ahead (no VOLATILE call by the InitPlan's
-/// effects, no lock or write; never in the plan-order run), and every pipeline of its pulled set and of the recursive
-/// union's term set (`RECURSIVE_SET`) reads a table, an index or a bitmap of initdb's operators, a constant, a VALUES list or a slot through filters, gates, projections, hash probes that fill no inner row, running window steps, set-operation steps and unpruned union arms whose
-/// expressions hold no user code, no value of a user type (so no key a step compares is one) and no VOLATILE call (the
-/// effects home's `user_fn`, which reads decompose's `effects::user_code` as D439's cap does, `user_typed`, `volatile`, `volatile_check`), with no group, ending in a store (a producer
-/// in a hash table too: it runs whole at the first pull whatever the budget, as `batches`' producers do). Anything
-/// else, fail closed, pulls one row per miss: user code's raise leaves SPI, GUC or snapshot state the statement cannot
-/// hold (D2044), so no row of it may run ahead to be held.
+/// `Pull::Grow` for CTE `k` (InitPlan `i`), not quiet: the effects licence to run ahead (no VOLATILE call, no lock or
+/// write; never in the plan-order run), where every pipeline of its pulled set and of the recursive union's term set
+/// reads a table, an index or a bitmap of initdb's operators, a constant, a VALUES list or a slot through filters,
+/// gates, projections, hash probes that fill no inner row, running window steps, set-operation steps and unpruned
+/// union arms whose expressions hold no user code, no value of a user type and no VOLATILE call, with no group, ending
+/// in a store (a producer in a hash table too). Anything else pulls one row per miss: user code's raise leaves SPI,
+/// GUC or snapshot state the statement cannot hold, so no row of it may run ahead to be held.
 fn grows(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<gravity_decompose::effects::Licence> {
     use crate::graph::EndKind;
     use gravity_decompose::join::JoinDesc;
     use types_nodes::jointype::JoinType;
     use types_nodes::Node;
     let still = |n: Node<'_>| !crate::effects::user_fn(gx, n) && !crate::effects::user_typed(gx, n) && !crate::effects::volatile(gx, n) && !crate::effects::volatile_check(gx, n);
-    // the effects licence for running the plan ahead of its readers (denied in the plan-order run, `deny_all`); its recheck
-    // is not taken: the held error is raised where PG raises it, so no re-run repairs anything
+    // denied in the plan-order run (`deny_all`); its recheck is not taken: the held error is raised where PostgreSQL
+    // raises it, so no re-run repairs anything
     use gravity_decompose::effects::{licence, Departure, Effects};
     let own = Effects::of_init_plan(i);
     let acts = own.acts || drains(gx, k) || feeds(gx, k, |op| matches!(op, Op::Lock(_)));
     let l = licence(Effects { acts, ..own }, Departure::Ahead).ok()?;
-    // the statement's one recursive union's term set (D2212), whichever CTE it is: checking more only fails closed
+    // the statement's one recursive union's term set, whichever CTE it is: checking more only fails closed
     let term = gx.graph.reruns.iter().filter(|r| r.plan_id == RECURSIVE_SET).flat_map(|r| r.pipelines.iter().map(|&m| m as usize));
     let grows = fed(gx, k).into_iter().chain(term).all(|q| {
         let p = &gx.pipelines()[q];
@@ -904,20 +845,15 @@ fn grows(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<gravity_decompos
     Some(l)
 }
 
-/// D3256 (`cte.batch`; a grouped CTE read by an InitPlan and by a merge join's sort): CTE `k` (InitPlan `i`) that
-/// may raise is pulled `WINDOW` rows at a time when the pipeline a pull runs reads a breaker's slot and runs only filters,
-/// gates and projections that call no user or VOLATILE code and hold no user-typed value (`grows`'s `still`), with no
-/// group of its own, ending in the store, and every aggregate whose final it evaluates is a builtin plain one
-/// (`effects::builtin_plain_agg`: initdb's code, a numeric sum's overflow all it may raise). Its producers run whole at
-/// the first pull whatever the budget (driver `Entry::pull_nested`), where PostgreSQL's HashAggregate, Sort or Hash read
-/// their input whole at their first call, so only that pipeline's rows run ahead of the readers, and a raise among them
-/// is held by the CTE object behind the rows stored before it (exec ops/ctescan/proto.rs `pull`, answer `HELD`, any pull
-/// of more than one row) until a reader reads past them, where PostgreSQL raises it. The licence is `grows`'s (the
-/// plan's effects: no VOLATILE call, no lock or write; never in the plan-order run). Pulled one row per miss, the
-/// 100,000 groups of a grouped CTE cost a driver call each (`Pull::One`); `grows` refuses the plan for its group.
-/// A window step (`effects::window_still`) over its buffer counts as one of those steps: the buffer's fill runs whole at
-/// the first pull or ahead by the window object's own budget (window/lower.rs `grows`), whatever this one is, and an error
-/// of the fill or of a window function is held as any other.
+/// CTE `k` (InitPlan `i`) that may raise is pulled `WINDOW` rows at a time when the pipeline a pull runs reads a
+/// breaker's slot and runs only filters, gates, projections and window steps that call no user or VOLATILE code and
+/// hold no user-typed value, with no group of its own, ending in the store, and every aggregate whose final it
+/// evaluates is a builtin plain one (`effects::builtin_plain_agg`: a numeric sum's overflow is all it may raise). Its
+/// producers run whole at the first pull whatever the budget (driver `Entry::pull_nested`), as PostgreSQL's
+/// HashAggregate, Sort or Hash read their input at their first call; a window step's buffer fills at the first pull or
+/// by the window object's own budget (window/lower.rs `grows`). So only that pipeline's rows run ahead of the readers,
+/// and a raise among them is held behind the rows stored before it. The licence is `grows`'s. One row per miss, the
+/// 100,000 groups of a grouped CTE would cost a driver call each.
 fn batches(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<Licence> {
     use crate::graph::EndKind;
     use gravity_decompose::effects::{licence, Departure, Effects};
@@ -963,9 +899,9 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
         crate::frame::iface::Bound::Rows(r) => Some(r),
         _ => None,
     };
-    // setop_rec-0043: the bound counts the CteScan's output; its own qual drops stored rows the bound never counts, so its
-    // pulls grow with the store (`Pull::Grow`'s doubling, a quiet plan's too), never capped by the bound: capped, a filter
-    // under a LIMIT pulled one row (one recursive generation) a pull
+    // the bound counts the CteScan's output, and its own qual drops stored rows the bound never counts: capped, a
+    // filter under a LIMIT would pull one row (one recursive generation) a pull, so its pulls grow with the store
+    // instead
     let own = p.node_ops.get(1).map_or(p.ops.len(), |n| n.first_op as usize);
     let (pull, bound) = match bound {
         Some(_) if p.ops[..own.min(p.ops.len())].iter().any(|o| matches!(o, Op::Filter(_))) => (match pull {
@@ -976,8 +912,8 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
         b => (pull, b),
     };
     if matches!(pull, Pull::Batch(_)) {
-        // the road's own signal: `batches` fires lower.cte.batch when it grants the licence, before a bound turns the
-        // pull into `Pull::Grow`; this one fires only where the reader keeps `Pull::Batch`
+        // `batches` fires lower.cte.batch when it grants the licence; this one fires only where the reader keeps
+        // `Pull::Batch`
         fires::fire("cte.batch");
     }
     let (rec, keep, h, x) = object(px, q, p.node_id);
@@ -989,10 +925,8 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
     let keep = keep.map(|keep| (keep, cols(px, q, p.node_id).len()));
     let cursor = px.frame_word(WordKey::Open { face: Face::Source, k, j: u64::MAX, i: 0 }) as i32 * 8;
     let filled = px.protos.iter().any(|c| c.kind == ProtoKind::Cte && c.pipeline as usize == q && c.arg & gravity_program::protos::CTE_FILL_PARALLEL != 0);
-    // D3256: a sealed store's order-free reader claims record ranges of it (the fill's site, nominal), as gsets_spool.rs's
-    // readers claim the grouping-set spool's
-    // D3336 (A2 (iii), `cte.wholefill`): or a reader into a sort's runs (wholefill.rs `sort_reader`), each claim filling
-    // its own run, sealed at its section end, as over a wide group emit (`Px::wide`)
+    // a sealed store's order-free reader claims record ranges of it, as gsets_spool.rs's readers do; or a reader into
+    // a sort's runs (wholefill.rs `sort_reader`), each claim filling its own run, sealed at its section end
     let sort_ok = || !record_row(gx, k) && crate::ops::ctescan::wholefill::sort_reader(px, k);
     // a pull-form merge's arm is read one row at a time, in order (ops/append/merge_pull.rs)
     let pulled = crate::props::Merge::of_arm(gx, k).is_some_and(|m| crate::props::merge_pull(gx, &m));
@@ -1013,8 +947,8 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
 }
 
 impl<'g> CteRows<'g> {
-    /// D3256: this claim's records `[lo, hi)`, both clamped to the sealed count (a whole run's `[0, u64::MAX)`, a section
-    /// end's `[u64::MAX, u64::MAX)`: no record), as gsets_spool.rs's reader reads its claim.
+    /// This claim's records `[lo, hi)`, both clamped to the sealed count: a whole run's is `[0, u64::MAX)`, a section
+    /// end's `[u64::MAX, u64::MAX)`, no record.
     fn claim(&self, b: &mut FunctionBuilder<'_>, env: &Env) -> (Value, Value) {
         let n = self.rec.count(b, env);
         let lo = b.load(Type::I64, env.ctx, gravity_abi::ctx::hdr::CLAIM_LO as i32);
@@ -1045,7 +979,7 @@ impl<'g> CteRows<'g> {
         b.select(over, rem, v)
     }
 
-    /// The window of stored rows from the read pointer `cur` (`l_win`'s parameter: the stored count), at most WINDOW rows.
+    /// The window of stored rows from the read pointer `cur` (`l_win`'s parameter: the stored count).
     fn window(&self, b: &mut FunctionBuilder<'_>, l_win: Block, cur: Value) -> Win {
         b.switch_to(l_win);
         let total = b.block_params(l_win)[0];
@@ -1067,8 +1001,8 @@ impl<'g> SourceMech for CteRows<'g> {
         env.zero
     }
 
-    /// PG CteScanNext: the stored rows past the read pointer, else one pull of the CTE (its rows then stored), else the end.
-    /// D3256: a claims reader reads its claim's records from the resume position, at most WINDOW (gsets_spool.rs's reader).
+    /// PostgreSQL CteScanNext: the stored rows past the read pointer, else one pull of the CTE, else the end. A claims
+    /// reader reads its claim's records from the resume position, at most WINDOW.
     fn next_window(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, l_eof: Block) -> Win {
         if self.chunks.is_some() {
             let (lo, hi) = self.claim(b, env);
@@ -1104,7 +1038,7 @@ impl<'g> SourceMech for CteRows<'g> {
         let hv = word(b, env, self.h);
         let r = b.call_host(f, &[env.ctx, hv, budget], Some(Type::I64)).expect("m8_cte_pull returns its status");
         set_word(b, env, self.x + W_BUDGET, env.zero); // the statement-end drain of a data-modifying CTE runs unbudgeted
-        // below zero: the pull's error (the host stashed it), raised where PG raises it, inside the reader's read
+        // below zero: the pull's error (the host stashed it), raised inside the reader's read
         let (bad, l_bad, l_ok) = (b.icmp(IntCond::Slt, r, env.zero), b.create_block(&[]), b.create_block(&[]));
         b.mark_cold(l_bad);
         b.cond_br(bad, (l_bad, &[]), (l_ok, &[]));
@@ -1134,8 +1068,8 @@ impl<'g> SourceMech for CteRows<'g> {
         self.window(b, l_win, cur)
     }
 
-    /// Stored row `j` (by reference: the store's copy, alive to the statement's end); D2633: a narrowed store's cells at
-    /// their CTE columns' attnos, the other columns not carried.
+    /// Stored row `j` (by reference: the store's copy, alive to the statement's end); a narrowed store's cells at
+    /// their CTE columns' attnos.
     fn row<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, _win: &Win, j: Value, carry: Carry<'e>, next: Value) -> RowVals<'e> {
         if !self.win.get() {
             bug(self.node, "a CTE row before its window");
@@ -1161,21 +1095,20 @@ impl<'g> SourceMech for CteRows<'g> {
         env.store_word(b, self.cursor, cur);
     }
 
-    /// D3256: the fill's site is a claims reader's nominal driving site (exec reads no row through it).
+    /// The fill's site (exec reads no row through it).
     fn nominal_site(&self, _px: &Px<'_, '_>) -> Option<usize> {
         self.chunks
     }
 
-    /// On the leader (the pull runs the CTE there), but for D3256's claims reader of a sealed store. The CTE's slot stays consumed (every consumed index the pipeline's steps
-    /// take is the graph's): the driver keeps it for the readers, opened zeroed as the producer order steps past the
-    /// deferred plan (`Entry::skip_pulled`, exec v4/m8_cte.rs `pull_readers`); the rows are the store's.
+    /// On the leader, as the pull, but for a claims reader of a sealed store. The CTE's slot stays consumed: the
+    /// driver keeps it for the readers, opened zeroed as the producer order steps past the deferred plan
+    /// (`Entry::skip_pulled`, exec v4/m8_cte.rs `pull_readers`).
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline {
         let d = px.gx.pipelines()[k].desc;
         match self.chunks {
-            // a claims reader the leader keeps (a pool-unsafe call: emit_group.rs `kept_on_leader`; D3336 (A2 (iii)): a
-            // sort's end then seals its run itself, `RunEnd::kept_serial`) reads its claim whole on the leader
+            // a claims reader the leader keeps (a pool-unsafe call) reads its claim whole there; a sort's end then
+            // seals its run itself (`RunEnd::kept_serial`)
             Some(_) if crate::table::emit_group::kept_on_leader(px, k) => serial(d, Why::Host),
-            // D3256: a claims reader is wide (the fill's predicted rows)
             Some(s) => Pipeline { parallel: Parallel::Eligible, driving_site: s as i16, predicted_rows: self.rows, ..d },
             None => serial(d, Why::Host),
         }
