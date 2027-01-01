@@ -1,7 +1,6 @@
 //! `ops::material`'s raw half in exec (PLAN-v5 §3.2 R6): the Spool protocol's object (proto.rs), its regions, the copies'
 //! arena and the cell's runtime (`Head::op`), all of its unsafe code behind the safe `new_obj` / `handle` / `restart` that
-//! proto.rs lays with (construct bundle material-03: moved as is from proto.rs); and (setop_rec-0043) each spool a rerun
-//! set's re-arm empties, found through its handle word in the caller's context params (exec rerun/mod.rs `run`, after
+//! proto.rs lays with; and (setop_rec-0043) each spool a rerun set's re-arm empties, found through its handle word in the caller's context params (exec rerun/mod.rs `run`, after
 //! `rearm_ctes`).
 #![allow(unsafe_code)]
 use std::cell::RefCell;
@@ -44,7 +43,7 @@ pub(crate) fn restart_spools(ctx: *mut Ctx, spools: &[usize]) -> PgResult<()> {
 /// The first grow's records.
 const FIRST_RECORDS: u64 = 64;
 /// The widest record a spool takes (the proto's `arg`): PG's MaxHeapAttributeNumber cells and a null word per 64 cells,
-/// derived from that limit (a record is a row a heap tuple can hold; overfit item NEW-kernels-exec-69).
+/// derived from that limit (a record is a row a heap tuple can hold).
 const MAX_RECORD: u64 = {
     let cells = types_tuple::htup::MaxHeapAttributeNumber as u64;
     8 * cells + 8 * cells.div_ceil(64)
@@ -53,8 +52,8 @@ const MAX_RECORD: u64 = {
 /// Where a region comes from: the execution's statement through the calling ctx (`object_region`), or a test's pool.
 pub(crate) type Draw = unsafe fn(*mut Ctx, usize) -> Option<RegionBuf>;
 
-/// The cell and the runtime state behind it (`h` points at the cell, the first field).
-#[repr(C)]
+/// The cell and the runtime state behind it (`h` points at the cell, the first field), on cache lines of its own.
+#[repr(C, align(64))]
 pub(crate) struct SpoolObj {
     cell: abi::SpoolCell,
     rt: RefCell<SpoolRt>,
@@ -197,11 +196,15 @@ pub(crate) fn give_back(o: &SpoolObj) {
 
 /// An empty spool of `rec`-byte records (8-aligned, at most `MAX_RECORD`), its regions drawn by `draw`.
 pub(crate) fn new_obj(rec: u64, draw: Draw) -> PgResult<Box<SpoolObj>> {
+    Ok(Box::new(empty(rec, draw, false)?)) // alloc: Exec
+}
+
+fn empty(rec: u64, draw: Draw, owned: bool) -> PgResult<SpoolObj> {
     if rec == 0 || rec % 8 != 0 || rec > MAX_RECORD {
         return Err(glue::internal(&format!("gravity: nest.spool's record of {rec} bytes (8-aligned, 8 to {MAX_RECORD})"))); // alloc: Cold
     }
     let cell = abi::SpoolCell { head: abi::Head { magic: abi::SPOOL_MAGIC, op }, base: 0, cap: 0, rec };
-    Ok(Box::new(SpoolObj { cell, rt: RefCell::new(SpoolRt { draw, region: None, copies: Vec::new(), used: 0, large: Vec::new(), road: Road::default() }), owned: false })) // alloc: Exec
+    Ok(SpoolObj { cell, rt: RefCell::new(SpoolRt { draw, region: None, copies: Vec::new(), used: 0, large: Vec::new(), road: Road::default() }), owned }) // alloc: Exec
 }
 
 /// D3040 (`abi::SPOOL_OWNED`): an owned spool: the merged cell its readers read, and one spool per owner ordinal, each
@@ -209,7 +212,7 @@ pub(crate) fn new_obj(rec: u64, draw: Draw) -> PgResult<Box<SpoolObj>> {
 #[repr(C)]
 pub(crate) struct OwnedObj {
     spools: core::cell::UnsafeCell<abi::OwnedSpools>,
-    owners: Vec<Box<SpoolObj>>,
+    owners: Vec<SpoolObj>,
     merged: RefCell<Option<Buf>>,
     draw: Draw,
 }
@@ -224,11 +227,7 @@ impl OwnedObj {
 /// An empty owned spool of `rec`-byte records: a spool per owner ordinal, every count 0.
 pub(crate) fn new_owned(rec: u64, draw: Draw) -> PgResult<Box<OwnedObj>> {
     let mut owners = Vec::with_capacity(gravity_abi::breaker::MAX_OWNERS); // alloc: Exec
-    for _ in 0..gravity_abi::breaker::MAX_OWNERS {
-        let mut o = new_obj(rec, draw)?;
-        o.owned = true;
-        owners.push(o); // alloc: Exec
-    }
+    (0..gravity_abi::breaker::MAX_OWNERS).try_for_each(|_| empty(rec, draw, true).map(|o| owners.push(o)))?; // alloc: Exec: no handle moves
     let cell = abi::SpoolCell { head: abi::Head { magic: abi::SPOOL_MAGIC, op: op_merged }, base: 0, cap: 0, rec };
     let slots = core::array::from_fn(|i| abi::OwnedSlot { cell: owners[i].handle(), n: 0, pad: [0; 6] });
     let spools = core::cell::UnsafeCell::new(abi::OwnedSpools { cell, total: 0, pad: [0; 2], slots });
