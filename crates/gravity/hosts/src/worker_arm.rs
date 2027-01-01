@@ -1,9 +1,14 @@
+mod standing;
+
 use std::cell::Cell;
 
 use types_error::PgResult;
 use types_resowner::ResourceOwner;
 
 pub use gravity_fn::typesem::collation::{arm_database_encoding, Armed, StatementArm};
+
+pub use standing::claim_failed;
+use standing::StandingOwner;
 
 pub type ArmFn = fn() -> PgResult<()>;
 
@@ -177,20 +182,6 @@ impl ClaimState for MemoryAccount {
     }
     fn arm(acct: &memledger::Acct) -> PgResult<memledger::Entered> {
         Ok(memledger::charge::enter_as(memledger::charge::context_of(*acct).0))
-    }
-}
-
-/// D3401: the standing owner `arm_once` made current, parked at the claim's end, the owner it displaced put back.
-struct StandingOwner;
-
-impl ClaimState for StandingOwner {
-    const NAME: &'static str = "standing_owner";
-    const STATICS: &'static [&'static str] = &["gravity/hosts/src/worker_arm.rs\tOWNER", "gravity/hosts/src/worker_arm.rs\tDISPLACED", "backend/utils/resowner/resowner/src/lib.rs\tCURRENT_OWNER"];
-    type Lead = ();
-    type Armed = Restore;
-    fn capture() {}
-    fn arm(_: &()) -> PgResult<Restore> {
-        Ok(Restore(DISPLACED.with(Cell::take)))
     }
 }
 
@@ -554,19 +545,6 @@ impl ClaimState for TransactionXmin {
         let own = procarray::TransactionXmin();
         procarray::set_transaction_xmin(*xmin);
         Ok(XminBack(own))
-    }
-}
-
-/// D3401: puts back the owner `arm_once` displaced for a claim (no owner on a pool thread between claims; a serve's
-/// own), dropped with the claim's carry, or alone when arming the carry fails. A nested claim displaced none: the claim
-/// around it keeps the standing owner.
-struct Restore(Option<ResourceOwner>);
-
-impl Drop for Restore {
-    fn drop(&mut self) {
-        if let Some(prev) = self.0 {
-            resowner::SetCurrentResourceOwner(prev);
-        }
     }
 }
 

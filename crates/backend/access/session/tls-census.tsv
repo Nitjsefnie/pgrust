@@ -1474,6 +1474,7 @@ gravity/hosts/src/worker_arm.rs	ARMED	non-session
 gravity/hosts/src/worker_arm.rs	DISPLACED	non-session
 gravity/hosts/src/worker_arm.rs	OWNER	non-session
 gravity/hosts/src/worker_arm.rs	IN_CLAIM	non-session	C7 runtime half (debug builds): the pool claims in progress on this thread, the leader_tls! probe
+gravity/hosts/src/worker_arm/standing.rs	FAILED	non-session
 gravity/hosts/tests/common/mod.rs	CHECK_NN	non-session
 gravity/hosts/tests/common/mod.rs	CURRENT_CID	non-session
 gravity/hosts/tests/common/mod.rs	DEFERRABLE_IDX	non-session

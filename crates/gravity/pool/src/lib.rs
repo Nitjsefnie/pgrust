@@ -102,14 +102,13 @@ impl TaskSetWork for Background {
         if parallel::standing::run_pool_gate() == Some(false) || arm_once(self.arm).is_err() {
             return;
         }
-        // a job's stashed errors go with it (its structured error is dropped)
+        // a job's structured error is dropped, and with it the errors it stashed and what it held
         let _stash = gravity_hosts::StashScope::enter();
         let Ok(_armed) = self.stamp.arm() else { return }; // D316 / D2350: the claim registry's state disarms when the job ends
+        gravity_hosts::worker_arm::claim_failed();
         if let Some(job) = self.job.lock().unwrap_or_else(|p| p.into_inner()).take() {
             // unwind-ok: worker-containment
-            // a background job's structured error is dropped, as before; D2933: an exit payload (a PANIC, a
-            // FATAL, a kill: never swallowed, stack.rs's durability law) or a bug's plain panic (C's abort())
-            // reaches the thread top
+            // D2933: an exit payload (a PANIC, a FATAL, a kill: stack.rs's durability law) or a bug's plain panic (C's abort()) reaches the thread top
             if let Err(unwind) = unwind::catch(job).map_err(|u| parallel::standing::settle_panic(u, types_error::ERROR)) {
                 if !parallel::standing::is_structured_error(&*unwind) {
                     parallel::standing::resume_exit_or_abort(unwind);
@@ -449,6 +448,7 @@ impl Drop for Leased<'_> {
         // that leased the slot in between ran on the half-done ordinal (a SIGSEGV re-compacting a compacted sort run)
         if !self.ok {
             self.work.failed.store(true, Ordering::Release);
+            gravity_hosts::worker_arm::claim_failed();
         }
         self.work.release(self.ordinal);
     }

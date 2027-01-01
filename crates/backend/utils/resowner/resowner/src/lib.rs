@@ -13,6 +13,7 @@ use ::types_resowner::{
 use ::types_storage::lock::LOCALLOCKTAG;
 
 mod seams;
+mod standing;
 #[cfg(test)]
 mod tests;
 
@@ -1052,19 +1053,7 @@ pub fn CreateAuxProcessResourceOwner() -> PgResult<()> {
     Ok(())
 }
 
-pub fn ReleaseAuxProcessResources(is_commit: bool) -> PgResult<()> {
-    let owner = AuxProcessResourceOwner();
-    debug_assert!(!owner.is_null());
-    ResourceOwnerRelease(owner, RESOURCE_RELEASE_BEFORE_LOCKS, is_commit, true)?;
-    ResourceOwnerRelease(owner, RESOURCE_RELEASE_LOCKS, is_commit, true)?;
-    ResourceOwnerRelease(owner, RESOURCE_RELEASE_AFTER_LOCKS, is_commit, true)?;
-    with_arena(|a| {
-        let d = a.data_mut(owner);
-        d.releasing = false;
-        d.sorted = false;
-    });
-    Ok(())
-}
+pub use standing::{ReleaseAuxProcessResources, ReleaseStandingResources, SetStandingResourceOwner};
 
 fn ReleaseAuxProcessResourcesCallback(code: i32, _arg: usize) {
     ReleaseAuxProcessResources(code == 0).expect("ReleaseAuxProcessResources failed at shmem exit");
@@ -1178,10 +1167,6 @@ pub fn AuxProcessResourceOwner() -> ResourceOwner {
 /// cells before re-running CreateAuxProcessResourceOwner.
 pub fn SetAuxProcessResourceOwner(owner: ResourceOwner) {
     AUX_PROCESS_OWNER.with(|c| c.set(owner));
-}
-
-pub fn SetStandingResourceOwner(owner: ResourceOwner) {
-    STANDING_OWNER.with(|c| c.set(owner));
 }
 
 pub fn ResourceOwnerStateClean() -> bool {
