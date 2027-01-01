@@ -26,7 +26,7 @@ pub fn fc_pg_isolation_test_session_is_blocked(
 
     let interesting_pids = int4_array_values(interesting.data())?;
     let blocking_pids = lockfuncs::blocking_pids(blocked_pid)?;
-    if blocking_pids.iter().any(|bp| interesting_pids.contains(bp)) {
+    if another_session_blocks(blocked_pid, &blocking_pids, &interesting_pids) {
         return Ok(Datum::from_bool(true));
     }
 
@@ -35,6 +35,11 @@ pub fn fc_pg_isolation_test_session_is_blocked(
     }
 
     Ok(Datum::from_bool(false))
+}
+
+// The blocked session's own pid stands for one of its workers on a relation extension lock: that wait ends by itself.
+fn another_session_blocks(blocked_pid: i32, blocking: &[i32], interesting: &[i32]) -> bool {
+    blocking.iter().any(|bp| *bp != blocked_pid && interesting.contains(bp))
 }
 
 // Payload past varlena header: ndim, dataoffset, elemtype, dims[], lbound[], data.
@@ -107,3 +112,17 @@ const fn b(foid: Oid, name: &'static str, nargs: i16, func: PGFunction) -> FmgrB
 pub const WAITFUNCS_BUILTINS: &[FmgrBuiltin] = &[
     b(3378, "pg_isolation_test_session_is_blocked", 2, fc_pg_isolation_test_session_is_blocked),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::another_session_blocks;
+
+    #[test]
+    fn a_wait_for_the_sessions_own_worker_is_no_block() {
+        let tester = [10, 11, 12];
+        assert!(!another_session_blocks(12, &[12], &tester));
+        assert!(!another_session_blocks(12, &[99], &tester));
+        assert!(!another_session_blocks(12, &[], &tester));
+        assert!(another_session_blocks(12, &[12, 10], &tester));
+    }
+}
