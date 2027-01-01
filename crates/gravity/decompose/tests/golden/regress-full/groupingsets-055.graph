@@ -16,7 +16,7 @@ p1 node=3 eligible rows=1000 end=breaker(slot=1 PlainAgg)
   outs 1=w8:val
 p2 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot0@p0
-  nodes n1@2 n0@3^
+  nodes n1@0 n0@3^
   source breaker slot=0
   filter op521(c23:0, c23:0)
   project (1=outer.1, 2=c23:0)
@@ -25,7 +25,7 @@ p2 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   outs 1=w4:val 2=w4:val
 p3 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot1@p1
-  nodes n1@2 n0@3^
+  nodes n1@0 n0@3^
   source breaker slot=1
   filter op521(c23:1, c23:0)
   project (1=c23:null, 2=c23:1)

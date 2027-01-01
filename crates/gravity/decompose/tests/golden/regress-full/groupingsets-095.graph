@@ -19,7 +19,7 @@ p0 node=3 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 HashAgg)
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val
 p1 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 HashAgg)
   desc consumes=slot0@p0 owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n2@0
+  nodes n2@0^
   source breaker slot=0
 p2 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Distinct)
   desc consumes=slot0@p0 consumes=slot1@p1 owner=key/0 words=bits@3/5

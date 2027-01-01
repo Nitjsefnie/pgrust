@@ -197,10 +197,20 @@ fn plan_bounds(gx: &Gx<'_, '_>, k: usize) {
     let catalog = hash && catalog_build(gx, k);
     let lead = p.ops.iter().take_while(|op| matches!(op, gravity_decompose::Op::Filter(_))).count();
     instr::plan_pipeline(k, &entries, p.ops.len(), hash && !catalog, lead, &|n| writes.contains(&n));
+    if let Some(agg) = set_walk(gx, k) {
+        instr::walks_again(k, agg);
+    }
     // an emit that pulls its union's arms runs them in its own function
     if let Some(arms) = crate::rerun::union_arms::own_arms(gx, k) {
         crate::rerun::inner::plan_arms(gx, k, &arms, &entries);
     }
+}
+
+/// The grouping-sets node whose input graph pipeline `k` walks again: `k` is an own pipeline of a later arm of its union
+/// (decompose gsets.rs `map_sets`; `UnionRec::starts`).
+fn set_walk(gx: &Gx<'_, '_>, k: usize) -> Option<i32> {
+    let u = gx.graph.unions.iter().find(|u| u.sets && u.starts.get(1).zip(u.starts.last()).is_some_and(|(&lo, &hi)| (lo as usize..hi as usize).contains(&k)))?;
+    gx.pipelines().get(u.pushed.start as usize).map(|p| p.node_id)
 }
 
 /// Graph pipeline `k` builds the table a nest's catalog probe reads (decompose join.rs `map_catalog`: nest.catalog,

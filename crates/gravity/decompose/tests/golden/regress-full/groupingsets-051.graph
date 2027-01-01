@@ -3,7 +3,7 @@
 graph pipelines=4 breakers=3 init_plans=0 root=p3
 p0 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 HashAgg)
   desc owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n0@4
+  nodes n0@0^
   source const
   project (1=c23:null)
   project (1=outer.1, 2=c16:null)
@@ -17,7 +17,7 @@ p0 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 HashAgg)
   outs 1=w4:val 2=w1:val 3=w4:val 4=w4:val
 p1 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 HashAgg)
   desc owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n2@0 n0@6
+  nodes n2@0 n0@2^ n0@6^
   source const
   gate T_List
   project (1=v1.1)

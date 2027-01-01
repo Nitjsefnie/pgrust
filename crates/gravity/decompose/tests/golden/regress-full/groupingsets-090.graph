@@ -34,7 +34,7 @@ p4 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 PlainAgg)
   outs 1=w4:val
 p5 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot1@p3
-  nodes n0@2
+  nodes n0@0
   source breaker slot=1
   subplan 2 nested Expr params=($exec0=c23:0) raise-free
   inner node=3 serial site=-1 reason=NoDrivingSite end=sink
@@ -46,7 +46,7 @@ p5 node=0 serial site=-1 reason=NoDrivingSite end=sink
   outs 1=w4:val 2=w4:val
 p6 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot2@p4
-  nodes n0@2
+  nodes n0@0
   source breaker slot=2
   subplan 2 nested Expr params=($exec0=c23:1) raise-free
   inner node=3 serial site=-1 reason=NoDrivingSite end=sink

@@ -1,0 +1,115 @@
+Parsed test spec with 1 sessions
+
+starting permutation: rollup_join sets_join no_empty_join sets_scan cube_filter having subquery under_sort bitmap index index_only
+step rollup_join: SELECT gc_counts('SELECT t, k % 3, count(*) FROM gc_a JOIN gc_b USING (k) GROUP BY ROLLUP (1, 2)');
+gc_counts                                                       
+----------------------------------------------------------------
+MixedAggregate (actual rows=21.00 loops=1)                      
+  ->  Hash Join (actual rows=30000.00 loops=1)                  
+        ->  Seq Scan on gc_a (actual rows=30000.00 loops=1)     
+        ->  Hash (actual rows=1000.00 loops=1)                  
+              ->  Seq Scan on gc_b (actual rows=1000.00 loops=1)
+(5 rows)
+
+step sets_join: SELECT gc_counts('SELECT t, k % 3, count(*) FROM gc_a JOIN gc_b USING (k) WHERE v % 2 = 0 GROUP BY GROUPING SETS ((1), (2), ())');
+gc_counts                                                       
+----------------------------------------------------------------
+MixedAggregate (actual rows=9.00 loops=1)                       
+  ->  Hash Join (actual rows=15000.00 loops=1)                  
+        ->  Seq Scan on gc_a (actual rows=15000.00 loops=1)     
+              Rows Removed by Filter: 15000                     
+        ->  Hash (actual rows=1000.00 loops=1)                  
+              ->  Seq Scan on gc_b (actual rows=1000.00 loops=1)
+(6 rows)
+
+step no_empty_join: SELECT gc_counts('SELECT t, k % 3, count(*) FROM gc_a JOIN gc_b USING (k) WHERE v % 2 = 0 GROUP BY GROUPING SETS ((1), (2))');
+gc_counts                                                       
+----------------------------------------------------------------
+HashAggregate (actual rows=8.00 loops=1)                        
+  ->  Hash Join (actual rows=15000.00 loops=1)                  
+        ->  Seq Scan on gc_a (actual rows=15000.00 loops=1)     
+              Rows Removed by Filter: 15000                     
+        ->  Hash (actual rows=1000.00 loops=1)                  
+              ->  Seq Scan on gc_b (actual rows=1000.00 loops=1)
+(6 rows)
+
+step sets_scan: SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a GROUP BY GROUPING SETS ((1), (2))');
+gc_counts                                            
+-----------------------------------------------------
+HashAggregate (actual rows=13.00 loops=1)            
+  ->  Seq Scan on gc_a (actual rows=30000.00 loops=1)
+(2 rows)
+
+step cube_filter: SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v % 2 = 0 GROUP BY CUBE (1, 2)');
+gc_counts                                            
+-----------------------------------------------------
+MixedAggregate (actual rows=24.00 loops=1)           
+  ->  Seq Scan on gc_a (actual rows=15000.00 loops=1)
+        Rows Removed by Filter: 15000                
+(3 rows)
+
+step having: SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v % 2 = 0 GROUP BY GROUPING SETS ((1), (2)) HAVING count(*) > 3000');
+gc_counts                                            
+-----------------------------------------------------
+HashAggregate (actual rows=3.00 loops=1)             
+  Rows Removed by Filter: 5                          
+  ->  Seq Scan on gc_a (actual rows=15000.00 loops=1)
+        Rows Removed by Filter: 15000                
+(4 rows)
+
+step subquery: SELECT gc_counts('SELECT a, b, count(*) FROM (SELECT v % 10 a, v % 3 b FROM gc_a WHERE v % 2 = 0 OFFSET 0) s WHERE a <> 4 GROUP BY GROUPING SETS ((1), (2), ())');
+gc_counts                                                  
+-----------------------------------------------------------
+MixedAggregate (actual rows=8.00 loops=1)                  
+  ->  Subquery Scan on s (actual rows=12000.00 loops=1)    
+        Rows Removed by Filter: 3000                       
+        ->  Seq Scan on gc_a (actual rows=15000.00 loops=1)
+              Rows Removed by Filter: 15000                
+(5 rows)
+
+step under_sort: SELECT gc_counts('SELECT t, k % 3, count(*) FROM gc_a JOIN gc_b USING (k) GROUP BY ROLLUP (1, 2) ORDER BY 3, 1, 2');
+gc_counts                                                             
+----------------------------------------------------------------------
+Sort (actual rows=21.00 loops=1)                                      
+  ->  MixedAggregate (actual rows=21.00 loops=1)                      
+        ->  Hash Join (actual rows=30000.00 loops=1)                  
+              ->  Seq Scan on gc_a (actual rows=30000.00 loops=1)     
+              ->  Hash (actual rows=1000.00 loops=1)                  
+                    ->  Seq Scan on gc_b (actual rows=1000.00 loops=1)
+(6 rows)
+
+step bitmap: 
+ SET enable_seqscan = off; SET enable_indexscan = off;
+ SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v < 2000 AND k % 2 = 0 GROUP BY GROUPING SETS ((1), (2))');
+
+gc_counts                                                            
+---------------------------------------------------------------------
+HashAggregate (actual rows=8.00 loops=1)                             
+  ->  Bitmap Heap Scan on gc_a (actual rows=999.00 loops=1)          
+        Rows Removed by Filter: 1000                                 
+        Heap Blocks: exact=9                                         
+        ->  Bitmap Index Scan on gc_a_v (actual rows=1999.00 loops=1)
+              Index Searches: 1                                      
+(6 rows)
+
+step index: 
+ SET enable_indexscan = on; SET enable_bitmapscan = off;
+ SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v < 2000 AND k % 2 = 0 GROUP BY GROUPING SETS ((1), (2))');
+
+gc_counts                                                         
+------------------------------------------------------------------
+HashAggregate (actual rows=8.00 loops=1)                          
+  ->  Index Scan using gc_a_v on gc_a (actual rows=999.00 loops=1)
+        Rows Removed by Filter: 1000                              
+        Index Searches: 1                                         
+(4 rows)
+
+step index_only: SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v < 2000 GROUP BY GROUPING SETS ((1), (2))');
+gc_counts                                                               
+------------------------------------------------------------------------
+HashAggregate (actual rows=13.00 loops=1)                               
+  ->  Index Only Scan using gc_a_v on gc_a (actual rows=1999.00 loops=1)
+        Heap Fetches: 0                                                 
+        Index Searches: 1                                               
+(4 rows)
+

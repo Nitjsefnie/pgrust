@@ -52,7 +52,7 @@ p7 node=3 serial site=-1 reason=NoDrivingSite end=sink
   outs 1=w4:val
 p8 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 Sort)
   desc consumes=slot0@p2
-  nodes n0@2
+  nodes n0@0
   source breaker slot=0
   subplan 2 nested Expr params=($exec0=c23:0) raise-free
   inner node=5 serial site=-1 reason=NoDrivingSite end=sink
@@ -67,7 +67,7 @@ p8 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 Sort)
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val 6=w4:val 7=w4:val
 p9 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 Sort)
   desc consumes=slot2@p4
-  nodes n0@2
+  nodes n0@0
   source breaker slot=2
   subplan 2 nested Expr params=($exec0=c23:1) raise-free
   inner node=5 serial site=-1 reason=NoDrivingSite end=sink
@@ -82,7 +82,7 @@ p9 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 Sort)
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val 6=w4:val 7=w4:val
 p10 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 Sort)
   desc consumes=slot3@p6
-  nodes n0@2
+  nodes n0@0
   source breaker slot=3
   subplan 2 nested Expr params=($exec0=c23:3) raise-free
   inner node=5 serial site=-1 reason=NoDrivingSite end=sink

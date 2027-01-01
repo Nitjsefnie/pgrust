@@ -100,7 +100,7 @@ pub(crate) fn push_union<'p>(g: &mut PipelineGraph<'p>, mut c: Open<'p>, u: u32,
     ends.reserve(n as usize);
     let first = g.pipelines.len().min(u16::MAX as usize) as u16;
     for (i, mut a) in arms.into_iter().enumerate() {
-        let m = a.ops.len() as u16;
+        let (m, own_ops) = (a.ops.len() as u16, a.node_ops.is_empty() && a.node_id == c.node_id);
         a.ops.reserve_exact(c.ops.len() + 1);
         let own = own_returning(&a, &c);
         a.push(Op::Append(AppendDesc::Arm { i: i as u16, n, ordered: order.is_known(), prune }));
@@ -111,8 +111,8 @@ pub(crate) fn push_union<'p>(g: &mut PipelineGraph<'p>, mut c: Open<'p>, u: u32,
             };
             a.push(x);
         }
-        // the Append's entry starts at the marker, the parent's nodes at their copied ops
-        a.node_ops.extend(c.node_ops.iter().enumerate().map(|(k, x)| NodeOps { first_op: if k == 0 { m } else { x.first_op + m + 1 }, ..*x }));
+        // the entry starts at the marker (an arm's at op 0), the parent's at copied ops
+        a.node_ops.extend(c.node_ops.iter().enumerate().map(|(k, x)| NodeOps { first_op: if k == 0 && own_ops { 0 } else if k == 0 { m } else { x.first_op + m + 1 }, ..*x }));
         a.desc = arm_desc(arena, a.desc, &base);
         crate::nested_arms::embed_held(g, &mut a, &subs);
         g.push_into(a, ends);

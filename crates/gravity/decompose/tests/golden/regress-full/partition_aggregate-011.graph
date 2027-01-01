@@ -51,7 +51,7 @@ p4 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 PlainAgg)
   outs 1=vl:life/breaker 2=w4:val
 p5 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 Sort)
   desc consumes=slot1@p3
-  nodes n1@1 n0@2^
+  nodes n1@0 n0@2^
   source breaker slot=1
   project (1=outer.1, 2=agg2108(1=outer.2))
   append arm 0/2
@@ -59,7 +59,7 @@ p5 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 Sort)
   outs 1=vl:life/breaker 2=w8:val
 p6 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 Sort)
   desc consumes=slot2@p4
-  nodes n1@1 n0@2^
+  nodes n1@0 n0@2^
   source breaker slot=2
   project (1=c25:null, 2=agg2108(1=outer.2))
   append arm 1/2

@@ -82,7 +82,7 @@ p7 node=3 eligible rows=850 end=breaker(slot=7 HashAgg)
   outs 1=vl:win/page 2=vl:win/page 3=w4:val
 p8 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot0@p0
-  nodes n0@1
+  nodes n0@0
   source breaker slot=0
   project (1=outer.1, 2=outer.2, 3=outer.3, 4=agg2803*(), 5j=c23:0, 6j=c23:0, 7j=outer.1, 8j=c23:0, 9j=outer.2, 10j=c23:0, 11j=outer.3, 12j=c23:1, 13j=outer.2, 14j=c23:1, 15j=outer.3, 16j=c23:1, 17j=outer.3, 18j=c23:1, 19j=outer.1)
   append arm 0/8
@@ -90,7 +90,7 @@ p8 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:life/breaker 2=vl:life/breaker 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:life/breaker 8=w4:val 9=vl:life/breaker 10=w4:val 11=w4:val 12=w4:val 13=vl:life/breaker 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:life/breaker
 p9 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot1@p1
-  nodes n0@1
+  nodes n0@0
   source breaker slot=1
   project (1=outer.1, 2=outer.2, 3=c23:null, 4=agg2803*(), 5j=c23:0, 6j=c23:0, 7j=outer.1, 8j=c23:0, 9j=outer.2, 10j=c23:1, 11j=c23:null, 12j=c23:1, 13j=outer.2, 14j=c23:1, 15j=c23:null, 16j=c23:1, 17j=c23:null, 18j=c23:1, 19j=outer.1)
   append arm 1/8
@@ -98,7 +98,7 @@ p9 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:life/breaker 2=vl:life/breaker 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:life/breaker 8=w4:val 9=vl:life/breaker 10=w4:val 11=w4:val 12=w4:val 13=vl:life/breaker 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:life/breaker
 p10 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot2@p2
-  nodes n0@1
+  nodes n0@0
   source breaker slot=2
   project (1=outer.1, 2=c25:null, 3=c23:null, 4=agg2803*(), 5j=c23:0, 6j=c23:0, 7j=outer.1, 8j=c23:1, 9j=c25:null, 10j=c23:1, 11j=c23:null, 12j=c23:1, 13j=c25:null, 14j=c23:1, 15j=c23:null, 16j=c23:1, 17j=c23:null, 18j=c23:1, 19j=outer.1)
   append arm 2/8
@@ -106,7 +106,7 @@ p10 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:life/breaker 2=vl:stmt/imm 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:life/breaker 8=w4:val 9=vl:stmt/imm 10=w4:val 11=w4:val 12=w4:val 13=vl:stmt/imm 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:life/breaker
 p11 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot3@p3
-  nodes n0@1
+  nodes n0@0
   source breaker slot=3
   project (1=c25:null, 2=c25:null, 3=c23:null, 4=agg2803*(), 5j=c23:0, 6j=c23:1, 7j=c25:null, 8j=c23:1, 9j=c25:null, 10j=c23:1, 11j=c23:null, 12j=c23:1, 13j=c25:null, 14j=c23:1, 15j=c23:null, 16j=c23:1, 17j=c23:null, 18j=c23:1, 19j=c25:null)
   append arm 3/8
@@ -114,7 +114,7 @@ p11 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:stmt/imm 2=vl:stmt/imm 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:stmt/imm 8=w4:val 9=vl:stmt/imm 10=w4:val 11=w4:val 12=w4:val 13=vl:stmt/imm 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:stmt/imm
 p12 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot4@p4
-  nodes n0@1
+  nodes n0@0
   source breaker slot=4
   project (1=c25:null, 2=outer.2, 3=outer.3, 4=agg2803*(), 5j=c23:1, 6j=c23:1, 7j=c25:null, 8j=c23:1, 9j=outer.2, 10j=c23:1, 11j=outer.3, 12j=c23:0, 13j=outer.2, 14j=c23:0, 15j=outer.3, 16j=c23:1, 17j=outer.3, 18j=c23:1, 19j=c25:null)
   append arm 4/8
@@ -122,7 +122,7 @@ p12 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:stmt/imm 2=vl:life/breaker 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:stmt/imm 8=w4:val 9=vl:life/breaker 10=w4:val 11=w4:val 12=w4:val 13=vl:life/breaker 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:stmt/imm
 p13 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot5@p5
-  nodes n0@1
+  nodes n0@0
   source breaker slot=5
   project (1=c25:null, 2=outer.2, 3=c23:null, 4=agg2803*(), 5j=c23:1, 6j=c23:1, 7j=c25:null, 8j=c23:1, 9j=outer.2, 10j=c23:1, 11j=c23:null, 12j=c23:0, 13j=outer.2, 14j=c23:1, 15j=c23:null, 16j=c23:1, 17j=c23:null, 18j=c23:1, 19j=c25:null)
   append arm 5/8
@@ -130,7 +130,7 @@ p13 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:stmt/imm 2=vl:life/breaker 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:stmt/imm 8=w4:val 9=vl:life/breaker 10=w4:val 11=w4:val 12=w4:val 13=vl:life/breaker 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:stmt/imm
 p14 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot6@p6
-  nodes n0@1
+  nodes n0@0
   source breaker slot=6
   project (1=outer.1, 2=c25:null, 3=outer.3, 4=agg2803*(), 5j=c23:2, 6j=c23:1, 7j=outer.1, 8j=c23:1, 9j=c25:null, 10j=c23:1, 11j=outer.3, 12j=c23:1, 13j=c25:null, 14j=c23:1, 15j=outer.3, 16j=c23:0, 17j=outer.3, 18j=c23:0, 19j=outer.1)
   append arm 6/8
@@ -138,7 +138,7 @@ p14 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   outs 1=vl:life/breaker 2=vl:stmt/imm 3=w4:val 4=w8:val 5=w4:val 6=w4:val 7=vl:life/breaker 8=w4:val 9=vl:stmt/imm 10=w4:val 11=w4:val 12=w4:val 13=vl:stmt/imm 14=w4:val 15=w4:val 16=w4:val 17=w4:val 18=w4:val 19=vl:life/breaker
 p15 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=8 Sort)
   desc consumes=slot7@p7
-  nodes n0@1
+  nodes n0@0
   source breaker slot=7
   project (1=c25:null, 2=c25:null, 3=outer.3, 4=agg2803*(), 5j=c23:2, 6j=c23:1, 7j=c25:null, 8j=c23:1, 9j=c25:null, 10j=c23:1, 11j=outer.3, 12j=c23:1, 13j=c25:null, 14j=c23:1, 15j=outer.3, 16j=c23:0, 17j=outer.3, 18j=c23:1, 19j=c25:null)
   append arm 7/8

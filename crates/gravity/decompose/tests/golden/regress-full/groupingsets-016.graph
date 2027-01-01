@@ -17,7 +17,7 @@ p1 node=2 eligible rows=1850 end=breaker(slot=1 HashAgg)
   outs 1=w8:val 2=w8:val 3=w8:val 4=w8:val
 p2 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot0@p0
-  nodes n0@1
+  nodes n0@0
   source breaker slot=0
   project (1=outer.1, 2=outer.4, 3=c23:1, 4j=outer.2, 5j=c23:null, 6j=c23:0, 7j=c23:0, 8j=outer.1, 9j=c23:0, 10j=outer.2, 11j=c23:1, 12j=outer.1, 13j=c23:1, 14j=c23:null)
   append arm 0/2
@@ -25,7 +25,7 @@ p2 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val 6=w4:val 7=w4:val 8=w4:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p3 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot1@p1
-  nodes n0@1
+  nodes n0@0
   source breaker slot=1
   project (1=outer.1, 2=outer.4, 3=c23:2, 4j=c23:null, 5j=outer.3, 6j=c23:1, 7j=c23:1, 8j=outer.1, 9j=c23:1, 10j=c23:null, 11j=c23:0, 12j=outer.1, 13j=c23:0, 14j=outer.3)
   append arm 1/2

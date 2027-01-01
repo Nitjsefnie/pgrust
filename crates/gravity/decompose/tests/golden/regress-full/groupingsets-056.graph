@@ -17,7 +17,7 @@ p1 node=2 eligible rows=1000 end=breaker(slot=1 Distinct)
   outs 1=w8:val 2=w8:val
 p2 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot0@p0
-  nodes n0@1
+  nodes n0@0
   source breaker slot=0
   project (1=outer.1, 2=agg2108!distinct(1=outer.2) filter op641(io25(outer.2), c25:'123'), 3j=c23:0, 4j=outer.1)
   append arm 0/2
@@ -25,7 +25,7 @@ p2 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   outs 1=w4:val 2=w8:val 3=w4:val 4=w4:val
 p3 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot1@p1
-  nodes n0@1
+  nodes n0@0
   source breaker slot=1
   project (1=c23:null, 2=agg2108!distinct(1=outer.2) filter op641(io25(outer.2), c25:'123'), 3j=c23:1, 4j=c23:null)
   append arm 1/2

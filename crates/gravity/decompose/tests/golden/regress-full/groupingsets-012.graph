@@ -21,21 +21,21 @@ p2 node=1 eligible rows=2040 end=breaker(slot=2 PlainAgg)
   outs 1=w4:val 2=w4:val 3=w8:val
 p3 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot0@p0
-  nodes n0@1
+  nodes n0@0
   source breaker slot=0
   project (1=agg2108(1=outer.3), 2=agg2803*())
   append arm 0/3
   outs 1=w8:val 2=w8:val
 p4 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot1@p1
-  nodes n0@1
+  nodes n0@0
   source breaker slot=1
   project (1=agg2108(1=outer.3), 2=agg2803*())
   append arm 1/3
   outs 1=w8:val 2=w8:val
 p5 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot2@p2
-  nodes n0@1
+  nodes n0@0
   source breaker slot=2
   project (1=agg2108(1=outer.3), 2=agg2803*())
   append arm 2/3

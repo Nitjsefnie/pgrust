@@ -38,7 +38,7 @@ p4 node=1 eligible rows=2 end=breaker(slot=4 HashAgg)
   outs 1=w8:val 2=w4:val 3=w4:val 4=w4:val 5=w8:val
 p5 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot0@p0
-  nodes n0@2
+  nodes n0@0
   source breaker slot=0
   filter op96(c23:null, c23:20)
   project (1=outer.1, 2=c23:null, 3=c23:null, 4=c23:null, 5=c23:null)
@@ -46,7 +46,7 @@ p5 node=0 serial site=-1 reason=NoDrivingSite end=sink
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val
 p6 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot1@p1
-  nodes n0@2
+  nodes n0@0
   source breaker slot=1
   filter op96(c23:null, c23:20)
   project (1=c23:null, 2=outer.2, 3=c23:null, 4=c23:null, 5=c23:null)
@@ -54,7 +54,7 @@ p6 node=0 serial site=-1 reason=NoDrivingSite end=sink
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val
 p7 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot2@p2
-  nodes n0@2
+  nodes n0@0
   source breaker slot=2
   filter op96(outer.3, c23:20)
   project (1=c23:null, 2=c23:null, 3=outer.3, 4=c23:null, 5=c23:null)
@@ -62,7 +62,7 @@ p7 node=0 serial site=-1 reason=NoDrivingSite end=sink
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val
 p8 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot3@p3
-  nodes n0@2
+  nodes n0@0
   source breaker slot=3
   filter op96(c23:null, c23:20)
   project (1=c23:null, 2=c23:null, 3=c23:null, 4=outer.4, 5=c23:null)
@@ -70,7 +70,7 @@ p8 node=0 serial site=-1 reason=NoDrivingSite end=sink
   outs 1=w4:val 2=w4:val 3=w4:val 4=w4:val 5=w4:val
 p9 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot4@p4
-  nodes n0@2
+  nodes n0@0
   source breaker slot=4
   filter op96(c23:null, c23:20)
   project (1=c23:null, 2=c23:null, 3=c23:null, 4=c23:null, 5=outer.5)

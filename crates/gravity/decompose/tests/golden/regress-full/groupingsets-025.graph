@@ -21,7 +21,7 @@ p1 node=3 serial site=0 reason=IndexSource end=breaker(slot=1 HashAgg)
   outs 1=w8:val 2=w8:val
 p2 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot0@p0
-  nodes n1@1 n0@2^
+  nodes n1@0 n0@2^
   source breaker slot=0
   project (1=outer.1, 2=c23:null)
   append arm 0/2
@@ -29,7 +29,7 @@ p2 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   outs 1=w4:val 2=w4:val
 p3 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 Sort)
   desc consumes=slot1@p1
-  nodes n1@1 n0@2^
+  nodes n1@0 n0@2^
   source breaker slot=1
   project (1=c26:null, 2=outer.2)
   append arm 1/2

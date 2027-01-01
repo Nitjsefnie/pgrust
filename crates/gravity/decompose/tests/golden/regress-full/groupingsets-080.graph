@@ -52,49 +52,49 @@ p6 node=2 eligible rows=10000 end=breaker(slot=6 HashAgg)
   outs 1=w8:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val
 p7 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot0@p0
-  nodes n0@1
+  nodes n0@0
   source breaker slot=0
   project (1=c23:null, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=c23:null, 10j=c23:null, 11j=c23:null, 12j=c23:null, 13j=c23:null, 14j=outer.7)
   append arm 0/7
   outs 1=w4:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val 8=w8:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p8 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot1@p1
-  nodes n0@1
+  nodes n0@0
   source breaker slot=1
   project (1=c23:null, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=c23:null, 10j=c23:null, 11j=c23:null, 12j=c23:null, 13j=outer.6, 14j=c23:null)
   append arm 1/7
   outs 1=w4:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val 8=w8:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p9 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot2@p2
-  nodes n0@1
+  nodes n0@0
   source breaker slot=2
   project (1=c23:null, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=c23:null, 10j=c23:null, 11j=c23:null, 12j=outer.5, 13j=c23:null, 14j=c23:null)
   append arm 2/7
   outs 1=w4:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val 8=w8:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p10 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot3@p3
-  nodes n0@1
+  nodes n0@0
   source breaker slot=3
   project (1=c23:null, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=c23:null, 10j=c23:null, 11j=outer.4, 12j=c23:null, 13j=c23:null, 14j=c23:null)
   append arm 3/7
   outs 1=w4:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val 8=w8:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p11 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot4@p4
-  nodes n0@1
+  nodes n0@0
   source breaker slot=4
   project (1=c23:null, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=c23:null, 10j=outer.3, 11j=c23:null, 12j=c23:null, 13j=c23:null, 14j=c23:null)
   append arm 4/7
   outs 1=w4:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val 8=w8:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p12 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot5@p5
-  nodes n0@1
+  nodes n0@0
   source breaker slot=5
   project (1=outer.1, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=c23:null, 10j=c23:null, 11j=c23:null, 12j=c23:null, 13j=c23:null, 14j=c23:null)
   append arm 5/7
   outs 1=w4:val 2=w8:val 3=w8:val 4=w8:val 5=w8:val 6=w8:val 7=w8:val 8=w8:val 9=w4:val 10=w4:val 11=w4:val 12=w4:val 13=w4:val 14=w4:val
 p13 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot6@p6
-  nodes n0@1
+  nodes n0@0
   source breaker slot=6
   project (1=c23:null, 2=agg2147(1=outer.7), 3=agg2147(1=outer.6), 4=agg2147(1=outer.5), 5=agg2147(1=outer.4), 6=agg2147(1=outer.3), 7=agg2147(1=outer.2), 8=agg2803*(), 9j=outer.2, 10j=c23:null, 11j=c23:null, 12j=c23:null, 13j=c23:null, 14j=c23:null)
   append arm 6/7

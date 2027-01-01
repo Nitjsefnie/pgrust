@@ -5,7 +5,9 @@
 //! Scan's Heap Fetches (`heap_fetches`).
 
 mod none;
+mod sites;
 pub(super) use none::*;
+use sites::{both, walks_again};
 
 use execmain_seams::TrigInstrReport;
 use gravity_driver::entry::record::PipeRun;
@@ -237,11 +239,6 @@ fn bitmap_tree_rows(qd: &QueryDesc, id: i32) -> Option<GravityNodeRows> {
     Some(GravityNodeRows::Counted { rows: rows as f64, loops: first[BitmapCounts::BUILDS] as f64 })
 }
 
-/// The counters of two sites of one plan node (a scan a spill's pair pass makes again), added.
-fn both(a: gravity_hosts::instr::Counts, b: gravity_hosts::instr::Counts) -> gravity_hosts::instr::Counts {
-    core::array::from_fn(|i| a[i] + b[i])
-}
-
 /// Node `id`'s bitmap pair's heap scan node and its sites' counters over this execution (hosts `BitmapCounts`: tuples,
 /// exact / lossy pages, rows the recheck removed, rows the walk's qual dropped), where `id` is one of the pair and a
 /// site builds the Bitmap Index Scan's bitmap (its recipe holds that plan node); `None` otherwise.
@@ -253,7 +250,7 @@ fn bitmap_counts(qd: &QueryDesc, id: i32) -> Option<(i32, gravity_hosts::instr::
     if !sole && gravity_decompose::explain::written_under_material(qd.plannedstmt(), heap_node) {
         return None;
     }
-    let sites = (0..s.site_bitmap.len()).filter(|&i| s.a.registry.bitmap_recipe(i).is_some_and(|r| r.plan_node() == Some(leaf)));
+    let sites = (0..s.site_bitmap.len()).filter(|&i| !walks_again(&s.a.program, i)).filter(|&i| s.a.registry.bitmap_recipe(i).is_some_and(|r| r.plan_node() == Some(leaf)));
     Some((heap_node, sites.map(|i| s.site_bitmap[i]).reduce(|a, b| Some(both(a?, b?)))??))
 }
 
@@ -483,7 +480,7 @@ fn ios_fetches(qd: &QueryDesc, id: i32) -> Option<u64> {
     let s = qd.serve.as_ref()?;
     // the index-only sites exec admit paired with the node's own source (their recipe keyed by that plan node), so two
     // Index Only Scans over one index (an owner and a union arm in its nest inner) each read their own walk's count
-    let own = (0..s.site_fetches.len()).filter(|&i| s.a.registry.recipe(i).is_some_and(|r| r.only && r.plan_node() == Some(id)));
+    let own = (0..s.site_fetches.len()).filter(|&i| !walks_again(&s.a.program, i)).filter(|&i| s.a.registry.recipe(i).is_some_and(|r| r.only && r.plan_node() == Some(id)));
     if let Some(n) = own.map(|i| s.site_fetches[i]).reduce(|a, b| Some(a? + b?)) {
         return n;
     }

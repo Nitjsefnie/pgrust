@@ -30,7 +30,7 @@ p3 node=4 eligible rows=850 end=breaker(slot=3 HashAgg)
   outs 1=vl:win/page 2=vl:win/page
 p4 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   desc consumes=slot0@p0
-  nodes n2@1 n1@2 n0@4^
+  nodes n2@0 n1@2 n0@4^
   source breaker slot=0
   project (1=outer.1, 2=outer.2, 3=agg2803*())
   append arm 0/4
@@ -41,7 +41,7 @@ p4 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   outs 1=vl:life/breaker 2=vl:life/breaker 3=w4:val 4=w8:val
 p5 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   desc consumes=slot1@p1
-  nodes n2@1 n1@2 n0@4^
+  nodes n2@0 n1@2 n0@4^
   source breaker slot=1
   project (1=outer.1, 2=c25:null, 3=agg2803*())
   append arm 1/4
@@ -52,7 +52,7 @@ p5 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   outs 1=vl:life/breaker 2=vl:life/breaker 3=w4:val 4=w8:val
 p6 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   desc consumes=slot2@p2
-  nodes n2@1 n1@2 n0@4^
+  nodes n2@0 n1@2 n0@4^
   source breaker slot=2
   project (1=c25:null, 2=c25:null, 3=agg2803*())
   append arm 2/4
@@ -63,7 +63,7 @@ p6 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   outs 1=vl:life/breaker 2=vl:life/breaker 3=w4:val 4=w8:val
 p7 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   desc consumes=slot3@p3
-  nodes n2@1 n1@2 n0@4^
+  nodes n2@0 n1@2 n0@4^
   source breaker slot=3
   project (1=c25:null, 2=outer.2, 3=agg2803*())
   append arm 3/4

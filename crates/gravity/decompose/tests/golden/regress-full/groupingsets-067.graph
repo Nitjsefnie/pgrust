@@ -17,14 +17,14 @@ p1 node=1 eligible rows=2040 end=breaker(slot=1 HashAgg)
   outs 1=w8:val 2=w8:val 3=w8:val
 p2 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot0@p0
-  nodes n0@1
+  nodes n0@0
   source breaker slot=0
   project (1=outer.1, 2=outer.2, 3=agg2108(1=outer.3), 4=agg2803*())
   append arm 0/2
   outs 1=w4:val 2=w4:val 3=w8:val 4=w8:val
 p3 node=0 serial site=-1 reason=NoDrivingSite end=sink
   desc consumes=slot1@p1
-  nodes n0@1
+  nodes n0@0
   source breaker slot=1
   project (1=outer.1, 2=c23:null, 3=agg2108(1=outer.3), 4=agg2803*())
   append arm 1/2
