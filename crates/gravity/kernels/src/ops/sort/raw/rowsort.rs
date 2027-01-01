@@ -1054,7 +1054,7 @@ crate::contract::host! {
     /// `sort_begin` over consumed region `k`, the sort of slot `slot` feeding a pipeline whose own region is its
     /// breaker end's: the merge is laid in that region over the slot's run stream.
     pub unsafe fn sort_begin_at(ctx: *mut Ctx, tbl: *const u32, k: u64, slot: u64) -> i64 {
-        let _ = slot; // D1324: the stream is the consumed region's, resolved by the driver (a baked slot goes stale)
+        let _ = slot; // the stream is the consumed region's, resolved by the driver (a baked slot goes stale)
         guard!(ERROR, begin_in(ctx, consumed(ctx, k as usize), tbl, gravity_abi::program::STREAM_CONSUMED | k))
     }
 }
@@ -1161,7 +1161,7 @@ unsafe fn begin_in(ctx: *mut Ctx, own: *mut u8, tbl: *const u32, stream: u64) ->
             }
             match opened {
                 Err(e) => return e,
-                Ok(false) => return DONE, // nothing to send and no flush: an embedded inner's open would push its OWNER's out rows and drop the receiver's stop (D1339 row B S1)
+                Ok(false) => return DONE, // nothing to send and no flush: an embedded inner's open would push its OWNER's out rows and drop the receiver's stop
                 Ok(true) => {}
             }
             let m = &mut *(own as *mut runmerge::RunMerge);
@@ -1370,7 +1370,7 @@ crate::contract::host! {
 crate::contract::host! {
     /// Of `sort_begin_at`'s emit.
     pub unsafe fn sort_total_at(ctx: *mut Ctx, _tbl: *const u32, mode: u64, k: u64, slot: u64) -> i64 {
-        let _ = slot; // D1324: as `sort_begin_at`
+        let _ = slot; // as `sort_begin_at`
         guard!(ERROR, rows_in(ctx, consumed(ctx, k as usize), mode, gravity_abi::program::STREAM_CONSUMED | k))
     }
 }
@@ -1384,7 +1384,7 @@ unsafe fn rows_in(ctx: *mut Ctx, own: *mut u8, mode: u64, stream: u64) -> i64 {
 crate::contract::host! {
     /// Over `sort_begin_at`'s region.
     pub unsafe fn sort_next_at(ctx: *mut Ctx, tbl: *const u32, mode: u64, i: u64, k: u64, slot: u64) -> *const u8 {
-        let _ = slot; // D1324: as `sort_begin_at`
+        let _ = slot; // as `sort_begin_at`
         guard!(ERROR as *const u8, next_in(ctx, consumed(ctx, k as usize), tbl, mode, i, gravity_abi::program::STREAM_CONSUMED | k))
     }
 }

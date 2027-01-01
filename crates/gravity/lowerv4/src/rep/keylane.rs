@@ -350,7 +350,7 @@ pub(crate) fn pairs<'m>(cx: &mut Lx<'_, '_, '_>, node: i32, row: &RowVals, keys:
             // its type's image, whose order need not be the family's
             _ if key.proc != 0 && (!key.dflt || no_image(tf) || key.user) => cx.b.iconst(Type::I64, 0),
             Rep::FixedPtr { len: NAME_BYTES } if tf.base == NAME && key.proc != 0 && coll_name(tf, key.coll) => cx.b.iconst(Type::I64, 0), // its comparator decides (types-0015)
-            Rep::FixedPtr { len: NAME_BYTES } if tf.base == NAME => name_image(cx, cr, tf, key.coll)[0], // D513: a domain over name too
+            Rep::FixedPtr { len: NAME_BYTES } if tf.base == NAME => name_image(cx, cr, tf, key.coll)[0], // a domain over name too
             // a packed lane's numeric takes the same prefix word as a varlena's, from its rendered datum: one run is
             // fed by every arm of an Append, and a heap arm's varlena and a pgrc arm's packed lane must give one value
             // one word

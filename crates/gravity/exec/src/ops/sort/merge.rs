@@ -260,7 +260,7 @@ impl Merge for Resident {
         }
         let over = rb > 0 && laid_bytes(rows, rb, var + SEAL_SLACK) > self.cap;
         if over {
-            fires::fire("sort.resident.over"); // shapecheck fire signal (D3259): the section's runs put past the cap, each by its worker
+            fires::fire("sort.resident.over"); // the section's runs put past the cap, each by its worker
         }
         over
     }
@@ -431,7 +431,7 @@ impl Merge for Resident {
             true
         };
         if laid {
-            fires::fire("sort.resident.laid"); // D3027 (b): the workers' sealed runs merged in place (a signal)
+            fires::fire("sort.resident.laid"); // the workers' sealed runs merged in place (a signal)
             raw::seal_merged(leader.bytes, self.fixed.is_none());
         }
         Ok(())

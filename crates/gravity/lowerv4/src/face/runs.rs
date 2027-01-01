@@ -404,7 +404,7 @@ impl Shape {
 fn table(b: &mut FunctionBuilder<'_>, s: &Shape) -> (Value, StackSlot) {
     let imgs: Vec<(u32, u32, u32)> = s.cols.iter().enumerate().filter_map(|(c, x)| if let Form::Image { off } = x.form { Some((s.word_of(c), off, x.tf.typlen as u32)) } else { None }).collect(); // alloc: Program
     let vars = s.vars();
-    let natts = s.words | if s.var() { h::VAR_TBL } else { 0 }; // V4R-386: a hosted enum key's run, no var column
+    let natts = s.words | if s.var() { h::VAR_TBL } else { 0 }; // a hosted enum key's run, no var column
     let mut w = vec![s.row_bytes, 2 * s.keys.len() as u32, natts, imgs.len() as u32, s.spec as u32, (s.spec >> 32) as u32]; // alloc: Program
     imgs.iter().for_each(|&(c, o, t)| w.extend([c, o, t]));
     if s.var() {

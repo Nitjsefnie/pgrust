@@ -94,7 +94,7 @@ pub fn absorb_order_free<'p>(b: &Builder<'p, '_>, a: &'p Agg<'p>) -> bool {
 /// Every aggregate call of `a` within `x` is `call_order_free` or a percentile kept as its values (`value_listed`); a
 /// node the walk cannot see into could hide one: false.
 fn calls_order_free<'p>(b: &Builder<'p, '_>, a: &Agg<'p>, x: Node<'p>) -> bool {
-    crate::walk::stack_check(); // D3748
+    crate::walk::stack_check();
     if let Some(r) = x.as_aggref() {
         if a.numCols > 0 && value_listed(b, r) {
             // its ORDER BY clause is no node the walk knows, and holds no call
@@ -158,7 +158,7 @@ pub fn merge_free_under<'p>(b: &Builder<'p, '_>, parent: Option<Node<'p>>, child
             // cheaper as one leader merge than as a wide scan with a parallel build
             let free = b.facts.scan_mergefree_build() && !crate::facts::chain_order::visible(b, hj);
             if free {
-                fires::fire("order.free.build"); // shapecheck fire signal (D4568): a hash build's input order is free
+                fires::fire("order.free.build"); // a hash build's input order is free
             }
             return free;
         }

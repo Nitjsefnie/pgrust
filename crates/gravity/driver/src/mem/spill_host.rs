@@ -298,7 +298,7 @@ unsafe fn spill_op(n: &mut Inner, op: u32, arg: u64) -> Result<i64> {
             Ok(match crate::mem::grow::region_grow_within(n, need, head, tail) {
                 Ok(Some(base)) => base as i64,
                 Ok(None) => {
-                    fires::fire_shared("merge.inner_merged_run"); // shapecheck: merge.join's inner run put past its owner's limit, read back as one merged run (D3105 (b))
+                    fires::fire_shared("merge.inner_merged_run"); // merge.join's inner run put past its owner's limit, read back as one merged run
                     1
                 }
                 Err(e) => {

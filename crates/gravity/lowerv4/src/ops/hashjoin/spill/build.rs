@@ -44,7 +44,7 @@ pub(crate) const KEYS_DONE: usize = 115;
 const _: () = assert!(SPILL < SPILLED && PBITS < SPILLED && KEYS_DONE < SPILLED && SPILLED + 8 <= gravity_driver::node::ZERO_PREFIX);
 /// A spilling build routes at the finest partition count its `SPILLED` mask holds (64), and a spill sends out only the
 /// share of them its grant needs (`wider`). One level, no recursive repartition: 64 partitions cost nothing at W0
-/// against 2 and spread the pair pass better at W8; a partition past its region cap sub-splits, and one past the grant
+/// against 2 and spread the pair pass better at 8 workers; a partition past its region cap sub-splits, and one past the grant
 /// grows by name.
 pub(crate) const BITS: u8 = 6;
 
@@ -411,7 +411,7 @@ fn pair_end(gx: &crate::graph::Gx<'_, '_>, q: usize, via_drain: bool) -> Result<
 /// does, its kept rows' datums folded through their mantissa at the register's scale (pair.rs, num_word.rs `word`),
 /// unless G1 the end is reached through a seeded drain in a statement of several sets (`g1_sets`), G2 the probe
 /// consumes a rerun set's slot, or G3 an Fp128 group key past the probe reaches a scan column (outer_kept keys it by
-/// its code; without G3 such a fold cost 11 % more instructions at W8).
+/// its code; without G3 such a fold cost 11 % more instructions at 8 workers).
 fn regs_take_pair(gx: &crate::graph::Gx<'_, '_>, q: usize, g: &gravity_decompose::ops::shared::agg::GroupDecl<'_>, via_drain: bool) -> bool {
     use gravity_decompose::ops::shared::agg::Register;
     if g.aggs.iter().any(|a| matches!(a.reg, Register::MinCode | Register::MaxCode)) {
@@ -420,7 +420,7 @@ fn regs_take_pair(gx: &crate::graph::Gx<'_, '_>, q: usize, g: &gravity_decompose
     !g.aggs.iter().any(|a| scan_register(a.reg)) || (!(via_drain && g1_sets(gx)) && !g2_rerun_slot(gx, q) && !g3_fp_key(gx, q, g))
 }
 
-/// G1: a statement with grouping sets, a streamed union or a rerun set, where the pair would ask a seeded drain for a
+/// A statement with grouping sets, a streamed union or a rerun set, where the pair would ask a seeded drain for a
 /// form lowerv4 refuses (a ROLLUP over a UNION ALL of left joins). A lone keyed group behind the drain takes `P'` as
 /// its next arm like any other.
 fn g1_sets(gx: &crate::graph::Gx<'_, '_>) -> bool {

@@ -182,7 +182,7 @@ pub fn call_order(px: &mut Px<'_, '_>, g: &GroupDecl<'_>, (k, nops): (usize, usi
     if g.form == GroupForm::Plain && !licensed && hs.iter().copied().any(per_row) && riders_free(px.arena, gx.graph, g) && !g.aggs.iter().all(calm) && crate::effects::visible::group::acts(gx, g) {
         return Err("D2824: beside an aggregate PG presorted that may raise or act, an aggregate argument, FILTER or transition that may (PG runs its transition per input row between them)");
     }
-    if keyed && (still || licensed) { px.declare_proto(Proto::new(ProtoKind::Volatile, k as u16)) } // D439: a pull runs no group ahead of its count
+    if keyed && (still || licensed) { px.declare_proto(Proto::new(ProtoKind::Volatile, k as u16)) } // a pull runs no group ahead of its count
     if keyed && !still && !licensed {
         return Err("D1371: a host-sorted aggregate that may raise or act in a keyed group beside per-row work that may (PG finalizes each group before the next group's rows)");
     }

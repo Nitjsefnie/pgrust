@@ -110,7 +110,7 @@ const TAGGED_MAX: usize = 32;
 /// arguments takes (agg `multi_grouped`), told before the group's input is mapped: an integer word or a text equal by
 /// its bytes, whatever a relabel on the way to it says.
 fn tagged<'p>(b: &Builder<'p, '_>, input: Option<Node<'p>>, e: Node<'p>, coll: u32) -> bool {
-    crate::walk::stack_check(); // D3748
+    crate::walk::stack_check();
     let kind = |e: Node<'p>| crate::catalog::expr_type::type_of(e).and_then(crate::ops::agg::counted_text);
     let base = crate::facts::pinned::relabels(e);
     let Some(text) = kind(e).filter(|&t| kind(base) == Some(t) && (!t || (coll != 0 && b.facts.coll(coll).bytes_eq))) else { return false };
@@ -169,7 +169,7 @@ fn road_sort<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &
         return det(colls, cols.len()).then(|| dirs_of(b, plan, cols, colls, true, false, false)).flatten();
     }
     if let Some(s) = det(colls, cols.len()).then(|| dirs_of(b, plan, cols, colls, true, false, false)).flatten().filter(|_| b.order_free) {
-        fires::fire("group.freesort"); // shapecheck fire signal (D4676): an order-free group's key Sort absorbed, any key type
+        fires::fire("group.freesort"); // an order-free group's key Sort absorbed, any key type
         return Some(s);
     }
     chain_of(b, plan, cols, colls)
@@ -221,7 +221,7 @@ fn chain_of<'p>(b: &Builder<'p, '_>, plan: &'p Plan<'p>, cols: &[i16], colls: &[
         }
     }
     ks.chain = Some(up.plan_node_id);
-    fires::fire("group.hashchain"); // shapecheck fire signal (D4676): a sorted group over a Unique over its Sort, hashed
+    fires::fire("group.hashchain"); // a sorted group over a Unique over its Sort, hashed
     Some(ks)
 }
 
@@ -407,7 +407,7 @@ pub fn distinct_free<'p>(b: &Builder<'p, '_>, a: &'p Agg<'p>) -> bool {
 /// Each aggregate call in `n` to `f` (not into its arguments: a DISTINCT's clauses are no expression); false when a
 /// node the walk cannot see into could hide one.
 fn aggrefs_in<'p>(n: Node<'p>, f: &mut dyn FnMut(&Aggref<'p>)) -> bool {
-    crate::walk::stack_check(); // D3748
+    crate::walk::stack_check();
     if let Some(r) = n.as_aggref() {
         f(r);
         return true;
