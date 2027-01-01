@@ -1,27 +1,24 @@
-//! Kind `window.agg`'s partition buffer (window/window.rs): its producer and its reader over the window object (hosts
-//! v4/m10.rs). Owner M10-WINDOW.
-//! - The end (the Materialize under the WindowAgg, V4R-C): each input row stored whole, `m10_win_put`: the child's columns
-//!   as datums, then each window function's arguments and FILTER (decompose window.rs `arg_cells`), evaluated here once.
-//!   A cell whose evaluation raises is marked (`m10_win_argerr`) and stored NULL: the object raises its error when PG
-//!   would evaluate it (a frame, an offset, a lag reading that row), never for a row nothing reads. Under a VOLATILE
-//!   argument no cell is evaluated here: each is stored `CELL_LAZY` and the object evaluates it at each read (D1232). A
-//!   computed by-reference argument (D3584, lower.rs `lazy_cells`) is evaluated here, and the object's store keeps a wide
-//!   value as `CELL_LAZY` instead of its copy, evaluating it again where a function reads it. A
-//!   `step_arg` cell (D1415) is stored NULL: the window step writes it before the object reads it.
-//!   The pipeline is serial (a named `Sink` reason): the rows keep the plan's order, the partition and peer order PG's
-//!   WindowAgg reads.
-//! - The source: the frame offsets evaluated once per open (PG's `calculate_frame_offsets` at the first row), then the
-//!   stored rows in order in windows of `WINDOW` rows, row `j`'s child columns read from `m10_win_rec`.
-//! - Each open of either restarts the object (`m10_win_open`, PG's ExecReScanWindowAgg; D2346): a rerun set re-runs the
-//!   fill and the reader per outer row or call, and neither reads the last run's rows, positions or offsets.
-//! - D3336 (road win.partruns, face/partruns.rs): a window read by claims. The serial fill stores each partition whole into
-//!   the object whose turn it is (`m10_win_put_part`; the objects are fresh per execution and no rerun set holds the
-//!   window, so no `OPEN_FILL`); the reader is eligible, its claims the objects, one each (`m10_win_part` at the open).
-//! - The exact request (PLAN-v5 §2.5; W4, `lower::pulled`): the fill is a pulled set the object runs from its spool, one
-//!   row per pull: `m10_win_put` answers 1 once the row the pull wants is stored and the end stops resumably after it
-//!   (nest.cte's budget stop); the reader asks for row `cursor` (`m10_win_ask`, a pull when it is not stored) instead of
-//!   reading a count at its open. Both run on the leader. A fill that streams (W10, `lower::grows`) is pulled the same
-//!   way, each pull's budget doubling from one row (the object's `Rt::more`): the IR is the exact form's.
+//! Kind `window.agg`'s partition buffer: its producer and its reader over the window object (hosts v4/m10.rs).
+//! The end (the Materialize under the WindowAgg): each input row stored whole by `m10_win_put`: the child's columns as
+//! datums, then each window function's arguments and FILTER (decompose window.rs `arg_cells`), evaluated here once. A
+//! cell whose evaluation raises is marked (`m10_win_argerr`) and stored NULL: the object raises its error when
+//! PostgreSQL would evaluate it, never for a row nothing reads. Under a VOLATILE argument each cell is stored
+//! `CELL_LAZY` and the object evaluates it at each read. A wide value of a computed by-reference argument (lower.rs
+//! `lazy_cells`) is kept as `CELL_LAZY` too. A `step_arg` cell is stored NULL: the window step writes it before the
+//! object reads it. The pipeline is serial: the rows keep the plan's order, the partition and peer order PostgreSQL's
+//! WindowAgg reads.
+//! The source: the frame offsets evaluated once per open (`calculate_frame_offsets` at the first row), then the stored
+//! rows in order in windows of `WINDOW` rows, row `j`'s child columns read from `m10_win_rec`.
+//! Each open of either restarts the object (`m10_win_open`, ExecReScanWindowAgg): a rerun set re-runs the fill and the
+//! reader per outer row or call, and neither reads the last run's rows, positions or offsets.
+//! A window read by claims (face/partruns.rs): the serial fill stores each partition whole into the object whose turn
+//! it is (`m10_win_put_part`; the objects are fresh per execution and no rerun set holds the window, so no
+//! `OPEN_FILL`); the reader's claims are the objects, one each (`m10_win_part` at the open).
+//! A pulled fill (`lower::pulled`) is a set the object runs from its spool, one row per pull: `m10_win_put` answers 1
+//! once the row the pull wants is stored and the end stops resumably after it; the reader asks for row `cursor`
+//! (`m10_win_ask`) instead of reading a count at its open. Both run on the leader. A fill that streams
+//! (`lower::grows`) is pulled the same way, each pull's budget doubling (the object's `Rt::more`): the IR is the exact
+//! form's.
 use core::cell::Cell as Once;
 
 use gravity_decompose::ops::window::arg_cells;
@@ -64,7 +61,7 @@ pub(crate) struct Ev {
     tf: TypeFacts,
 }
 
-/// W3: an executor parameter the object's lazy cells read: an owner's, evaluated at the reader's open, or an InitPlan's,
+/// An executor parameter the object's lazy cells read: an owner's, evaluated at the reader's open, or an InitPlan's,
 /// handed over as its Init cell's handle word (`params::init_handle`) for the object to run at its first read.
 enum LazyParam {
     Value(Ev),
@@ -111,17 +108,17 @@ fn reader_of(px: &Px<'_, '_>, k: usize) -> usize {
     reader_opt(px, k).unwrap_or_else(|| crate::refuse!(px.gx.pipelines()[k].node_id, Reason::Bug { payload: "a window buffer without its window reader" }))
 }
 
-/// `reader_of`, `None` when pipeline `k` fills no window buffer (D3336: the window's `handle` asks, lower.rs).
+/// `reader_of`, `None` when pipeline `k` fills no window buffer.
 pub(crate) fn reader_opt(px: &Px<'_, '_>, k: usize) -> Option<usize> {
     let ps = px.gx.pipelines();
-    // D1415: the window may follow the SubPlans decompose declares ahead of it (desc_of refuses by name those no step fills)
+    // the window may follow the SubPlans decompose declares ahead of it (desc_of refuses by name those no step fills)
     let reads = |q: usize| matches!(ps[q].source, Source::Breaker { slot } if px.gx.life_of(q, slot) == Some(LifeId(k as u16))) && window_after_args(&ps[q].ops).is_some();
-    // material W-INNER: the reader may be a nest's or a nested SubPlan's inner (graph.rs `spool_kind`)
+    // the reader may be a nest's or a nested SubPlan's inner (graph.rs `spool_kind`)
     (0..ps.end()).find(|&q| reads(q))
 }
 
-/// D3336: the frame word holding the object a reader's claim of a parted window reads (`i` 2, beside its cursor and
-/// count), which the window step reads too.
+/// The frame word holding the object a reader's claim of a parted window reads (`i` 2, beside its cursor and count),
+/// which the window step reads too.
 pub(crate) fn object_word(px: &mut Px<'_, '_>, k: usize) -> i32 {
     px.frame_word(WordKey::Open { face: Face::Window, k, j: u64::MAX, i: 2 }) as i32 * 8
 }
@@ -134,15 +131,14 @@ struct WinEnd<'g> {
     cols: PgVec<'g, TypeFacts>,
     /// Per stored argument / FILTER cell (after the child's).
     args: PgVec<'g, Arg>,
-    /// W4: the fill is pulled (the exact request): it stops after the row a pull wants.
+    /// The fill is pulled: it stops after the row a pull wants.
     pulled: bool,
-    /// D3336: the window is read by claims: its form (the fill stores into the objects in turn).
+    /// The window is read by claims: its form (the fill stores into the objects in turn).
     part: Option<crate::face::partruns::Parted>,
-    /// D3336 (A1a, face/partfill.rs): the fill runs as claims over K-cut parts: the frame word of the claim's object (its
-    /// source's open files it, `agg_runs_claim`), into which the claim stores every row; 0 there: the objects in turn.
+    /// The fill runs as claims over K-cut parts (face/partfill.rs): the frame word of the claim's object, into which
+    /// the claim stores every row; 0 there: the objects in turn.
     obj: Option<i32>,
-    /// Construct C2: the whole-read licence of an acting argument SubPlan's fill (lower.rs `admit`, D3374). Held, not
-    /// read.
+    /// The whole-read licence of an acting argument SubPlan's fill (lower.rs `admit`). Held, not read.
     #[allow(dead_code)]
     ahead: Option<gravity_decompose::effects::Licence>,
     /// The reader's filter, asked of a row before it is stored.
@@ -188,10 +184,10 @@ fn unread<'g>(px: &Px<'g, '_>, q: usize) -> Option<Unread<'g>> {
     Some(Unread { col: kept as usize - 1, floor })
 }
 
-/// A stored argument / FILTER cell: evaluated here, left to the object (`CELL_LAZY`, D1232) or to the step (D1415).
-/// Construct C2: an evaluated cell runs at the fill, ahead of the frame reads PostgreSQL evaluates it on, its error
-/// marked and raised at PostgreSQL's read: it holds the held-error licence, `None` where the argument calls user code
-/// that may write (`effects::code_may_write`; the fill evaluates it all the same).
+/// A stored argument / FILTER cell: evaluated here, left to the object (`CELL_LAZY`) or to the step. An evaluated cell
+/// runs at the fill, ahead of the frame reads PostgreSQL evaluates it on, its error marked and raised at PostgreSQL's
+/// read: it holds the held-error licence, `None` where the argument calls user code that may write
+/// (`effects::code_may_write`; the fill evaluates it all the same).
 enum Arg {
     Ev(Ev, #[allow(dead_code)] Option<gravity_decompose::effects::Licence>),
     Lazy,
@@ -239,10 +235,9 @@ fn make_end<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
     mcx::pg_box_dyn!(px.mcx(), WinEnd { node, h, ex, cols, args, pulled: pulled(px, node), part, obj, ahead, unread } => dyn EndMech + 'g)
 }
 
-/// `m10_win_open(ctx, h, open)` at a pipeline's open (PG's ExecReScanWindowAgg, D2346): the object's walk restarts, and
-/// at the fill's open (`abi::OPEN_FILL`) its stored rows go too, so a rerun set's re-open reads none of the last run's; a
-/// reader's open says whether a later open walks the same rows again (`abi::OPEN_REWALK`, D3951: lifetime/store.rs
-/// `rewalks`).
+/// `m10_win_open(ctx, h, open)` at a pipeline's open: the object's walk restarts, and at the fill's open
+/// (`abi::OPEN_FILL`) its stored rows go too; a reader's open says whether a later open walks the same rows again
+/// (`abi::OPEN_REWALK`: lifetime/store.rs `rewalks`).
 fn open_object(b: &mut FunctionBuilder<'_>, env: &mut Env, h: u16, open: u64) {
     let h = load_handle(b, env, h);
     let f = host(b, "m10_win_open", &[Type::Ptr, Type::I64, Type::I64], gravity_kernels::contract::entry2::<raw::WinOpen> as *const () as usize);
@@ -252,15 +247,14 @@ fn open_object(b: &mut FunctionBuilder<'_>, env: &mut Env, h: u16, open: u64) {
 }
 
 impl<'g> EndMech for WinEnd<'g> {
-    /// The fill starts again: the object drops the rows a last run stored (D2346). D3336: a window read by claims has
-    /// fresh objects each execution and runs its fill once (no rerun set holds it): nothing to drop.
+    /// The fill starts again: the object drops the rows a last run stored. A window read by claims has fresh objects
+    /// each execution and runs its fill once: nothing to drop.
     fn open(&self, b: &mut FunctionBuilder<'_>, env: &mut Env) {
         if self.part.is_none() {
             open_object(b, env, self.h, abi::OPEN_FILL);
         }
     }
 
-    /// PG `spool_tuples`' `tuplestore_puttupleslot`, the row's argument cells with it.
     fn lower<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, _x: &Exits) -> Carry<'e> {
         let (n, nc) = (self.cols.len(), self.cols.len() + self.args.len());
         let slot = b.declare_stack_slot(abi::record_bytes(nc) as u32, 8);
@@ -269,7 +263,7 @@ impl<'g> EndMech for WinEnd<'g> {
             Some(p) => crate::face::partruns::current(b, env, p),
             None => load_handle(b, env, self.h),
         };
-        // D3336 (A1a): a K-cut claim's own object, else the one whose turn it is
+        // a K-cut claim's own object, else the one whose turn it is
         let own = self.obj.map(|w| {
             let o = env.load_word(b, w);
             (o, b.icmp(IntCond::Ne, o, env.zero))
@@ -291,8 +285,8 @@ impl<'g> EndMech for WinEnd<'g> {
             cx.b.store(rec, nulls + c as i32, nb);
         }
         env.memo = cx.memo;
-        // D3584: the region's top before the argument cells: once the store holds their copies (or keeps a wide one to
-        // evaluate again), their bytes go back, PG's per-tuple reset (a wide argument per row filled the region)
+        // the region's top before the argument cells: once the store holds their copies, their bytes go back, as
+        // PostgreSQL's per-tuple reset (a wide argument per row would fill the region)
         let mark = if self.args.iter().any(|a| matches!(a, Arg::Ev(..))) { env.hir.mark(b) } else { None };
         let frame_raise = env.l_raise_row;
         let types = [Type::I64, b.value_type(row.carry.out), b.value_type(row.next)];
@@ -314,9 +308,10 @@ impl<'g> EndMech for WinEnd<'g> {
             let (w, null) = datum_of(b, env, self.ex, self.node, row, a, 0x4000 + c as u16);
             env.l_raise_row = frame_raise;
             b.br(l_join, &[w, null]);
-            // the cell's error kept by the object, raised where PG evaluates it. D2656: a host call's error (`raise::HOST`)
-            // waits in its site's cell (the function-manager road of a lane nested on the leader: a pulled fill, W4 / W10),
-            // so it is stashed first, as the row's raise block does (`hir.raised`), for `m10_win_argerr` to keep it
+            // the cell's error kept by the object, raised where PostgreSQL evaluates it. A host call's error
+            // (`raise::HOST`) waits in its site's cell (the function-manager road of a lane nested on the leader: a
+            // pulled fill), so it is stashed first, as the row's raise block does (`hir.raised`), for `m10_win_argerr`
+            // to keep it
             b.switch_to(l_catch);
             let err = b.block_params(l_catch)[0];
             env.hir.raised(b);
@@ -349,7 +344,7 @@ impl<'g> EndMech for WinEnd<'g> {
             b.call_host(f, &[env.ctx, h, rec], Some(Type::I64)).expect("m10_win_put returns its status")
         };
         let st = match (&self.part, own) {
-            // D3336 (A1a): the claim's object takes the row as a serial fill's one object does; else the objects in turn
+            // the claim's object takes the row as a serial fill's one object does; else the objects in turn
             (Some(p), Some((_, set))) => {
                 let (l_own, l_turn, l_put) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[Type::I64]));
                 b.cond_br(set, (l_own, &[]), (l_turn, &[]));
@@ -372,7 +367,7 @@ impl<'g> EndMech for WinEnd<'g> {
         let out = b.int_bin(IntBinOp::Add, row.carry.out, env.one);
         let carry = Carry::new(out, env.mcx);
         if self.pulled {
-            // W4: 1 = the pull's row is stored: a resumable stop after it (the next pull resumes the fill here)
+            // 1 = the pull's row is stored: a resumable stop after it (the next pull resumes the fill here)
             let (full, l_stop, l_on) = (b.icmp(IntCond::Ne, st, env.zero), b.create_block(&[]), b.create_block(&[]));
             b.cond_br(full, (l_stop, &[]), (l_on, &[]));
             b.switch_to(l_stop);
@@ -383,7 +378,7 @@ impl<'g> EndMech for WinEnd<'g> {
         carry
     }
 
-    /// One worker fills the buffer, in the plan's order. D3336 (A1a): a K-cut fill's claims each fill their own object.
+    /// One worker fills the buffer, in the plan's order; a K-cut fill's claims each fill their own object.
     fn pipeline_desc(&self, _px: &Px<'_, '_>, _k: usize, d: Pipeline) -> Pipeline {
         if self.obj.is_some() {
             return d;
@@ -404,19 +399,18 @@ struct WinRows<'g> {
     ncols: usize,
     /// The frame's start / end offsets, when the frame has them.
     offsets: [Option<Ev>; 2],
-    /// W3 (window_core-0190 / -0191): the executor parameters the object's lazy cells read (`lazy_params`), by paramid.
+    /// The executor parameters the object's lazy cells read (`lazy_params`), by paramid.
     params: PgVec<'g, (i32, LazyParam)>,
     w_cursor: i32,
     w_total: i32,
     handle: Once<Option<Value>>,
-    /// W4: the fill is pulled: the reader asks for each row past the stored ones (`m10_win_ask`).
+    /// The fill is pulled: the reader asks for each row past the stored ones (`m10_win_ask`).
     pulled: bool,
-    /// D3951: a later open walks the same stored rows again (lifetime/store.rs `rewalks`): the walk frees no partition.
+    /// A later open walks the same stored rows again: the walk frees no partition.
     rewalk: bool,
-    /// D3336: the window is read by claims: its form and the frame word of this claim's object (`object_word`).
+    /// The window is read by claims: its form and the frame word of this claim's object (`object_word`).
     part: Option<(crate::face::partruns::Parted, i32)>,
-    /// Construct C2: the whole-read licence of an acting argument SubPlan's fill (lower.rs `admit`, D3374). Held, not
-    /// read.
+    /// The whole-read licence of an acting argument SubPlan's fill (lower.rs `admit`). Held, not read.
     #[allow(dead_code)]
     ahead: Option<gravity_decompose::effects::Licence>,
 }
@@ -459,8 +453,8 @@ impl<'g> SourceMech for WinRows<'g> {
         }
     }
 
-    /// The object's walk restarted (D2346), PG `calculate_frame_offsets` (NULL / negative checked by the object), the lazy
-    /// cells' executor parameters (W3), then the stored rows' count.
+    /// The object's walk restarted, the frame offsets (NULL / negative checked by the object), the lazy cells'
+    /// executor parameters, then the stored rows' count.
     fn open(&self, b: &mut FunctionBuilder<'_>, env: &mut Env) -> Value {
         if let Some((p, at)) = &self.part {
             return self.open_part(b, env, p, *at);
@@ -508,7 +502,7 @@ impl<'g> SourceMech for WinRows<'g> {
             raise_below_zero(b, env, None, st);
         }
         if self.pulled {
-            // W4: nothing stored yet (the fill runs at the first ask); the window's count is the stored rows'
+            // nothing stored yet (the fill runs at the first ask); the window's count is the stored rows'
             env.store_word(b, self.w_total, env.zero);
             return env.zero;
         }
@@ -576,14 +570,14 @@ impl<'g> SourceMech for WinRows<'g> {
         env.store_word(b, self.w_cursor, cur);
     }
 
-    /// D3336: a window read by claims is eligible, its driving site nominal (its claims are the objects).
+    /// A window read by claims is eligible, its driving site nominal (its claims are the objects).
     fn nominal_site(&self, _px: &Px<'_, '_>) -> Option<usize> {
         self.part.map(|(p, _)| p.site)
     }
 
-    /// W4: on the leader (a pull runs the fill there). D3336: a window read by claims runs wide over its objects, unless a
-    /// call a pool thread cannot run keeps it on the leader (`hir::hosted_serial`, as a scan's; its row sort or top then
-    /// seals its own run: table/emit_group.rs `kept_on_leader` reads the same calls), where it reads its one object.
+    /// A pulled fill's reader runs on the leader. A window read by claims runs wide over its objects, unless a call a
+    /// pool thread cannot run keeps it on the leader (its row sort or top then seals its own run: table/emit_group.rs
+    /// `kept_on_leader` reads the same calls), where it reads its one object.
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline {
         let d = px.gx.pipelines()[k].desc;
         if let Some((p, _)) = self.part {
@@ -601,9 +595,8 @@ impl<'g> SourceMech for WinRows<'g> {
 }
 
 impl<'g> WinRows<'g> {
-    /// D3336: a claim's open over a window read by claims: its object (none: no row, no object call), restarted for the
-    /// reader (no rerun set holds it: never a rewalk), then its stored rows' count. No lazy parameter and no frame offset
-    /// (partruns.rs `decide`).
+    /// A claim's open over a window read by claims: its object (none: no row, no object call), restarted for the
+    /// reader, then its stored rows' count. No lazy parameter and no frame offset (partruns.rs `decide`).
     fn open_part(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, p: &crate::face::partruns::Parted, at: i32) -> Value {
         let h = crate::face::partruns::object(b, env, p);
         env.store_word(b, at, h);
@@ -625,9 +618,9 @@ impl<'g> WinRows<'g> {
         b.select(bad, total, env.zero)
     }
 
-    /// W4 (PG ExecWindowAgg's `spool_tuples(winstate, currentpos)` at each row): the stored rows from the cursor, else
-    /// `m10_win_ask(h, cursor)`: the fill pulled one row per pull until row `cursor` is stored (the stored count) or it
-    /// ended (0: the end); below zero, the pull's error (stashed by the host), raised inside the reader's read.
+    /// The stored rows from the cursor, else `m10_win_ask(h, cursor)`: the fill pulled one row per pull until row
+    /// `cursor` is stored (the stored count) or it ended (0: the end); below zero, the pull's error (stashed by the
+    /// host), raised inside the reader's read.
     fn ask_window(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, l_eof: Block) -> Win {
         let (cursor, total) = (env.load_word(b, self.w_cursor), env.load_word(b, self.w_total));
         let (left, l_win, l_ask) = (b.icmp(IntCond::Slt, cursor, total), b.create_block(&[Type::I64]), b.create_block(&[]));
