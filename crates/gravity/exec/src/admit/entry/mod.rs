@@ -639,14 +639,11 @@ pub(crate) fn partial_reader(pstmt: &'static PlannedStmt<'static>) -> bool {
     named_cursor(pstmt) || counted_start(pstmt)
 }
 
-/// D3828: the start's reader may count the rows it takes before the program's end, as its admission can know: a partial
-/// reader (`partial_reader`: a named cursor's portal, `run_counted`'s start) or a nested statement (an SPI fetch's or a
-/// PL/pgSQL loop's count, a SQL function's lazy row: `counted_later`'s readers). The admission's counted-pull refusals
-/// (runner admission.rs `counted_refused`) read it. The protocol's unnamed portal and the simple query's are admitted as
-/// whole readers: an Execute's max_rows reaches their first run, where a program the counted-pull marks make whole-read
-/// (`runner::whole_read`) is started again as a partial reader or refused (`counted_partial`, `counted_whole_read`), as
-/// PostgreSQL suspends that portal only under such a count. Hibernate's recursive CTEs over pgjdbc (one unbounded Execute)
-/// were refused at Bind before.
+/// The start's reader may count the rows it takes before the program's end: a partial reader (a named cursor's portal,
+/// `run_counted`'s start) or a nested statement (an SPI fetch's count, a SQL function's lazy row). The admission's
+/// counted-pull refusals (`counted_refused`) read it. The protocol's unnamed portal and the simple query's are
+/// admitted as whole readers: an Execute's max_rows reaches their first run, where the program is started again as a
+/// partial reader or refused (`counted_partial`, `counted_whole_read`).
 pub(crate) fn start_counts(pstmt: &'static PlannedStmt<'static>) -> bool {
     partial_reader(pstmt) || crate::admit::is_nested()
 }
@@ -674,15 +671,10 @@ fn counted_gives_up(pstmt: &PlannedStmt<'_>) -> bool {
     gives_up
 }
 
-/// D1922 (the portal-kind fact, shared with D2316 and D2647): how
-/// the statement's reader takes its rows, read once when it starts. `partial`: it may stop before the last row, a named
-/// cursor's portal a later FETCH reaches (`fetch_portal` with a name, as D2281 reads a named cursor: DECLARE's,
-/// PL/pgSQL's, a named protocol portal). `later`: a reader whose count shows only at its run (D3377), a SQL function's
-/// row (its receiver: ExecutorRun(1) per lazy row, 0 for a materialized set) or any statement under SPI (an SPI execute's
-/// row count: a PL/pgSQL SELECT INTO's 1 or 2, PERFORM's 0), read at the first run as the protocol's unnamed portal under
-/// a bounded Execute is (`counted_partial`, `counted_whole_read`, D2678 / D2926), but one whose starter runs it to its end
-/// (`runs_whole`: a nested EXPLAIN ANALYZE's own run, a completion run's dest, D3393). `scroll`: that portal may read
-/// backward or rewind. `hold`: it outlives its transaction.
+/// How the statement's reader takes its rows, read once when it starts. `partial`: it may stop before the last row, a
+/// named cursor's portal a later FETCH reaches. `later`: a reader whose count shows only at its run, a SQL function's
+/// row or any statement under SPI, but one whose starter runs it to its end (`runs_whole`). `scroll`: that portal may
+/// read backward or rewind. `hold`: it outlives its transaction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PortalKind {
     pub partial: bool,

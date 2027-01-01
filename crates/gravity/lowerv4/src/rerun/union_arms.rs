@@ -1,21 +1,15 @@
-//! A settled union (decompose append.rs `settle_arms`: each arm's pipeline ends `Feed { slot }` in one Materialize slot, the
-//! emit's source reads it and its first op is `Union`), nest.spool's (M8-NEST S2a, D1483; a helper of nest/spool.rs, which
-//! source/append.rs's `src.append` makers hand these ops, ends and sources to by kind). The eager form: each feed's end
-//! appends its rows to one record (nest/spool_rec.rs, declared at the first feed; the feeds are serial pipelines run in
-//! arm order, so the record holds PostgreSQL's Append order) and the emit reads it once (nest/spool.rs's eager reader).
-//! Filling every arm up front is PostgreSQL's Append when PostgreSQL reads every arm to its end too (`unconditional`: the
-//! emit feeds a sort, top-k, aggregate or distinct, and so on up to the statement's root, with nothing that could keep it
-//! from fetching), or when no arm can show whether it ran (`quiet_arm`: a scan, a Result or a VALUES list under filters and
-//! projections that raise nothing and call no user or VOLATILE function, join/rtfilter.rs `raise_free`'s rule without its
-//! extensions), so a skip PostgreSQL makes (an empty outer before a hash build, a LIMIT above the union) is unobservable.
-//! An arm that is a hash join of quiet scans is quiet too (nest/union_join_arms.rs). So is it when PostgreSQL drains
-//! every arm into a root INSERT whose per-row work acts nowhere and no arm acts (`drained`, material item 9: an arm that
-//! only raises then raises where PostgreSQL does too). An initial pruning (decided at the executor start) runs each pruned child's feed empty (its skip bit, `step`). Refused by name: other arms, or a run-time (exec) pruned union (D1486); a union in a rerun set, whose arms PostgreSQL re-runs per rescan (D1483). A union a nest
-//! inner embeds streams its arms per re-open (S2b, nest/inner_arms.rs's feeds, ends, source), or, when the nest's set
-//! refills it (S2r, `refilled`: arms over the set's breakers), is filled by the set at every re-open and read as here, as is a union a member of the set emits below the inner (a hash
-//! build's Append, `member_refill`), its quiet exec pruning run as no pruning (D2013). A union that fills a plan
-//! Material the eager form refuses is pulled arm after arm by the Material's reader, as PostgreSQL's Material pulls its
-//! Append (G2(e), S1u: rerun/spool/form.rs `union_pull`, `pulled`): its feeds and emit read nothing. Registers nothing. Owner M8-NEST.
+//! A settled union (decompose append.rs `settle_arms`): each arm's pipeline ends `Feed { slot }` in one Materialize
+//! slot, and the emit's source reads it. The eager form: each feed's end appends its rows to one record
+//! (spool_rec.rs), in arm order as PostgreSQL's Append, and the emit reads it once.
+//! Filling every arm up front is PostgreSQL's Append when PostgreSQL reads every arm to its end too (`unconditional`),
+//! or when no arm can show whether it ran (`quiet_arm`: a scan, a Result or a VALUES list under filters and
+//! projections that raise nothing and call no user or VOLATILE function; a hash join of quiet scans), or when
+//! PostgreSQL drains every arm into a root INSERT whose per-row work acts nowhere and no arm acts (`drained`). An
+//! initial pruning runs each pruned child's feed empty (`step`).
+//! Refused by name: other arms, a run-time pruned union, and a union in a rerun set, whose arms PostgreSQL re-runs per
+//! rescan. A union a nest inner embeds streams its arms per re-open (inner_arms.rs) or is filled by the nest's set at
+//! every re-open (`refilled`, `member_refill`). A union that fills a plan Material the eager form refuses is pulled
+//! arm after arm by the Material's reader (spool/form.rs `union_pull`, `pulled`): its feeds and emit read nothing.
 use gravity_abi::breaker::BreakerKind;
 use gravity_decompose::ops::shared::append::{AppendDesc, PruneDesc};
 use gravity_decompose::graph::{slot_has, Bound};
@@ -144,11 +138,10 @@ pub(crate) fn pulled(gx: &Gx<'_, '_>, e: usize) -> bool {
 /// nothing, or PostgreSQL reads every arm whole at every rescan and nothing runs between them (regress subselect#224 /
 /// #225: a Sort of random() in an arm, sorted again per rescan without EXEC_FLAG_REWIND): an INNER or LEFT nest that
 /// stops at no match in the statement's root (its sink), only raise-free filters and projections past the union and the
-/// nest (no LIMIT) and a raise-free join qual,
-/// and every member but the arms a sort's or top-k's fill run just before the arm that reads it (a Sort reads its child
-/// once per sort). ExecReScanAgg re-reads a
-/// sorted, mixed or plain Agg's input at every rescan, as the set's run re-runs the fills; the first feed's open empties
-/// the record (`end`), as D1107's eager refill.
+/// nest (no LIMIT) and a raise-free join qual, and every member but the arms a sort's or top-k's fill run just before
+/// the arm that reads it (a Sort reads its child once per sort). ExecReScanAgg re-reads a sorted, mixed or plain Agg's
+/// input at every rescan, as the set's run re-runs the fills; the first feed's open empties the record (`end`), as
+/// D1107's eager refill.
 pub(crate) fn refilled(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<usize>)) -> bool {
     let ps = gx.pipelines();
     let Some(((k, j), ip)) = e.checked_sub(ps.len()).and_then(|i| ps.inners().get(i).copied()) else { return false };
@@ -177,20 +170,14 @@ pub(crate) fn refilled(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<usize
         && (crate::effects::refill_quiet(facts.raise_free, facts.volatility) || whole())
 }
 
-/// D3782 (S2k): the settled union `(emit, slot, feeds)` a nest inner emits under a nest with no NestLoopParam, unpruned,
-/// with an arm over a breaker (one S2b refuses, D2014; a union of scan arms keeps S2b's streamed form) or whose correlated
-/// SubPlan reads one (`inner_arms::reads_breaker`: its region is the arm's own pipeline's), that no rerun set
-/// re-runs, but for the sets an arm runs itself (`own`): none holds a feed, a pipeline feeding one (build_class `feed`: a Sort's or an aggregate's fill under a
-/// DISTINCT arm, a join's build) or the slot. decompose leaves such a union's fills out of every set where a node
-/// PostgreSQL keeps sits under an arm (rerun.rs `declare_breaker_rerun`: a Sort rewound under EXEC_FLAG_REWIND, which
-/// ExecInitNestLoop gives an inner with no parameters), so S2r never refills it. PostgreSQL's Append re-reads every arm
-/// at each rescan over the same rows in the same order (no parameter changes, one snapshot, nothing acts: F1's same
-/// rows); the feeds fill the union's record once, in program order ahead of the owner (the eager form, `end`), and the
-/// inner reads it from its start at every re-open (ops/material/lower.rs `eager`, its position a per-open word), as a
-/// plan Materialize over the Append would. The record is the Material eager form's spool (rerun/spool/rec.rs: its
-/// regions the statement's grant road, dropped at the execution's end). Ahead of PostgreSQL's first rescan: `admit`
-/// takes it in a statement that acts on nothing when no arm can raise or call (`kept_quiet`), else under the unchecked
-/// licence, which a user or VOLATILE call or an acting statement denies (LOUD_UNION, by name).
+/// The settled union `(emit, slot, feeds)` a nest inner emits under a nest with no NestLoopParam, unpruned, with an
+/// arm over a breaker or whose correlated SubPlan reads one (`inner_arms::reads_breaker`), that no rerun set re-runs
+/// but for the sets an arm runs itself (`own`): none holds a feed, a pipeline feeding one or the slot. PostgreSQL's
+/// Append re-reads every arm at each rescan over the same rows in the same order; the feeds fill the record once,
+/// ahead of the owner, and the inner reads it from its start at every re-open, as a Materialize over the Append would.
+/// As the record is filled ahead of PostgreSQL's first rescan, `admit` takes it where no arm can raise or call
+/// (`kept_quiet`) in a statement that acts on nothing, else under the unchecked licence, which a user or VOLATILE call
+/// or an acting statement denies (LOUD_UNION).
 pub(crate) fn kept(gx: &Gx<'_, '_>, (e, slot, feeds): &(usize, u8, Vec<usize>)) -> bool {
     let ps = gx.pipelines();
     let Some(((k, j), ip)) = e.checked_sub(ps.len()).and_then(|i| ps.inners().get(i).copied()) else { return false };
@@ -306,23 +293,16 @@ pub(crate) fn pulled_arm(gx: &Gx<'_, '_>, k: usize) -> bool {
     (k..ps.len()).find(|&q| union_of(&ps[q]).is_some_and(|u| u.0 == slot)).is_some_and(|e| pulled(gx, e) || arms_read(gx, e))
 }
 
-/// D3377 road (3): under a named cursor's portal (`graph.partial`: each FETCH takes a counted part and may stop there), a
-/// settled union the sink rule (a) or rule C (b) alone admits (`admit`'s `full` by `union_reads::sink_read` or `capped`:
-/// its record runs every arm before the first row, PostgreSQL's run only for a reader that takes every row, so the
-/// program was marked `Px::whole_read`) is read as PostgreSQL's Append hands rows on. The emit's source makes the arms
-/// (rerun/inner_arms.rs `pulled`, S1u's `Arms`): arm 0 to its end, then arm 1, each opened at its first pull, a row made
-/// only when the emit asks for one, so an arm's call or error happens where PostgreSQL's does. The feeds read nothing
-/// (`pulled_arm`) and leave at their open (`end`); no mark. The emit is the root (each FETCH resumes it), fills the store
-/// of a CTE the root reads (the CTE's pull runs it row by row: ops/ctescan, D3450), or fills the partition buffer of rule
-/// C's top window, whose spool pulls it (ops/window/lower.rs `streaming_fill`; the arms' row caps dropped: inner_arms.rs
-/// `arm_cap`). Every arm is `Arms`' (`inner_arms::arm_fits`: a heap range, a btree walk or a btree-leaved bitmap scan, a
-/// Result or VALUES, under filters, gates, projections and target-list set functions; one column type list), the
-/// pruning none or an initial one (each child's skip bit read before its open, `pull_skips`), no rerun set re-runs the
-/// emit or the window, and nothing in the statement writes or locks rows. Any other union keeps the record and the mark.
-/// Decided from the graph alone (graph.rs `source_kind` asks it): `admit`'s rule A is read in its widest form (every
-/// LIMIT's check held), so a union it may take keeps its form. An emit with a LIMIT of its own (`limited`) reads its arms
-/// so in every statement and whatever they raise: PostgreSQL's Append stops with the Limit, where the record would hold
-/// every row of every arm first.
+/// Under a named cursor's portal (`graph.partial`: each FETCH takes a counted part and may stop there) a union that
+/// only the sink rule or rule C admits is read as PostgreSQL's Append hands rows on: the emit's source makes the arms
+/// (inner_arms.rs `pulled`), one after the other, each opened at its first pull and a row made only when asked for, so
+/// an arm's call or error happens where PostgreSQL's does. The feeds read nothing (`pulled_arm`, `end`).
+/// The emit is the root, fills the store of a CTE the root reads, or fills the partition buffer of rule C's top
+/// window. Every arm is one of `inner_arms::arm_fits`, the pruning none or an initial one, no rerun set re-runs the
+/// emit or the window, and nothing in the statement writes or locks rows; any other union keeps the record and
+/// `Px::whole_read`. Decided from the graph alone: a union rule A may take keeps its form. An emit with a LIMIT of its
+/// own (`limited`) reads its arms so in every statement: PostgreSQL's Append stops with the Limit, where the record
+/// would hold every row of every arm first.
 pub(crate) fn arms_read(gx: &Gx<'_, '_>, e: usize) -> bool {
     let ps = gx.pipelines();
     let limited = ps.get(e).is_some_and(limited);
@@ -772,18 +752,15 @@ fn hold_arms(px: &mut Px<'_, '_>, feeds: &[usize], l: &effects::Licence) {
     }
 }
 
-/// PostgreSQL reads every arm to its end whatever the arms hold, and nothing it computes over the union's rows interleaves
-/// with them (rule A): the emit's own ops are quiet filters and projections and its sort, it ends in a sort,
-/// top-k or a distinct with no aggregate (reads its whole input before its first row; an aggregate's transitions could
-/// raise or call between two arms' rows, so a plain or hashed aggregate only when they cannot: `plain_group`), and each pipeline reading it in turn, one reader each up to the statement's root, reads at least one row
-/// (filters, projections, a sort, a LIMIT: `bounds_fetch`) and ends in a breaker (a sort, top-k, aggregate or distinct)
-/// or is the root; a gate, a join other than a quiet nest in the emit (`quiet_nest`), SubPlan, set function, write or lock
-/// returns false. The fill runs at the emit's first pull (the feeds are pipelines of the execution, none at executor start).
-/// D1486 (errorhold): a LIMIT whose count may be zero or a run-time one (and a top under it, which owes the next reader's
-/// LIMIT: decompose's map_limit gives both its bounds) reads every arm or none when its check stops every pipeline below it
-/// before any row (`stops`: the emit, every pipeline feeding it, every arm, and the readers on the way), as PG's Limit
-/// evaluates its bounds before its first pull: a zero count reads nothing in both, any other count reads the top's whole
-/// input. with#114: so does a quiet recursive seed's (`recursive_seed`).
+/// Rule A: PostgreSQL reads every arm to its end whatever the arms hold, and nothing it computes over the union's rows
+/// interleaves with them. The emit's own ops are quiet filters and projections, and it ends in a sort, top-k or
+/// distinct (an aggregate only where its transitions cannot raise or call: `plain_group`); each pipeline reading it in
+/// turn, one reader each up to the statement's root, reads at least one row (`bounds_fetch`) and ends in a breaker or
+/// is the root. A gate, a join other than a quiet nest in the emit (`quiet_nest`), SubPlan, set function, write or
+/// lock returns false.
+/// A LIMIT whose count may be zero or a run-time one reads every arm or none when its check stops every pipeline below
+/// it before any row (`stops`), as PostgreSQL's Limit evaluates its bounds before its first pull. So does a quiet
+/// recursive seed's (`recursive_seed`).
 fn unconditional(gx: &Gx<'_, '_>, emit: usize, stops: Stops<'_>) -> bool {
     crate::stack_check();
     if recursive_seed(gx, emit) {
@@ -876,20 +853,14 @@ fn plain_group<'g, 'p>(gx: &'g Gx<'_, 'p>, k: usize) -> Option<&'g gravity_decom
     }
 }
 
-/// Rule C (D1486's LIMIT forms): PostgreSQL's top WindowAgg straight over the union reads exactly the union's first `n` rows
-/// under its LIMIT or its run condition (decompose `WindowDesc::capped`: a constant count and offset right above it, or a
-/// row_number() run condition under a constant bound that ends the window at its own row, the least of the two; no qual,
-/// ranking functions and quiet ROWS aggregates, the row past a frame ending at the current row counted), and every feed
-/// carries the union's cap of `n` rows (decompose window.rs `cap_arms`, counted across the feeds in arm order:
-/// `cap_union`), so the record holds the rows PostgreSQL's Append returns, in its order, their filters and calls made on
-/// the same scan rows, and a feed past the count reads no row (the cap's window check runs before the source's first
-/// window). Its source opens all the same: a heap range, or a heap index scan whose keys and recheck are quiet
-/// (`quiet_in`), shows nothing at its open (a columnar scan's window loop is not taken). What PostgreSQL runs between two
-/// of those rows shows nothing either: the emit's own ops are quiet filters and projections, the window's arguments and
-/// FILTERs are quiet, and its pipeline is the statement's root of quiet filters and projections and the LIMIT. That holds
-/// only when the statement runs to its LIMIT: a cursor's FETCH, a protocol portal's row limit or an SPI caller may stop it
-/// sooner, where PostgreSQL reads fewer rows; so the program is served only to a reader that takes every row (the emit's
-/// `source`: `Px::whole_read`, D1922) and the entry delegates it to the row executor elsewhere.
+/// Rule C: PostgreSQL's top WindowAgg straight over the union reads exactly the union's first `n` rows under its LIMIT
+/// or its run condition (`WindowDesc::capped`), and every feed carries the union's cap of `n` rows (decompose
+/// window.rs `cap_arms`, `cap_union`), so the record holds the rows PostgreSQL's Append returns, in its order, and a
+/// feed past the count reads no row. Its source opens all the same, which shows nothing for a heap range or a heap
+/// index scan whose keys and recheck are quiet (`quiet_in`). What PostgreSQL runs between two of those rows shows
+/// nothing either: the emit's and the window's expressions are quiet, and its pipeline is the statement's root.
+/// That holds only when the statement runs to its LIMIT: a FETCH, a portal's row limit or an SPI caller may stop it
+/// sooner, so the program is served only to a reader that takes every row (`Px::whole_read`).
 fn capped(gx: &Gx<'_, '_>, emit: usize, feeds: &[usize]) -> bool {
     let ps = gx.pipelines();
     let q = |x: Node<'_>| quiet_in(gx, x, false);
@@ -1182,18 +1153,14 @@ fn sort_fetches(d: &SortDesc<'_>) -> bool {
     }
 }
 
-/// Rule B (material item 9: VF2's half that needs no batch re-run). PostgreSQL reads every arm to its end, the arms may
-/// raise but act nowhere, and what runs between two arms' rows acts nowhere: the emit is the statement's root (or fills a
-/// top WindowAgg's buffer the root reads, `window_write`) and ends in an INSERT (ExecModifyTable loops to the end of its
-/// subplan) whose filters, gates and projections act nowhere, with no ON
-/// CONFLICT, MERGE or check option, a RETURNING list that acts nowhere and a target (every leaf of a routed one) with no
-/// BEFORE or INSTEAD OF row trigger (an AFTER row trigger fires at the statement's end only); every feed is `still`. An
-/// arm's error is then one PostgreSQL meets too: it reads that arm's row as well, unless an earlier error ended the
-/// statement (any genuine error passes, `DECISIONS.md` 4 (a)), and the rows written before it leave with the statement's
-/// rollback; with no error the record holds the arms' rows in Append order. Filling the arms first shows nothing
-/// PostgreSQL's interleaving does. An arm joins by a calm nest only (`still_ops`), and a SubPlan in an arm or the emit
-/// counts as acting. G2(b): a MERGE / UPDATE / DELETE whose input is the union takes the same rule (`write_still`), a
-/// source join's nest between them included.
+/// Rule B: PostgreSQL reads every arm to its end, the arms may raise but act nowhere, and what runs between two arms'
+/// rows acts nowhere. The emit is the statement's root (or fills a top WindowAgg's buffer the root reads,
+/// `window_write`) and ends in an INSERT whose filters, gates and projections act nowhere, with no ON CONFLICT, MERGE
+/// or check option, a RETURNING list that acts nowhere and a target (every leaf of a routed one) with no BEFORE or
+/// INSTEAD OF row trigger; every feed is `still`. An arm's error is then one PostgreSQL meets too, and the rows
+/// written before it leave with the statement's rollback. An arm joins by a calm nest only (`still_ops`), and a
+/// SubPlan in an arm or the emit counts as acting. A MERGE, UPDATE or DELETE whose input is the union takes the same
+/// rule (`write_still`).
 fn drained(gx: &Gx<'_, '_>, arena: ArenaRef, emit: usize, feeds: &[usize]) -> bool {
     let ps = gx.pipelines();
     let root = gx.graph.root as usize;

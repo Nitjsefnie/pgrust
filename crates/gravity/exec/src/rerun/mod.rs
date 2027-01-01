@@ -1,27 +1,17 @@
-//! `nest.rerun`'s Rerun protocol (cards/M8.md L5 nest.rerun, L2 RT-2; lowerv4 nest/rerun.rs): PG's rescan of a
-//! parameterised inner, whose nodes with chgParam re-execute (ExecReScan), in a v4 program. A rerun set is the pipelines
-//! decompose's `declare_rerun` found; lowerv4 declares one Rerun proto per member, all of a set sharing one handle word
-//! (`arg` the set's index). The first of a set's protos lays the set's object into that word at every execution's
-//! prepare; the members are deferred (`Live::deferred`): the producer order steps past them, and only the owner's re-open
-//! runs them, by `m8_rerun(ctx, h)` after it wrote the param words: every call resets the members' slots in place and runs
-//! them nested, in program order, through the runner's frame (`OnDemand::rerun_members`, RT-2e), as PG re-executes the
-//! set at every outer row or SubPlan call whatever the params' values. A failed run's error is the
-//! caller's host return (raised where the owner re-opens), and the set may run again at the next re-open, as PG's next
-//! rescan would.
-//!
-//! The object: the `Head` (RERUN_MAGIC), then one word this crate keeps, the address of the set's runtime state
-//! (`RerunRt`). No IR load reads it. It lives in the protocol's `Live`, made at every execution's prepare and dropped at
-//! its end. Every pipeline whose code calls `m8_rerun` runs on the leader (lowerv4 D1035), whose frame the runner
-//! publishes; a call without one is a Bug guard by name, never a value.
-//!
-//! L0-h (cards/M8.md; PG's ExecReScanAppend): a `src.prune` whose arms are the set's members and whose exec steps read the
-//! owner's params is decided again at every rerun, before the members run: the params read from the caller's frame words
-//! (the words site, as the owner wrote them), an in-program InitPlan's through its cell (L0-k's `read_param`), a graph
-//! InitPlan's from its word; the skip words go to each arm at its start (`late_words`) and a pruned arm claims nothing.
-//! D2106: a `src.prune` over the set's arms with initial steps only (an extern parameter's, a STABLE call's) is PG's
-//! ExecInitAppend's, decided once at the prepare: its skip words hold for every run. m2.rs's Prune leaves either proto to
-//! this live (`prunes`).
-//! Created by M8-RERUN.
+//! `nest.rerun`'s Rerun protocol (lowerv4 nest/rerun.rs): PostgreSQL's rescan of a parameterised inner, whose nodes
+//! with chgParam re-execute. A rerun set is the pipelines decompose's `declare_rerun` found; lowerv4 declares one
+//! Rerun proto per member, all of a set sharing one handle word (`arg` the set's index), into which the set's first
+//! proto lays its object at every execution's prepare. The members are deferred (`Live::deferred`): only the owner's
+//! re-open runs them, by `m8_rerun(ctx, h)` after it wrote the param words, in program order through the runner's
+//! frame (`OnDemand::rerun_members`). A failed run's error is the caller's host return, and the set may run again at
+//! the next re-open.
+//! The object: the `Head` (RERUN_MAGIC), then the address of the set's runtime state (`RerunRt`), which no IR load
+//! reads. It lives in the protocol's `Live`, from an execution's prepare to its end. Every pipeline whose code calls
+//! `m8_rerun` runs on the leader, whose frame the runner publishes; a call without one is a Bug by name.
+//! A `src.prune` whose arms are the set's members and whose exec steps read the owner's params is decided again at
+//! every rerun, before the members run: the params from the caller's frame words, an InitPlan's through its cell or
+//! word; the skip words go to each arm at its start (`late_words`). One with initial steps only is decided once at the
+//! prepare. m2.rs's Prune leaves either proto to this live (`prunes`).
 use core::cell::{Cell, RefCell};
 
 use gravity_abi::Ctx;
@@ -249,12 +239,10 @@ fn lay<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto], lifet
     lay_owned(p, protos, lifetimes, npipelines, words, nulls, nparams, held, words_site, None)
 }
 
-/// The set's object and state, its handle laid in its word, when `p` is its set's first proto (the others share it). What a
-/// run runs and re-arms is the program's lifetimes' (lowerv4's lifetime home): its run (`Lifetimes::set_run`: the members
-/// `Runner::Set` runs and those of a runner the set runs inside), in program order, those it runs again
-/// (`RunLife::EveryRun`), and the set's re-arms (D1262 InitPlan cells, LAZY hashed sets, setop_rec-0043 CTEs and their
-/// spools, D4237 windows whose pulled fill it holds), each of whose run-again members the lowering checked the set holds.
-/// `ledger`: the prepare's owner (O6) the parts are charged to, when it is `Some`.
+/// The set's object and state, its handle laid in its word, when `p` is its set's first proto (the others share it).
+/// What a run runs and re-arms is the program's lifetimes': the members it runs (`Lifetimes::set_run`), in program
+/// order, those it runs again (`RunLife::EveryRun`), and the set's re-arms. `ledger`: the owner the parts are charged
+/// to.
 #[allow(clippy::too_many_arguments)]
 fn lay_owned<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto], lifetimes: &Lifetimes<A>, npipelines: usize, words: &mut [u64], nulls: &mut [u8], nparams: &mut usize, prunes: ChargedVec<RerunPrune>, words_site: usize, ledger: Option<(Owner, Kind)>) -> PgResult<Option<Box<dyn Live>>> {
     let (o, k) = ledger.map_or((None, Kind::Region), |(o, k)| (Some(o), k));
@@ -304,11 +292,9 @@ fn lay_owned<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto],
     Ok(Some(Box::new(RerunLive { cell, rt }))) // alloc: Exec
 }
 
-/// L0-h: the src.prune protos the program's lifetimes say `p`'s set decides again (their first arm one of its members; only
-/// for the set's first proto), their exec
-/// params sourced: a graph InitPlan's word, an in-program Init's cell (L0-k), else the owner's frame param. D2106: one with
-/// initial steps only is decided here, once per execution over its extern parameters (PG's ExecInitAppend: the arms it
-/// removes are never opened, `pruned_whole`), where its prepare raised XX000.
+/// The src.prune protos `p`'s set decides again (only for the set's first proto), their exec params sourced: a graph
+/// InitPlan's word, an in-program Init's cell, else the owner's frame param. One with initial steps only is decided
+/// here, once per execution.
 fn prunes_of<A: gravity_program::Allocator + Clone>(p: &Proto, protos: &[Proto], lifetimes: &Lifetimes<A>, cx: &mut Prepare<'_>) -> PgResult<ChargedVec<RerunPrune>> {
     let first = protos.iter().find(|q| q.kind == ProtoKind::Rerun && q.words.base == p.words.base);
     let mut out = cx.charged_vec();
@@ -363,12 +349,10 @@ fn exec_params(pstmt: &'static PlannedStmt<'static>, index: u16, cx: &Prepare<'_
     out
 }
 
-/// Everything the set makes on demand armed again, once per re-open, as PG's ExecReScan marks a node's parts at the rescan
-/// and each runs when it is next asked: its InitPlans (D1262, PG's ExecReScanSetParamPlan: the cell goes stale, exec
-/// initplan `rearm`, and its params' frame pairs are cleared, so the next read runs it through `m8_init_run`), its LAZY
-/// hashed sets (subplan/raw.rs), its CTEs (setop_rec-0043, ops/ctescan/raw.rs: the next pull runs the plan again, into its
-/// spools emptied, their counts the owner run's, with their copies restarted), its windows whose pulled fill is a member
-/// (D4237) and the nested sets whose kept fill reads what changed (D4120). None of their members runs here.
+/// Everything the set makes on demand armed again, once per re-open, as PostgreSQL's ExecReScan marks a node's parts
+/// and each runs when it is next asked: its InitPlans (the cell goes stale and its params' frame pairs are cleared),
+/// its LAZY hashed sets, its CTEs with their spools emptied, its windows whose pulled fill is a member and the nested
+/// sets whose kept fill reads what changed. None of their members runs here.
 fn rearm(rt: &RerunRt, ctx: *mut Ctx) -> PgResult<()> {
     if !rt.inits.is_empty() {
         raw::rearm_inits(ctx, rt.words_site, &rt.inits)?;
@@ -380,16 +364,12 @@ fn rearm(rt: &RerunRt, ctx: *mut Ctx) -> PgResult<()> {
     raw::stale_sets(ctx, &rt.refills)
 }
 
-/// The re-open's `rearm`, then (L0-h) every prune of the set decided over the params as the owner wrote them in `ctx`'s
-/// frame words (lowerv4 params.rs `word`: pair `2 * id`, value then flags; `SET` 1, `NULL` 2). D2611 (`ahead`,
-/// `OP_RERUN_REARM`): a gated nest inner's re-open, before its one-time gates, which may read an InitPlan, a hashed set or
-/// a CTE of the set (PG's Result asks them at its first call after the rescan): the re-arm, marked `armed`, so a gate
-/// reads this re-open's values also when the one before failed and its run never came; the run after a passing gate then
-/// re-arms nothing, and what the gate read is what the members read. The prunes are decided there too, since what a gate
-/// asks may read their arms; one that reads an InitPlan, which PG may never run where the gate fails, skips no arm until
-/// the run decides it.
-///
-/// `ctx` is the caller's context, bound for this call, as `frame_param` needs it.
+/// The re-open's `rearm`, then every prune of the set decided over the params as the owner wrote them in `ctx`'s frame
+/// words (lowerv4 params.rs `word`: pair `2 * id`, value then flags; `SET` 1, `NULL` 2). `ahead` (`OP_RERUN_REARM`): a
+/// gated nest inner's re-open, before its one-time gates, which may read an InitPlan, a hashed set or a CTE of the
+/// set; the re-arm is marked `armed`, and the run after a passing gate re-arms nothing. The prunes are decided there
+/// too; one that reads an InitPlan, which PostgreSQL may never run where the gate fails, skips no arm until the run
+/// decides it. `ctx` is the caller's context, bound for this call.
 fn decide(rt: &RerunRt, ctx: *mut Ctx, ahead: bool) -> PgResult<()> {
     if ahead && rt.running.get() {
         return Err(bad("m8_rerun_rearm: a rerun set re-armed inside its own run (D2611)"));

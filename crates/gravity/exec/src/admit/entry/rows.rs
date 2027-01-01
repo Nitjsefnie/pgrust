@@ -14,7 +14,7 @@ pub(super) fn falls(qd: &QueryDesc, eflags: i32, e: &types_error::PgError) -> bo
 }
 
 pub(super) fn may(qd: &QueryDesc, eflags: i32) -> bool {
-    // an EXPLAIN that runs nothing asks for no more than its start, with its parameters unbound or not
+    // a plain EXPLAIN asks for its start alone, its parameters unbound or not
     let eflags = match eflags & EXEC_FLAG_EXPLAIN_ONLY {
         0 => eflags,
         _ => eflags & !EXEC_FLAG_EXPLAIN_GENERIC,
@@ -30,7 +30,7 @@ pub fn rechecks(a: &crate::Admitted) -> bool {
     programs.any(|p| p.write.unrechecked) && !xact::IsolationUsesXactSnapshot()
 }
 
-/// The compiled start's answer `r`, or the start by rows a refusal or `rechecks` asks for.
+/// The compiled start's answer `r`, or a start by rows.
 pub(super) fn started(qd: &mut QueryDesc, eflags: i32, r: PgResult<()>) -> PgResult<()> {
     let turns = match &r {
         Err(e) => falls(qd, eflags, e),
@@ -43,7 +43,7 @@ pub(super) fn started(qd: &mut QueryDesc, eflags: i32, r: PgResult<()>) -> PgRes
     }
 }
 
-/// The desc started by rows, rid of what a refused start left.
+/// The desc started by rows.
 pub(super) fn start(qd: &mut QueryDesc, eflags: i32) -> PgResult<()> {
     run::close(qd, false)?;
     if let Some(serve) = qd.serve.take() {
@@ -113,7 +113,7 @@ pub(super) fn run(
     }
 }
 
-/// The desc run by rows in place of the refusal `e`, where it may.
+/// The desc run by rows for the refusal `e`.
 pub(super) fn instead(
     qd: &mut QueryDesc,
     e: Box<types_error::PgError>,

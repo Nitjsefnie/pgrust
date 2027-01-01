@@ -1,4 +1,6 @@
 //! The plan facts Gravity's EXPLAIN ANALYZE reads at print time (exec admit/entry instrument.rs, docs/gravity/entry.md §4).
+mod write;
+pub use write::sole_write;
 use types_nodes::plannodes::{Append, BitmapAnd, BitmapHeapScan, BitmapIndexScan, BitmapOr, IndexOnlyScan, MergeAppend, PlannedStmt, SubqueryScan};
 use types_nodes::{Node, NodeTag};
 
@@ -95,10 +97,9 @@ pub fn bitmap_tree(stmt: &PlannedStmt<'_>, id: i32) -> Option<BitmapTreeNode> {
     Some(BitmapTreeNode { heap: heap.scan.plan.plan_node_id, root: first(root)?, first: own })
 }
 
-/// Bitmap Heap Scan `id` reads, under a Materialize, a relation the statement writes (one of its result relations):
-/// PostgreSQL fills a Materialize as its reader pulls, between the write's rows, where the run fills it whole at the
-/// first outer row, so the entries its index met and the pages it read (a row the write moved in since) are not the
-/// run's to print (exec instrument.rs `bitmap_counts`, partition_prune #420's source under the Materialize).
+/// Bitmap Heap Scan `id` reads, under a Materialize, a relation the statement writes: PostgreSQL fills a Materialize
+/// between the write's rows, where the run fills it whole at the first outer row, so the entries its index met and the
+/// pages it read are not the run's to print.
 pub fn written_under_material(stmt: &PlannedStmt<'_>, id: i32) -> bool {
     let cx = mcx::MemoryContext::new_bump("GravityExplainScan"); // the walk's path: gone with the call
     let Some((path, n)) = located(cx.mcx(), stmt, id) else { return false };
@@ -219,25 +220,6 @@ pub fn gather_workers(stmt: &PlannedStmt<'_>) -> i64 {
     stmt.planTree.into_iter().chain(stmt.subplans.iter().flatten()).map(walk).sum()
 }
 
-/// The statement's ModifyTable, where it has one alone.
-pub fn sole_write(stmt: &PlannedStmt<'_>) -> Option<i32> {
-    fn walk(n: Node<'_>, of: &mut impl FnMut(i32)) {
-        crate::walk::stack_check(); // D3748
-        if let Some(p) = n.as_plan().filter(|_| n.as_modify_table().is_some()) {
-            of(p.plan_node_id);
-        }
-        children(n).for_each(|(c, _)| walk(c, of));
-    }
-    let (mut first, mut count) = (None, 0);
-    for t in stmt.planTree.into_iter().chain(stmt.subplans.iter().flatten()) {
-        walk(t, &mut |id| {
-            first = first.or(Some(id));
-            count += 1;
-        });
-    }
-    first.filter(|_| count == 1)
-}
-
 fn under(n: Node<'_>, out: &mut mcx::PgVec<'_, i32>) {
     crate::walk::stack_check(); // D3748
     let Some(p) = n.as_plan() else { return };
@@ -275,12 +257,10 @@ pub fn index_keys<'m>(m: mcx::Mcx<'m>, stmt: &PlannedStmt<'_>, id: i32) -> Optio
     Some(keys)
 }
 
-/// The bound PostgreSQL 18.6's ExecSetTupleBound hands Sort node `id` (a Limit's count plus offset reaching it through
-/// Results and SubqueryScans without a qual, as its recompute_limits evaluates them at the first call), under which its
-/// tuplesort keeps a top-N heap once its input passes twice the bound. `Some(None)`: none reaches it (no Limit, an absent
-/// or NULL count, WITH TIES); `None`: not known here (a count or offset that is neither a constant nor an extern
-/// parameter `ext` reads: `ext(paramid)`, the parameter's integer value as this execution bound it, `None` when NULL or
-/// unknown). D3433: a generic plan's `LIMIT $1` is such a parameter.
+/// The bound PostgreSQL's ExecSetTupleBound hands Sort node `id` (a Limit's count plus offset), under which its
+/// tuplesort keeps a top-N heap once its input passes twice the bound. `Some(None)`: none reaches it; `None`: not
+/// known here (a count or offset that is neither a constant nor an extern parameter: `ext(paramid)`, its integer value
+/// as this execution bound it).
 pub fn sort_bound(stmt: &PlannedStmt<'_>, id: i32, ext: &dyn Fn(i32) -> Option<i64>) -> Option<Option<i64>> {
     let cx = mcx::MemoryContext::new_bump("GravityExplainScan"); // the walk's path: gone with the call
     let (path, _) = located(cx.mcx(), stmt, id)?;
@@ -379,10 +359,9 @@ pub struct ParamReads {
     pub other: bool,
 }
 
-/// Node `id` in the plan of an InitPlan (a SubPlan with output parameters in some plan node's `initPlan`): the InitPlan's
-/// plan id and its plan's root node, and each plan node of the statement (its tree and its subplans) whose own expressions
-/// read one of its parameters, with how. `None` when `id` is in no InitPlan's plan. A node whose `extParam` holds a
-/// parameter that no field read here and no child accounts for reads it `other` (fail closed).
+/// Node `id` in the plan of an InitPlan: the InitPlan's plan id and its plan's root node, and each plan node of the
+/// statement whose own expressions read one of its parameters, with how. `None` when `id` is in no InitPlan's plan. A
+/// parameter in `extParam` that no field read here and no child accounts for is read `other` (fail closed).
 pub fn init_readers<'m>(m: mcx::Mcx<'m>, stmt: &PlannedStmt<'_>, id: i32) -> Option<(i32, i32, mcx::PgVec<'m, (i32, ParamReads)>)> {
     let roots = || stmt.planTree.into_iter().chain(stmt.subplans.iter().flatten());
     let mut inits: mcx::PgVec<'_, (i32, mcx::PgVec<'_, i32>)> = mcx::PgVec::new_in(m);
@@ -612,13 +591,10 @@ pub(crate) fn children<'a>(n: Node<'a>) -> impl Iterator<Item = (Node<'a>, bool)
     tree.chain(list.into_iter().flat_map(|l| l.iter()).map(|c| (c, false))).chain(sub.map(|c| (c, false)))
 }
 
-/// `DECISIONS.md` 4 (D) b (the run-ahead tag, program `AheadTag`): plan node `id`'s index in EXPLAIN's node order (0: the
-/// node EXPLAIN prints first) and EXPLAIN's Node Type for it. The order is ExplainNode's walk (explain.c): at each node,
-/// the node, its InitPlans, its outer, its inner, an Append's or MergeAppend's members, a BitmapAnd's or BitmapOr's
-/// inputs, a Subquery Scan's subplan, then the SubPlans its own expressions call (`expr_subplans`); each subplan once
-/// (`printed_subplans`); an invisible Gather on top is not printed (ExplainPrintPlan). `None` when `id` is not in that
-/// walk. Members that initial pruning removes still count here, where EXPLAIN prints them as Subplans Removed: the
-/// harness's Node Type check then fails such a tag closed.
+/// Plan node `id`'s index in EXPLAIN's node order (0: the node EXPLAIN prints first) and its Node Type. The order is
+/// ExplainNode's walk: at each node, the node, its InitPlans, its outer, its inner, its members, a Subquery Scan's
+/// subplan, then the SubPlans its own expressions call, each subplan once; an invisible Gather on top is not printed.
+/// Members that initial pruning removes still count here.
 pub fn explain_position(stmt: &PlannedStmt<'_>, id: i32) -> Option<(u32, &'static str)> {
     let mut top = stmt.planTree?;
     if top.as_gather().is_some_and(|g| g.invisible) {
@@ -724,10 +700,9 @@ fn node_type(n: Node<'_>) -> &'static str {
     }
 }
 
-/// The SubPlans plan node `n`'s own expressions call, by plan id, in the order ExecInit<Node> initializes them (its
-/// planstate's `subPlan`): the node's lists in its ExecInit order, a SubPlan after the ones its arguments and its test
-/// call (ExecInitSubPlanExpr), an Aggregate's inputs after its target list and qual (ExecInitAgg), none for an index
-/// qual's runtime keys (plain EXPLAIN stops before ExecIndexBuildScanKeys) or a pruning step.
+/// The SubPlans plan node `n`'s own expressions call, by plan id, in the order ExecInit<Node> initializes them, a
+/// SubPlan after the ones its arguments and its test call. None for an index qual's runtime keys or a pruning step,
+/// which plain EXPLAIN does not reach.
 fn expr_subplans(n: Node<'_>) -> Vec<i32> {
     use types_nodes::NodeList;
     let Some(p) = n.as_plan() else { return Vec::new() }; // alloc: Cold

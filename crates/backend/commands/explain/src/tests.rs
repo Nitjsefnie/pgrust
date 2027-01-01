@@ -60,8 +60,7 @@ fn int4out_fn(
 // Proc/shmem substrate for snapmgr's MyProc xmin writes (snapmgr tests' shape).
 fn install_proc_fixture() {
     use init_small::globals as g;
-    // Proc slots are never released; every #[test] thread claims one, so the
-    // budget must exceed the test count.
+    // Proc slots are never released; every #[test] thread claims one, so the budget must exceed the test count.
     g::SetMaxConnections(64);
     g::set_max_worker_processes(2);
     g::SetMaxBackends(64 + 3 + 2 + 2 + 2);

@@ -1,8 +1,7 @@
-//! Plan nodes no compiled program runs: a Foreign Scan, a write into a foreign table and a Custom Scan. The check comes
-//! before the graph admission, so such a plan is never lowered. The plan reader names what it holds
-//! (`gravity_decompose::removed::find`): a foreign partition the planner pruned is in no plan node, and the statement is
-//! served. What reads or writes a foreign table is refused, and the statement runs by rows (entry rows.rs), its EXPLAIN
-//! too; a Custom Scan ends the statement in 0A000, as no executor here has one.
+//! Plan nodes no compiled program runs: a Foreign Scan, a write into a foreign table and a Custom Scan. The check
+//! comes before the graph admission, so such a plan is never lowered; a foreign partition the planner pruned is in no
+//! plan node. What reads or writes a foreign table is refused, and the statement runs by rows (entry rows.rs), its
+//! EXPLAIN too; a Custom Scan ends the statement in 0A000, as no executor here has one.
 use gravity_decompose::removed::Removed;
 use types_error::{PgError, PgResult, ERRCODE_FEATURE_NOT_SUPPORTED};
 

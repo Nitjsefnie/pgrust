@@ -463,15 +463,11 @@ fn admit_either(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<
     Ok(false)
 }
 
-/// A licence never unserves a statement (D3816: a pinned builtin read as non-acting let a sorted group take the ahead
-/// fold's licence; its runs.group emit then refused by D_RERUN_PULLED where the plan-order form, a streamed group, was
-/// served). An admission whose graph took a licence (`effects::grants` moved across it) and whose lowering refused by Shape
-/// is admitted again in plan order (every licence denied: each family's PostgreSQL form, as the errorhold re-run admits
-/// it), and that admission is the statement's: served, or refused under the first refusal's reason. `whole`: the read is
-/// taken to its end (`plan_order`), else the bounded plan-order run (`effects::deny_all_bounded`: a read a count may stop).
-/// Answers whether it lowered again (`Backend::relowered`). Every other admission reads the counter twice, nothing more;
-/// the plan-order program is never filed under its content key (`admit_in`), so each admission of such a statement lowers
-/// twice.
+/// An admission whose graph took a licence (`effects::grants` moved across it) and whose lowering refused by Shape is
+/// admitted again in plan order (every licence denied), and that admission is the statement's: served, or refused
+/// under the first refusal's reason. `whole`: the read is taken to its end (`plan_order`), else the bounded plan-order
+/// run (`effects::deny_all_bounded`). Answers whether it lowered again (`Backend::relowered`). The plan-order program
+/// is never filed under its content key (`admit_in`), so each admission of such a statement lowers twice.
 pub fn or_plan_order<T>(whole: bool, mut f: impl FnMut() -> PgResult<Result<T, admit::Refused>>) -> PgResult<(Result<T, admit::Refused>, bool)> {
     let (g0, _) = (gravity_decompose::effects::grants(), gravity_decompose::effects::take_acted());
     match f()? {

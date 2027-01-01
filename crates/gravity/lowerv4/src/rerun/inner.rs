@@ -1,20 +1,16 @@
-//! The embedded inner of a nest (M8-plan §3.0, Decision 3). Decompose keeps it inside its outer op; pipes.rs indexes it past
-//! the graph pipelines (L0-m), so its source and steps are made by their kinds' makers as a pipeline's are, under the
-//! outer's program identity (`Px::making`): their frame words and protocols are the outer pipeline's. Its site is its own:
-//! the outer source's drafted site is kept aside while the inner's makers draft theirs, and the inner's is numbered here.
-//! Per outer row the owner writes the parameter words, then `open` writes the inner's per-open words (the contract's C2:
-//! never the function's open) and opens its source (an index inner seeks with keys read from the parameter words, L0-a);
-//! `walk` runs its windows and rows inside the outer row, the environment switched to the inner's while its mechanisms
-//! lower and back to the outer's for the owner's continuation. The inner site's cursor names the row handed on while the
-//! continuation runs, so a stop there resumes into the outer row and walks on past it (or re-enters it when a later
-//! expanding step stopped inside it, D688); its windows persist across the stop as any site's do. Its ops: filters,
-//! projections, SubPlans, set functions and nested nests (B1b: each inner expanding step sees the inner's later offsets and
-//! the outer's; a stop inside one's row re-enters the inner row) and one-time gates (checked at every re-open, not per
-//! call). Its source: a scan site; a siteless Result or VALUES (B1b: its position is the inner's own word `Env::pos`) or a
-//! store (its own words); or a breaker in the nest's rerun set (nest.rerun: the set re-runs at every re-open, after the
-//! gates and before the source opens, under a Memoize at a miss only; a site-less emit keeps its own position, a single
-//! emit is one window, whose end completes a Memoize's entry). No program pipeline, section, grant draw or pool wake.
-//! Owner M8-NEST.
+//! The embedded inner of a nest. Decompose keeps it inside its outer op; pipes.rs indexes it past the graph pipelines,
+//! so its source and steps are made by their kinds' makers as a pipeline's are, under the outer's program identity
+//! (`Px::making`): their frame words and protocols are the outer pipeline's. Its site is its own: the outer source's
+//! drafted site is kept aside while the inner's makers draft theirs.
+//! Per outer row the owner writes the parameter words, then `open` writes the inner's per-open words (never the
+//! function's open) and opens its source; `walk` runs its windows and rows inside the outer row, the environment
+//! switched to the inner's while its mechanisms lower and back to the outer's for the owner's continuation. The inner
+//! site's cursor names the row handed on while the continuation runs, so a stop there resumes into the outer row and
+//! walks on past it, or re-enters it when a later expanding step stopped inside it.
+//! Its ops: filters, projections, SubPlans, set functions, nested nests and one-time gates, checked at every re-open.
+//! Its source: a scan site; a siteless Result or VALUES (its position is the inner's own word `Env::pos`) or a store;
+//! or a breaker in the nest's rerun set, which re-runs at every re-open, after the gates and before the source opens,
+//! under a Memoize at a miss only. No program pipeline, section, grant draw or pool wake.
 mod instr;
 use instr::instr_plan;
 pub(crate) use instr::plan_arms;

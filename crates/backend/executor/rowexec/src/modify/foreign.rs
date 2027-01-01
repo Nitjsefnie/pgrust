@@ -12,7 +12,7 @@ use super::errors::internal;
 use super::init::list_at;
 use super::state::{row_mcx, ModifyNode, RelId, ResultRel, Target};
 
-/// `ri_FdwRoutine` and `ri_FdwState`, which the executor's state holds: another write's triggers may read the table too.
+/// `ri_FdwRoutine` and `ri_FdwState`: another write's triggers may read the table too.
 pub struct Foreign {
     routine: &'static FdwModifyRoutine,
     state: Option<u32>,

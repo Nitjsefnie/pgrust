@@ -29,9 +29,8 @@ fn log_statement_stats() -> bool {
     guc_tables::backing::log_statement_stats()
 }
 
-// postgres.c pg_rewrite_query (:803 parse, :870 rewritten) / pg_plan_query
-// (:954): `if (Debug_print_*) elog_node_display(LOG, title, tree,
-// Debug_pretty_print)`.
+// postgres.c pg_rewrite_query (:803 parse, :870 rewritten) / pg_plan_query (:954): `if (Debug_print_*)
+// elog_node_display(LOG, title, tree, Debug_pretty_print)`.
 fn debug_print_tree<'mcx>(
     mcx: Mcx<'mcx>,
     title: &str,
@@ -167,9 +166,8 @@ pub fn pg_plan_queries<'mcx>(
         .try_reserve_exact(querytrees.len())
         .map_err(|_| mcx.oom(querytrees.len()))?;
 
-    // The analyzed Queries already live in arena memory; plan each in place
-    // (C mutates the Query and shares the pointer) instead of moving it
-    // through the call chain and copying it back into the arena at seal.
+    // The analyzed Queries already live in arena memory; plan each in place (C mutates the Query and shares the
+    // pointer) instead of moving it through the call chain and copying it back into the arena at seal.
     let querytrees: &'mcx mut [Query<'mcx>] = querytrees.leak();
     for query in querytrees {
         if query.commandType == CmdType::CMD_UTILITY {
@@ -193,12 +191,10 @@ pub fn pg_plan_queries<'mcx>(
     Ok(stmt_list)
 }
 
-// Crash-test injection worker (env-gated caller). Signals a TARGET vpid to
-// die abruptly: `quit` = SIGQUIT quickdie (WARNING + 57P02 to peers, no proc
-// cleanup), `kill` = SIGKILL-equivalent (no message, no cleanup). Superuser-
-// gated, mirroring pg_signal_backend's contract. The delivery is async — the
-// target dies at its next interrupt point and the postmaster runs the crash-
-// restart cycle; this session returns a clean empty-query response first.
+// Crash-test injection worker (env-gated caller). Signals a TARGET vpid to die abruptly: `quit` = SIGQUIT quickdie
+// (WARNING + 57P02 to peers, no proc cleanup), `kill` = SIGKILL-equivalent (no message, no cleanup). Superuser- gated,
+// mirroring pg_signal_backend's contract. The delivery is async — the target dies at its next interrupt point and the
+// postmaster runs the crash- restart cycle; this session returns a clean empty-query response first.
 fn crash_backend_injection(args: &str) -> PgResult<()> {
     if !superuser_seams::superuser::call()? {
         return Err(ereport(ERROR)
@@ -238,12 +234,10 @@ fn crash_backend_injection(args: &str) -> PgResult<()> {
     tcop_dest::NullCommand(elog::config::where_to_send_output())
 }
 
-// D3.0 memory-census debug command (`pgrust: memctx`, superuser-gated like
-// the crash injections): dump the CURRENT backend thread's memory estate as
-// NOTICE rows — the mcx context forest (what pg_backend_memory_contexts
-// shows) plus the cache-entry counts and global-heap bytes the context view
-// cannot see (relcache entries are Rc allocations on the global allocator;
-// catcache/plancache registry counts). notes/connection-scaling-measurements.md.
+// D3.0 memory-census debug command (`pgrust: memctx`, superuser-gated like the crash injections): dump the CURRENT
+// backend thread's memory estate as NOTICE rows — the mcx context forest (what pg_backend_memory_contexts shows) plus
+// the cache-entry counts and global-heap bytes the context view cannot see (relcache entries are Rc allocations on the
+// global allocator; catcache/plancache registry counts). notes/connection-scaling-measurements.md.
 fn memctx_dump() -> PgResult<()> {
     use types_error::NOTICE;
     if !superuser_seams::superuser::call()? {

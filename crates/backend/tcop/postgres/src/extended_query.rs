@@ -1,6 +1,5 @@
-// exec_parse/bind/execute/describe_message — the extended-query protocol
-// (postgres.c). Binary-format params decode through the typreceive fc ABI
-// (types_fmgr::wire).
+// exec_parse/bind/execute/describe_message — the extended-query protocol (postgres.c). Binary-format params decode
+// through the typreceive fc ABI (types_fmgr::wire).
 use core::cell::Cell;
 use std::ffi::CStr;
 
@@ -83,9 +82,8 @@ fn lookup_plansource(stmt_name: &str) -> PgResult<CachedPlanSourceHandle> {
     }
 }
 
-// The aborted-transaction refusal every command-loop entry raises
-// (postgres.c:1138/1495/1747/2252/2689/2766), with errdetail_abort's
-// "Abort reason: recovery conflict" DETAIL when MyProc->recoveryConflictPending.
+// The aborted-transaction refusal every command-loop entry raises (postgres.c:1138/1495/1747/2252/2689/2766), with
+// errdetail_abort's "Abort reason: recovery conflict" DETAIL when MyProc->recoveryConflictPending.
 #[cold]
 pub(crate) fn aborted_xact_error(funcname: &'static str) -> Box<types_error::PgError> {
     let mut rep = ereport(ERROR)
@@ -97,26 +95,20 @@ pub(crate) fn aborted_xact_error(funcname: &'static str) -> Box<types_error::PgE
     rep.into_error().with_funcname(funcname).into()
 }
 
-// errdetail_params (postgres.c:2520): the "Parameters: ..." DETAIL line of
-// statement logging — governed by log_parameter_max_length, not the
-// on-error variant; BuildParamLogString (params.c:352) yields nothing under
-// a param fetch hook or in an aborted transaction.
-// ParamsErrorCallback on error_context_stack: non-ERROR reports emitted
-// while it is installed carry the parameter context too (C's errfinish walks
-// the stack for every elevel); the ERROR path attaches on propagation.
-// D3639: C's callback returns at once when the portal has no parameters or
-// bind stored no paramValuesStr (log_parameter_max_length_on_error = 0, the
-// default), and bind stores it before either push. Such a frame can never add
-// a line, so it is not registered. When it is, the callback is a closure in
-// the caller's frame (elog::push_context_frame_borrowed, no allocation per
-// message), popped on drop so a cancel raised as a panic (add_path's cancel
-// point) unwinding through the span cannot leave the callback behind.
+// errdetail_params (postgres.c:2520): the "Parameters: ..." DETAIL line of statement logging — governed by
+// log_parameter_max_length, not the on-error variant; BuildParamLogString (params.c:352) yields nothing under a param
+// fetch hook or in an aborted transaction. ParamsErrorCallback on error_context_stack: non-ERROR reports emitted while
+// it is installed carry the parameter context too (C's errfinish walks the stack for every elevel); the ERROR path
+// attaches on propagation. D3639: C's callback returns at once when the portal has no parameters or bind stored no
+// paramValuesStr (log_parameter_max_length_on_error = 0, the default), and bind stores it before either push. Such a
+// frame can never add a line, so it is not registered. When it is, the callback is a closure in the caller's frame
+// (elog::push_context_frame_borrowed, no allocation per message), popped on drop so a cancel raised as a panic
+// (add_path's cancel point) unwinding through the span cannot leave the callback behind.
 struct ParamsErrorCallback(Option<u64>);
 
 impl ParamsErrorCallback {
-    /// # Safety
-    /// As `elog::push_context_frame_borrowed`: `frame` outlives the returned
-    /// guard (declare the guard after the closure).
+    /// # Safety As `elog::push_context_frame_borrowed`: `frame` outlives the returned guard (declare the guard after
+    /// the closure).
     unsafe fn push(params: ParamListHandle, frame: &mut (dyn FnMut(&mut types_error::PgError) + '_)) -> Self {
         if types_portal::params::param_values_str(params).is_none() {
             return ParamsErrorCallback(None);

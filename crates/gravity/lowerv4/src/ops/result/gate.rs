@@ -184,18 +184,14 @@ impl<'g> StepMech for Gate<'g> {
     }
 }
 
-/// D1716: PG's Result evaluates its one-time qual before it pulls its outer and, false or NULL, never pulls it; PG's
-/// ExecLimit evaluates its bounds (`recompute_limits`: OFFSET, then LIMIT, a negative one raising) before it pulls its
-/// subplan and, at a zero count, never pulls it. So no node below runs, however many blocking children (a Sort, a build, an
-/// aggregate, an InitPlan: here pipelines that run before the node's) feed it. Every graph pipeline that feeds such a
-/// node's input alone (`feeds_alone`) gets this step: its prologue makes the node's check (a raise raised there, before any
-/// child row, as PG's) and, stopped, its window is done at once (D760): it pulls no row and its end closes empty, so an
-/// aggregate over it emits its empty result. A NULL LIMIT is none. D1751: under several such nodes it makes every check,
-/// outermost first as PG pulls (a later pipeline's, then a later op's), and the first that stops ends them (PG never
-/// reaches those below). D1755: a gate over an InitPlan's parameter is checked here too, the InitPlan running at that read
-/// as PG's runs at the gate's first evaluation (in a pipeline a mask may skip it stays with its own step: running the
-/// InitPlan there may raise where PG never reaches the gate). A check read per open (a per-open bound) is left to its own
-/// step (read after these pipelines run); the checks below it are still made here.
+/// PostgreSQL's Result evaluates its one-time qual before it pulls its outer and, false or NULL, never pulls it;
+/// ExecLimit evaluates its bounds before it pulls its subplan and, at a zero count, never pulls it. So no node below
+/// runs, however many blocking children feed it. Every graph pipeline that feeds such a node's input alone
+/// (`feeds_alone`) gets this step: its prologue makes the node's check and, stopped, its window is done at once: it
+/// pulls no row and its end closes empty. Under several such nodes it makes every check, outermost first as PostgreSQL
+/// pulls, and the first that stops ends them. A gate over an InitPlan's parameter is checked here too, but in a
+/// pipeline a mask may skip: running the InitPlan there may raise where PostgreSQL never reaches the gate. A check
+/// read per open is left to its own step.
 struct Feeder<'g> {
     checks: PgVec<'g, Check<'g>>,
     stop: Cell<Option<Value>>,

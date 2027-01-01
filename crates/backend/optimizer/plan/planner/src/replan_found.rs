@@ -6,7 +6,7 @@ use core::hash::{Hash, Hasher};
 use gravity_entry_seams::Fit;
 use types_nodes::parsenodes::Query;
 
-/// Then the search is made again: the cost shows no new index.
+/// Uses of one search.
 const USES: u8 = 32;
 const PLACES: usize = 64;
 
@@ -29,20 +29,25 @@ pub(super) fn key(q: &Query<'_>, source: &str) -> u64 {
     let text = source.as_bytes().get(from..).unwrap_or(&[]);
     let len = usize::try_from(q.stmt_len).ok().filter(|&n| n > 0);
     let mut h = std::hash::DefaultHasher::new();
-    without_constants(text.get(..len.unwrap_or(text.len())).unwrap_or(text), |b| b.hash(&mut h));
+    without_constants(text.get(..len.unwrap_or(text.len())).unwrap_or(text), |b| {
+        b.hash(&mut h)
+    });
     (q.commandType as u32, q.rtable.len(), q.resultRelation).hash(&mut h);
     h.finish()
 }
 
-/// Each byte of `text`, a number as one `0` and a quoted string as its opening quote. shortcut: an `E'..\'..'` string is
-/// read as an ordinary one and a dollar-quoted one as it stands; such texts with other constants may be other queries.
+/// Each byte of `text`, a number as one `0` and a quoted string as its opening quote. shortcut: an `E'..\'..'` or dollar-
+/// quoted string is not told apart; such texts may be other queries.
 fn without_constants(text: &[u8], mut byte: impl FnMut(u8)) {
     let (mut at, mut word) = (0, false);
     while let Some(&b) = text.get(at) {
         at += 1;
         if b == b'\'' {
             loop {
-                at += text[at..].iter().position(|&b| b == b'\'').map_or(text.len() - at, |n| n + 1);
+                at += text[at..]
+                    .iter()
+                    .position(|&b| b == b'\'')
+                    .map_or(text.len() - at, |n| n + 1);
                 if text.get(at) != Some(&b'\'') {
                     break;
                 }
@@ -50,7 +55,10 @@ fn without_constants(text: &[u8], mut byte: impl FnMut(u8)) {
                 at += 1;
             }
         } else if b.is_ascii_digit() && !word {
-            while text.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'.') {
+            while text
+                .get(at)
+                .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
+            {
                 at += 1;
             }
             byte(b'0');
@@ -112,10 +120,19 @@ mod tests {
 
     #[test]
     fn constants_leave_the_text_and_names_stay() {
-        assert_eq!(bare("select a1 from t2 where b = 'x''y' and c > 12.5 limit 3"), "select a1 from t2 where b = ' and c > 0 limit 0");
-        assert_eq!(bare("where t = 'users'"), bare("where t = 'it''s an order'"));
+        assert_eq!(
+            bare("select a1 from t2 where b = 'x''y' and c > 12.5 limit 3"),
+            "select a1 from t2 where b = ' and c > 0 limit 0"
+        );
+        assert_eq!(
+            bare("where t = 'users'"),
+            bare("where t = 'it''s an order'")
+        );
         assert_eq!(bare("where a in ($1, $2)"), "where a in ($1, $2)");
         assert_ne!(bare("select a1"), bare("select a2"));
-        assert_eq!(bare("where a = '' and b = 'never closed"), "where a = ' and b = '");
+        assert_eq!(
+            bare("where a = '' and b = 'never closed"),
+            "where a = ' and b = '"
+        );
     }
 }

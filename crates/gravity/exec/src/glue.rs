@@ -18,10 +18,9 @@ const _: () = assert!(cancelpoll::ABORT_BIT == gravity_abi::ctx::ABORT_BIT && ca
 // C5: one revoke bit across its setter (mcx), the byte's owner (init_small) and the kernels' poll, apart from the others
 const _: () = assert!(gravity_abi::ctx::REVOKE_BIT == init_small::globals::REVOKE_BIT && gravity_abi::ctx::REVOKE_BIT == mcx::revoke::REVOKE_BIT && gravity_abi::ctx::REVOKE_BIT & (gravity_abi::ctx::ABORT_BIT | gravity_abi::ctx::SERVICE_BIT | cancelpoll::PROBE_BIT) == 0);
 
-/// D3406: the service bit of this thread's own byte, on a kernel's poll: cleared first (a delivery after it raises it
-/// again), then C's CHECK_FOR_INTERRUPTS when an interrupt is pending (the bit may be stale: the drain that cleared
-/// InterruptPending took its signal). true = stop: the check raised (its error stashed as the thread's host error,
-/// `gravity_hosts::stash`, which `pg_error` reports for the kernel's `Error::Cancelled`), or a cancel came meanwhile.
+/// The service bit of this thread's own byte, on a kernel's poll: cleared first (a delivery after it raises it again),
+/// then CHECK_FOR_INTERRUPTS when an interrupt is pending. true = stop: the check raised (its error stashed for the
+/// kernel's `Error::Cancelled`), or a cancel came meanwhile.
 fn service_interrupts(own: &core::sync::atomic::AtomicU8) -> bool {
     init_small::globals::ClearServicePending();
     if let Err(e) = cancelpoll::interrupts::check() {
@@ -63,15 +62,9 @@ pub fn binding_parts<'a>(snapshot: &'a Rc<SnapshotData<'static>>, command_id: u3
     }
 }
 
-/// D3887: the poll-gap probe (`PGRUST_GRAVITY_POLL_GAP_MS`), the host loops' polls (`PGRUST_GRAVITY_HOST_POLL`), the
-/// kernels' small sort road (`PGRUST_GRAVITY_SMALL_SORT`), the park's shed-once rule (`PGRUST_GRAVITY_SHED_ONCE`), the
-/// context blocks' pooled memo (`PGRUST_GRAVITY_POOLED_MEMO`) and their and the program arenas' served bit
-/// (`PGRUST_GRAVITY_POOLED_BIT`), the send
-/// buffer's growth (`PGRUST_GRAVITY_SEND_GROW`),
-/// printtup's binary text columns into the DataRow (`PGRUST_GRAVITY_SEND_INTO`) and the park's index (P2 W1,
-/// `PGRUST_GRAVITY_PARK_INDEX` and its `_CHECK`), switched once per process at the first
-/// statement; while the probe is on,
-/// the statement's byte carries the probe's bit, so every kernel back-edge calls `poll_kernel`, which marks the probe.
+/// The process's switches, read once at the first statement. While the poll-gap probe (`PGRUST_GRAVITY_POLL_GAP_MS`)
+/// is on, the statement's byte carries the probe's bit, so every kernel back-edge calls `poll_kernel`, which marks the
+/// probe.
 fn poll_gap_probe() {
     if !cancelpoll::probe_set() {
         cancelpoll::set_host_polls(crate::inputs::knobs::diag::host_polls());
@@ -103,12 +96,10 @@ fn poll_gap_probe() {
     }
 }
 
-/// C9: the driver's `STOPPED`, for a call under `byte` that failed with `e` after one of its host loops stopped for the
-/// abort bit. On a pool worker (`byte` is its leader's) and on the owner while an abort-class interrupt is pending that it
-/// can take (no CHECK_FOR_INTERRUPTS took the stop yet) the stop is still the statement's to raise: the call's stashed
-/// errors are dropped, each logged at DEBUG1 with its SQLSTATE, and the owner raises PostgreSQL's own error for the stop
-/// (`pg_error_of`'s Cancelled arm: 57014 with the cancel's or the statement_timeout's message, 57P01 for a terminate).
-/// Otherwise `e` stands as raised.
+/// The driver's `STOPPED`, for a call under `byte` that failed with `e` after one of its host loops stopped for the
+/// abort bit. On a pool worker, and on the owner while an abort-class interrupt it can take is pending, the stop is
+/// still the statement's to raise: the call's stashed errors are dropped, each logged at DEBUG1, and the owner raises
+/// PostgreSQL's own error for the stop (57014, 57P01). Otherwise `e` stands as raised.
 fn stopped(byte: *const u8, e: &Error) -> bool {
     if core::ptr::eq(byte, abort_u8().as_ptr() as *const u8) && !cancelpoll::interrupts::pending_abort() {
         return false;
@@ -200,11 +191,9 @@ pub(crate) const AHEAD_TAG: &str = "gravity ahead: ";
 /// D4206: the reason's first words of `tag_refusal` (runner `tag_refused` reads them).
 pub(crate) const TAG_REFUSAL: &str = "a part run ahead of the plan raised";
 
-/// D4206 (`DECISIONS.md` 4 (D) b covers data errors only, classes 21 / 22 / 23): a part run ahead of PostgreSQL's plan
-/// under a tagged licence raised an error `runner::tag_stands` does not keep (a feature not supported, a rule of the
-/// catalog, an internal error). PostgreSQL may return rows where the part raised and no ruling makes that error the
-/// statement's, so the statement refuses by name, the code and the node in the reason; the error's own text stays in the
-/// log-only detail, without the run-ahead tag (the harness's ahead judge reads no refusal as a tagged error).
+/// A part run ahead of PostgreSQL's plan under a tagged licence raised an error `runner::tag_stands` does not keep
+/// (not a data error of classes 21 / 22 / 23). PostgreSQL may return rows there, so the statement refuses by name, the
+/// code and the node in the reason; the error's own text stays in the log-only detail, without the run-ahead tag.
 fn tag_refusal(err: &PgError, t: gravity_program::AheadTag) -> Box<PgError> {
     let code = types_error::unpack_sqlstate(err.sqlstate());
     let why = format!("{TAG_REFUSAL} {} at node {} {}, outside the data classes a run ahead may raise", String::from_utf8_lossy(&code), t.node, t.node_type); // alloc: Cold
@@ -299,11 +288,9 @@ fn debt_line(w: gravity_program::spill::NoSpill) -> String {
     format!("{DEBT_LINE}{w:?}: {}", w.limitation()) // alloc: Cold
 }
 
-/// `err` is the statement's error, raised here: no re-run in plan order and no fall-back takes its place. When it is an
-/// out of memory a SPILL-DEBT row names (`pg_error_of`), the row's line is taken off its log-only detail, which then
-/// logs as it did before, and written once to the server log only (LOG_SERVER_ONLY: never to the client, whatever
-/// client_min_messages says); the client's 53200 is the same either way. Never while the statement's cancel is pending
-/// or was seen: the cancel is the statement's (57014). The line written, if any.
+/// `err` is the statement's error, raised here: no re-run in plan order and no fall-back takes its place. When it is
+/// an out of memory a SPILL-DEBT row names, the row's line is taken off its log-only detail and written once to the
+/// server log only. Never while the statement's cancel is pending or was seen. The line written, if any.
 pub fn note_debt_refused(err: &mut PgError) -> Option<String> {
     let d = err.detail_log.as_deref()?;
     let at = d.rfind('\n').filter(|&i| d[i + 1..].starts_with(DEBT_LINE))?;
@@ -376,10 +363,9 @@ mod tests {
         assert_eq!(pg_error(Error::Raised(raise::bit(raise::INT2_RANGE))).message(), "smallint out of range");
     }
 
-    /// An out of memory a SPILL-DEBT row names reads to the client as any out of memory does, byte for byte (every
-    /// field the frontend message sends); the row's line rides in its log-only detail. Where the error is the statement's,
-    /// `note_debt_refused` writes the line once and leaves the error as an unnamed one is, its server log entry too.
-    /// Never while the statement's cancel was seen: the cancel is the statement's.
+    /// An out of memory a SPILL-DEBT row names reads to the client as any out of memory does, byte for byte; the row's
+    /// line rides in its log-only detail until `note_debt_refused` writes it once. Never while the statement's cancel
+    /// was seen.
     #[test]
     fn a_named_out_of_memory_reads_the_same_and_writes_its_row_once() {
         use gravity_program::spill::NoSpill;
@@ -525,10 +511,9 @@ mod tests {
         assert_eq!(e.detail_log(), Some("gravity ahead: 22003 node 3 Materialize (DECISIONS 4 (D) b)\nthe host's detail"), "the first note stands");
     }
 
-    /// D4206: a run-ahead error outside the data classes ruling (b) covers (here PostgreSQL's 0A000 of array_remove over
-    /// a multidimensional array) is a refusal by name, its code and node in the reason and its text in the log-only
-    /// detail without the run-ahead tag; the plan-order run may still re-run it. A resource limit (54000) keeps its
-    /// error and tag, as a data error does; an untagged 0A000 is the statement's as it is.
+    /// A run-ahead error outside the data classes (here 0A000 of array_remove over a multidimensional array) is a
+    /// refusal by name; the plan-order run may still re-run it. A resource limit (54000) keeps its error and tag; an
+    /// untagged 0A000 is the statement's as it is.
     #[test]
     fn a_run_ahead_error_outside_the_data_classes_is_a_refusal() {
         let t = gravity_program::AheadTag { node: 4, node_type: "Index Scan" };

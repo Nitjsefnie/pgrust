@@ -1,4 +1,4 @@
-//! What EXPLAIN ANALYZE prints of an execution by rows, by plan node.
+//! What EXPLAIN ANALYZE prints of a run by rows.
 
 use ::types_core::instrument::{
     AggregateInstrumentation, HashInstrumentation, IncrementalSortInfo, Instrumentation,
@@ -58,7 +58,7 @@ impl RowRun {
         self.trees(|ps, estate| planstate_instr_extra(ps, estate, id))
     }
 
-    /// The lines the wrapper of the Foreign Scan `node` prints of it.
+    /// The lines the Foreign Scan `node`'s wrapper prints.
     pub fn foreign_explain(
         &mut self,
         node: i32,

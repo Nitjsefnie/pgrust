@@ -1,4 +1,4 @@
-//! The counters of an inner that an EXPLAIN ANALYZE reads.
+//! An inner's counters for EXPLAIN ANALYZE.
 use super::*;
 
 /// Union arms `arms`, which pipeline `k` pulls inside its own function: their nodes but `k`'s `own`, at their boundaries.
@@ -64,7 +64,7 @@ pub(super) fn instr_plan<'g>(
         .iter()
         .take_while(|op| matches!(op, Op::Filter(_)))
         .count();
-    // a one-time gate is no step
+    // a gate is no step
     let gates = ip
         .ops
         .iter()

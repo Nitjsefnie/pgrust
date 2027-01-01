@@ -380,14 +380,11 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
         // unnamed portal's without RETURNING rows (`entry_routed` sent the rest to the portal's own strategy)
         let cmd = b.plans[plan_idx].as_ref().expect("admitted").served.cmd;
         start_checks(pstmt, cmd, b.admit_mcx())?;
-        // a parallel program is the entry seam's on the extended protocol: the portal runs it through the executor, whose
-        // seam pulls it after its producers (entry run.rs, `Producers`). Routing, never a refusal (no `fall`). So is a
-        // store filled once (`once_store`): the entry serves its portal, whose later FETCH under SPI ends in the held error
-        // on a raise after rows (D2044: entry run.rs `PL_LEFT`; a SQL FETCH of a portal bound here raises: D2085). So is a
-        // program served only to a reader that takes every row (`whole_read`, D2678): an Execute's max_rows may stop the
-        // portal early, and the entry refuses a named portal, or a run started under a count (PortalKind, WHOLE_READ). So is
-        // an admission holding a timestamptz constant converted in the session TimeZone (B2-31: the entry starts a run under
-        // max_rows, or in another zone, again with nothing converted: `zone_restart`), or `off_scales`
+        // the entry seam's on the extended protocol: a parallel program, pulled after its producers; a store filled
+        // once (`once_store`), whose later FETCH under SPI ends in the held error on a raise after rows; a program
+        // served only to a reader that takes every row (`whole_read`), as an Execute's max_rows may stop the portal
+        // early; an admission holding a timestamptz constant converted in the session TimeZone (`zone_restart`), or
+        // `off_scales`
         if b.plans[plan_idx].as_ref().is_some_and(|s| s.served.is_parallel() || once_store(&s.served) || whole_read(&s.served) || s.served.timezone.is_some()) || b.plans[plan_idx].as_ref().map_or(Ok(false), |s| super::off_scales(&s.served))? {
             return Ok(false);
         }
@@ -563,16 +560,13 @@ pub fn drop(portal: &Portal<'static>) {
     portal.borrow_mut().gravity = 0;
 }
 
-// D3547 (b): a named protocol portal stays the runner's (its Bind / Execute loop, a JDBC fetch size's, keeps the runner's
-// cost), yet PostgreSQL's portal is reachable from any statement: a PL/pgSQL FETCH / MOVE through a refcursor naming it,
-// CLOSE, SQL FETCH inside a function. Such a statement runs nested in another (SELECT f('p')), whose level holds the
-// Backend that the portal's exec slot and admission live in until it ends. So before a statement borrows a level
-// (`reentry::run_at`), that level's live named portals go AWAY: the slot, with the admission it runs lent from the
-// level's memo (the memo keeps the slot's lent state, D1789), into a session table any level reaches. An Execute or
-// FETCH of an away portal runs at the first level free (its home when no statement holds it), as the executor entry's
-// serve runs away from a busy level (D2355); away from its home its Node parks nowhere (D2190: a Node built over the
-// lent admission). Its PortalDrop gives the admission back at its home level (`Backend::give_back_away`), or retires
-// it there (D3346) when a function's CLOSE runs while the home level is held.
+// A named protocol portal stays the runner's, yet PostgreSQL's portal is reachable from any statement: a PL/pgSQL
+// FETCH through a refcursor naming it, CLOSE, SQL FETCH inside a function. Such a statement runs nested in another,
+// whose level holds the Backend the portal's exec slot and admission live in. So before a statement borrows a level
+// (`reentry::run_at`), that level's live named portals go AWAY: the slot, with its admission lent from the level's
+// memo, into a session table any level reaches. An Execute or FETCH of an away portal runs at the first level free;
+// away from its home its Node parks nowhere. Its PortalDrop gives the admission back at its home level
+// (`Backend::give_back_away`), or retires it there when a function's CLOSE runs while the home level is held.
 const _: () = assert!(crate::MAX_EXECS <= 32, "named_home has one bit an exec slot");
 const _: () = assert!(crate::MAX_EXECS < 0xff);
 
@@ -784,13 +778,11 @@ pub(super) fn register_snapshot() -> PgResult<Rc<SnapshotData<'static>>> {
     Ok(snapmgr::RegisterSnapshot(Some(&snap))?.expect("a live snapshot registers"))
 }
 
-/// D3580: WHERE CURRENT OF a named protocol portal the runner serves (no QueryDesc: the entry's `exec_current_of` asks
-/// here for a portal with a runner token). The portal's exec slot is read where it is: sent away for the statement that
-/// asks (`send_away`), or at its home level. A plan with row marks answers from its run's lock host (execCurrentOf's
-/// es_rowmarks arm, `current_rowmark`); any other CURRENT-OF-eligible plan from the row its run's emit last took from its
-/// scan (`PullAdapter::taken`: execCurrentOf's scan node current tuple; a bounded Execute's run stops right after its last
-/// row), with `current`'s checks; another plan with PG's error when it has no scan of the table. The typed refusal
-/// otherwise, and for a portal whose own run asks (its level is the one running) or that no level holds.
+/// WHERE CURRENT OF a named protocol portal the runner serves (no QueryDesc: `exec_current_of` asks here). The
+/// portal's exec slot is read where it is, sent away or at its home level. A plan with row marks answers from its
+/// run's lock host (`current_rowmark`); any other CURRENT-OF-eligible plan from the row its run's emit last took from
+/// its scan (`PullAdapter::taken`); another plan with PostgreSQL's error when it has no scan of the table. The typed
+/// refusal otherwise, and for a portal whose own run asks or that no level holds.
 pub fn portal_current_of(portal: &Portal<'static>, token: u64, name: &str, table_oid: types_core::Oid, table_name: &str) -> PgResult<Option<types_tuple::ItemPointerData>> {
     use crate::admit::entry::current_of as co;
     let stmts = portal.borrow().stmts;

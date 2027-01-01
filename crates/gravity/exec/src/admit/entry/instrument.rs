@@ -1,10 +1,8 @@
-//! Gravity's EXPLAIN ANALYZE (docs/gravity/entry.md §4): the getters the printer reads for a served statement. The
-//! statement runs its plain program on the plain road (entry `start_ours`), so a node prints the rows and loops this run
-//! counted at its boundary, and `(actual: not counted)` where the program has no boundary for it. They are PostgreSQL's
-//! wherever both engines read the node alike; where they do not (a merge join reads both inputs whole, a hash join reads no
-//! outer row over an empty build), they are the run's. The run's record prints as the `Gravity` block. Every PostgreSQL detail getter answers nothing for a
-//! served node (no guessed count, no time); the initial pruning getters keep PostgreSQL's answers (computed for this
-//! execution's parameters). An Index Only Scan's Heap Fetches is the served walk's own count (`heap_fetches`).
+//! Gravity's EXPLAIN ANALYZE: the getters the printer reads for a served statement. A node prints the rows and loops
+//! this run counted at its boundary, and `(actual: not counted)` where the program has no boundary for it. They are
+//! PostgreSQL's wherever both engines read the node alike, else the run's (a merge join reads both inputs whole).
+//! Every PostgreSQL detail getter answers nothing for a served node, but the initial pruning getters and an Index Only
+//! Scan's Heap Fetches (`heap_fetches`).
 
 mod none;
 pub(super) use none::*;
@@ -116,14 +114,11 @@ fn merge_split(qd: &QueryDesc, id: i32) -> u64 {
     s.a.program.instr.iter().zip(s.instr.iter()).filter(|(c, _)| **c == (mt, 30)).map(|(_, &v)| v).sum()
 }
 
-/// Node `id` is in the plan of an InitPlan PostgreSQL 18.6 never ran, whatever the run did (a quiet InitPlan runs at its
-/// reader pipeline's start): PostgreSQL runs one at the first evaluation of one of its parameters (ExecEvalParamExec), never
-/// before. Its readers (decompose explain `init_readers`) decide by their own counts: a reader that started reads it at its
-/// start (a one-time filter, runtime index keys, a Limit's count, exec-time pruning); one that returned a row read it in its
-/// qual or its output columns; one that never ran, or returned no row and reads it only in its output columns (or in its
-/// qual and read no row at all: its Filter removed none), read nothing. False where the counts of any reader cannot decide,
-/// and for an InitPlan that ran but that the lowering did not prove quiet (lowerv4 `Ctr::InitQuiet`: it calls nothing
-/// VOLATILE and cannot raise, so a run of it shows nothing but its counts).
+/// Node `id` is in the plan of an InitPlan PostgreSQL never ran, whatever the run did: PostgreSQL runs one at the
+/// first evaluation of one of its parameters. Its readers (decompose explain `init_readers`) decide by their own
+/// counts: one that started reads it at its start; one that returned a row read it in its qual or its output columns;
+/// one that never ran, or returned no row and reads it only there, read nothing. False where the counts of any reader
+/// cannot decide, and for an InitPlan that ran but is not proven quiet (`Ctr::InitQuiet`).
 fn init_unread(qd: &QueryDesc, id: i32) -> bool {
     let cx = mcx::MemoryContext::new_bump("GravityExplainScan"); // EXPLAIN-only scratch: the decompose walk's lists, gone with the call
     let Some((plan_id, root, readers)) = gravity_decompose::explain::init_readers(cx.mcx(), qd.plannedstmt(), id) else { return false };
@@ -175,11 +170,9 @@ fn index_filtered(qd: &QueryDesc, id: i32) -> Option<u64> {
     }
 }
 
-/// Seq Scan `id` reads a pgrcolumnar relation through granule sources (a granule site of the run is over its relation).
-/// Its Rows Removed by Filter is not kept (design L2, exact or absent): the sources answer rows without a visit (zone and
-/// code verdicts, the condition cache) and a bounded walk stops at a granule's vector, not at PostgreSQL's row, so the
-/// count of rows its Filter removed is not the run's. EXPLAIN prints the line absent (the served instrumentation's
-/// `nfiltered1` < 0, explain node.rs `show_instrumentation_count`).
+/// Seq Scan `id` reads a pgrcolumnar relation through granule sources. They answer rows without a visit and stop at a
+/// granule's vector, so its Rows Removed by Filter is not the run's: EXPLAIN prints the line absent (`nfiltered1` <
+/// 0).
 fn granule_scan(qd: &QueryDesc, id: i32) -> bool {
     let Some(rel) = gravity_decompose::explain::seq_scan_rel(qd.plannedstmt(), id) else { return false };
     let Some(s) = qd.serve.as_ref() else { return false };
@@ -349,12 +342,10 @@ fn one_write(mcx: mcx::Mcx<'_>, pstmt: &PlannedStmt<'_>, id: i32) -> Option<bool
     under(write, id).then_some(false)
 }
 
-/// A served EXPLAIN ANALYZE's node as PostgreSQL's Instrumentation, so the printer takes PostgreSQL's one road for it:
-/// rows and loops where the run counts them (`gravity_node`); its time off its pipelines' runs on the run's clock (start
-/// and end since the run began, inclusive of the pipelines that ran before, as a node's time includes its children's;
-/// the root without a pipeline of its own: the last pipeline's start to the run's end); its buffers and WAL the leader's delta
-/// over every pipeline that counts a node at or under it (the root: the statement's whole delta when kept). `None` for a
-/// node not counted (printed `(actual: not counted)`) or a desc that is no served EXPLAIN ANALYZE.
+/// A served EXPLAIN ANALYZE's node as PostgreSQL's Instrumentation: its rows and loops (`gravity_node`); its time off
+/// its pipelines' runs on the run's clock, inclusive of the pipelines that ran before; its buffers and WAL the
+/// leader's delta over every pipeline that counts a node at or under it (the root: the statement's whole delta when
+/// kept). `None` for a node not counted or a desc that is no served EXPLAIN ANALYZE.
 fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
     use types_core::instrument::{INSTRUMENT_BUFFERS, INSTRUMENT_TIMER, INSTRUMENT_WAL};
     let GravityNodeRows::Counted { rows, loops } = gravity_node(qd, id)? else { return None };
@@ -603,11 +594,9 @@ fn allocset_space(size: u64) -> u64 {
     (if size <= 8192 { size.max(8).next_power_of_two() } else { maxalign(size) }) + 8
 }
 
-/// PostgreSQL's in-memory accounting of a tuplesort or a tuplestore (USEMEM) after `n` tuples of `tuplen` bytes each under
-/// `allowed` bytes (work_mem): its array (`entries` slots of `slot` bytes at first, a block of its own) grown by
-/// grow_memtuples as the count reaches its size less one (doubled while no more than half the memory is used, else once
-/// by the ratio left), and each tuple's charge. `None` once PostgreSQL's would go to disk (the memory spent, or the
-/// array full and not grown).
+/// PostgreSQL's in-memory accounting of a tuplesort or a tuplestore (USEMEM) after `n` tuples of `tuplen` bytes each
+/// under `allowed` bytes: its array (`entries` slots of `slot` bytes at first) grown by grow_memtuples, and each
+/// tuple's charge. `None` once PostgreSQL's would go to disk.
 fn mem_space(n: u64, tuplen: u64, allowed: u64, (entries, slot): (u64, u64)) -> Option<u64> {
     let arr = |size: u64| allocset_space(size * slot);
     let (mut size, mut used, mut grow, mut count) = (entries, arr(entries), true, 0u64);
@@ -650,13 +639,11 @@ const SORT_ARRAY: (u64, u64) = (1024, 24);
 /// tuplestore.c's tuple pointer array: 16384 / sizeof(void *) (2048) entries of 8 bytes.
 const STORE_ARRAY: (u64, u64) = (2048, 8);
 
-/// A served in-memory Sort in PostgreSQL's words (Sort Method, Sort Space): a sort under a bound (`sort_bound`,
-/// ExecSetTupleBound's) whose input passed twice it kept the top-N rows ('top-N heapsort', PostgreSQL's switch at
-/// `bound * 2`), any other sorted all of them ('quicksort'); its space the rows it kept as tuplesort accounts them
-/// (`mem_space`): one column is a Datum sort (no tuple charge), a bounded sort's tuples are AllocSet chunks, an unbounded
-/// one's MAXALIGNed minimal tuples (`tuple_len`). Where the node or its input is not counted, or PostgreSQL's sort would
-/// not stay in memory (its accounting, not Gravity's own spill), `None` (absent); a Sort that never ran prints none
-/// (D3422: PostgreSQL's show_sort_info prints nothing before `sort_Done`).
+/// A served in-memory Sort in PostgreSQL's words (Sort Method, Sort Space): under a bound whose input passed twice it
+/// 'top-N heapsort' over the rows kept, any other 'quicksort'; its space as tuplesort accounts the rows it kept: one
+/// column is a Datum sort (no tuple charge), a bounded sort's tuples are AllocSet chunks, an unbounded one's
+/// MAXALIGNed minimal tuples. `None` where the node or its input is not counted, PostgreSQL's sort would not stay in
+/// memory, or the Sort never ran.
 fn sort_instrument(qd: &QueryDesc, id: i32) -> Option<TuplesortInstrumentation> {
     use types_core::instrument::{TuplesortMethod, TuplesortSpaceType};
     qd.serve.as_ref().filter(|s| s.done)?;
@@ -699,11 +686,9 @@ pub(crate) fn query_desc_incsort_instrument(h: QueryDescHandle, id: i32) -> Opti
     either(h, |r| r.incremental_sort(id), |qd| incsort_instrument(qd, id))
 }
 
-/// A served Incremental Sort's Full-sort and Pre-sorted Groups: its ten cells (lowerv4 `Ctr::IncFullGroups` ..
-/// `Ctr::IncBad`, 19 to 28), which its top's replay of PostgreSQL's batches adds at the run's end (lowerv4
-/// ops/sort/inc_replay.rs), where the node is counted, started at most once (a rescan would carry PostgreSQL's sort
-/// states over), read PostgreSQL's rows, and the replay's accounting fit work_mem (no spill, no capped array growth: its
-/// space is then PostgreSQL's). `None` (absent) otherwise.
+/// A served Incremental Sort's Full-sort and Pre-sorted Groups, from the ten cells its top's replay of PostgreSQL's
+/// batches adds at the run's end (lowerv4 ops/sort/inc_replay.rs). `None` unless the node is counted, started at most
+/// once, read PostgreSQL's rows, and the replay's accounting fit work_mem.
 fn incsort_instrument(qd: &QueryDesc, id: i32) -> Option<IncrementalSortInfo> {
     use types_core::instrument::IncrementalSortGroupInfo;
     let s = qd.serve.as_ref().filter(|s| s.report.is_some() && s.done)?;
@@ -733,11 +718,9 @@ pub(crate) fn query_desc_hash_instrument(h: QueryDescHandle, id: i32) -> Option<
     either(h, |r| r.hash(id), |qd| hash_instrument(qd, id))
 }
 
-/// A served Hash in PostgreSQL's words (Buckets / Batches / Memory Usage) where PostgreSQL 18.6 plans its table in one
-/// batch (ExecChooseHashTableSize over the node's estimate and width, work_mem x hash_mem_multiplier) and the run spilled
-/// nothing: the original buckets PostgreSQL's sizing gives, the final ones doubled while the rows the node counted
-/// outnumber them (NTUP_PER_BUCKET 1), one batch, and the rows at the plan's width as PostgreSQL's table accounts them
-/// plus a pointer per bucket. `None` (absent) otherwise.
+/// A served Hash in PostgreSQL's words (Buckets / Batches / Memory Usage) where PostgreSQL plans its table in one
+/// batch and the run spilled nothing: the final buckets doubled while the rows the node counted outnumber them, and
+/// the rows at the plan's width as PostgreSQL's table accounts them plus a pointer per bucket. `None` otherwise.
 fn hash_instrument(qd: &QueryDesc, id: i32) -> Option<HashInstrumentation> {
     qd.serve.as_ref().filter(|s| s.done)?;
     let GravityNodeRows::Counted { rows, .. } = gravity_node(qd, id)? else { return None };
@@ -749,14 +732,11 @@ fn hash_instrument(qd: &QueryDesc, id: i32) -> Option<HashInstrumentation> {
     Some(hash_sizes(rows as u64, est, width, skew, crate::inputs::hash_mem::hash_memory_limit() as f64, charge))
 }
 
-/// PostgreSQL's hash table sizes for a build of `n` rows (the run's count) planned at `est` rows of `width` bytes under
-/// `mem` bytes of hash_mem (nodeHash.c ExecChooseHashTableSize, non-parallel: the planned buckets and batches, then
-/// PostgreSQL 18's balance of batch files against table memory), then its build's growth as ExecHashTableInsert takes
-/// it: in one batch the optimal buckets double while the rows outnumber them; the batches double while the batch in
-/// memory and its bucket array outgrow the space allowed (ExecHashIncreaseNumBatches, which doubles the space instead
-/// while the batch files' buffers would cost more; rows spread evenly over the batches); one batch's buckets end at the
-/// optimal count (ExecHashIncreaseNumBuckets). The sizing plans a row at `width` (MAXALIGNed, its header's); the build
-/// charges each row `charge` bytes (HJTUPLE_OVERHEAD and the row's own t_len).
+/// PostgreSQL's hash table sizes for a build of `n` rows planned at `est` rows of `width` bytes under `mem` bytes of
+/// hash_mem (ExecChooseHashTableSize, non-parallel), then its build's growth as ExecHashTableInsert takes it: the
+/// batches double while the batch in memory and its bucket array outgrow the space allowed, or the space does while
+/// the batch files' buffers would cost more. The sizing plans a row at `width`; the build charges each row `charge`
+/// bytes (HJTUPLE_OVERHEAD and the row's own t_len).
 fn hash_sizes(n: u64, est: f64, width: i32, skew: bool, mem: f64, charge: u64) -> HashInstrumentation {
     const PTR: u64 = 8; // sizeof(HashJoinTuple)
     const BLCKSZ: u64 = 8192;
@@ -852,11 +832,9 @@ fn cte_store(qd: &QueryDesc, id: i32) -> Option<TuplestoreInstrumentation> {
     Some(TuplestoreInstrumentation { space_type: types_core::instrument::TuplesortSpaceType::Memory, max_space: most as i64 })
 }
 
-/// A served Materialize's store in PostgreSQL's words (Storage: Memory, Maximum Storage): ExecMaterial's tuplestore keeps
-/// every row its child returned (the child's counted rows; a nest's inner Material is rescanned, so it has one), in
-/// tuplestore.c's accounting (`mem_space` over its pointer array; a row a Generation chunk: its MAXALIGNed t_len and an
-/// 8-byte header). `None` (absent) where the node never ran, it or its child is not counted, or
-/// PostgreSQL's store would not stay in memory.
+/// A served Materialize's store in PostgreSQL's words (Storage: Memory, Maximum Storage), in tuplestore.c's accounting
+/// of every row its child returned (a row a Generation chunk: its MAXALIGNed t_len and an 8-byte header). `None` where
+/// the node never ran, it or its child is not counted, or PostgreSQL's store would not stay in memory.
 fn material_store(qd: &QueryDesc, id: i32) -> Option<TuplestoreInstrumentation> {
     qd.serve.as_ref().filter(|s| s.done)?;
     let GravityNodeRows::Counted { loops, .. } = gravity_node(qd, id)? else { return None };
@@ -872,12 +850,11 @@ fn material_store(qd: &QueryDesc, id: i32) -> Option<TuplestoreInstrumentation> 
     Some(TuplestoreInstrumentation { space_type: types_core::instrument::TuplesortSpaceType::Memory, max_space: most as i64 })
 }
 
-/// A served WindowAgg's partition buffer in PostgreSQL's words (Storage: Memory, Maximum Storage), tuplestore.c's
-/// accounting of the rows it held at once (`mem_space` over its pointer array; a row a Generation chunk: its MAXALIGNed
-/// t_len and an 8-byte header). Without PARTITION BY its one partition is every input row; a frame from the partition's
-/// first row keeps them all, any other trims the rows behind it, so its space is printed only where one row and every row
-/// come to the same kB. `None` (absent) with PARTITION BY, for any other node, where the node or its input is not
-/// counted, or PostgreSQL's buffer would not stay in memory.
+/// A served WindowAgg's partition buffer in PostgreSQL's words, tuplestore.c's accounting of the rows it held at once.
+/// Without PARTITION BY its one partition is every input row; a frame from the partition's first row keeps them all,
+/// any other trims the rows behind it, so its space is printed only where one row and every row come to the same kB.
+/// `None` with PARTITION BY, where the node or its input is not counted, or PostgreSQL's buffer would not stay in
+/// memory.
 fn window_store(qd: &QueryDesc, id: i32) -> Option<TuplestoreInstrumentation> {
     qd.serve.as_ref().filter(|s| s.done)?;
     let (partitioned, whole) = gravity_decompose::explain::window_frame(qd.plannedstmt(), id)?;

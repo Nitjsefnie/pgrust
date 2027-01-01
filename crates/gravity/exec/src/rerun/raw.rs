@@ -24,8 +24,7 @@ pub(super) fn object(rt: &RerunRt) -> Box<[u64]> {
     cell
 }
 
-/// D1262 (`decide`): each InitPlan the set holds re-armed (`init::rearm`) and its params' frame-word pairs cleared, so its
-/// next read runs it again, as PG's ExecReScanSetParamPlan re-decides an InitPlan lazily. `ctx` is null or the caller's
+/// Each InitPlan the set holds re-armed (`init::rearm`) and its params' frame-word pairs cleared, so its next read runs it again. `ctx` is null or the caller's
 /// context, bound for this call; `words_site` is that program's words site.
 pub(super) fn rearm_inits(ctx: *mut Ctx, words_site: usize, inits: &[(usize, i32, u16)]) -> PgResult<()> {
     if ctx.is_null() || words_site == usize::MAX {
@@ -66,11 +65,11 @@ pub(super) fn frame_param(ctx: *mut Ctx, ws: usize, id: i32) -> PgResult<(u64, u
     Ok((v, (f & 2 != 0) as u8))
 }
 
-/// The object's `Head::op`: `OP_RERUN`, `OP_RERUN_REARM` (D2611: `decide`'s re-arm ahead of a gated re-open) and
-/// `OP_RERUN_PULL` (D2034: `a` the budget, `b` nonzero on a generation's first pull).
+/// The object's `Head::op`: `OP_RERUN`, `OP_RERUN_REARM` and `OP_RERUN_PULL` (`a` the budget, `b` nonzero on a
+/// generation's first pull).
 ///
 /// # Safety
-/// `h` is an object `object` made (its last word the live `RerunRt`), and `ctx` the caller's context, bound for this call.
+/// `h` is an object `object` made, its `RerunRt` live; `ctx` the caller's context, bound for this call.
 unsafe fn op(h: *mut abi::Head, ctx: *mut Ctx, code: u64, a: u64, b: u64) -> i64 {
     // SAFETY: the trailing word names the state `lay` made beside this object; both live until the execution's end.
     let rt = &*(*h.cast::<u64>().add(WORDS - 1) as *const RerunRt);

@@ -1,9 +1,7 @@
-//! EXPLAIN ANALYZE's per-pipeline record (docs/gravity/entry.md §4): the arm and wall time the parallel runner already
-//! takes for every pipeline, and the claims it ran, kept on the Entry for one program's run while a record of that
-//! program is open (the exec entry opens one for a served EXPLAIN ANALYZE only). A run of any other program (a nested
-//! statement's) records nothing; a run with no record open pays one field read per pipeline. The served line's `pipes=`
-//! and `lead_ms=` (PGRUST_GRAVITY_REPORT; serial census M0) read the same record: one row type, one renderer
-//! (types_core::instrument::GravityPipeline).
+//! EXPLAIN ANALYZE's per-pipeline record: the arm, wall time and claims of every pipeline, kept on the Entry for one
+//! program's run while a record of that program is open (for a served EXPLAIN ANALYZE only). A run of any other
+//! program records nothing; a run with no record open pays one field read per pipeline. The served line's `pipes=` and
+//! `lead_ms=` (PGRUST_GRAVITY_REPORT) read the same record.
 use gravity_program::{Parallel, Program, Reason};
 
 use super::Entry;

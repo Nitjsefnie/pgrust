@@ -144,7 +144,6 @@ pub struct ResultRel<'mcx> {
     pub rel: Relation<'mcx>,
     /// Its range table index, 0 for a routed partition.
     pub rti: u32,
-    /// Its place among the relations EXPLAIN ANALYZE counts triggers of.
     pub opened: usize,
     /// `ri_RootResultRelInfo` is set.
     pub child: bool,
@@ -202,7 +201,7 @@ pub struct ModifyNode<'mcx> {
     pub(super) rels: PgVec<'mcx, ResultRel<'mcx>>,
     pub(super) root: Option<ResultRel<'mcx>>,
     pub(super) leaves: PgVec<'mcx, ResultRel<'mcx>>,
-    /// Each partition routed to, by the router's number: its place in `leaves`, or the plan's own relation.
+    /// Each partition routed to, by the router's number.
     pub(super) routes: PgVec<'mcx, Option<RelId>>,
     pub(super) router: Option<PgBox<'mcx, PartitionTupleRouting<'mcx>>>,
     pub(super) last: usize,
@@ -353,7 +352,7 @@ impl<'mcx> ModifyNode<'mcx> {
         }
     }
 
-    /// `EvalPlanQual` on the newest version of a row of `id`, in `input`.
+    /// `EvalPlanQual` on a row of `id`, in `input`.
     pub(super) fn recheck(
         &mut self,
         estate: &mut EStateData<'mcx>,
@@ -394,7 +393,7 @@ impl<'mcx> ModifyNode<'mcx> {
     }
 }
 
-/// `table_slot_create` on the executor's tuple table.
+/// `table_slot_create`.
 pub(super) fn table_slot<'mcx>(estate: &mut EStateData<'mcx>, rel: &Relation<'mcx>) -> ExecSlotId {
     let kind = ::tableam::table_slot_callbacks(rel);
     estate.exec_init_extra_tuple_slot(Some(rel.rd_att.clone()), kind)
@@ -416,7 +415,7 @@ pub(super) fn clear<'mcx>(estate: &mut EStateData<'mcx>, slot: ExecSlotId) {
     ::exectuples::exec_clear_tuple(estate.slot_mut(slot), mcx);
 }
 
-/// The context of the row under way, reset before the next (`GetPerTupleMemoryContext`).
+/// The row's context, reset before the next (`GetPerTupleMemoryContext`).
 pub(super) fn row_mcx<'mcx>(estate: &mut EStateData<'mcx>) -> Mcx<'mcx> {
     let context = core::ptr::NonNull::from(estate.get_per_tuple_memory().context());
     // SAFETY: the context is boxed in the estate and lives as long as the query; what is made in it is not kept past

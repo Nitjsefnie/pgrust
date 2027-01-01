@@ -7,17 +7,16 @@ use crate::source::{Outcome, WriteOp};
 use crate::Error;
 
 std::thread_local! {
-    /// The rows this thread's statements wrote or locked and the BEFORE STATEMENT triggers they fired (`touch`).
     static TOUCHED: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
-/// A row is about to be written or locked, or a BEFORE STATEMENT trigger to be fired: the statement cannot start again.
+/// A row is about to be written or locked, or a BEFORE STATEMENT trigger fired.
 #[inline(always)]
 pub fn touch() {
     TOUCHED.with(|c| c.set(c.get().wrapping_add(1)));
 }
 
-/// The count `touch` moves: a statement whose run left it where it was may start again.
+/// A statement whose run left this count where it was may start again.
 pub fn touched() -> u64 {
     TOUCHED.with(core::cell::Cell::get)
 }
@@ -33,17 +32,17 @@ fn value(o: Outcome) -> i64 {
     }
 }
 
-/// D2644: a beside writer's key (`Inner.writers`) is its write site, with `OWNS_NEXT` when its plan is ON CONFLICT DO
-/// UPDATE: the conflict arm's update names the conflict site, the write site's successor (lowerv4 onconflict.rs).
+/// A beside writer's key (`Inner.writers`) is its write site, with `OWNS_NEXT` when its plan is ON CONFLICT DO
+/// UPDATE: the conflict arm's update names the conflict site, the write site's successor.
 pub(crate) const OWNS_NEXT: u32 = 1 << 31;
 
-/// D2644: the beside writer keyed `key` answers a row op at site `i`.
+/// The beside writer keyed `key` answers a row op at site `i`.
 fn owns(key: u32, i: usize) -> bool {
     let site = (key & !OWNS_NEXT) as usize;
     site == i || key & OWNS_NEXT != 0 && site + 1 == i
 }
 
-/// D1687: the writer whose write site is `$i` (a write plan beside the program's `write`), else the program's writer.
+/// The writer whose write site is `$i` (a write plan beside the program's `write`), else the program's writer.
 macro_rules! writer_at {
     ($n:expr, $i:expr) => {
         match $n.writers.iter_mut().find(|(s, _)| owns(*s, $i)) {

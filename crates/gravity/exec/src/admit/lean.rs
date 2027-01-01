@@ -1,7 +1,6 @@
-//! D4600 (lane pgladmit): the admission's per-execution overhead on its steady state (a front-key hit), cut without
-//! changing what any admission answers. `PGRUST_GRAVITY_ADMIT_LEAN` is the cuts' internal A/B switch (an env switch,
-//! not a GUC, as the other per-statement kill switches): unset or any value but `0` on; exactly `0` takes every cut
-//! back to its former road. Read once per process.
+//! The admission's per-execution overhead on a front-key hit, cut without changing what any admission answers.
+//! `PGRUST_GRAVITY_ADMIT_LEAN` is the cuts' internal A/B switch: unset or any value but `0` on; exactly `0` takes
+//! every cut back to its former road. Read once per process.
 //!
 //! What the switch covers (each road answers alike either way; only the instruction count differs):
 //! - `graph`'s clock reads: the admission's own clock is read only for its report line (`Backend::reporting`);

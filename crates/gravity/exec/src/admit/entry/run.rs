@@ -90,10 +90,9 @@ pub struct Serve {
     pub key: Option<gravity_program::PlanKey>,
     /// A completion dest (complete.rs) takes a parallel program to the driver; every other caller pulls it, its `Producers` (runner.rs) run first at the open and dropped with the close.
     pub completion: bool,
-    /// D866: a table fill (CREATE TABLE AS, SELECT INTO, REFRESH MATERIALIZED VIEW) whose program evaluates a VOLATILE call
-    /// (driver pull.rs `pull_exact`): PG inserts each row before the next row's calls, so a call that reads the target sees the
-    /// rows before it. The pull takes one row per fetch (the adapter's D439 cap: no call on a row past it) and the receiver
-    /// inserts it before the next; a parallel program is pulled too, never driven.
+    /// A table fill (CREATE TABLE AS, SELECT INTO, REFRESH MATERIALIZED VIEW) whose program evaluates a VOLATILE call:
+    /// PostgreSQL inserts each row before the next row's calls, so a call that reads the target sees the rows before
+    /// it. The pull takes one row per fetch; a parallel program is pulled too, never driven.
     pub fill_rows: bool,
     /// D622: the grants a nested statement reserved at its start (its caller holds one), handed to its sites while it runs.
     pub nested: Option<Rc<core::cell::RefCell<crate::runner::NestedGrants>>>,
@@ -121,10 +120,8 @@ pub struct Serve {
     /// is root-bound (a FETCH's count bounds it: each step sets its run cell and the adapter asks for owed rows only).
     run_rows: Option<u64>,
     root_bound: bool,
-    /// A named cursor's portal started this execution (DECLARE, a PL/pgSQL cursor, a named protocol portal): each FETCH
-    /// asks the adapter for the rows it owes only, as PostgreSQL's ExecutePlan stops at the FETCH's count
-    /// (execMain.c `numberTuples`, pquery.c PortalRunSelect); the rest of a block is never computed ahead of a FETCH that
-    /// may not come. Set at every start (`entry::named_cursor`).
+    /// A named cursor's portal started this execution (DECLARE, a PL/pgSQL cursor, a named protocol portal): each
+    /// FETCH asks the adapter for the rows it owes only, as the rest of a block may never be asked for.
     pub(crate) named_cursor: bool,
     /// B2-31 / D2890: a portal a later FETCH or Execute can reach started this execution (`entry::fetch_portal`: a named
     /// cursor's, or the protocol's unnamed one), so a run under a row count may be resumed later, and each run computes only
@@ -346,12 +343,10 @@ impl Serve {
         s.a.registry.rewind();
         s.arm = 0;
         s.snap = snap;
-        // PERF-OLTP E1: a statement's Node parks and its next execution takes it (Node::build and teardown once). NEW-57: under
-        // the simple protocol's content park key where its audit allows (runner `park_key`: the program's content and the salt
-        // of its recipes; C3 S4c: a parked Node serves only the program it was built over), as that protocol's runs do, so a simple-query DECLARE, an unsaved SPI plan and a
-        // statement Parsed again for each execution (a new plan key every time) take the Node the last one parked; else under
-        // its plan key. The identity copy and a completion run keep the plan key alone (unkeyed: built and
-        // torn down)
+        // A statement's Node parks and its next execution takes it: under the simple protocol's content park key where
+        // its audit allows (`park_key`), so a simple-query DECLARE, an unsaved SPI plan and a statement Parsed again
+        // for each execution take the Node the last one parked; else under its plan key. The identity copy and a
+        // completion run keep the plan key alone.
         let key = if s.ident || s.completion { s.key } else { crate::runner::park_key(s.mcx(), &s.a).or(s.key) };
         let run = &mut s.run;
         let lease = s.producers.as_deref().map_or_else(|| crate::runner::unadmitted(1), |p| p.reservation());
@@ -396,11 +391,9 @@ impl Serve {
         }
         self.run_rows = rows;
         self.root_bound = root;
-        // D2890: any portal a later FETCH or Execute reaches (a named cursor's, the protocol's unnamed one under max_rows, an
-        // SPI fetch of it) asks for the rows each run owes only: PostgreSQL computes a row in the run that reads it, so a SET
-        // between two runs (TimeZone, DateStyle) reaches the rows after it. A run that reads every row (count 0) is unchanged.
-        // D2230: so does every run of a program holding a recursive union a qual or a join may drop rows of (an SPI count, a
-        // SQL function's lazy row): a block it asks for may never fill over a non-terminating union (`runner::thin_pull`)
+        // any portal a later FETCH or Execute reaches asks for the rows each run owes only: PostgreSQL computes a row
+        // in the run that reads it, so a SET between two runs reaches the rows after it. So does every run of a
+        // program whose recursive union may drop rows: a block it asks for may never fill (`runner::thin_pull`)
         self.run.set_owed_cap(root || self.fetch_portal || crate::runner::thin_pull(&self.a));
     }
 
@@ -657,10 +650,9 @@ impl Serve {
         // D421: an identity program's rows leave their last two columns in the receiver's tid sidecar (D2281: without a
         // store, the last row's in `last`)
         let (strip, sidecar) = if self.ident { (crate::admit::entry::current_of::IDENTITY, dest.tuplestore_capture_sidecar()) } else { (0, None) };
-        // D2044: user code's raise can leave state the statement cannot hold (runner `PlState`: PL/pgSQL returns its error
-        // before its SPI_finish), while the adapter holds the program's error behind the rows it completed (pull.rs `failed`).
-        // Once that state moved from `pl`, the one before the open, an SPI receiver takes none of those rows and the fetch
-        // ends in the held error: PG's abort frees what a failed fetch sent SPI, so no caller saw them
+        // user code's raise can leave state the statement cannot hold (runner `PlState`) while the adapter holds the
+        // program's error behind the rows it completed. Once that state moved from `pl`, an SPI receiver takes none of
+        // those rows and the fetch ends in the held error, as PostgreSQL's abort frees what a failed fetch sent SPI
         let mut rows = RowSend { sent, last, cap, strip, sidecar, pl, spi: matches!(*dest, DestReceiver::SpiPrintTup), sink: self.tupdesc.clone().map(|td| DestSink::new(self.mcx(), td, dest)) };
         let mut consume = |v: &[u64], n: &[u8]| rows.row(v, n);
         let mut total = 0usize;
@@ -750,13 +742,10 @@ impl Serve {
         Ok(partial)
     }
 
-    /// `step_counted`'s stop at a recheck (`Error::Recheck`): `Some(rows)` when the run resumes past the rechecked row (the
-    /// rows the stopped fetch sent), `None` when the statement completed here. D682: a write whose kernel left its resume
-    /// word resumes past the rechecked row (runner need 18, as the runner's bounded_step): the rest of the scan runs, a
-    /// surviving row's RETURNING buffered in order after the rows before it; a kernel without it (a one-row statement) ends
-    /// here. The rows this fetch sent before the stop count toward `want`. D718: a multi-row SELECT .. FOR UPDATE resumes
-    /// the same way (ExecLockRows goes on after EvalPlanQual): its surviving row, buffered in the run's sink, is the next
-    /// fetch's first row. D3620: out of line (the fetch loop's frame is on every nested statement's stack path).
+    /// `step_counted`'s stop at a recheck: `Some(rows)` when the run resumes past the rechecked row (the rows the
+    /// stopped fetch sent, which count toward `want`), `None` when the statement completed here: a kernel without a
+    /// resume word (a one-row statement). A surviving row is buffered in order after the rows before it. Out of line:
+    /// the fetch loop's frame is on every nested statement's stack path.
     #[inline(never)]
     fn recheck_stop(&mut self, entry: &mut gravity_driver::Entry, site: u8, cap: u64, consume: &mut impl FnMut(&[u64], &[u8]) -> Result<(), Error>) -> PgResult<Option<usize>> {
         let more = self.recheck_run(entry, site)?;
@@ -793,10 +782,9 @@ impl Serve {
         }
         // D655: a program of several pipelines reruns the producers the stopped pipeline reads by its plan
         let plan = self.producers.as_deref().zip(self.run.exec().map(|x| x.lease())).map(|(p, lease)| (p.plan(), lease));
-        // writesubplan (D652's rest): the producers' frame over the recheck too, as the runner's own recheck runs
-        // under its Leader's publish (gravity_parallel run_slotted): a rerun set read after the write on the recheck
-        // node (a RETURNING-only SubPlan step) reruns through it, re-entering that node (driver Entry::rerun's
-        // publish_current), where without it m8_rerun had no runner frame
+        // the producers' frame over the recheck too: a rerun set read after the write on the recheck node (a
+        // RETURNING-only SubPlan step) reruns through it, re-entering that node (driver Entry::rerun's
+        // publish_current)
         let mut open = None;
         if self.producers.is_some() && on_demand_protos(&self.a.program) {
             let _ = self.run.with_open(|x, b| Ok::<(), ()>(open = Some((x as *mut gravity_driver::Exec, b as *mut gravity_driver::Binding<'_>))));
@@ -869,12 +857,10 @@ impl Serve {
 pub const ZONE_REFUSAL: &str = "entry: a timestamptz constant converted in the session TimeZone, run in another zone, by a named cursor or under a portal's row count";
 
 impl Serve {
-    /// B2-31: an admission holding a timestamptz constant converted in the session TimeZone (normalize retype,
-    /// `Admitted::timezone`) is one call's answer, where PG's cross-type compare reads the zone as each run goes: true at
-    /// this execution's first run when its rows may come over several runs (a named cursor's FETCHes, the protocol's
-    /// unnamed portal under an Execute's max_rows or an SPI fetch's count) or when the zone moved since the admission. A
-    /// named cursor's admission converts nothing (front.rs `ZONE.active`); one filed by another portal of the plan, or by
-    /// the runner's Bind, reaches here.
+    /// An admission holding a timestamptz constant converted in the session TimeZone (`Admitted::timezone`) is one
+    /// call's answer, where PostgreSQL's cross-type compare reads the zone as each run goes: true at this execution's
+    /// first run when its rows may come over several runs or the zone moved since the admission. A named cursor's
+    /// admission converts nothing; one filed by another portal of the plan, or by the runner's Bind, reaches here.
     pub(crate) fn zone_elsewhere(&self, count: u64) -> bool {
         !self.keys_done && !self.done && self.a.timezone.is_some() && (self.named_cursor || (count > 0 && self.fetch_portal) || gravity_decompose::normalize::zone_moved(self.a.timezone))
     }
@@ -957,12 +943,9 @@ pub fn executor_run(qd: &mut QueryDesc, direction: ScanDirection, count: u64, de
         dest.startup(operation, td)?;
     }
     serve.started = send;
-    // D3039: a portal's first run that takes every row (count 0: EXECUTE, a protocol Execute without max_rows, an EXPLAIN
-    // ANALYZE's run), before the adapter opened, of a parallel program no named cursor reads or rewinds, runs as a completion run does
-    // (the driver: every pipeline at the granted width) instead of pulling its emit pipeline on the leader alone. Not
-    // into a protocol destination (a Bind / Execute portal's RemoteExecute): the driver sends there through the simple
-    // protocol's wire node, which the portal path does not hold (its rows go through the destination); EXECUTE's
-    // utility path fills the portal's store, a destination the driver writes to
+    // a portal's first run that takes every row, of a parallel program no named cursor reads or rewinds, runs as a
+    // completion run does, every pipeline at the granted width. Not into a protocol destination: the driver sends
+    // there through the simple protocol's wire node, which the portal path does not hold
     let local = !matches!(dest.mydest(), types_dest::CommandDest::Remote | types_dest::CommandDest::RemoteExecute | types_dest::CommandDest::RemoteSimple);
     let whole_first = count == 0 && local && !serve.run.is_open() && !serve.done && !serve.named_cursor && !rewindable && serve.nested.is_none();
     // D3490: a run that moves nothing (NoMovementScanDirection: PortalRunSelect's count 0, as CREATE TABLE AS EXECUTE ..
