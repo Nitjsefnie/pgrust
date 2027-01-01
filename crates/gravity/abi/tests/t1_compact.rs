@@ -63,6 +63,9 @@ impl Fold {
         let recs = self.records(t);
         assert_eq!(held as usize, recs.len(), "the records held");
         assert_eq!(recs.iter().map(|r| r.2).sum::<i64>(), before, "no row lost or doubled");
+        let (tail, bytes) = unsafe { (*t).free_tail() };
+        unsafe { core::ptr::write_bytes(tail as *mut u8, 0xA5, bytes) };
+        assert_eq!((self.records(t), bytes), (recs, unsafe { ((*t).nblocks - (*t).next_block) * (*t).block_bytes } as usize), "the free tail holds no record");
         self.compactions += 1;
     }
 

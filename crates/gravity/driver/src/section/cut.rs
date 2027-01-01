@@ -3,11 +3,30 @@ use super::{owner_share_bytes, Open, EMPTY, SLOTS};
 use crate::mem::grant::{owner_cut, Share};
 use crate::sink::{Merge, Partial};
 
+const TAIL_GIVES_MIN: usize = 1 << 20;
+
 impl Open<'_> {
     /// The leader region made ready for `width` owners: grown to what the partials' records take, then cut.
     pub fn owners_in_place(&mut self, merge: &dyn Merge) {
+        self.give_tails();
         self.grow_for_owners(merge);
         self.owners_near(merge);
+    }
+
+    /// What the partials' pools hold free goes back before the region grows.
+    fn give_tails(&self) {
+        let mut partials: [Partial<'_>; SLOTS] = [EMPTY; SLOTS];
+        let n = self.partials(&mut partials[..self.width.min(SLOTS as u16) as usize]);
+        // bounded("small-fixed: one partial per worker slot")
+        for t in partials[..n]
+            .iter()
+            .filter_map(|p| gravity_abi::breaker::T1::of(p.bytes))
+        {
+            let (at, bytes) = t.free_tail();
+            if bytes >= TAIL_GIVES_MIN {
+                crate::mem::region::give_pages_inside(at, bytes);
+            }
+        }
     }
 
     /// Few records' owners lie side by side in the region's first bytes, which are on base pages (`PoolRegionBase`): each

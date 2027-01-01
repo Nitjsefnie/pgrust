@@ -48,6 +48,13 @@ impl T1 {
         more as u64 * self.block_bytes as u64
     }
 
+    pub fn free_tail(&self) -> (*const u8, usize) {
+        (
+            self.block_ptr(self.next_block),
+            (self.nblocks - self.next_block) as usize * self.block_bytes as usize,
+        )
+    }
+
     /// The table was emptied: the next window opens a turn later.
     pub const fn refills(&mut self) {
         self.win_at = self.inserts + self.cap as u64;
