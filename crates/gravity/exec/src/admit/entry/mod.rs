@@ -1,4 +1,4 @@
-//! Gravity entry: the executor seams over the v3 runner (docs/gravity/entry.md).
+//! The executor seams over the runner.
 
 mod getters;
 use getters::*;
@@ -37,13 +37,13 @@ use raw::with_desc;
 
 pub const VIA: &str = "entry";
 pub const VIA_NESTED: &str = "entry:nested";
-/// An EXPLAIN without ANALYZE: the admission's verdict is logged, the printer walks the Plan (entry.md §13, explain.rs).
+/// An EXPLAIN without ANALYZE: the admission's verdict is logged, the printer walks the Plan (explain.rs).
 pub const VIA_EXPLAIN: &str = "entry:explain";
-/// PERF-OLTP E2: an execution of a serve its unnamed portal retained (`executor_rearm`): no QueryDesc, admission or Serve built.
+/// An execution of a serve its unnamed portal retained (`executor_rearm`): no QueryDesc, admission or Serve built.
 pub const VIA_REARMED: &str = "entry:rearmed";
 
-/// The support-layer answers the entry asks of execmain (no plan runs there): WHERE CURRENT OF over a portal with no desc
-/// (execCurrentOf's own errors: a cursor held from a previous transaction, not positioned on a row), and D1406's
+/// The support-layer answers the entry asks of execmain (no plan runs there): WHERE CURRENT OF over a portal with no
+/// desc (execCurrentOf's own errors: a cursor held from a previous transaction, not positioned on a row), and the
 /// rewind-replay question over the plan alone.
 pub struct Prev {
     pub exec_current_of: es::exec_current_of::Signature,
@@ -56,8 +56,8 @@ pub fn prev() -> &'static Prev {
     PREV.get().expect("gravity_entry: seams not installed")
 }
 
-/// The executor seams are the entry's alone: every query desc is made here and every statement is served or raises.
-/// execmain installs only the support answers wrapped below (`Prev`); the row executor is deleted.
+/// Every query desc is made here and every statement is served or raises; execmain installs only the support answers
+/// wrapped below (`Prev`).
 pub fn init_seams() {
     es::create_query_desc::set(create_query_desc);
     es::free_query_desc::set(free_query_desc);
@@ -110,9 +110,9 @@ pub fn init_seams() {
     let _ = PREV.set(Prev { exec_current_of: es::exec_current_of::wrap(cursor::exec_current_of), cursor_plan_rewind_replays: es::cursor_plan_rewind_replays::wrap(cursor_plan_rewind_replays) });
 }
 
-/// The entry's handles have a zero low word (execmain's registry carried `idx + 1` there): `(gen << 52) | ((idx + 1) << 32)`.
-/// D3671: a 20-bit slot, as every nested statement holds a live desc (a 16-bit one wrapped into the generation past 65,535
-/// levels of SQL-function recursion), and a 12-bit generation.
+/// The entry's handles have a zero low word: `(gen << 52) | ((idx + 1) << 32)`. A 20-bit slot, as every nested
+/// statement holds a live desc (a 16-bit one wraps into the generation past 65,535 levels of SQL-function recursion),
+/// and a 12-bit generation.
 const IDX_BITS: u32 = 20;
 /// The live descs a thread can hold.
 pub const MAX_DESCS: u32 = (1 << IDX_BITS) - 1;
@@ -131,8 +131,8 @@ pub fn is_ours(h: QueryDescHandle) -> bool {
     h.0 != 0 && (h.0 & 0xffff_ffff) == 0
 }
 
-/// A handle the entry did not make reached an executor seam. Every query desc is the entry's (`create_query_desc`), so this
-/// is a caller's bug (a stale or NULL handle), as the removed row executor's registry asserted.
+/// A handle the entry did not make reached an executor seam: a caller's bug (a stale or NULL handle), since every
+/// query desc is the entry's.
 #[cold]
 #[track_caller]
 fn foreign(h: QueryDescHandle) -> ! {
@@ -145,18 +145,18 @@ fn foreign_error(h: QueryDescHandle) -> Box<types_error::PgError> {
     crate::glue::internal(&format!("gravity_entry: a query desc handle the entry did not make: {h:?}")) // alloc: Cold
 }
 
-/// The kind of statement form the entry cannot serve, worded in its error (`removed`) as what the user asked for: the
-/// families that serve these statements are keyed by it.
+/// The kind of statement form the entry cannot serve, worded in its error (`removed`) as what the user asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Road {
-    /// The entry's own conditions (`refusal`): a scan direction, a snapshot, a crosscheck write, parallel mode, a VALUES
-    /// row's gate.
+    /// The entry's own conditions (`refusal`): a scan direction, a snapshot, a crosscheck write, parallel mode, a
+    /// VALUES row's gate.
     Entry,
     /// EXPLAIN ANALYZE output the served run does not count yet (a write's trigger timing lines).
     ExplainAnalyze,
-    /// A statement nested under SPI or a served statement whose form the served run cannot keep (D2044, D2297, D2834).
+    /// A statement nested under SPI or a served statement whose form the served run cannot keep.
     Nested,
-    /// A cursor or portal form (backward fetch, CURRENT OF, a partial reader of a whole-read program, a rewind, a zoned run).
+    /// A cursor or portal form (backward fetch, CURRENT OF, a partial reader of a whole-read program, a rewind, a
+    /// zoned run).
     Cursor,
     /// A plan kind whose output is its provider's (a foreign table, a custom scan).
     PlanKind,
@@ -174,7 +174,7 @@ impl Road {
         }
     }
 
-    /// The refusal's HINT: what the user can do instead.
+    /// What the user can do instead.
     fn hint(self) -> &'static str {
         match self {
             Road::Entry => "Run the statement outside a parallel worker and with a snapshot, as a plain top-level statement.",
@@ -186,12 +186,10 @@ impl Road {
     }
 }
 
-/// A statement form the entry does not serve: the statement's error (0A000), a refusal (`runner::refusal_of` reads it)
-/// that says what is not supported (`Road::what`) and why, with a HINT of what to do instead. Nothing else runs it.
-/// D3806 (D3730's follow-up): a cursor refusal (`Road::Cursor`) also logs the `gravity: graph refused (..)` line every
-/// named refusal logs (`Backend::note_removed`, under the report), so a test marks it by its name (e2e-refused-by-name.py
-/// reads that line's refusal part): a whole-read program a named cursor opens is refused after its admission, at the
-/// portal's start, where no admission line names it.
+/// The error (0A000) of a statement form the entry does not serve: a refusal (`runner::refusal_of` reads it) that says
+/// what is not supported and why, with a HINT. A cursor refusal also logs the `gravity: graph refused (..)` line every
+/// named refusal logs: a whole-read program a named cursor opens is refused after its admission, at the portal's
+/// start, where no admission line names it, and e2e-refused-by-name.py reads that line.
 #[cold]
 pub(crate) fn removed(road: Road, why: &str) -> Box<types_error::PgError> {
     let why = format!("{}: {why}", road.what()); // alloc: Cold
@@ -216,8 +214,8 @@ pub struct QueryDesc {
     in_use: Cell<bool>,
     pub state: State,
     pstmt: *const PlannedStmt<'static>,
-    /// D3198: the statement's text (C's queryDesc->sourceText), for the executor hooks (pg_stat_statements' query text,
-    /// auto_explain's Query Text), kept under the seam's retention contract.
+    /// The statement's text (C's queryDesc->sourceText), for the executor hooks, kept under the seam's retention
+    /// contract.
     src: (*const u8, usize),
     pub snapshot: Option<Snapshot>,
     crosscheck: Option<Snapshot>,
@@ -230,51 +228,50 @@ pub struct QueryDesc {
     pub serve: Option<Box<run::Serve>>,
     /// The execution of a desc in `State::Rows`, from its start to its end.
     pub rows: Option<Box<rowexec::RowRun>>,
-    /// D421: the context of the identity plan copy a CURRENT-OF-eligible cursor is served over (current_of.rs); D3865 L5:
-    /// shared with the identity admission, which keeps it while the memo or the shelf holds it (`Admitted::ident`).
+    /// The context of the identity plan copy a CURRENT-OF-eligible cursor is served over (current_of.rs), shared with
+    /// the identity admission, which keeps it while the memo or the shelf holds it (`Admitted::ident`).
     ident: Option<Rc<gravity_driver::mem::root::Root>>,
-    /// D3865 L5 / D2710: the first start's identity root while a re-run's plan-order start copies into its own, because an
-    /// admission filed in the memo shares the first (`identity_copy`); held until free.
+    /// The first start's identity root while a re-run's plan-order start copies into its own, because an admission
+    /// filed in the memo shares the first (`identity_copy`); held until free.
     ident_held: Option<Rc<gravity_driver::mem::root::Root>>,
-    /// EXPLAIN ANALYZE of a served plan with run-time pruning: PostgreSQL's initial pruning results (`instrument.rs`'s prune getters).
+    /// EXPLAIN ANALYZE of a served plan with run-time pruning: PostgreSQL's initial pruning results.
     pub prune: Option<Box<crate::ops::append::prune::Initial>>,
     /// EXPLAIN ANALYZE's prune pin, from the start that serves to the finish; a run that fails drops it with the desc.
     pinned: Option<crate::ops::append::prune::Pinned>,
-    /// An EXPLAIN's held relations (`State::Explained`), dropped at its ExecutorEnd.
+    /// An EXPLAIN's held relations, dropped at its ExecutorEnd.
     explained: Option<Box<explain::Explained>>,
-    /// D424: the start of the statement whose FETCH line this desc last logged (one line per FETCH / MOVE).
+    /// The start of the statement whose FETCH line this desc last logged (one line per FETCH / MOVE).
     fetched: i64,
-    /// PERF-OLTP E2: held by a parked portal shell between executions (`executor_finish_and_park` .. `executor_rearm`).
+    /// Held by a parked portal shell between executions (`executor_finish_and_park` .. `executor_rearm`).
     parked: bool,
-    /// PERF-OLTP E2 (V4R-116 condition 2): the grant pool's trim count when the desc parked; a trim since (the pool under
-    /// pressure: `GrantPool::trim_depots`) makes the rearm decline, so the portal frees the desc and starts afresh.
+    /// The grant pool's trim count when the desc parked; a trim since (the pool under pressure) makes the rearm
+    /// decline, so the portal frees the desc and starts afresh.
     parked_trims: u64,
-    /// W9 PERF D1559 S2: a nested serve whose execution may shelve its shed serve at the free (shelf.rs): set at a start
-    /// that serves a shelvable nested statement (`Serve::shelvable`), cleared by a failed run, a rewind or a failed finish / end.
+    /// A nested serve whose execution may shelve its shed serve at the free (shelf.rs): set at a start that serves a
+    /// shelvable nested statement, cleared by a failed run, a rewind or a failed finish / end.
     shelf_ok: bool,
-    /// v5 errorhold: the plan-order run goes to a receiver the failed licensed run started, no row sent: its startup runs
-    /// once (an SPI receiver's second startup is an error), so the served run skips it (`run::executor_run`).
+    /// The plan-order run goes to a receiver the failed licensed run started, no row sent: its startup runs once (an
+    /// SPI receiver's second startup is an error), so the served run skips it.
     pub started: bool,
-    /// D2926: `run_counted` started this desc again as a partial reader (once: a declined start runs the whole reader).
+    /// `run_counted` started this desc again as a partial reader (once: a declined start runs the whole reader).
     counted: bool,
-    /// D3381: EXPLAIN ANALYZE of a served write with triggers: its statement level's token (trigger crate `instr`), open
-    /// from the start's AFTER trigger query bracket to the finish, and the per-trigger counts the finish took from it
-    /// (ExplainPrintTriggers, `instrument::query_desc_trigger_instrument`).
+    /// EXPLAIN ANALYZE of a served write with triggers: its statement level's token, open from the start's AFTER
+    /// trigger query bracket to the finish, and the per-trigger counts the finish took from it (ExplainPrintTriggers).
     trig_level: Option<u64>,
     pub triggers: Option<Vec<trigger::instr::StmtTrigRel>>,
-    /// D3198: the start tap fired for this execution (`executor_start`, `executor_rearm`): the run, finish and end taps
-    /// follow (C's ExecutorStart / Run / Finish / End_hook around the execution).
+    /// The start tap fired for this execution: the run, finish and end taps follow (C's ExecutorStart / Run / Finish /
+    /// End_hook around the execution).
     hooked: bool,
-    /// D3198: C's queryDesc->totaltime: a hook consumer arms it at the start tap; each served ExecutorRun and
-    /// ExecutorFinish accumulates into it (standard_ExecutorRun / standard_ExecutorFinish).
+    /// C's queryDesc->totaltime: a hook consumer arms it at the start tap; each served ExecutorRun and ExecutorFinish
+    /// accumulates into it.
     totaltime: Option<Box<types_core::instrument::Instrumentation>>,
-    /// D3198: C's es_total_processed: the rows of every served run of this execution.
+    /// C's es_total_processed: the rows of every served run of this execution.
     total_processed: u64,
     scales: Scales,
-    /// B2-31: `zone_restart` started this desc again with no constant converted in the session TimeZone (once).
+    /// `zone_restart` started this desc again with no constant converted in the session TimeZone (once).
     zoned: bool,
-    /// C5b: a named portal with row marks over a plan that prunes at start: PG's es_unpruned_relids under this execution's
-    /// parameters (ExecDoInitialPruning, run at the start), the set `current_of::current_rowmark` reads es_rowmarks by.
+    /// A named portal with row marks over a plan that prunes at start: PostgreSQL's es_unpruned_relids under this
+    /// execution's parameters, the set `current_of::current_rowmark` reads es_rowmarks by.
     unpruned: Option<Box<[i32]>>,
 }
 
@@ -299,19 +296,19 @@ struct Descs {
     generation: u16,
 }
 
-// ManuallyDrop (execmain's ENTRIES precedent): a desc's drop reaches seams and contexts, and a panic in a TLS destructor
-// aborts the postmaster. The parked descs a session leaves go with their portal shells at its Portals cleanup phase.
+// ManuallyDrop: a desc's drop reaches seams and contexts, and a panic in a TLS destructor aborts the postmaster. The
+// parked descs a session leaves go with their portal shells at its Portals cleanup phase.
 leader_tls::leader_tls! {
     thread_local! {
         static DESCS: RefCell<core::mem::ManuallyDrop<Descs>> = const { RefCell::new(core::mem::ManuallyDrop::new(Descs { slots: Vec::new(), free: Vec::new(), generation: 0 })) }; // alloc: Cold
         static PENDING_CPLAN: Cell<CachedPlanHandle> = const { Cell::new(CachedPlanHandle::NULL) };
         static DRAIN: Cell<bool> = const { Cell::new(false) };
-        /// D1369: the ExecutorRun / ExecutorFinish calls running on this thread (`Running`).
+        /// The ExecutorRun / ExecutorFinish calls running on this thread (`Running`).
         static RUNNING: Cell<u32> = const { Cell::new(0) };
     }
 }
 
-/// D1506: the session's first desc registers the release of the desc table at its State cleanup phase.
+/// The session's first desc registers the release of the desc table at its State cleanup phase.
 fn ensure_drain() {
     if !DRAIN.replace(true) {
         mcx::register_session_cleanup_phase(mcx::SessionCleanupPhase::State, Box::new(drain_parked)); // alloc: Cold
@@ -319,11 +316,11 @@ fn ensure_drain() {
 }
 
 /// The desc table at the session's end. The descs parked portal shells hold are not dropped here: the portal manager's
-/// Portals-phase teardown releases every parked shell's desc (`release_query_desc`), while every context and the backend
-/// levels are alive, before this State-phase cleanup runs.
+/// Portals-phase teardown releases them (`release_query_desc`), while every context and the backend levels are alive,
+/// before this State-phase cleanup runs.
 fn drain_parked() {
     DRAIN.set(false);
-    // D1506: the table's own vectors, once no desc is left in it (a live one stays: its drop is the portal's)
+    // the table's own vectors, once no desc is left in it (a live one stays: its drop is the portal's)
     DESCS.with(|d| {
         let mut d = d.borrow_mut();
         if d.slots.iter().all(Option::is_none) {
@@ -343,7 +340,7 @@ fn register(qd: QueryDesc) -> PgResult<QueryDescHandle> {
         d.generation = generation;
         let mut qd = qd;
         qd.generation = generation;
-        ensure_drain(); // D1506: every session with a desc drains the table at its end
+        ensure_drain(); // every session with a desc drains the table at its end
         let boxed = Box::new(qd); // alloc: Cold
         let idx = match d.free.pop() {
             Some(i) => {
@@ -359,9 +356,9 @@ fn register(qd: QueryDesc) -> PgResult<QueryDescHandle> {
     })
 }
 
-/// D2798: `f` over a desc of ours that is inside `with_desc` now (its own run is suspended further up this thread's stack,
-/// evaluating the code that asks), read in the table borrow without `with_desc`'s re-entry claim; `None` when the desc
-/// is not in use.
+/// `f` over a desc that is inside `with_desc` now (its own run is suspended further up this thread's stack, evaluating
+/// the code that asks), read in the table borrow without `with_desc`'s re-entry claim; `None` when the desc is not in
+/// use.
 fn running<R>(h: QueryDescHandle, f: impl FnOnce(&QueryDesc) -> R) -> Option<R> {
     let (idx, generation) = decode(h);
     DESCS.with(|d| d.borrow().slots.get(idx as usize).and_then(|s| s.as_deref()).filter(|qd| qd.generation == generation && qd.in_use.get()).map(f))
@@ -437,9 +434,9 @@ fn create_query_desc(
     })
 }
 
-/// The instrumented mark on the admission (`admit::instrumented`): an EXPLAIN ANALYZE's admission takes or lowers the
-/// statement's instrumented program (its counter cells), filed beside the plain one (admit `instrumented_key`); cleared
-/// on every exit. Set only where the mark was off, so a nested admission never clears an outer one's.
+/// The instrumented mark on the admission: an EXPLAIN ANALYZE's admission takes or lowers the statement's instrumented
+/// program (its counter cells), filed beside the plain one; cleared on every exit. Set only where the mark was off, so
+/// a nested admission never clears an outer one's.
 struct Instrumenting(bool);
 
 impl Instrumenting {
@@ -456,8 +453,8 @@ impl Drop for Instrumenting {
     }
 }
 
-/// The nested mark on a start or run (`admit::nested`): set for its extent, the old value put back on every exit, an
-/// ERROR that unwinds out of it included.
+/// The nested mark on a start or run: set for its extent, the old value put back on every exit, an ERROR that unwinds
+/// out of it included.
 struct Nesting(bool);
 
 impl Nesting {
@@ -472,7 +469,7 @@ impl Drop for Nesting {
     }
 }
 
-/// The explain-only mark on the admission (`admit::explain_only`): set for the entry's admission of an EXPLAIN, cleared on every exit.
+/// The explain-only mark on the admission, cleared on every exit.
 struct ExplainOnly(bool);
 
 impl ExplainOnly {
@@ -514,18 +511,17 @@ pub fn refusal(operation: CmdType, eflags: i32, snapshot: bool, parallel_mode: b
     None
 }
 
-/// `refusal`'s scrollable cursor: a cursor road (`Road::Cursor`), the others the entry's own.
 const BACKWARD: &str = "entry: backward scan (scrollable cursor)";
 
 /// A statement started inside another: through SPI (a PL body), or on the fmgr_sql road while a served statement runs
-/// (a SQL-language body called from a hosted site: `reentry::nested`, some level runs).
+/// (a SQL-language body called from a hosted site).
 fn nested_now() -> bool {
     spi::SPI_connected() || crate::admit::reentry::nested()
 }
 
-/// D4313: a hooked ExecutorRun / ExecutorFinish's leave tap (C's PG_FINALLY in pgss_ExecutorRun, explain_ExecutorRun and
-/// their Finish twins): fired where the bracket drops it, and on every other way out too, an ERROR that unwinds out of the
-/// run (the statement memory limit's out of memory) included, or the modules' nesting level stays +1 for the session.
+/// A hooked ExecutorRun / ExecutorFinish's leave tap (C's PG_FINALLY in pgss_ExecutorRun, explain_ExecutorRun and
+/// their Finish twins): fired where the bracket drops it, an ERROR that unwinds out of the run included, or the
+/// modules' nesting level stays +1 for the session.
 struct LeaveTap(QueryDescHandle, fn(QueryDescHandle));
 
 impl Drop for LeaveTap {
@@ -534,7 +530,7 @@ impl Drop for LeaveTap {
     }
 }
 
-/// D1369: one ExecutorRun / ExecutorFinish in progress, counted while it runs (an error or unwind drops it too).
+/// One ExecutorRun / ExecutorFinish in progress, counted while it runs (an error or unwind drops it too).
 struct Running;
 
 impl Running {
@@ -550,73 +546,74 @@ impl Drop for Running {
     }
 }
 
-/// D1369: the shelf's scope (shelf.rs): a nested statement, or one started while another statement runs (a SQL-language
-/// comparator or function body a served statement calls per row). Outside it the statement is top-level and its end drains
-/// the shelf.
+/// The shelf's scope (shelf.rs): a nested statement, or one started while another statement runs (a SQL-language
+/// comparator or function body a served statement calls per row). Outside it the statement is top-level and its end
+/// drains the shelf.
 fn in_statement() -> bool {
     nested_now() || RUNNING.get() > 0
 }
 
 
-/// D2044: a portal a later FETCH can reach (`visible`, as pg_cursors lists it) starting `pstmt`: DECLARE CURSOR, a protocol
-/// portal the runner's Bind routes here, and the protocol's unnamed one, which SPI finds by the name '' (cursor_to_xml('', n)
-/// fetches n rows of it; a PL/pgSQL refcursor holding ''). The simple query's and EXECUTE's (not visible) run to their end.
+/// A portal a later FETCH can reach (`visible`, as pg_cursors lists it) starting `pstmt`: DECLARE CURSOR, a protocol
+/// portal the runner's Bind routes here, and the protocol's unnamed one, which SPI finds by the name ''
+/// (cursor_to_xml('', n); a PL/pgSQL refcursor holding ''). The simple query's and EXECUTE's (not visible) run to
+/// their end.
 fn fetch_portal(pstmt: &'static PlannedStmt<'static>) -> bool {
     let Some(portal) = pquery::ActivePortal() else { return false };
     let p = portal.borrow();
     p.visible && p.queryDesc.is_null() && !p.stmts.is_null() && pquery::stmt_list::resolve(p.stmts).first().is_some_and(|f| core::ptr::eq(f, pstmt))
 }
 
-/// `fetch_portal` at a rearm (PortalStartParked): the visible portal whose statement is `pstmt`, its query desc already
-/// the retained one.
+/// `fetch_portal` at a rearm: the visible portal whose statement is `pstmt`, its query desc already the retained one.
 fn rearmed_portal(pstmt: &'static PlannedStmt<'static>) -> bool {
     let Some(portal) = pquery::ActivePortal() else { return false };
     let p = portal.borrow();
     p.visible && !p.stmts.is_null() && pquery::stmt_list::resolve(p.stmts).first().is_some_and(|f| core::ptr::eq(f, pstmt))
 }
 
-/// A serve's `fetch_portal`: `fetch_portal`, or a counted start (`run_counted`, D2926) or a zone restart's (`zone_restart`,
-/// B2-31), each of which runs inside the portal's first ExecutorRun, where the portal already holds its query desc: it is
-/// the portal a later Execute reaches, so its runs ask for the rows each one owes (D2890's owed cap) and read no further
-/// ahead than PostgreSQL computes (a row read ahead would compare in the zone of the run before a SET TimeZone).
+/// A serve's `fetch_portal`, or a counted start or a zone restart's, each of which runs inside the portal's first
+/// ExecutorRun, where the portal already holds its query desc: it is the portal a later Execute reaches, so its runs
+/// ask for the rows each one owes and read no further ahead than PostgreSQL computes (a row read ahead would compare
+/// in the zone of the run before a SET TimeZone).
 fn reached_later(pstmt: &'static PlannedStmt<'static>) -> bool {
     fetch_portal(pstmt) || counted_start(pstmt) || zone_start(pstmt)
 }
 
-/// A named cursor's portal (`fetch_portal` with a name: DECLARE's, a PL/pgSQL cursor's, a named protocol portal) starts
-/// `pstmt`: its FETCHes take a counted part of the rows at a time (run.rs `Serve::named_cursor`).
+/// A named cursor's portal (DECLARE's, a PL/pgSQL cursor's, a named protocol portal) starts `pstmt`: its FETCHes take
+/// a counted part of the rows at a time.
 pub(crate) fn named_cursor(pstmt: &'static PlannedStmt<'static>) -> bool {
     fetch_portal(pstmt) && pquery::ActivePortal().is_some_and(|p| !p.borrow().name.is_empty())
 }
 
 leader_tls::leader_tls! {
     thread_local! {
-        /// D2926: the plan whose start `run_counted` makes again as a partial reader (its address; 0: none). Set around that
-        /// start only, so a statement the admission runs under SPI (a bind-time word over a PL function) is not read as one.
+        /// The plan whose start `run_counted` makes again as a partial reader (its address; 0: none). Set around that
+        /// start only, so a statement the admission runs under SPI (a bind-time word over a PL function) is not read
+        /// as one.
         static READ_COUNTED: Cell<usize> = const { Cell::new(0) };
-        /// D2926: that start found no partial program that serves the count (a refusal, or a program served only to a reader
-        /// that takes every row): it left the desc Created, and `run_counted` starts today's whole reader instead.
+        /// That start found no partial program that serves the count (a refusal, or a program served only to a reader
+        /// that takes every row): it left the desc Created, and `run_counted` starts the whole reader instead.
         static COUNTED_DECLINED: Cell<bool> = const { Cell::new(false) };
-        /// B2-31: the plan whose start `zone_restart` makes again with no timestamptz constant converted in the session
+        /// The plan whose start `zone_restart` makes again with no timestamptz constant converted in the session
         /// TimeZone (its address; 0: none). Set around that start only.
         static ZONE_OFF: Cell<usize> = const { Cell::new(0) };
     }
 }
 
-/// B2-31: the admission being made converts no timestamptz constant in the session TimeZone (normalize `Zone::active`,
-/// inputs/front.rs): `zone_restart`'s start, or a counted start (`run_counted`), whose rows come over several runs, each
-/// compared in the zone of the run that reads it, as PostgreSQL's cross-type compare does.
+/// The admission being made converts no timestamptz constant in the session TimeZone: `zone_restart`'s start, or a
+/// counted start, whose rows come over several runs, each compared in the zone of the run that reads it, as
+/// PostgreSQL's cross-type compare does.
 pub(crate) fn zone_off() -> bool {
     ZONE_OFF.get() != 0 || READ_COUNTED.get() != 0
 }
 
-/// B2-31: `zone_restart` is starting this plan again: its admission is neither taken from the memo nor filed under the
-/// plan key (the memo's converted program stays for the plan's whole reads in the zone it was converted in).
+/// `zone_restart` is starting this plan again: its admission is neither taken from the memo nor filed under the plan
+/// key (the memo's converted program stays for the plan's whole reads in the zone it was converted in).
 fn zone_start(pstmt: &PlannedStmt<'_>) -> bool {
     ZONE_OFF.get() == pstmt as *const PlannedStmt<'_> as usize
 }
 
-/// B2-31: `ZONE_OFF` for one start of `zone_restart`'s, put back on every way out of it.
+/// `ZONE_OFF` for one start of `zone_restart`'s, put back on every way out of it.
 struct ZoneScope(usize);
 
 impl ZoneScope {
@@ -631,38 +628,37 @@ impl Drop for ZoneScope {
     }
 }
 
-/// The root reader's kind the admission lowers for (decompose `PipelineGraph::partial`, E1 of C1 part 2): a named cursor's
-/// portal (`named_cursor`), or, D2926, the protocol's unnamed portal whose first run came under a row count (an Execute's
-/// max_rows, an SPI fetch of the portal ''), started again by `run_counted` before anything ran. Every reading of the
-/// reader kind takes this: the admission (admit/mod.rs), the memo's take (keyed.rs), the serve's per-FETCH rows.
+/// The root reader's kind the admission lowers for (decompose `PipelineGraph::partial`): a named cursor's portal, or
+/// the protocol's unnamed portal whose first run came under a row count (an Execute's max_rows, an SPI fetch of the
+/// portal ''), started again by `run_counted` before anything ran. Every reading of the reader kind takes this: the
+/// admission, the memo's take, the serve's per-FETCH rows.
 pub(crate) fn partial_reader(pstmt: &'static PlannedStmt<'static>) -> bool {
     named_cursor(pstmt) || counted_start(pstmt)
 }
 
-/// The start's reader may count the rows it takes before the program's end: a partial reader (a named cursor's portal,
-/// `run_counted`'s start) or a nested statement (an SPI fetch's count, a SQL function's lazy row). The admission's
-/// counted-pull refusals (`counted_refused`) read it. The protocol's unnamed portal and the simple query's are
-/// admitted as whole readers: an Execute's max_rows reaches their first run, where the program is started again as a
-/// partial reader or refused (`counted_partial`, `counted_whole_read`).
+/// The start's reader may count the rows it takes before the program's end: a partial reader or a nested statement (an
+/// SPI fetch's count, a SQL function's lazy row). The protocol's unnamed portal and the simple query's are admitted as
+/// whole readers: an Execute's max_rows reaches their first run, where the program is started again as a partial
+/// reader or refused (`counted_partial`, `counted_whole_read`).
 pub(crate) fn start_counts(pstmt: &'static PlannedStmt<'static>) -> bool {
     partial_reader(pstmt) || crate::admit::is_nested()
 }
 
-/// D2926: `run_counted` is starting this plan as a partial reader. Its admission neither raises a refusal (fallback off),
-/// nor memoizes one, nor files its program under the plan key (the whole reader's stays there for the uncounted runs).
+/// `run_counted` is starting this plan as a partial reader. Its admission neither raises a refusal, nor memoizes one,
+/// nor files its program under the plan key (the whole reader's stays there for the uncounted runs).
 pub(crate) fn counted_start(pstmt: &PlannedStmt<'_>) -> bool {
     READ_COUNTED.get() == pstmt as *const PlannedStmt<'_> as usize
 }
 
-/// D2926: `start_ours` under `run_counted` for this plan whose admission would not serve the count (`a`: none for a
-/// refusal; a program served only to a reader that takes every row, or one not lowered partial): true when it declines,
-/// and `run_counted` is told so.
+/// `start_ours` under `run_counted` for this plan whose admission would not serve the count (`a`: none for a refusal;
+/// a program served only to a reader that takes every row, or one not lowered partial): true when it declines, and
+/// `run_counted` is told so.
 fn counted_declines(pstmt: &'static PlannedStmt<'static>, a: Option<&crate::Admitted>) -> bool {
     counted_start(pstmt) && a.is_none_or(|a| crate::runner::whole_read(a) || !a.graph.as_ref().is_some_and(|g| g.partial)) && counted_gives_up(pstmt)
 }
 
-/// D2926: a refusal `start_ours` would raise for the partial reader's program (D2044's, D1922's, a grant, a gate):
-/// `run_counted` starts the whole reader instead, so no statement the whole reader serves is refused by the re-admission.
+/// A refusal `start_ours` would raise for the partial reader's program: `run_counted` starts the whole reader instead,
+/// so no statement the whole reader serves is refused by the re-admission.
 fn counted_gives_up(pstmt: &PlannedStmt<'_>) -> bool {
     let gives_up = counted_start(pstmt);
     if gives_up {
@@ -696,27 +692,26 @@ impl PortalKind {
     }
 }
 
-/// D3393: a start whose starter runs the desc once, forward, with count 0, to its last row, nested or not: EXPLAIN
-/// ANALYZE's own run (ExplainOnePlan marks it EXEC_FLAG_RUN_WHOLE; a PL/pgSQL wrapper's `FOR ln IN EXECUTE 'explain
-/// (analyze) ..'` nests it) and a completion run's dest (CREATE TABLE AS, COPY (query) TO, REFRESH MATERIALIZED VIEW:
-/// complete.rs, contract C7). Its reader takes every row whatever reads the EXPLAIN's or the utility's own output.
+/// A start whose starter runs the desc once, forward, with count 0, to its last row, nested or not: EXPLAIN ANALYZE's
+/// own run (EXEC_FLAG_RUN_WHOLE; a PL/pgSQL wrapper's `FOR ln IN EXECUTE 'explain (analyze) ..'` nests it) and a
+/// completion run's dest (CREATE TABLE AS, COPY (query) TO, REFRESH MATERIALIZED VIEW). Its reader takes every row
+/// whatever reads the EXPLAIN's or the utility's own output.
 fn runs_whole(dest: CommandDest, eflags: i32) -> bool {
     eflags & EXEC_FLAG_RUN_WHOLE != 0 || matches!(dest, CommandDest::IntoRel | CommandDest::CopyOut | CommandDest::TransientRel)
 }
 
-/// D3377: a reader with receiver `dest` whose row count shows only at its run: a SQL function's (lazy or not), or any
+/// A reader with receiver `dest` whose row count shows only at its run: a SQL function's (lazy or not), or any
 /// statement under SPI.
 fn counted_later(dest: CommandDest) -> bool {
     dest == CommandDest::SqlFunction || crate::admit::is_nested()
 }
 
-/// D1922: a program served only to a reader that takes every row (`runner::whole_read`), started by one that may stop
-/// early, raises by this name (as D2044's).
+/// What a program served only to a reader that takes every row raises when one that may stop early starts it.
 pub const WHOLE_READ: &str = "a program served only to a reader that takes every row (its first row waits on a run PostgreSQL makes as it hands rows on), started by a reader that may stop early: a named cursor's FETCH or a SQL function's lazy row (D1922)";
 
-/// The portal-kind check every road makes (`start_ours` after D2044's, `revive`): a program a family marked for a reader
-/// this portal is not raises by the family's name. The portal is read only when a mark is set; a family that needs
-/// another reading (D2316 a stop, D2647 a rewind) adds its mark's arm here.
+/// The portal-kind check every road makes: a program a family marked for a reader this portal is not raises by the
+/// family's name. The portal is read only when a mark is set; a family that needs another reading adds its mark's arm
+/// here.
 fn portal_refusal(a: &crate::Admitted, pstmt: &'static PlannedStmt<'static>, dest: CommandDest, eflags: i32) -> Option<&'static str> {
     let (whole, rewind) = (crate::runner::whole_read(a), rewind_reruns(a));
     if !whole && !rewind {
@@ -726,53 +721,50 @@ fn portal_refusal(a: &crate::Admitted, pstmt: &'static PlannedStmt<'static>, des
     if whole && kind.partial {
         return Some(WHOLE_READ);
     }
-    // D2651: a SCROLL portal's rewind (EXEC_FLAG_REWIND) runs the executor again unless the portal's store replays it:
-    // a plan C materializes (D1406) or, for the plans this entry serves, one whose rewind makes no visible call (the
-    // KEPT road, `cursor_plan_rewind_replays` below)
-    // D2701: or one whose rewind keeps the live execution and runs only the emit again (run.rs `soft_rewind`)
+    // a SCROLL portal's rewind runs the executor again unless the portal's store replays it (a plan C materializes, or
+    // one whose rewind makes no visible call, `cursor_plan_rewind_replays` below), or its rewind keeps the live
+    // execution and runs only the emit again (run.rs `soft_rewind`)
     (rewind && kind.scroll && !rewind_replays(pstmt) && !rewind_kept_replays(pstmt) && !run::soft_rewind(a)).then_some(REWIND_KEPT)
 }
 
-/// D2651: a SCROLL portal whose rewind would call a VOLATILE function again where PostgreSQL's rescan keeps its result
-/// (lowerv4 effects/visible.rs `rewind_visible`: a randomAccess Sort's, a kept hash table's or a FunctionScan's stored
-/// input) raises by this name (as D2044's).
+/// What a SCROLL portal raises whose rewind would call a VOLATILE function again where PostgreSQL's rescan keeps its
+/// result (lowerv4 effects/visible.rs `rewind_visible`: a randomAccess Sort's, a kept hash table's or a FunctionScan's
+/// stored input).
 pub const REWIND_KEPT: &str = "a SCROLL cursor whose rewind would call a VOLATILE function again where PostgreSQL keeps its result (a sorted, hashed or stored input: D2651)";
 
-/// D2651: lowering marked the main program or an arm `rewind_reruns` (V4Descs). A graph's InitPlans run once per
-/// execution (`keys_done`), so their programs are not read.
+/// Lowering marked the main program or an arm `rewind_reruns`. A graph's InitPlans run once per execution, so their
+/// programs are not read.
 fn rewind_reruns(a: &crate::Admitted) -> bool {
     let marked = |p: &gravity_program::Program| p.v4.as_ref().is_some_and(|d| d.rewind_reruns);
     marked(&a.program) || a.graph.as_ref().is_some_and(|g| g.arms.iter().any(|x| marked(&x.program)))
 }
 
-/// D2651: the portal's store replays a rewind of `pstmt` (C's planner put a Material over it: D1406), so the executor is
-/// never rewound.
+/// The portal's store replays a rewind of `pstmt` (C's planner put a Material over it), so the executor is never
+/// rewound.
 fn rewind_replays(pstmt: &PlannedStmt<'_>) -> bool {
     es::cursor_plan_rewind_replays::is_installed() && es::cursor_plan_rewind_replays::call(pstmt)
 }
 
-/// D2678 (D1922's open sub-case): a program served only to a reader that takes every row, its first run under a row
-/// count: the protocol's unnamed portal under a bounded Execute (max_rows reaches ExecutorRun, after the start
-/// `portal_refusal` read; the runner's Bind leaves such a program to this seam) or an SPI fetch of that portal by the name
-/// ''. PostgreSQL suspends the portal at the count-th row, its join run only as far as those rows needed. The statement
-/// raises by this name (as WHOLE_READ's).
+/// What a program served only to a reader that takes every row raises when its first run comes under a row count: the
+/// protocol's unnamed portal under a bounded Execute (max_rows reaches ExecutorRun, after the start `portal_refusal`
+/// read) or an SPI fetch of that portal by the name ''. PostgreSQL suspends the portal at the count-th row, its join
+/// run only as far as those rows needed.
 pub const WHOLE_READ_COUNTED: &str = "a program served only to a reader that takes every row (its first row waits on a run PostgreSQL makes as it hands rows on), run first under a row count: an Execute's max_rows on the protocol's portal, where PostgreSQL suspends the portal (D2678)";
 
-/// D2678: a SELECT's whole-read program (`runner::whole_read`) at its first run under a count, before anything ran: no
-/// run open, no row, its receiver not started (a plan-order rerun's is: `QueryDesc::started`).
+/// A SELECT's whole-read program at its first run under a count, before anything ran: no run open, no row, its
+/// receiver not started (a plan-order rerun's is: `QueryDesc::started`).
 fn counted_whole_read(qd: &QueryDesc, count: u64) -> bool {
     let Some(s) = qd.serve.as_ref() else { return false };
     count > 0 && !qd.started && s.cmd == gravity_program::Cmd::Select && !s.run.is_open() && !s.done && s.rows == 0 && s.sent == 0 && !s.completion && !s.fill_rows && qd.ident.is_none() && qd.prune.is_none() && crate::runner::whole_read(&s.a)
 }
 
-/// D2926: the protocol's unnamed portal (or an SPI fetch of the portal '') at its first run under a row count, before
-/// anything ran (`counted_whole_read`'s state), over a program the admission lowered for a reader that takes every row
-/// (not partial): its group, Unique and merge breaks read their whole input before the first row, where PostgreSQL
-/// suspends the portal after `count` rows. `run_counted` starts it again as a partial reader. A named cursor's program
-/// is partial from its start (E1). D3377: a whole-read program (`runner::whole_read`) is started again too, before
-/// D2678's refusal, by that portal or by a reader whose count shows only at its run (`counted_later`: a SQL function's
-/// lazy row, an SPI execute's count), so a partial program that streams the rows the count owes (a drain's exact form:
-/// lowerv4 spool_admit.rs `drain_exact`) serves it; one that is whole-read too declines, and the refusal stands.
+/// The protocol's unnamed portal (or an SPI fetch of the portal '') at its first run under a row count, before
+/// anything ran, over a program the admission lowered for a reader that takes every row: its group, Unique and merge
+/// breaks read their whole input before the first row, where PostgreSQL suspends the portal after `count` rows.
+/// `run_counted` starts it again as a partial reader. A whole-read program is started again too, by that portal or by
+/// a reader whose count shows only at its run (`counted_later`), so that a partial program that streams the rows the
+/// count owes (lowerv4 spool_admit.rs `drain_exact`) serves it; one that is whole-read too declines, and the refusal
+/// stands.
 fn counted_partial(qd: &QueryDesc, count: u64) -> bool {
     let Some(s) = qd.serve.as_ref() else { return false };
     let whole = crate::runner::whole_read(&s.a);
@@ -782,15 +774,13 @@ fn counted_partial(qd: &QueryDesc, count: u64) -> bool {
         && (whole || gravity_decompose::facts::stream::partial_stops(qd.plannedstmt()))
 }
 
-/// D3377: the desc serves a whole-read program (`runner::whole_read`): `counted_partial` starts it again before D2678's
-/// refusal is read.
+/// The desc serves a whole-read program: `counted_partial` starts it again before the refusal is read.
 fn whole_serve(qd: &QueryDesc) -> bool {
     qd.serve.as_ref().is_some_and(|s| crate::runner::whole_read(&s.a))
 }
 
-/// D2926: `counted_partial`'s serve released before its first run (nothing ran, no row sent, the receiver not started),
-/// the desc back to Created for `run_counted`'s start; its eflags.
-/// D3620: out of line, so `run_entry`'s frame (on every nested statement's stack path) does not hold its locals.
+/// `counted_partial`'s serve released before its first run, the desc back to Created for `run_counted`'s start; its
+/// eflags. Out of line, so that `run_entry`'s frame, on every nested statement's stack path, does not hold its locals.
 #[inline(never)]
 fn release_for_counted(qd: &mut QueryDesc) -> PgResult<i32> {
     qd.counted = true;
@@ -803,9 +793,8 @@ fn release_for_counted(qd: &mut QueryDesc) -> PgResult<i32> {
     Ok(qd.eflags)
 }
 
-/// B2-31: `zone_runs`' serve released before its first run (nothing ran, no row sent, the receiver not started), the desc
-/// back to Created for `zone_restart`'s start; its eflags.
-/// D3620: out of line, so `run_entry`'s frame (on every nested statement's stack path) does not hold its locals.
+/// `zone_runs`' serve released before its first run, the desc back to Created for `zone_restart`'s start; its eflags.
+/// Out of line, as `counted_partial`'s.
 #[inline(never)]
 fn release_for_zone(qd: &mut QueryDesc) -> PgResult<i32> {
     qd.zoned = true;
@@ -818,18 +807,17 @@ fn release_for_zone(qd: &mut QueryDesc) -> PgResult<i32> {
     Ok(qd.eflags)
 }
 
-/// B2-31: the statement started again with no timestamptz constant converted in the session TimeZone (`ZONE_OFF`), then
-/// run: each run compares its rows in its own zone. Its later runs (a counted portal's D2926 start among them) go as any
-/// served statement's.
+/// The statement started again with no timestamptz constant converted in the session TimeZone (`ZONE_OFF`), then run:
+/// each run compares its rows in its own zone. Its later runs go as any served statement's.
 fn zone_restart(h: QueryDescHandle, eflags: i32, direction: ScanDirection, count: u64, dest: &mut DestReceiver<'_>) -> PgResult<()> {
     executor_start(h, eflags)?;
     executor_run(h, direction, count, dest)
 }
 
-/// D2926: the statement started again as a partial reader (`READ_COUNTED`: E1's stop roads, each run asking for the rows
-/// it owes, as a named cursor's FETCH n), then run under `count`; later runs (the next Execute's max_rows, 0 for the rest)
-/// resume it as a named cursor's later FETCHes do. Never worse than before: when no partial program serves the count
-/// (`COUNTED_DECLINED`), the start is today's whole reader again (its program from the memo) and the run is as before.
+/// The statement started again as a partial reader (`READ_COUNTED`: each run asks for the rows it owes, as a named
+/// cursor's FETCH n), then run under `count`; later runs resume it as a named cursor's later FETCHes do. When no
+/// partial program serves the count (`COUNTED_DECLINED`), the start is the whole reader again (its program from the
+/// memo).
 fn run_counted(h: QueryDescHandle, eflags: i32, direction: ScanDirection, count: u64, dest: &mut DestReceiver<'_>) -> PgResult<()> {
     let pstmt = with_desc(h, |qd| qd.plannedstmt());
     let declined = {
@@ -843,8 +831,8 @@ fn run_counted(h: QueryDescHandle, eflags: i32, direction: ScanDirection, count:
     run_entry(h, direction, count, dest)
 }
 
-/// D2926: `READ_COUNTED` and `COUNTED_DECLINED` for one start of `run_counted`'s, put back as they were on every way out of
-/// it (its end, an error, a cancel's error, an unwind), so no later start reads its plan as a counted one.
+/// `READ_COUNTED` and `COUNTED_DECLINED` for one start of `run_counted`'s, put back as they were on every way out of
+/// it, so no later start reads its plan as a counted one.
 struct CountedScope(usize, bool);
 
 impl CountedScope {
@@ -865,9 +853,8 @@ impl Drop for CountedScope {
     }
 }
 
-/// D2926: a top-level start (no run in progress, not nested) that finds `READ_COUNTED` set met a `CountedScope` that
-/// outlived its start: cleared, with a WARNING, so the statement starts as its own reader (the witness's simple-protocol
-/// statements after each exit of a counted start would show it).
+/// A top-level start that finds `READ_COUNTED` set met a `CountedScope` that outlived its start: cleared, with a
+/// WARNING, so the statement starts as its own reader.
 fn counted_leak_check() {
     if READ_COUNTED.get() == 0 || RUNNING.get() > 0 || nested_now() {
         return;
@@ -879,39 +866,36 @@ fn counted_leak_check() {
     elog::emit_error_report_for(&e);
 }
 
-/// B2-31: a SELECT holding a timestamptz constant converted in the session TimeZone (normalize retype) at its first run,
-/// before anything ran, when its rows may come over several runs or the zone moved since its admission
-/// (`run::Serve::zone_elsewhere`): a named cursor's FETCH, the protocol's unnamed portal under an Execute's max_rows or an
-/// SPI fetch's count (the runner's Bind leaves a zoned admission to this seam: max_rows comes after it), or a first run
-/// after a SET TimeZone. PostgreSQL compares each row in the zone of the run that reads it: the serve is released and the
-/// statement started again with no constant converted (`zone_restart`), its compares cross-type as PostgreSQL planned them.
-/// Read on `counted_whole_read`'s first-run state, once per desc (a restart that converted again meets run.rs's
+/// A SELECT holding a timestamptz constant converted in the session TimeZone at its first run, before anything ran,
+/// when its rows may come over several runs or the zone moved since its admission: a named cursor's FETCH, the
+/// protocol's unnamed portal under an Execute's max_rows or an SPI fetch's count, or a first run after a SET TimeZone.
+/// PostgreSQL compares each row in the zone of the run that reads it: the serve is released and the statement started
+/// again with no constant converted (`zone_restart`). Once per desc (a restart that converted again meets run.rs's
 /// ZONE_REFUSAL).
 fn zone_runs(qd: &QueryDesc, count: u64) -> bool {
     let Some(s) = qd.serve.as_ref() else { return false };
     !qd.zoned && !qd.started && s.cmd == gravity_program::Cmd::Select && !s.run.is_open() && s.rows == 0 && s.sent == 0 && !s.completion && !s.fill_rows && qd.ident.is_none() && qd.prune.is_none() && s.zone_elsewhere(count)
 }
 
-/// D2651 (the KEPT road): a rewind of `pstmt` makes no visible call (lowerv4 effects `rewind_quiet`: PostgreSQL's rescan
-/// re-evaluates only a quiet chain of Limit / Result / SubqueryScan / Append / scans over what its Sort, Material,
-/// FunctionScan, CteScan and InitPlans keep), so replaying the portal's store equals the rescan.
+/// A rewind of `pstmt` makes no visible call (lowerv4 effects `rewind_quiet`: PostgreSQL's rescan re-evaluates only a
+/// quiet chain of Limit / Result / SubqueryScan / Append / scans over what its Sort, Material, FunctionScan, CteScan
+/// and InitPlans keep), so replaying the portal's store equals the rescan.
 fn rewind_kept_replays(pstmt: &PlannedStmt<'_>) -> bool {
     gravity_lowerv4::effects::visible::rewind_quiet(pstmt, &gravity_expr::PgCatalog)
 }
 
-/// D3509 (Workers IO sig-4c3f50662a3c): PostgreSQL's rescan of `pstmt` reads again what its Sort, Material, FunctionScan or
-/// CteScan keeps through a chain of IMMUTABLE expressions (lowerv4 effects `rewind_keeps`), so it returns the rows the
-/// portal's store holds, where the served program's re-run may order a sort's ties another way or compute a STABLE value
-/// again under a changed setting.
+/// PostgreSQL's rescan of `pstmt` reads again what its Sort, Material, FunctionScan or CteScan keeps through a chain
+/// of IMMUTABLE expressions (lowerv4 effects `rewind_keeps`), so it returns the rows the portal's store holds, where
+/// the served program's re-run may order a sort's ties another way or compute a STABLE value again under a changed
+/// setting.
 fn rewind_kept_rows(pstmt: &PlannedStmt<'_>) -> bool {
     gravity_lowerv4::effects::visible::rewind_keeps(pstmt, &gravity_expr::PgCatalog)
 }
 
-/// D2651 (the KEPT road), the wrap of pquery's replay question at a SCROLL portal's rewind (DoPortalRewind, with the
-/// portal active): a portal this entry serves with a program marked `rewind_reruns` replays its store when the plan's
-/// rewind is quiet (`rewind_kept_replays`), as D2651's arm assumed when it kept the portal served; any portal it serves
-/// replays its store when the plan's rewind reads kept rows again (`rewind_kept_rows`). Every other portal keeps
-/// execmain's answer over the plan (D1406).
+/// The wrap of pquery's replay question at a SCROLL portal's rewind (DoPortalRewind, with the portal active): a portal
+/// this entry serves with a program marked `rewind_reruns` replays its store when the plan's rewind is quiet
+/// (`rewind_kept_replays`); any portal it serves replays its store when the plan's rewind reads kept rows again
+/// (`rewind_kept_rows`). Every other portal keeps execmain's answer over the plan.
 fn cursor_plan_rewind_replays(pstmt: &PlannedStmt<'_>) -> bool {
     (prev().cursor_plan_rewind_replays)(pstmt)
         || pquery::ActivePortal().is_some_and(|p| {
@@ -920,16 +904,16 @@ fn cursor_plan_rewind_replays(pstmt: &PlannedStmt<'_>) -> bool {
         })
 }
 
-/// D3719: a SCROLL cursor with no row marks whose plan C's planner tops with Material, as the plan cannot scan backward
-/// (planner.c:444-451; execmain's `cursor_plan_rewind_replays`). execCurrentOf's search_plan_tree does not look through
-/// that Material, so PG finds no scan: the cursor is not a simply updatable scan of any table (24000). pgrust's plan has
-/// no Material (the portal's store plays it), so its scan would read as reachable.
+/// A SCROLL cursor with no row marks whose plan C's planner tops with Material, as the plan cannot scan backward
+/// (planner.c:444-451). execCurrentOf's search_plan_tree does not look through that Material, so PostgreSQL finds no
+/// scan: the cursor is not a simply updatable scan of any table (24000). pgrust's plan has no Material (the portal's
+/// store plays it), so its scan would read as reachable.
 fn materialized(portal: &types_portal::Portal<'static>, pstmt: &PlannedStmt<'_>) -> bool {
     portal.borrow().cursorOptions & CURSOR_OPT_SCROLL != 0 && pstmt.rowMarks.is_nil() && (prev().cursor_plan_rewind_replays)(pstmt)
 }
 
-/// D2651: handle `h` names a desc of ours that serves a program (`marked`: one marked `rewind_reruns`), read without
-/// taking it.
+/// Handle `h` names a desc of ours that serves a program (`marked`: one marked `rewind_reruns`), read without taking
+/// it.
 fn serving(h: QueryDescHandle, marked: bool) -> bool {
     if !is_ours(h) {
         return false;
@@ -947,13 +931,14 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     if !is_ours(h) {
         return Err(foreign_error(h));
     }
-    // D3198: C's ExecutorStart_hook runs before standard_ExecutorStart, so a consumer's instrument options (auto_explain's
-    // log_analyze) reach the admission and choose its instrumented program. Once per execution: later starts repeat it.
+    // C's ExecutorStart_hook runs before standard_ExecutorStart, so a consumer's instrument options (auto_explain's
+    // log_analyze) reach the admission and choose its instrumented program. Once per execution: later starts repeat
+    // it.
     if with_desc(h, |qd| qd.state == State::Created && !core::mem::replace(&mut qd.hooked, true)) {
         es::tap_executor_start::call_if(|f| f(h));
     }
-    // B2-31: every start of a desc `zone_restart` started again converts nothing in the session TimeZone: its own, a
-    // counted start's and the whole reader's after a declined one (`run_counted`), a plan-order start
+    // every start of a desc `zone_restart` started again converts nothing in the session TimeZone: its own, a counted
+    // start's and the whole reader's after a declined one, a plan-order start
     let _zone = with_desc(h, |qd| qd.zoned.then(|| ZoneScope::enter(qd.plannedstmt() as *const PlannedStmt<'static> as usize)));
     let _nested = Nesting::enter(nested_now());
     let r = start_ours(h, eflags);
@@ -961,11 +946,11 @@ fn executor_start(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     with_desc(h, |qd| rows::started(qd, eflags, r))
 }
 
-/// D421 / D2281: the identity copy of `pstmt` (its root emitting the capturable scan's row identity), in the desc's
-/// identity root. D2710: the plan-order start of a re-run (`recheck`) copies into the root the first start made, so that
-/// start's copy stays valid until free. D3865 L5: the root an identity admission shares (`Admitted::ident`: filed back in
-/// the memo at the re-run's release, taken again by the next call) takes no second copy, or every re-run would grow it while
-/// the memo keeps it: the plan-order start copies into a root of its own, and the desc holds the first until free.
+/// The identity copy of `pstmt` (its root emitting the capturable scan's row identity), in the desc's identity root.
+/// The plan-order start of a re-run (`recheck`) copies into the root the first start made, so that start's copy stays
+/// valid until free. The root an identity admission shares (`Admitted::ident`) takes no second copy, or every re-run
+/// would grow it while the memo keeps it: the plan-order start copies into a root of its own, and the desc holds the
+/// first until free.
 fn identity_copy(qd: &mut QueryDesc, pstmt: &'static PlannedStmt<'static>) -> PgResult<&'static PlannedStmt<'static>> {
     let fresh = || Rc::new(gravity_driver::mem::root::Root::new("GravityEntryIdentity"));
     let ctx = match qd.ident.take() {
@@ -982,8 +967,8 @@ fn identity_copy(qd: &mut QueryDesc, pstmt: &'static PlannedStmt<'static>) -> Pg
 }
 
 fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
-    // D3360: ExecInitNode's check: each statement nested in a served one's call takes a level and a stack frame chain, so
-    // a recursion ends in PostgreSQL's 54001 here, at any depth
+    // ExecInitNode's check: each statement nested in a served one's call takes a level and a stack frame chain, so a
+    // recursion ends in PostgreSQL's 54001 here, at any depth
     stack_depth_core::check_stack_depth()?;
     with_desc(h, |qd| {
         qd.eflags = eflags;
@@ -991,17 +976,17 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             return explain::start(qd, eflags);
         }
         let pstmt = qd.plannedstmt();
-        // D3361: a crosscheck snapshot (an RI action under a transaction snapshot) is served: the run hands it to the write
-        // hosts (run.rs `executor_run`), which pass it to heap_update / heap_delete as nodeModifyTable.c does
+        // a crosscheck snapshot (an RI action under a transaction snapshot) is served: the run hands it to the write
+        // hosts, which pass it to heap_update / heap_delete as nodeModifyTable.c does
         if let Some(why) = refusal(pstmt.commandType, eflags, qd.snapshot.is_some(), xact::IsInParallelMode()) {
             return Err(removed(if why == BACKWARD { Road::Cursor } else { Road::Entry }, why));
         }
-        // D2834: a PL list that leaves a slot to evaluation time (plpgsql's speculative fetch: a field of an unassigned record or
-        // one its record lacks, a field whose type changed since planning) is served: the admission keys the slots apart
-        // (admit `deferred_ids`) and its program fetches each where it evaluates it, as ExecEvalParamExtern's paramFetch does
-        // (gravity_expr emit/host.rs `param_deferred`); a reader that would take one ahead of evaluation refuses by name
-        // (gravity_lower `DEFERRED_AHEAD`)
-        // D421 / D2281: a CURRENT-OF-eligible cursor is served over the plan copy that emits its row identity
+        // A PL list that leaves a slot to evaluation time (plpgsql's speculative fetch: a field of an unassigned
+        // record or one its record lacks, a field whose type changed since planning) is served: the admission keys the
+        // slots apart (admit `deferred_ids`) and its program fetches each where it evaluates it, as
+        // ExecEvalParamExtern's paramFetch does; a reader that would take one ahead of evaluation refuses by name
+        // (gravity_lower `DEFERRED_AHEAD`). A CURRENT-OF-eligible cursor is served over the plan copy that emits its
+        // row identity
         let orig = pstmt;
         let identity = match current_of::cursor(pstmt) {
             current_of::Cursor::Plain => false,
@@ -1009,41 +994,39 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             current_of::Cursor::Identity => true,
         };
         let completion = complete::eligible(qd.dest, eflags);
-        // EXPLAIN ANALYZE (docs/gravity/entry.md §4): the statement's instrumented program (its counter cells; the
-        // program caches' take and file under its own key, never the plain program's plan memo) on the plain road (the
-        // plain width, the completion driver for a whole read), its run recorded for the printer (`Serve::report`,
-        // instrument.rs); never a shelved serve's revival
+        // EXPLAIN ANALYZE: the statement's instrumented program (the program caches' take and file under its own key,
+        // never the plain program's plan memo) at the plain width, its run recorded for the printer (`Serve::report`);
+        // never a shelved serve's revival
         let analyze = qd.instrument_options != 0;
-        // v5 errorhold: the plan-order admission (every licence denied) neither takes nor files a program or a refusal
+        // the plan-order admission (every licence denied) neither takes nor files a program or a refusal
         let plan_order = gravity_decompose::effects::unscaling();
-        // D2926: never under `run_counted` (its ExecutorRun is in progress): the shelf holds a nested statement's serve
-        // B2-31: `zone_restart`'s start (no constant converted in the session TimeZone): no memo take or filing, as `counting`
-        // An identity start is neither (its plan copy is never the plan either restarts)
+        // never under `run_counted` (its ExecutorRun is in progress): the shelf holds a nested statement's serve.
+        // `zone_restart`'s start: no memo take or filing, as `counting`. An identity start is neither (its plan copy
+        // is never the plan either restarts)
         let counting = !identity && counted_start(pstmt);
         let zoning = !identity && zone_start(pstmt);
-        // W9 PERF D1559 S2: the kept road: a nested statement's start the shelf (a shelved serve for the plan's key) and the
-        // plan memo serve. D3865 L5: an identity start's too (a PL/pgSQL FOR-IN's or OPEN's portal, called per row), under
-        // the plan's identity key (`entry_key_as`): its admission holds its copy (`Admitted::ident`), so a start the shelf or
-        // the memo serves makes none, and this start copies only after their look
+        // the kept road: a nested statement's start the shelf (a shelved serve for the plan's key) and the plan memo
+        // serve. An identity start's too (a PL/pgSQL FOR-IN's or OPEN's portal, called per row), under the plan's
+        // identity key: its admission holds its copy, so a start the shelf or the memo serves makes none, and this
+        // start copies only after their look
         let kept_road = !analyze && !completion && in_statement() && !plan_order && !counting && !zoning;
-        // D4451: off the kept road too, a start of a cached plan (SQL EXECUTE's portal, a generated name a cursor could
-        // take) takes the admission the memo filed under the plan's identity key before any plan copy, and files its own
+        // off the kept road too, a start of a cached plan (SQL EXECUTE's portal, a generated name a cursor could take)
+        // takes the admission the memo filed under the plan's identity key before any plan copy, and files its own
         let ident_memo = identity && !analyze && !completion && !plan_order && !counting && !zoning;
         let mut ident = match identity && !ident_memo {
             true => Some(identity_copy(qd, orig)?),
             false => None,
         };
         let pstmt = ident.unwrap_or(orig);
-        // C5b: a named cursor with row marks over a plan that prunes at start keeps PG's es_unpruned_relids, which its
-        // WHERE CURRENT OF reads es_rowmarks by (the pruned leaves' marks are not there)
+        // a named cursor with row marks over a plan that prunes at start keeps PostgreSQL's es_unpruned_relids, which
+        // its WHERE CURRENT OF reads es_rowmarks by (the pruned leaves' marks are not there)
         qd.unpruned = match !pstmt.rowMarks.is_nil() && !pstmt.partPruneInfos.is_nil() && named_cursor(qd.plannedstmt()) {
             true => Some(crate::ops::append::prune::initial_results(qd.plannedstmt(), qd.params)?.unpruned.into_boxed_slice()), // alloc: Cold
             false => None,
         };
-        // D3381: EXPLAIN ANALYZE of a write with triggers: PostgreSQL prints a line per trigger with its calls (and time),
-        // which the statement level's counters keep (trigger crate `instr`, opened after the AFTER trigger query bracket
-        // below); a write whose lines name relations the served write does not track (a partitioned one's, one relation's
-        // per write) is refused (0A000)
+        // EXPLAIN ANALYZE of a write with triggers: PostgreSQL prints a line per trigger with its calls (and time),
+        // which the statement level's counters keep; a write whose lines name relations the served write does not
+        // track (a partitioned one's, one relation's per write) is refused (0A000)
         let trig_report = match qd.instrument_options != 0 {
             true => match crate::ops::modifytable::after_query::trigger_report(pstmt, qd.instrument_options)? {
                 crate::ops::modifytable::after_query::TriggerReport::Refuse(why) => return Err(removed(Road::ExplainAnalyze, why)),
@@ -1052,9 +1035,9 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             },
             false => None,
         };
-        // EXPLAIN ANALYZE of run-time pruning: the prune getters answer PostgreSQL's initial pruning over this execution's
-        // parameters (entry.md §4), pinned for the run's own pruning to check against (`prune::pin`; `finish_pin`, keyed by
-        // the desc's own plan: never an identity copy, which only an uninstrumented scroll cursor takes)
+        // EXPLAIN ANALYZE of run-time pruning: the prune getters answer PostgreSQL's initial pruning over this
+        // execution's parameters, pinned for the run's own pruning to check against (`finish_pin`), keyed by the
+        // desc's own plan: never an identity copy, which only an uninstrumented scroll cursor takes
         qd.prune = match qd.instrument_options != 0 && !identity && pstmt.partPruneInfos.iter().next().is_some() {
             true => Some(Box::new(crate::ops::append::prune::initial_results(pstmt, qd.params)?)), // alloc: Cold
             false => None,
@@ -1062,9 +1045,9 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         let pinned = qd.prune.as_deref().map(|p| crate::ops::append::prune::pin(pstmt, p));
         let params = qd.params;
         let cplan = qd.cplan;
-        // W9 PERF D1559 S2: a nested statement's shelved serve for this plan's key (shelf.rs), revived instead of an
-        // admission and a Serve built. D3865 L5: an identity start's under the identity key; on a miss, the memo's identity
-        // admission is taken here, before this start copies the plan
+        // a nested statement's shelved serve for this plan's key, revived instead of an admission and a Serve built.
+        // An identity start's under the identity key; on a miss, the memo's identity admission is taken here, before
+        // this start copies the plan
         let mut taken = None;
         if kept_road {
             let (mut home, mut amcx) = (0, None);
@@ -1092,7 +1075,7 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                 taken = memo?.map(|t| (t, depth));
             }
         }
-        // D4451: a top-level identity start's memo take (the kept road's is above)
+        // a top-level identity start's memo take (the kept road's is above)
         if ident_memo && !kept_road {
             if let Ok(Some(memo)) = crate::admit::reentry::enter(Some(crate::admit::reentry::built), None, false, |b, depth| keyed::take(b, cplan, orig, params, true).map(|t| t.map(|t| (t, depth)))) {
                 taken = memo?;
@@ -1108,7 +1091,7 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                 return Err(crate::runner::refused(&why));
             }
         }
-        // D3865 L5: a kept-road identity start's copy: the memo's admission's own (`keyed::take` checked it holds one), else
+        // a kept-road identity start's copy: the memo's admission's own (`keyed::take` checked it holds one), else
         // made now
         if identity && ident.is_none() {
             ident = Some(match &taken {
@@ -1120,13 +1103,13 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             });
         }
         let pstmt = ident.unwrap_or(orig);
-        // D2798: an identity copy whose plan calls user code publishes each row before its quals (lowerv4 frame/publish.rs):
+        // an identity copy whose plan calls user code publishes each row before its quals (lowerv4 frame/publish.rs):
         // that code may say WHERE CURRENT OF this cursor while the run evaluates it
         let publish = run::Publishing::mark(ident.is_some() && !qd.plannedstmt().invalItems.is_nil());
         let (mut home, mut amcx) = (0, None);
         let (t_admit, mut memo) = (analyze.then(gravity_driver::entry::record::now_ns), false);
-        // an EXPLAIN ANALYZE admits the instrumented program; one its lowering refuses runs the plain
-        // program, its nodes below the root not counted
+        // an EXPLAIN ANALYZE admits the instrumented program; one its lowering refuses runs the plain program, its
+        // nodes below the root not counted
         let keep = |b: &mut crate::Backend, r: &PgResult<Option<crate::Admitted>>| {
             let key = crate::runner::entry_key_as(cplan, orig, identity);
             match r {
@@ -1139,15 +1122,15 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             let _mark = Instrumenting::mark(inst);
             crate::admit::reentry::enter(Some(crate::admit::reentry::built), None, false, |b, depth| -> PgResult<Result<(Box<crate::Admitted>, Option<gravity_program::PlanKey>), String>> {
                 (home, amcx) = (depth, Some(b.admit_mcx()));
-                // D3865 L5: the memo's identity admission the shelf's look took, at this level (nothing ran between)
+                // the memo's identity admission the shelf's look took, at this level (nothing ran between)
                 if let Some(((key, a), at)) = taken.take() {
                     debug_assert_eq!(at, depth, "the identity admission's level");
                     memo = true;
                     return Ok(Ok((a, Some(key))));
                 }
                 let stack0 = stack_depth_core::exceeded_count();
-                // the identity copy is never filed or taken under the statement's plan key, nor is the plan-order program;
-                // D3865 L5, D4451: an identity admission is filed under the plan's identity key
+                // the identity copy is never filed or taken under the statement's plan key, nor is the plan-order
+                // program; an identity admission is filed under the plan's identity key
                 if ident.is_some() || plan_order {
                     if let Some(why) = held(b, qd) {
                         return Ok(Err(why));
@@ -1156,7 +1139,7 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                         true => crate::runner::entry_key_as(cplan, orig, true),
                         false => None,
                     };
-                    // C3 S4c: a top-level one records what it reads (the memo's take checks them)
+                    // a top-level one records what it reads (the memo's take checks them)
                     let got = crate::admit::by_rows(!counting && !zoning && !plan_order && rows::may(qd, eflags), || match key.is_some() && !kept_road {
                         true => crate::runner::admit_unkeyed(b, pstmt, params, completion, false),
                         false => crate::admit::unfiled(|| crate::runner::admit_unkeyed(b, pstmt, params, completion, false)),
@@ -1177,14 +1160,14 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                 if let Some(why) = held(b, qd) {
                     return Ok(Err(why));
                 }
-                // D2908: the refusal this plan met at an earlier execution is the statement's error again, without a second
+                // the refusal this plan met at an earlier execution is the statement's error again, without a second
                 // lowering
                 if !counting && !zoning {
                     if let Some(e) = crate::runner::held_refusal(b, cplan, pstmt) {
                         return Err(e);
                     }
                 }
-                // C3 S4c: a plan without a plan key is filed nowhere, served or refused: its admission records no reads
+                // a plan without a plan key is filed nowhere, served or refused: its admission records no reads
                 let rows = !counting && !zoning && rows::may(qd, eflags);
                 let admitted = crate::admit::by_rows(rows, || match keyed::key_of(cplan, pstmt) {
                     Some(_) => crate::runner::admit_unkeyed(b, pstmt, params, completion, false),
@@ -1195,7 +1178,8 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                     keep(b, &admitted);
                 }
                 if let Err(e) = &admitted {
-                    // the memo's refusals are the plain program's: an instrumented lowering's refusal is not remembered
+                    // the memo's refusals are the plain program's: an instrumented lowering's refusal is not
+                    // remembered
                     if let Some(why) = crate::runner::refusal_of(e).filter(|_| !counting && !zoning && !inst) {
                         crate::runner::remember_off_refusal(b, cplan, pstmt, params, why);
                     }
@@ -1207,7 +1191,8 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                         }
                         Ok(Err(crate::runner::last_refusal_line()))
                     }
-                    // a parallel program: the driver for a completion run (complete.rs), else the pull adapter runs its producers first (run.rs, chore C1)
+                    // a parallel program: the driver for a completion run (complete.rs), else the pull adapter runs
+                    // its producers first (run.rs)
                     Some(a) if a.is_parallel() && completion && a.cmd == gravity_program::Cmd::Select => Ok(Ok((Box::new(a), None))), // alloc: Program
                     Some(a) if counting || zoning => Ok(Ok((Box::new(a), None))), // alloc: Program
                     Some(a) if inst => Ok(Ok((Box::new(a), None))), // alloc: Program
@@ -1216,7 +1201,7 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             }).ok().flatten()
         };
         let mut admitted = admit(analyze);
-        // D3381: a routed write whose leaf triggers fire is delegated, never run as the plain program (its trigger lines)
+        // a routed write whose leaf triggers fire is delegated, never run as the plain program (its trigger lines)
         let routed_triggers = |why: &str| why.contains(gravity_lowerv4::ops::modifytable::strategies::ROUTED_TRIGGER_LINES);
         if analyze && match &admitted { None => true, Some(Ok(Err(why))) => !routed_triggers(why), Some(Err(e)) => crate::runner::refusal_of(e).is_some_and(|w| !routed_triggers(w)), Some(Ok(Ok(_))) => false } {
             admitted = admit(false);
@@ -1231,8 +1216,8 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             Some(Ok(Err(why))) => return Err(crate::runner::refused(&why)),
             Some(Ok(Ok(a))) => a,
         };
-        // D3865 L5: an identity admission holds its copy's context (`Admitted::ident`), filed or shelved with it; every
-        // release below gives it back under the desc's own plan (`orig`), whose key it was filed under
+        // an identity admission holds its copy's context, filed or shelved with it; every release below gives it back
+        // under the desc's own plan (`orig`), whose key it was filed under
         if identity && a.ident.is_none() {
             a.ident = qd.ident.clone();
         }
@@ -1240,15 +1225,15 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             keyed::release(home, key, cplan, orig, a);
             return Ok(());
         }
-        // D2926: a partial reader's start (`run_counted`) whose program would not serve the count: today's start instead
+        // a partial reader's start (`run_counted`) whose program would not serve the count: the whole reader's start
+        // instead
         if counted_declines(pstmt, Some(&a)) {
             keyed::release(home, key, cplan, orig, a);
             return Ok(());
         }
-        // D2044: a store the D1085 retirement serves is served in every portal, a visible one a later FETCH runs under SPI
-        // too: a raise after rows of an SPI fetch ends that fetch in the held error (run.rs `PL_LEFT`, keyed on the fetch's
-        // receiver), as PG's abort frees what the failed fetch sent SPI
-        // D1922: every road's program too (`revive` checks a shelved serve's)
+        // a store that runs once is served in every portal, a visible one a later FETCH runs under SPI too: a raise
+        // after rows of an SPI fetch ends that fetch in the held error (run.rs `PL_LEFT`), as PostgreSQL's abort frees
+        // what the failed fetch sent SPI. Every road's program is checked (`revive` checks a shelved serve's)
         if let Some(why) = portal_refusal(&a, qd.plannedstmt(), qd.dest, eflags) {
             keyed::release(home, key, cplan, orig, a);
             if counted_gives_up(pstmt) {
@@ -1256,27 +1241,27 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
             }
             return Err(removed(Road::Cursor, why));
         }
-        // D622 (A): a nested statement's sites are reserved now, none waited for (a caller holding a grant never waits on its
-        // own callee); one that does not fit beside its caller's, or whose floor is past the pool's capacity, takes its
-        // floor past the pool (knobs grant.rs `reserve_sites`). D3380: a top-level statement's site whose floor need is past
-        // the pool's capacity is admitted alone past the pool (`gravity_driver::Admitted::Solo`), never refused here
-        // D866: a table fill with a VOLATILE call is pulled a row at a time (run.rs `fill_rows`), never driven
+        // a nested statement's sites are reserved now, none waited for (a caller holding a grant never waits on its
+        // own callee); one that does not fit beside its caller's takes its floor past the pool (knobs grant.rs
+        // `reserve_sites`). A top-level statement's site whose floor need is past the pool's capacity is admitted
+        // alone past the pool (`gravity_driver::Admitted::Solo`), never refused here. A table fill with a VOLATILE
+        // call is pulled a row at a time (run.rs `fill_rows`), never driven
         let fill_rows = completion && matches!(qd.dest, CommandDest::IntoRel | CommandDest::TransientRel) && gravity_driver::pull::pull_exact(&a.program);
         let drive = completion && a.is_parallel() && !fill_rows;
         crate::runner::grant_start();
         let nested_start = crate::admit::is_nested() && crate::runner::caller_granted();
         let nested = nested_start.then(|| Rc::new(core::cell::RefCell::new(crate::runner::reserve_nested(&a, drive))));
-        // D2926: the counted start checks no permission, read-only guard or EXECUTE gate again: PostgreSQL made them at the
-        // portal's ExecutorStart (a SET ROLE between the Bind and the Execute changes nothing), and this desc's first start did
+        // the counted start checks no permission, read-only guard or EXECUTE gate again: PostgreSQL made them at the
+        // portal's ExecutorStart (a SET ROLE between the Bind and the Execute changes nothing), and this desc's first
+        // start did
         if !counting {
             if let Err(e) = prologue(pstmt, &a, amcx) {
                 keyed::release(home, key, cplan, orig, a);
                 return Err(e);
             }
         }
-        // D2945: the execution's es_query_cxt: values the run evaluates into it (a parallel producer's late words,
-        // `admit::eval_late`: an ARRAY[...] of the statement's parameters) stay in it until the shed resets it, as
-        // FreeExecutorState deletes es_query_cxt with them, so its reset is wholesale
+        // the execution's es_query_cxt: values the run evaluates into it (`admit::eval_late`: an ARRAY[...] of the
+        // statement's parameters) stay in it until the shed resets it, so its reset is wholesale
         let ctx = gravity_driver::mem::root::Root::wholesale("GravityEntry");
         if eflags & EXEC_FLAG_SKIP_TRIGGERS == 0 {
             crate::ops::modifytable::after_query::begin(a.cmd);
@@ -1291,7 +1276,7 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         }
         serve.home = home;
         serve.pin = crate::admit::reentry::pin(home);
-        serve.a.query_env = qd.query_env; // V4R-246: this execution's ENRs (a Named / transition-table read, exec v4/m5.rs)
+        serve.a.query_env = qd.query_env; // this execution's ENRs (a Named / transition-table read, exec v4/m5.rs)
         serve.key = key;
         serve.completion = completion;
         serve.fill_rows = fill_rows;
@@ -1302,7 +1287,7 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         }
         serve.named_cursor = partial_reader(qd.plannedstmt());
         serve.fetch_portal = reached_later(qd.plannedstmt());
-        // D3865 L5: an identity serve too, once filed under the identity key (`Serve::shelvable`)
+        // an identity serve too, once filed under the identity key (`Serve::shelvable`)
         qd.shelf_ok = in_statement() && !crate::runner::once_store(&serve.a) && serve.shelvable() && qd.prune.is_none();
         qd.serve = Some(serve);
         qd.state = State::Serving;
@@ -1311,14 +1296,13 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
     })
 }
 
-/// D3881: the serves shelved at levels `depth` and past, dropped (their levels are freed at their caller's run end).
+/// The serves shelved at levels `depth` and past, dropped (their levels are freed at their caller's run end).
 pub(crate) fn retire_shelved_from(depth: usize) {
     shelf::retire_from(depth);
 }
 
-/// W9 PERF D1559 S2: the start of a revived shelved serve (shelf.rs): what `start_ours` does after its admission for a
-/// nested non-completion statement (the grant check and the nested reservation, the read-only guard, the after-query
-/// begin, the relations held under this execution's params), the shed serve re-armed in place of `Serve::new`.
+/// The start of a revived shelved serve (shelf.rs): what `start_ours` does after its admission for a nested
+/// non-completion statement, the shed serve re-armed in place of `Serve::new`.
 fn revive(qd: &mut QueryDesc, mut serve: Box<run::Serve>, home: usize, amcx: Option<Mcx<'_>>, eflags: i32, pstmt: &'static PlannedStmt<'static>, params: ParamListHandle) -> PgResult<()> {
     let cplan = qd.cplan;
     let key = serve.key;
@@ -1330,8 +1314,7 @@ fn revive(qd: &mut QueryDesc, mut serve: Box<run::Serve>, home: usize, amcx: Opt
         keyed::release(home, key, cplan, pstmt, serve.a);
         return Err(e);
     }
-    // D622 (b): a nested statement's floor past the pool's capacity overdraws too; D3380: a top-level one runs alone past
-    // the pool (`gravity_driver::Admitted::Solo`)
+    // a nested statement's floor past the pool's capacity overdraws too; a top-level one runs alone past the pool
     crate::runner::grant_start();
     let nested_start = crate::runner::caller_granted();
     let nested = nested_start.then(|| Rc::new(core::cell::RefCell::new(crate::runner::reserve_nested(&serve.a, false))));
@@ -1353,7 +1336,7 @@ fn revive(qd: &mut QueryDesc, mut serve: Box<run::Serve>, home: usize, amcx: Opt
     serve.report = None;
     serve.named_cursor = partial_reader(pstmt);
     serve.fetch_portal = reached_later(pstmt);
-    // D761: the relations held under this execution's params; on an error the serve goes with the desc
+    // the relations held under this execution's params; on an error the serve goes with the desc
     let held = serve.hold(params);
     qd.serve = Some(serve);
     qd.state = State::Serving;
@@ -1361,12 +1344,11 @@ fn revive(qd: &mut QueryDesc, mut serve: Box<run::Serve>, home: usize, amcx: Opt
     held
 }
 
-/// The one per-execution prologue of every entry start (`start_ours`: a fresh admission or a keyed take; `revive`; `rearm`),
-/// in standard_ExecutorStart's order: the read-only guard (ExecCheckXactReadOnly), the relation permissions (InitPlan's
-/// ExecCheckPermissions), the program's EXECUTE gates (ExecInitNode's: a DECLARE raises the denial, not its first FETCH,
-/// D2219). A VALUES row's gates are the program's, at the row's visit (D2775: lowerv4 ops/values `gate_row`). Outside the
-/// backend's borrow (the catalog reads may run invalidations). `amcx`: the admit context of the level the start just
-/// left, the one `with_backend` would enter again.
+/// The one per-execution prologue of every entry start (`start_ours`, `revive`, `rearm`), in standard_ExecutorStart's
+/// order: the read-only guard (ExecCheckXactReadOnly), the relation permissions (InitPlan's ExecCheckPermissions), the
+/// program's EXECUTE gates (ExecInitNode's: a DECLARE raises the denial, not its first FETCH). A VALUES row's gates
+/// are the program's, at the row's visit. Outside the backend's borrow (the catalog reads may run invalidations).
+/// `amcx`: the admit context of the level the start just left, the one `with_backend` would enter again.
 fn prologue(pstmt: &PlannedStmt<'_>, a: &crate::Admitted, amcx: Option<Mcx<'_>>) -> PgResult<()> {
     match amcx {
         Some(mcx) => prologue_in(pstmt, a, mcx),
@@ -1379,9 +1361,8 @@ fn prologue_in(pstmt: &PlannedStmt<'_>, a: &crate::Admitted, mcx: Mcx<'_>) -> Pg
     crate::runner::check_gates(a, mcx)
 }
 
-/// ExecutorFinish of a served EXPLAIN ANALYZE with run-time pruning: every info with initial steps was pruned by the run
-/// against the pin (`prune::initial_valid` checked the set; a different one already failed the run), else the printed
-/// `Subplans Removed` is not what ran.
+/// ExecutorFinish of a served EXPLAIN ANALYZE with run-time pruning: every info with initial steps was pruned by the
+/// run against the pin (a different set already failed the run), else the printed `Subplans Removed` is not what ran.
 fn finish_pin(qd: &mut QueryDesc) -> PgResult<()> {
     let Some(p) = qd.prune.as_deref() else { return Ok(()) };
     let checked = qd.pinned.take().map(crate::ops::append::prune::Pinned::checked).unwrap_or_default();
@@ -1391,9 +1372,8 @@ fn finish_pin(qd: &mut QueryDesc) -> PgResult<()> {
     }
 }
 
-/// D3198: ExecutorRun with C's hook and totaltime bracket for a statement the entry serves (`run_entry` is the run):
-/// the run tap, InstrStartNode(totaltime), the run, InstrStopNode(totaltime, es_processed) and es_total_processed, the
-/// run-leave tap on every way out (PG_FINALLY).
+/// ExecutorRun with C's hook and totaltime bracket for a statement the entry serves (`run_entry` is the run); the
+/// run-leave tap fires on every way out (PG_FINALLY).
 fn executor_run(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mut DestReceiver<'_>) -> PgResult<()> {
     if !is_ours(h) || !with_desc(h, |qd| qd.hooked && qd.runs()) {
         return run_entry(h, direction, count, dest);
@@ -1401,7 +1381,7 @@ fn executor_run(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: 
     executor_run_hooked(h, direction, count, dest)
 }
 
-/// `executor_run` of a hooked statement. D3620: out of line, so an unhooked run (every level of a nested statement's
+/// `executor_run` of a hooked statement. Out of line, so that an unhooked run (every level of a nested statement's
 /// stack path) holds none of its frame.
 #[inline(never)]
 fn executor_run_hooked(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mut DestReceiver<'_>) -> PgResult<()> {
@@ -1437,7 +1417,7 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
         State::Serving if zone_runs(qd, count) => release_for_zone(qd).map(|eflags| zoned = Some(eflags)),
         State::Serving if counted_partial(qd, count) => release_for_counted(qd).map(|eflags| counted = Some(eflags)),
         State::Serving => {
-            // D2573: the PL state the run starts with; an error that left any behind (a PL/pgSQL function's open SPI
+            // the PL state the run starts with; an error that left any behind (a PL/pgSQL function's open SPI
             // connection) never re-runs in plan order: it is the statement's
             let mark = crate::runner::Mark::now();
             let pl = mark.pl;
@@ -1453,9 +1433,9 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
                     Err(e) => rows::again(qd, unrechecked(qd, e), mark, direction, count, dest),
                 }
             });
-            // D4131: a run that went on may have dropped an error held inside user code (a comparand evaluated at the open,
-            // on rows PostgreSQL never reaches): what that callee left (its SPI connection) is undone, as the fetch undoes
-            // it (run.rs `step_counted`); the open runs before the fetch takes its own PL state
+            // a run that went on may have dropped an error held inside user code (a comparand evaluated at the open,
+            // on rows PostgreSQL never reaches): what that callee left (its SPI connection) is undone, as the fetch
+            // undoes it (run.rs `step_counted`); the open runs before the fetch takes its own PL state
             if r.is_ok() && again.is_none() && !pl.kept() {
                 pl.restore();
             }
@@ -1468,8 +1448,8 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
     .map_err(gravity_hosts::ops::modifytable::trigger_stmt::earlier_conflict);
     drop(nested);
     if let Err(e) = &r {
-        crate::runner::note_tag_refused(e); // D4206: a run-ahead error's refusal is the statement's here
-        // so is an out of memory a SPILL-DEBT row names: its server-only line
+        crate::runner::note_tag_refused(e); // a run-ahead error's refusal is the statement's here
+        // so is an out of memory a spill-debt row names: its server-only line
         if let Err(e) = &mut r {
             crate::glue::note_debt_refused(e);
         }
@@ -1484,16 +1464,16 @@ fn run_entry(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mu
     rerun_in_plan_order(h, direction, count, dest, eflags, first)
 }
 
-/// `run_entry`'s errorhold re-run in plan order. D3620: out of line, so `run_entry`'s frame (on every nested statement's stack
-/// path) does not hold its locals.
+/// `run_entry`'s re-run in plan order. Out of line, so that `run_entry`'s frame, on every nested statement's stack
+/// path, does not hold its locals.
 #[inline(never)]
 fn rerun_in_plan_order(h: QueryDescHandle, direction: ScanDirection, count: u64, dest: &mut DestReceiver<'_>, eflags: i32, first: Box<types_error::PgError>) -> PgResult<()> {
-    // v5 errorhold (interfaces §2.3, `Batch::Statement`) on the portal path: the statement again under the desc's
-    // snapshot, admitted and run in plan order (every licence denied; bounded under a count: a cursor's FETCH n, D2316);
-    // its rows or its error are the statement's. The first run's receiver startup sent the RowDescription: this one sends
-    // none again. Any other receiver's startup ran once, no row after it: the served run skips a second one
-    // (`QueryDesc::started`). A plan-order start that is not served (it raised) gives the first run's error back where
-    // its receiver's startup cannot run again; a FETCH's tuplestore, a MOVE's, a SQL function's or a COPY's may (D2630)
+    // the statement again under the desc's snapshot, admitted and run in plan order (every licence denied; bounded
+    // under a count); its rows or its error are the statement's. The first run's receiver startup sent the
+    // RowDescription: this one sends none again. Any other receiver's startup ran once, no row after it: the served
+    // run skips a second one (`QueryDesc::started`). A plan-order start that is not served (it raised) gives the first
+    // run's error back where its receiver's startup cannot run again; a FETCH's tuplestore, a MOVE's, a SQL function's
+    // or a COPY's may
     let described = match dest {
         DestReceiver::PrintTup(dr) => Some(core::mem::replace(&mut dr.sendDescrip, false)),
         _ => None,
@@ -1512,32 +1492,32 @@ fn rerun_in_plan_order(h: QueryDescHandle, direction: ScanDirection, count: u64,
     if let (Some(was), DestReceiver::PrintTup(dr)) = (described, dest) {
         dr.sendDescrip = was;
     }
-    // a refusal of the plan-order run (its start's admission, a run-time one) never hides the first run's resource error
-    // (`runner::surfaces_over_refusal`): an out-of-memory is the statement's
+    // a refusal of the plan-order run never hides the first run's resource error (`runner::surfaces_over_refusal`): an
+    // out-of-memory is the statement's
     match (r, first) {
         (Err(e), Some(first)) if crate::runner::refusal_of(&e).is_some() && crate::runner::surfaces_over_refusal(&first) => Err(first),
         (r, _) => r,
     }
-    // the first run's error given back is the statement's (an out of memory a SPILL-DEBT row names: its line)
+    // the first run's error given back is the statement's (an out of memory a spill-debt row names: its line)
     .map_err(|mut e| {
         crate::glue::note_debt_refused(&mut e);
         e
     })
 }
 
-/// v5 errorhold: the run of a program holding a recheck licence failed before any row reached a receiver whose startup
-/// may run again (a SELECT, no row lock; a COPY (query) TO's completion run, while its receiver has taken no row): the
-/// serve is closed and released and the desc goes back to Created for the plan-order start (`Ok((eflags, the error))`). Anything else gives the error back. A
-/// CURRENT-OF-eligible cursor (served over its identity copy) re-runs too: its plan-order start copies into the same
-/// identity root (D2710: its first FETCH raised the licensed departure's error where PostgreSQL returns rows).
-/// D3620: out of line, so `run_entry`'s frame (on every nested statement's stack path) does not hold its locals.
+/// The run of a program holding a recheck licence failed before any row reached a receiver whose startup may run again
+/// (a SELECT, no row lock; a COPY (query) TO's completion run, while its receiver has taken no row): the serve is
+/// closed and released and the desc goes back to Created for the plan-order start (`Ok((eflags, the error))`).
+/// Anything else gives the error back. A CURRENT-OF-eligible cursor (served over its identity copy) re-runs too: its
+/// plan-order start copies into the same identity root. Out of line, so that `run_entry`'s frame, on every nested
+/// statement's stack path, does not hold its locals.
 #[inline(never)]
 fn recheck(qd: &mut QueryDesc, e: Box<types_error::PgError>, dest: &DestReceiver<'_>) -> Result<(i32, Box<types_error::PgError>), Box<types_error::PgError>> {
-    // D3134: postgres --single's DestDebug too: its startup printed the column header once, and the served plan-order run
-    // skips a second startup (`QueryDesc::started`), as for the other receivers whose startup must not run twice
+    // postgres --single's DestDebug too: its startup printed the column header once, and the served plan-order run
+    // skips a second startup (`QueryDesc::started`)
     let restart = matches!(dest, DestReceiver::PrintTup(_) | DestReceiver::Tuplestore(_) | DestReceiver::DoNothing | DestReceiver::SqlFunction(_) | DestReceiver::CopyOut(_) | DestReceiver::SpiPrintTup | DestReceiver::DebugTup(_));
     let Some(serve) = qd.serve.as_ref() else { return Err(e) };
-    // D3543: a COPY (query) TO's completion run re-runs too while its receiver has taken no row (a table fill's never: its
+    // a COPY (query) TO's completion run re-runs too while its receiver has taken no row (a table fill's never: its
     // rows went into the relation)
     let unsent = !serve.completion || matches!(dest, DestReceiver::CopyOut(st) if st.processed == 0);
     if !restart || !crate::runner::reruns(&e) || serve.sent != 0 || !unsent || serve.fill_rows || qd.crosscheck.is_some() || qd.prune.is_some() || !crate::runner::rechecks(&serve.a, qd.plannedstmt()) {
@@ -1560,8 +1540,7 @@ fn executor_finish(h: QueryDescHandle) -> PgResult<()> {
     if !is_ours(h) {
         return Err(foreign_error(h));
     }
-    // D3198: C's ExecutorFinish_hook bracket, totaltime over the AFTER triggers
-    // (standard_ExecutorFinish: InstrStartNode .. AfterTriggerEndQuery .. InstrStopNode(totaltime, 0))
+    // C's ExecutorFinish_hook bracket, totaltime over the AFTER triggers
     if !with_desc(h, |qd| qd.hooked && qd.runs()) {
         return finish_entry(h);
     }
@@ -1583,7 +1562,7 @@ fn finish_entry(h: QueryDescHandle) -> PgResult<()> {
         State::Serving => {
             let held = run::finish_counted(qd.serve.as_deref_mut().expect("serving"));
             let r = held.and_then(|()| crate::ops::modifytable::after_query::finish(qd.serve.as_ref().expect("serving").cmd, qd.eflags & EXEC_FLAG_SKIP_TRIGGERS != 0)).and_then(|_| finish_pin(qd));
-            // D3381: the statement's trigger counts, its AFTER events fired (ExplainPrintTriggers reads them next)
+            // the statement's trigger counts, its AFTER events fired (ExplainPrintTriggers reads them next)
             if let Some(t) = qd.trig_level.take() {
                 qd.triggers = trigger::instr::take(t);
             }
@@ -1599,14 +1578,14 @@ fn executor_end(h: QueryDescHandle) -> PgResult<()> {
     if !is_ours(h) {
         return Err(foreign_error(h));
     }
-    // D3198: C's ExecutorEnd_hook (before standard_ExecutorEnd; its ERROR skips it) for a statement the entry served or
+    // C's ExecutorEnd_hook (before standard_ExecutorEnd; its ERROR skips it) for a statement the entry served or
     // explained: pg_stat_statements counts it, auto_explain logs its plan
     if with_desc(h, |qd| core::mem::replace(&mut qd.hooked, false)) {
         es::tap_executor_end::call_if_or(Ok(()), |f| f(h))?;
     }
     with_desc(h, |qd| {
-        // PostgreSQL's standard_ExecutorEnd: the parallel workers a Gather planned and the ones that ran (the
-        // workers its sections ran)
+        // standard_ExecutorEnd's: the parallel workers a Gather planned and the ones that ran (the workers its
+        // sections ran)
         if let Some(s) = qd.serve.as_ref().filter(|s| s.done) {
             gravity_hosts::instr::report_parallel_workers(gravity_decompose::explain::gather_workers(qd.plannedstmt()), s.workers as i64);
         }
@@ -1615,16 +1594,15 @@ fn executor_end(h: QueryDescHandle) -> PgResult<()> {
         if let Some(t) = qd.trig_level.take() {
             trigger::instr::drop_level(t);
         }
-        // construct C2's run-ahead tracer: a whole-read program (the whole-read licence's guard) whose reader ended its
-        // run before it completed
+        // the run-ahead tracer: a whole-read program whose reader ended its run before it completed
         if gravity_driver::ahead_trace::mode() != gravity_driver::ahead_trace::Mode::Off {
             if let Some(s) = qd.serve.as_ref().filter(|s| gravity_driver::ahead_trace::cut_short(crate::runner::whole_read(&s.a), s.run.is_open(), s.done)) {
                 gravity_driver::ahead_trace::whole_read_cut(s.shape);
             }
         }
-        // D3865 L2: a run still open here was cut short by its caller's count (fmgr_sql's one row, SELECT INTO, a lazy
-        // SQL function's early end); `close` ends it as PostgreSQL's ExecutorEnd ends an unfinished scan, and a clean
-        // end is shelved as a finished run's is
+        // a run still open here was cut short by its caller's count (fmgr_sql's one row, SELECT INTO, a lazy SQL
+        // function's early end); `close` ends it as PostgreSQL's ExecutorEnd ends an unfinished scan, and a clean end
+        // is shelved as a finished run's is
         if let Some(rows) = qd.rows.take() {
             return rows.end();
         }
@@ -1648,24 +1626,23 @@ fn executor_rewind(h: QueryDescHandle) -> PgResult<()> {
     })
 }
 
-/// Portal retention (PERF-OLTP E2, as execmain's `executor_finish_and_park_seam`): a retainable serve (`Serve::retainable`:
-/// a generic plan's SELECT under its plan key) ends its run — the driver parks the Node under the key — and stays in the
-/// desc with its filed program, adapter and result descriptor; the snapshot registration ends here (rearm registers the
-/// next one) and the params are the portal's, freed with it. Any other served statement ends and frees: `false`.
-/// Bounds: a parked desc is held only by a parked portal shell, and portalmem keeps at most `PARKED_PORTAL_MAX` (8) shells
-/// per session, least recently used out first; the per-execution state and context are shed here; the session's end
-/// drains them (`drain_parked`) and a grant pool trim since the park declines the rearm (`pool_trims`).
+/// Portal retention: a retainable serve (`Serve::retainable`: a generic plan's SELECT under its plan key) ends its run
+/// — the driver parks the Node under the key — and stays in the desc with its filed program, adapter and result
+/// descriptor; the snapshot registration ends here (rearm registers the next one) and the params are the portal's,
+/// freed with it. Any other served statement ends and frees: `false`. Bounds: a parked desc is held only by a parked
+/// portal shell, and portalmem keeps at most `PARKED_PORTAL_MAX` shells per session, least recently used out first;
+/// the session's end drains them and a grant pool trim since the park declines the rearm.
 fn executor_finish_and_park(h: QueryDescHandle) -> PgResult<bool> {
     if !is_ours(h) {
         return Err(foreign_error(h));
     }
-    // D3198: this path stands for ExecutorFinish + ExecutorEnd (as execmain's `executor_finish_and_park_seam` fired the
-    // same taps): the finish taps here (a retainable serve is a SELECT: nothing to finish), the end tap in `executor_end`
+    // this path stands for ExecutorFinish + ExecutorEnd: the finish taps here (a retainable serve is a SELECT: nothing
+    // to finish), the end tap in `executor_end`
     if with_desc(h, |qd| qd.hooked && qd.runs()) {
         es::tap_executor_finish::call_if(|f| f(h));
         es::tap_executor_finish_leave::call_if(|f| f(h));
     }
-    // a retained serve skips ExecutorFinish (`after_query::finish`): its pgrc read counts land here
+    // a retained serve skips ExecutorFinish: its pgrc read counts land here
     crate::runner::pgrc_statement_end();
     executor_end(h)?;
     let parked = with_desc(h, |qd| {
@@ -1701,8 +1678,7 @@ fn executor_rearm(h: QueryDescHandle, snapshot: Option<Snapshot>, params: ParamL
             State::Serving => {
                 let rearmed = rearm(qd, snapshot, params)?;
                 if rearmed {
-                    // D3198: a fresh execution of the retained serve (C has no rearm: its start tap stands for
-                    // ExecutorStart, as execmain's `executor_rearm_seam` fired it)
+                    // a fresh execution of the retained serve (C has no rearm: its start tap stands for ExecutorStart)
                     (qd.hooked, qd.totaltime, qd.total_processed) = (true, None, 0);
                 }
                 Ok(rearmed)
@@ -1716,27 +1692,27 @@ fn executor_rearm(h: QueryDescHandle, snapshot: Option<Snapshot>, params: ParamL
     Ok(rearmed)
 }
 
-/// PERF-OLTP E2: the retained serve re-armed for this execution, or `false` (the portal releases the desc and starts
-/// afresh: an admission decides again). What `start_ours` and `keyed::take` check on every execution is checked here
-/// before anything is taken: the entry's switch, the refusals, the retained admission not overtaken by a support change
-/// (D2663: `keyed::take`'s `take_served` drops such an admission), the memo still serving the plan's key (an invalidation
-/// dropped it: the next start re-admits), the permission checks (a REVOKE between executions) and the read-only guard.
+/// The retained serve re-armed for this execution, or `false` (the portal releases the desc and starts afresh: an
+/// admission decides again). What `start_ours` and `keyed::take` check on every execution is checked here before
+/// anything is taken: the entry's switch, the refusals, the retained admission not overtaken by a support change, the
+/// memo still serving the plan's key (an invalidation dropped it), the permission checks (a REVOKE between executions)
+/// and the read-only guard.
 fn rearm(qd: &mut QueryDesc, snapshot: Option<Snapshot>, params: ParamListHandle) -> PgResult<bool> {
     let pstmt = qd.plannedstmt();
     let Some(key) = qd.serve.as_ref().filter(|s| s.retainable() && !s.run.is_open()).and_then(|s| s.key) else { return Ok(false) };
     if nested_now() || refusal(pstmt.commandType, qd.eflags, snapshot.is_some(), xact::IsInParallelMode()).is_some() || types_portal::params::defers_to_evaluation(params) {
         return Ok(false);
     }
-    // D2663: a support proc changed since the admission (a pg_amproc row, a pg_proc row under its OID). The plan keeps its
-    // identity (PostgreSQL's plancache follows neither), so the key may be served again, by a newer admission, while this
-    // shell holds the old one: its programs and Node bound to the old support procs and language handlers
+    // a support proc changed since the admission (a pg_amproc row, a pg_proc row under its OID). The plan keeps its
+    // identity (PostgreSQL's plancache follows neither), so the key may be served again, by a newer admission, while
+    // this shell holds the old one: its programs and Node bound to the old support procs and language handlers
     if crate::Backend::serve_stale(&qd.serve.as_ref().expect("retained").a) || !crate::admit::folded_hold(&qd.serve.as_ref().expect("retained").a, params) {
         return Ok(false);
     }
     if !crate::with_backend(|b| matches!(b.lookup(key), Some(crate::Verdict::Served(_)))).unwrap_or(false) {
         return Ok(false);
     }
-    // the grant pool trimmed its depots since the park (memory pressure): the retained serve goes with the portal's release
+    // the pool is under memory pressure: the retained serve goes with the portal's release
     if qd.parked_trims != pool_trims() {
         return Ok(false);
     }
@@ -1747,8 +1723,8 @@ fn rearm(qd: &mut QueryDesc, snapshot: Option<Snapshot>, params: ParamListHandle
     qd.parked = false;
     qd.serve.as_mut().expect("retained").rearm();
     qd.serve.as_mut().expect("retained").named_cursor = named_cursor(pstmt);
-    // B2-31 / D2890: the portal a rearm starts already holds this desc (PortalStartParked), where a fresh start finds
-    // none: the visible portal of the plan is reached by its later Executes all the same (`rearmed_portal`)
+    // the portal a rearm starts already holds this desc (PortalStartParked), where a fresh start finds none: the
+    // visible portal of the plan is reached by its later Executes all the same
     qd.serve.as_mut().expect("retained").fetch_portal = fetch_portal(pstmt) || rearmed_portal(pstmt);
     qd.serve.as_mut().expect("retained").hold(params)?;
     Ok(true)
@@ -1760,12 +1736,12 @@ fn release_query_desc(h: QueryDescHandle) {
     }
     let mut qd = remove(h);
     drop(run::close(&mut qd, false));
-    // D2190: the failed execution's admission is dropped here, never filed back; the Node close parked under its key was
+    // the failed execution's admission is dropped here, never filed back; the Node close parked under its key was
     // built over it
     if let Some(serve) = qd.serve.take() {
         keyed::forsake(serve.home, serve.key, serve.a);
     }
-    // S2: a top-level statement's end drops the serves its nested calls kept (shelf.rs)
+    // a top-level statement's end drops the serves its nested calls kept (shelf.rs)
     if !in_statement() {
         shelf::end_of_statement();
     }
@@ -1773,7 +1749,7 @@ fn release_query_desc(h: QueryDescHandle) {
 
 fn free_query_desc(h: QueryDescHandle) {
     free_ours(h);
-    // S2: a top-level statement's end drops the serves its nested calls kept (shelf.rs)
+    // a top-level statement's end drops the serves its nested calls kept (shelf.rs)
     if !in_statement() {
         shelf::end_of_statement();
     }
@@ -1786,7 +1762,7 @@ fn free_ours(h: QueryDescHandle) {
     let mut qd = remove(h);
     let closed = run::close(&mut qd, true);
     let mut serve = qd.serve.take();
-    // W9 PERF D1559 S2: a nested serve that ran clean is shed and shelved for the key's next execution (shelf.rs)
+    // a nested serve that ran clean is shed and shelved for the key's next execution (shelf.rs)
     if closed.is_ok() && qd.shelf_ok && qd.state == State::Serving {
         if let Some(mut s) = serve.take() {
             s.shed();
@@ -1794,7 +1770,7 @@ fn free_ours(h: QueryDescHandle) {
         }
     }
     if let Some(serve) = serve {
-        // D1216: the admission moves out of the box alone (`*serve` copied the whole Serve out first)
+        // the admission moves out of the box alone (`*serve` would copy the whole Serve out first)
         let (home, key) = (serve.home, serve.key);
         keyed::release(home, key, qd.cplan, qd.plannedstmt(), serve.a);
     }
@@ -1802,7 +1778,7 @@ fn free_ours(h: QueryDescHandle) {
     snapmgr::UnregisterSnapshot(qd.crosscheck.take().as_ref());
 }
 
-/// The getters' routing: every query desc is the entry's (`foreign` for any other handle).
+/// Every query desc is the entry's (`foreign` for any other handle).
 pub(crate) fn route<R>(h: QueryDescHandle, ours: impl FnOnce(&mut QueryDesc) -> R) -> R {
     if !is_ours(h) {
         foreign(h);
@@ -1856,8 +1832,8 @@ mod d2926_tests {
         assert_eq!(flags(), (0, false));
     }
 
-    /// B2-31: `zone_restart`'s scope reads only its own plan as a zone start, makes every admission under it convert
-    /// nothing (as a counted start's does), and is cleared on every way out, nested in a counted start too.
+    /// `zone_restart`'s scope reads only its own plan as a zone start, makes every admission under it convert nothing
+    /// (as a counted start's does), and is cleared on every way out, nested in a counted start too.
     #[test]
     fn zone_scope_is_cleared_on_every_exit() {
         use super::{zone_off, zone_start, ZoneScope, ZONE_OFF};
@@ -1892,8 +1868,8 @@ mod d2926_tests {
 mod removed_tests {
     use super::{removed, Road};
 
-    /// A refusal says what is not supported, with a HINT, and names no internal road or the deleted row executor; it stays
-    /// a `gravity: refused (..)` 0A000 the runner reads back.
+    /// A refusal says what is not supported, with a HINT, and names no internal road; it stays a `gravity: refused
+    /// (..)` 0A000 the runner reads back.
     #[test]
     fn refusal_says_what_is_unsupported() {
         for road in [Road::Entry, Road::ExplainAnalyze, Road::Nested, Road::PlanKind] {
