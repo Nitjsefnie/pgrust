@@ -348,6 +348,7 @@ pub static pgrust_jsonb_path_stats: GucBoolVar = GucSlot::new("pgrust_jsonb_path
 // admits from the plan's graph, `shape` turns that off.
 pub static pgrust_gravity_admit: GucEnumVar = GucSlot::new("pgrust_gravity_admit");
 pub static pgrust_gravity_lowerer: GucEnumVar = GucSlot::new("pgrust_gravity_lowerer");
+pub static pgrust_gravity_lowerings: GucIntVar = GucSlot::new("pgrust_gravity_lowerings");
 // pgrust-only: pgrust.point_path (no C symbol) - off, on, strict.
 pub static pgrust_point_path: GucEnumVar = GucSlot::new("pgrust_point_path");
 // pgrust-only: pgrust.point_noplan (no C symbol) - off, on, strict.
@@ -376,10 +377,9 @@ pub static pgrust_gravity_exact_size: GucEnumVar = GucSlot::new("pgrust_gravity_
 // pgrust-only: pgrust.gravity_jit_perfmap (no C symbol) - superuser only; the JIT perf map /tmp/perf-<pid>.map (off, func, tags).
 pub static pgrust_gravity_jit_perfmap: GucEnumVar = GucSlot::new("pgrust_gravity_jit_perfmap");
 pub static pgrust_condition_cache_size: GucIntVar = GucSlot::new("pgrust_condition_cache_size");
-// pgrust-only: pgrust.version_string_style (dl-verstring ruling 2026-08-06,
-// no C symbol) — selects which identity leads in version()'s banner
-// (consts::VERSION_STRING_*). Default postgres_first so first-number parsers
-// read the PostgreSQL compatibility version; `server_version` is unaffected.
+// pgrust-only: pgrust.version_string_style (dl-verstring ruling 2026-08-06, no C symbol) — selects which identity leads
+// in version()'s banner (consts::VERSION_STRING_*). Default postgres_first so first-number parsers read the PostgreSQL
+// compatibility version; `server_version` is unaffected.
 pub static pgrust_version_string_style: GucEnumVar = GucSlot::new("pgrust_version_string_style");
 // pgrust-only (env-to-guc train, no C symbol): pgrust.runtime is the M0 master
 // switch for the runtime pool (PGC_POSTMASTER); pgrust.mem_autotune gates the

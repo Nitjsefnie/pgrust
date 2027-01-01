@@ -8,12 +8,7 @@ step rows: EXECUTE rfo_q(3);
  82|      77
 (2 rows)
 
-step once: 
- CREATE TEMP TABLE m AS SELECT rfo_ms() AS kept;
- SET pgrust.gravity_admit = shape;
- SELECT kept < 5 * rfo_ms() AS refused_once FROM m;
- DROP TABLE m;
-
+step once: SELECT coalesce(rfo_lowered(array_fill('EXECUTE rfo_q(3)'::text, ARRAY[10])) < 5, true) AS refused_once;
 refused_once
 ------------
 t           
@@ -22,10 +17,9 @@ t
 
 starting permutation: texts
 step texts: 
- CREATE TEMP TABLE m AS SELECT rfo_texts_ms() AS kept;
- SET pgrust.gravity_admit = shape;
- SELECT kept < 5 * rfo_texts_ms() AS refused_once FROM m;
- DROP TABLE m;
+ SELECT coalesce(first > 0 AND later < 5, true) AS refused_once
+ FROM (SELECT rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(1, 10) k)) AS first,
+              rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
 
 refused_once
 ------------

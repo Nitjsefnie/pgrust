@@ -7,6 +7,7 @@ use super::{Kind, Knob};
 pub static KNOBS: &[Knob] = &[
     Knob { name: "pgrust.gravity_admit", kind: Kind::Builtin, default: "graph", doc: "graph = decompose the plan and admit from its graph; shape = graph admission off: a statement runs by rows (crate rowexec)" },
     Knob { name: "pgrust.gravity_lowerer", kind: Kind::Builtin, default: "auto", doc: "auto = the registered lowerer (none until lowerv4 M0: every graph refused by name, lowerer v4 not built yet) | v1, v2, v3 removed (tags ladder-final, lowerv2-final, lowerv3-final)" },
+    Knob { name: "pgrust.gravity_lowerings", kind: Kind::Builtin, default: "0", doc: "read only: the plans this session has lowered, refused ones among them (a kept program or refusal adds none)" },
     Knob { name: crate::admit::lean::SWITCH, kind: Kind::Env, default: "unset (on)", doc: "D4600: 0 = every admission steady-state cut (admit/lean.rs) back on its former road (the cuts' internal A/B switch; any other value or unset = on, read once)" },
     Knob { name: LIST_SALT_ENV, kind: Kind::Env, default: "unset (off)", doc: "D4786: 1 = a program that read a class-keyed list's image (tier=miss:no_cache.list, never filed under its content key) is filed under the key salted with the graph's class-keyed lists' bytes (admit list_salted), in its backend (tier=local:list-filed, then local:list) and, as any other program, process-wide (published:list, then hit:list), so a warm session stops lowering it at every execution and a new session at its first" },
     Knob { name: RELSET_GUC, kind: Kind::Custom, default: "on", doc: "D3585: on = an Append's runs of twin heap scans (one layout, the same clauses) read as one relation-set pipeline each; off = one pipeline per arm" },
@@ -26,6 +27,11 @@ pub fn list_salt_on() -> bool {
 pub const RELSET_GUC: &str = "pgrust.gravity_relset";
 
 pub const GUC: &str = "pgrust.gravity_admit";
+
+/// A plan is lowered from here on (`pgrust.gravity_lowerings`).
+pub fn lowering() {
+    LOWERINGS.with(|c| c.set(c.get().wrapping_add(1) & i32::MAX));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -51,6 +57,7 @@ pub(crate) fn install_lowerer_check() {
     gravity_lowerv4::frame::program::set_gate_stamps(super::diag::ahead_trace());
     gravity_lowerv4::dict::face::set_front_runs(super::diag::front_runs());
     gravity_lowerv4::ops::hashjoin::face::set_semi_keys(super::diag::semi_keys());
+    guc_tables::vars::pgrust_gravity_lowerings.install(guc_tables::GucVarAccessors { get: || LOWERINGS.with(Cell::get), set: |_| {} });
     guc_tables::hooks::check_pgrust_gravity_lowerer.install(|v, _extra, _source| {
         let removed = match *v {
             guc_tables::consts::GRAVITY_LOWERER_V1 => "ladder removed; see tag ladder-final",
@@ -69,6 +76,7 @@ leader_tls::leader_tls! {
         static RELSET_SLOT: Cell<gravity_hosts::inputs::OptionSlot> = const { Cell::new(gravity_hosts::inputs::OptionSlot::Unknown) };
         static RELSET_AT: Cell<u64> = const { Cell::new(u64::MAX) };
         static RELSET: Cell<bool> = const { Cell::new(false) };
+        static LOWERINGS: Cell<i32> = const { Cell::new(0) };
         static NESTED: Cell<bool> = const { Cell::new(false) };
         // an EXPLAIN without ANALYZE admits for its verdict only (entry.md §13): its refusal is a scoreboard line, never the statement's error
         static EXPLAIN: Cell<bool> = const { Cell::new(false) };
