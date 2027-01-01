@@ -1916,14 +1916,9 @@ pub fn head(slot: RelSlot) -> Option<u64> {
     pgsync::lock(&CATALOG).rels.get(&slot).map(|e| e.head)
 }
 
-/// A directory created this lifetime (the first ingest's `mkdir`): an entry with no generation.
-pub fn create(slot: RelSlot, dir: &str) {
-    let mut c = pgsync::lock(&CATALOG);
-    c.rels.entry(slot).or_insert_with(|| RelEntry::new(dir)); // alloc: Cold charged OWNER (RelEntry::held_bytes)
-    c.dirs.insert(dir.to_string(), slot); // alloc: Cold charged OWNER (RelEntry::held_bytes)
-    drop(c);
-    fire(&SlotEvent::Created(slot, dir));
-}
+#[path = "catalog_create.rs"]
+mod creation;
+pub use creation::create;
 
 /// A directory removed (DROP / TRUNCATE / a rewrite's old locator / an aborted creation). Its parts leave the shared
 /// part registry ([`forget_parts`]).
