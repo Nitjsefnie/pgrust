@@ -14236,8 +14236,8 @@
     8768
   ],
   "crates/gravity/kernels/src/table/fold_entries.rs": [
-    13347,
-    42154
+    11470,
+    37456
   ],
   "crates/gravity/kernels/src/table/fold_jit.rs": [
     2031,
