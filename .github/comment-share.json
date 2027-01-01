@@ -9844,8 +9844,8 @@
     5522
   ],
   "crates/gravity/decompose/src/catalog/mod.rs": [
-    28201,
-    46688
+    28098,
+    46613
   ],
   "crates/gravity/decompose/src/catalog/monotone.rs": [
     3892,
@@ -15832,8 +15832,8 @@
     1412
   ],
   "crates/gravity/lowerv4/src/ops/ctescan/lower.rs": [
-    19225,
-    51358
+    19189,
+    51357
   ],
   "crates/gravity/lowerv4/src/ops/ctescan/mod.rs": [
     72,
