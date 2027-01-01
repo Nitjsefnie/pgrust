@@ -96,14 +96,14 @@ jobs:
             exit 1
           fi
 
-      # Not Nitjsefnie-Actions/freshness: it takes the files to compare from the branch's required checks, and there are none.
+      # Not Nitjsefnie-Actions/freshness: it reads the branch's required checks, and there are none. Records are no checks.
       - name: The head carries main's commits that define the checks
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           PGRUST_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          missing="$(git log --full-history --format='%h %s' "$PGRUST_HEAD..origin/main" -- .github scripts/ci \
+          missing="$(git log --full-history --format='%h %s' "$PGRUST_HEAD..origin/main" -- .github ':(exclude).github/*.json' scripts/ci \
             benchmarks/instructions/budget requirements-lint.txt requirements-test.txt setup.cfg .pylintrc pyrightconfig.json rust-toolchain.toml)"
           if [ -n "$missing" ]; then
             printf 'Rebase onto main: this head lacks commits that define its checks.\n%s\n' "$missing"
