@@ -11584,8 +11584,8 @@
     7597
   ],
   "crates/gravity/exec/src/admit/mod.rs": [
-    58246,
-    151229
+    58191,
+    151216
   ],
   "crates/gravity/exec/src/admit/plan.rs": [
     596,
@@ -11891,6 +11891,10 @@
     1093,
     1435
   ],
+  "crates/gravity/exec/src/ops/scan/row_bounds.rs": [
+    423,
+    1096
+  ],
   "crates/gravity/exec/src/ops/scan/sites.rs": [
     6642,
     20750
@@ -12116,8 +12120,8 @@
     1765
   ],
   "crates/gravity/exec/src/runner/execute.rs": [
-    11034,
-    34972
+    11012,
+    35010
   ],
   "crates/gravity/exec/src/runner/held.rs": [
     4650,
