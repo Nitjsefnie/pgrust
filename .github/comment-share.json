@@ -11584,8 +11584,8 @@
     7597
   ],
   "crates/gravity/exec/src/admit/mod.rs": [
-    59196,
-    152477
+    58824,
+    151799
   ],
   "crates/gravity/exec/src/admit/plan.rs": [
     596,
@@ -11708,8 +11708,8 @@
     1139
   ],
   "crates/gravity/exec/src/lib.rs": [
-    21832,
-    53308
+    21800,
+    53554
   ],
   "crates/gravity/exec/src/ops/agg/emit_runs.rs": [
     559,
