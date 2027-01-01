@@ -2477,6 +2477,7 @@ pub fn graph(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'st
     let _in_graph = lean.then(|| InGraphEnd(prev & IN_GRAPH));
     let top = lean && prev & IN_GRAPH == 0;
     let recording = (prev & UNFILED_MARK == 0).then(gravity_deps::Recording::start);
+    let began = l2cache::view_moves();
     // PGRCSERVE G5: the statement's road answers, asked at each admission under its snapshot: decompose maps by them (hosts
     // facts.rs), the front key keys them, and the admission keeps them (`Admitted::roads`, asked again at each reuse)
     let roads = gravity_hosts::ops::scan::am_rows::Roads::choose(mcx, pstmt)?;
@@ -2573,7 +2574,7 @@ pub fn graph(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'st
         return Err(Box::new(types_error::PgError::error(format!("gravity deps check: Reason::Bug: {why}")).with_sqlstate(types_error::ERRCODE_INTERNAL_ERROR))); // alloc: Cold
     }
     if matches!(r, Ok(Err(_))) {
-        b.note_refused_reads(&deps);
+        b.note_refused_reads(&deps, began);
     }
     for f in texts {
         if !folded.contains(&f) {

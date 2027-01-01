@@ -262,11 +262,17 @@ impl Backend {
         self.graph_arena = None;
     }
 
-    /// C3 S4c: a refused admission's catalog reads, held for the level's refusals (`follow_refusals`).
-    pub(crate) fn note_refused_reads(&mut self, d: &gravity_deps::Deps) {
-        if !d.is_empty() {
-            self.refused_reads.0.absorb(d);
+    /// C3 S4c: a refused admission's catalog reads, held for the level's refusals (`follow_refusals`). `began`: the views' count
+    /// at its start. They hold while the views stay there, also those behind another session's commit.
+    pub(crate) fn note_refused_reads(&mut self, d: &gravity_deps::Deps, began: u64) {
+        if d.is_empty() {
+            return;
         }
+        // under the thread's own DDL the views move with its command, in a worker or a historic snapshot they need not
+        let follows = !l2cache::private_build_mode() || l2cache::private_by_own_ddl_only();
+        let (reads, mark) = (&mut self.refused_reads.0, &self.refused_reads.1);
+        mark.set(if follows && (reads.is_empty() || mark.get() == began) { began } else { gravity_deps::UNCHECKED });
+        reads.absorb(d);
     }
 
     /// C3 S4c (D2663's rule, by what was read): a catalog row a refused admission of this level read moved (a support proc,
@@ -1024,7 +1030,7 @@ pub(crate) mod d1789_slot_owners {
         let k = b.remember_served(key(3), reading(&p, other)).expect("filed");
         let old = reading(&p, r); // an admission under way across the change
         b.remember_refusal(key(5));
-        b.note_refused_reads(&read(r));
+        b.note_refused_reads(&read(r), l2cache::view_moves());
         b.follow_refusals();
         assert!(b.admitted(j, key(2)).is_some_and(|a| !Backend::serve_stale(a)), "no change: served");
         assert_eq!(b.lookup(key(5)), Some(Verdict::Refused), "no change: the refusal stays");
