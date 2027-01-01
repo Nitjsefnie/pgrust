@@ -7,6 +7,8 @@ use crate::{os, state, stats, Class, Hint, Tag, Zero};
 use core::ptr::NonNull;
 use crate::sync::{AtomicU32, AtomicU64, Ordering::*};
 
+mod written;
+
 pub struct Span {
     base: NonNull<u8>,
     len: usize,
@@ -296,12 +298,10 @@ pub unsafe fn give_span(s: Span) {
     if s.lazy {
         set_past(&s, 0);
         if is_base(&s) {
-            base_give(s)
-        } else {
-            lazy_give(s);
-            crate::purger::past_cap();
+            return base_give(s);
         }
-        return;
+        lazy_give(written::lowered(s));
+        return crate::purger::past_cap();
     }
     let first = superpage::index_of(s.base.as_ptr() as usize);
     stats::in_use(s.tag, -(s.len as isize));

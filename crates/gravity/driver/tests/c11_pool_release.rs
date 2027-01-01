@@ -159,20 +159,24 @@ fn a_pool_reservation_charges_its_ask_not_the_span_it_took() {
     drop(r);
     assert_eq!(pagepool::stats().dead, d0, "the span went back whole: its dead runs live in the pool again");
 
-    // a lazy span (512 MiB): its first owner commits 256 MiB, the next asks 64 KiB of a span of the same size
-    let (first, rw) = reservation_witness(256 * MIB, 512 * MIB).expect("a lazy pool reservation");
-    assert_eq!(rw, 256 * MIB);
-    let base = first.as_ptr() as usize;
-    drop(first);
-    let d3 = pagepool::stats().dead;
-    let (next, rw) = reservation_witness(RUN, 512 * MIB).expect("a lazy pool reservation");
-    assert_eq!(rw, RUN, "the ask's pages charged, not the warm span's last commit");
-    if next.as_ptr() as usize == base {
-        let d4 = pagepool::stats().dead;
-        assert!(d4 >= d3 + 256 * MIB - 2 * RUN, "the warm span's last commit is dead in the pool: {d3} -> {d4}");
+    // a lazy span whose last commit stays warm, and one large enough to go back to the OS at the drop
+    for (commit, kept) in [(6 * MIB, 6 * MIB), (256 * MIB, 0)] {
+        let (first, rw) = reservation_witness(commit, 512 * MIB).expect("a lazy pool reservation");
+        assert_eq!(rw, commit);
+        let base = first.as_ptr() as usize;
+        let held = pagepool::stats().lazy_committed;
+        drop(first);
+        let after = pagepool::stats();
+        assert_eq!(held - after.lazy_committed, commit - kept, "what the pool still counts of it");
+        let (next, rw) = reservation_witness(RUN, 512 * MIB).expect("a lazy pool reservation");
+        assert_eq!(rw, RUN, "the ask's pages charged, not the warm span's last commit");
+        if next.as_ptr() as usize == base {
+            let dead = pagepool::stats().dead - after.dead;
+            assert!(dead <= kept && dead + 2 * RUN >= kept, "the warm span's last commit is dead in the pool: {dead} of {kept}");
+        }
+        drop(next);
+        assert_eq!(pagepool::stats().dead, after.dead, "its dead runs live in the pool again at the drop");
     }
-    drop(next);
-    assert_eq!(pagepool::stats().dead, d3, "its dead runs live in the pool again at the drop");
 }
 
 /// The resident pages of `[p, p + len)` (/proc/self/pagemap's present bit).

@@ -369,7 +369,7 @@ pub fn residency_seam(at: usize, len: usize, mincore: bool) -> Option<(usize, us
 }
 
 #[cfg(all(target_os = "linux", not(miri)))]
-mod imp {
+pub(crate) mod imp {
     use crate::os;
     use crate::reserve::zones;
     use crate::run::{self, RUN};
@@ -619,7 +619,7 @@ mod imp {
     static FD: AtomicI32 = AtomicI32::new(-2);
     static FD_PID: AtomicI32 = AtomicI32::new(0);
 
-    fn fd() -> Option<i32> {
+    pub(crate) fn fd() -> Option<i32> {
         if MINCORE.load(Relaxed) {
             return None;
         }
@@ -646,34 +646,34 @@ mod imp {
 
     /// <linux/fs.h>: struct pm_scan_arg and struct page_region.
     #[repr(C)]
-    struct ScanArg {
-        size: u64,
-        flags: u64,
-        start: u64,
-        end: u64,
-        walk_end: u64,
-        vec: u64,
-        vec_len: u64,
-        max_pages: u64,
-        category_inverted: u64,
-        category_mask: u64,
-        category_anyof_mask: u64,
-        return_mask: u64,
+    pub(crate) struct ScanArg {
+        pub(crate) size: u64,
+        pub(crate) flags: u64,
+        pub(crate) start: u64,
+        pub(crate) end: u64,
+        pub(crate) walk_end: u64,
+        pub(crate) vec: u64,
+        pub(crate) vec_len: u64,
+        pub(crate) max_pages: u64,
+        pub(crate) category_inverted: u64,
+        pub(crate) category_mask: u64,
+        pub(crate) category_anyof_mask: u64,
+        pub(crate) return_mask: u64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct Region {
-        start: u64,
-        end: u64,
-        categories: u64,
+    pub(crate) struct Region {
+        pub(crate) start: u64,
+        pub(crate) end: u64,
+        pub(crate) categories: u64,
     }
 
     /// _IOWR('f', 16, struct pm_scan_arg)
-    const PAGEMAP_SCAN: u32 = 0xc060_6610;
-    const PAGE_IS_PRESENT: u64 = 1 << 3;
-    const PAGE_IS_SWAPPED: u64 = 1 << 4;
-    const PAGE_IS_PFNZERO: u64 = 1 << 5;
+    pub(crate) const PAGEMAP_SCAN: u32 = 0xc060_6610;
+    pub(crate) const PAGE_IS_PRESENT: u64 = 1 << 3;
+    pub(crate) const PAGE_IS_SWAPPED: u64 = 1 << 4;
+    pub(crate) const PAGE_IS_PFNZERO: u64 = 1 << 5;
     const PAGE_IS_HUGE: u64 = 1 << 6;
     const REGIONS: usize = 256;
     const _: () = assert!(core::mem::size_of::<ScanArg>() == 96 && core::mem::size_of::<Region>() == 24);
