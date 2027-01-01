@@ -171,6 +171,7 @@ pub struct Env<'e, 'p> {
     /// The expanding step whose single-row body is being lowered (`StepMech::single_guard`, V4R-27): it hands on at most
     /// one row per row, no offset word, the cursor past the row.
     pub single: Option<usize>,
+    pub at_section: bool, // `Pipeline::finish`
     /// D3148: the body `EndMech::every_guard` versions, where the end's admission admits every row (no test lowered).
     pub every: bool,
     /// The JIT map's tags (frame/jit.rs): the body form being lowered and the pipeline end's mechanism.
@@ -370,6 +371,7 @@ impl<'e, 'p> Env<'e, 'p> {
             stopped: None,
             pos: None,
             single: None,
+            at_section: false,
             every: false,
             jit_body: "fn",
             copied: false,

@@ -286,7 +286,7 @@ fn lower_fn<'m>(pb: &mut ProgramBuilder, core: Core, hir: Ir, exs: &'m [Ex<'_>],
     let x = stop::exits(&mut b);
     let mut env = Env::new_in(&mut b, core, hir, exs, x, mcx);
     env.unstaged = plain.is_some();
-    env.rewinds = m.end.rewinds();
+    (env.rewinds, env.at_section) = (m.end.rewinds(), m.desc.finish);
     if let Some(j) = plain.flatten() {
         let (l_staged, l_plain, l_past) = (b.create_block(&[]), b.create_block(&[]), b.create_block(&[]));
         m.steps[j].stage_entry(&mut b, &mut env, (l_past, l_plain));

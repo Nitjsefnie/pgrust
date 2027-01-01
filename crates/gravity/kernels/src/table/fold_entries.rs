@@ -1,5 +1,6 @@
 use gravity_abi::{word, PtrWord, Word};
 use crate::host_abi::*;
+use super::pool_fold::{folded_at_end, folded_in_memory};
 
 /// The claim state the IR reads by offset.
 #[repr(C)]
@@ -256,111 +257,6 @@ pub(crate) unsafe fn agg_flush(ctx: *mut Ctx, st: *mut AggState) -> Result<(), i
     }
 }
 
-/// A flush done in memory, as PostgreSQL's HashAggregate spills only once its groups pass hash_mem: the table drains
-/// into the pool and the buffers fold by key (`T1::compact`), in turn, until the table is empty with a quarter of the
-/// pool's blocks free. Past that `T1_NOFOLD` is set, and this and every later flush spill. Not for a held table, a
-/// hosted state (its combine is the owner fold's) or a float slot (a merge's overflow leaves its record garbage). A
-/// `T1_RESERVED` table commits more of its reservation in place first. A buffer's records of a key are in row order,
-/// so the newer folds into the older (an order-key layout's tie takes the newer member, as PostgreSQL does). A
-/// `T1_FLOOR` table commits its floor before any of this, one laid whole opens what it holds back, but one of
-/// `T1_FOLD_FIRST` bytes folds before each doubling, and does not double where at most five eighths of its records
-/// stay: a record is read again under three times. Its sample stops the fold above three quarters only: the first
-/// chains can keep more. The compact's lists are one scratch arena on the table's own breaker slot owner when they may
-/// reach `ARENA_SCRATCH_MIN`; a carve it refuses is the statement's out of memory (`Err`, the error stashed).
-unsafe fn folded_in_memory(ctx: *mut Ctx, st: *mut AggState) -> Result<bool, i64> {
-    use gravity_abi::breaker::{T1_FLOOR, T1_FOLD_FIRST, T1_NOFOLD};
-    use gravity_fn::arena::{AVec, Kind, OpArena};
-    let (t, layout) = ((*st).t.ptr(), &*(*st).layout.ptr());
-    // a never-compacted table that started small still grows its pool in place first
-    let nofold = (*t).flags & (T1_NOFOLD | gravity_abi::breaker::T1_GROWS) == T1_NOFOLD;
-    let raises = |k: SlotKind| matches!(k, SlotKind::SumF64 | SlotKind::SumF32 | SlotKind::F64Accum | SlotKind::AggState);
-    let folds = (*t).flags & (T1_HOLD | T1_NOFOLD) == 0 && (*t).buffered != 0 && !layout.slot_kinds().iter().any(|&k| raises(k));
-    let held = (*t).held_blocks() != 0;
-    let floor = held || (*t).flags & (T1_HOLD | T1_FLOOR) == T1_FLOOR && !nofold && (*t).buffered != 0;
-    let mut first = floor && folds && (held || (*t).pool_growth() != 0) && (*t).nblocks as u64 * (*t).block_bytes as u64 >= T1_FOLD_FIRST;
-    if floor && !first && floor_grown(ctx, t) {
-        return Ok(true);
-    }
-    if !folds {
-        return Ok(false);
-    }
-    let refused = |r: gravity_fn::arena::Refused| crate::ops::agg::trans::entries::failed(crate::ops::agg::trans::entries::out_of_memory(r.bytes as usize));
-    // the map, the index (at most four slots a record of the longest chain) and the reclaim's
-    let recs = (*t).nblocks as usize * (gravity_abi::breaker::BLOCK_BYTES as usize / (layout.size() as usize).max(1));
-    let most = 4 * (*t).nblocks as usize + 16 * recs + crate::table::img_reclaim::scratch_bound(t);
-    let owner = match most >= gravity_abi::program::ARENA_SCRATCH_MIN { true => OpArena::own_owner_kind(ctx), false => None };
-    let (o, k) = owner.map_or((None, Kind::HashAgg), |(o, k)| (Some(o), k));
-    let a = OpArena::scratch_of(o, k);
-    let mut map = AVec::<u32>::new();
-    map.resize(&a, (*t).nblocks as usize, 0).map_err(refused)?;
-    loop {
-        let drained = T1::drain(t);
-        let before = (*t).next_block;
-        let mut index = AVec::<u32>::new();
-        index.resize(&a, (2 * (*t).longest_chain()).max(2).next_power_of_two(), 0).map_err(refused)?;
-        let (_, whole) = T1::compact(t, index.as_mut_slice(&a), map.as_mut_slice(&a), 3, &mut |into, from| Rec::at(into, layout).fold_newer(&Rec::at(from as *mut u8, layout)).is_ok());
-        // the newest carve back: the map's growth below extends it in place
-        index.release(&a);
-        if first {
-            if whole && 8 * ((*t).nblocks - (*t).next_block) as u64 >= 3 * (*t).nblocks as u64 && T1::drain(t) {
-                crate::table::img_reclaim::reclaim(t, &a).map_err(refused)?;
-                return Ok(true);
-            }
-            if floor_grown(ctx, t) {
-                return Ok(true);
-            }
-            first = false;
-            map.resize(&a, (*t).nblocks as usize, 0).map_err(refused)?;
-            continue;
-        }
-        let free = |t: *mut T1| 4 * ((*t).nblocks - (*t).next_block) >= (*t).nblocks;
-        let (mut room, mut grew) = (free(t), false);
-        while !room && pool_grown(ctx, t) {
-            map.resize(&a, (*t).nblocks as usize, 0).map_err(refused)?;
-            (room, grew) = (free(t), true);
-        }
-        if drained && room {
-            // the table is empty and every record in the pool: the images the folds left behind go
-            crate::table::img_reclaim::reclaim(t, &a).map_err(refused)?;
-            return Ok(true);
-        }
-        // a grown pool drains on (its new blocks take the table's rest); else a compact that freed nothing gives up
-        if !room || (!grew && (*t).next_block == before) {
-            (*t).flags |= T1_NOFOLD;
-            return Ok(false);
-        }
-    }
-}
-
-/// A `T1_FLOOR` table's flush before any compact: the table drains into the pool, which doubles in place whenever it
-/// has no room or keeps under a quarter of its blocks free, as HashAggregate fills hash_mem before it spills (a
-/// compact under it re-read the pool every time it filled). Records are only moved, never folded, so a float slot or a
-/// hosted state rides it too. False when the floor is spent or a commit refused.
-unsafe fn floor_grown(ctx: *mut Ctx, t: *mut T1) -> bool {
-    loop {
-        let drained = T1::drain(t);
-        if drained && 4 * ((*t).nblocks - (*t).next_block) >= (*t).nblocks {
-            return true;
-        }
-        if !pool_grown(ctx, t) {
-            return false;
-        }
-    }
-}
-
-/// By the blocks it holds back, then by bytes the driver draws, to its reservation; false when that is spent, there is
-/// none, or the draw refused.
-unsafe fn pool_grown(ctx: *mut Ctx, t: *mut T1) -> bool {
-    let held = T1::open_held(t);
-    let need = (*t).pool_growth();
-    if held || need == 0 || gravity_abi::program::region_commit(ctx, need) != need {
-        return held;
-    }
-    let grown = T1::grow_pool(t, need);
-    debug_assert!(grown, "a drawn growth fits the reservation the table was laid in");
-    grown
-}
-
 /// `ERROR` with the failed compare's own error, left in the stash for the statement to raise; `bare(what)` only when
 /// nothing is stashed, since it would overwrite it.
 #[cold]
@@ -528,7 +424,10 @@ crate::contract::host! {
                 return e;
             }
         }
-        0
+        match folded_at_end(ctx, st) {
+            Ok(()) => 0,
+            Err(e) => e,
+        }
     }
 }
 

@@ -3716,14 +3716,6 @@ impl T1 {
         ((self.table_off as usize - meta) / 4) as u32
     }
 
-    /// Option c': the bytes `grow_pool` would commit next: the pool doubled (at most to `reserved_blocks`), 0 when the
-    /// table is not `T1_RESERVED` or its reservation is spent.
-    pub const fn pool_growth(&self) -> u64 {
-        let room = self.reserved_blocks().saturating_sub(self.nblocks);
-        let more = if self.nblocks < room { self.nblocks } else { room };
-        more as u64 * self.block_bytes as u64
-    }
-
     /// Option c': `bytes` more of a `T1_RESERVED` table's pool committed IN PLACE (`pool_growth`'s, which the driver drew:
     /// `SPILL_REGION_COMMIT`): `nblocks` and `limit` grow, nothing laid moves (the table, the heads' block addresses, the
     /// chain words: a block's word is written when it is taken, `take_block`). False (nothing changed) past the reservation.
@@ -4139,10 +4131,11 @@ impl T1 {
     /// twice and the merge folds them); its emptied tail blocks are dropped and the kept blocks packed down to the pool's
     /// start in pool order (a block's new index is its rank, never above its own), so the freed blocks are taken again.
     /// `index`: scratch, a power of two at least twice `longest_chain`; `map`: scratch, `nblocks` long; `most`: the records
-    /// of four read that the sample may keep for the fold to go on. The records held, and whether every chain was folded.
+    /// of four read that the sample may keep for the fold to go on; `from`: the partition it samples first, another than the
+    /// last compact's, whose sample left no key twice there. The records held, and whether every chain was folded.
     /// # Safety
     /// `this` is a live table with no appender open; `fold` writes `into` only.
-    pub unsafe fn compact(this: *mut T1, index: &mut [u32], map: &mut [u32], most: u64, fold: &mut dyn FnMut(*mut u8, *const u8) -> bool) -> (u64, bool) {
+    pub unsafe fn compact(this: *mut T1, index: &mut [u32], map: &mut [u32], most: u64, from: usize, fold: &mut dyn FnMut(*mut u8, *const u8) -> bool) -> (u64, bool) {
         let (rec, nk, br, parts) = ((*this).layout.size() as usize, (*this).layout.nkeys(), (*this).block_recs as usize, (*this).parts());
         let (first, next, heads, bb) = ((*this).first(), (*this).next(), (*this).heads(), (*this).block_bytes as usize);
         let (mask, ibits, depth) = (index.len() - 1, index.len().trailing_zeros(), Depth::part((*this).pbits as u32).unwrap_or(Depth::TOP));
@@ -4152,7 +4145,7 @@ impl T1 {
         let at = |w: usize| (*this).block_ptr((w / br) as u32).add(w % br * rec);
         map.fill(NO_BLOCK);
         let (mut held, mut sampled, mut s_read, mut s_held) = (0u64, false, 0u64, 0u64);
-        for part in 0..parts {
+        for part in (0..parts).map(|p| (p + from) % parts) {
             let f = *first.add(part);
             if f == NO_BLOCK {
                 continue;

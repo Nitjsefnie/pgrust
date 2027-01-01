@@ -91,6 +91,10 @@ impl SourceMech for Src {
     fn next_window(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, l_eof: Block) -> Win {
         let cursor = b.load_zext(Type::I32, env.ctx, (site_off(0) + site::CURSOR) as i32);
         let (n, w) = (b.iconst(I64, self.0), b.iconst(I64, self.1));
+        let lo = b.load(I64, env.ctx, hdr::CLAIM as i32);
+        let (none, zero) = (b.iconst(I64, -1), b.iconst(I64, 0));
+        let ends = b.icmp(IntCond::Eq, lo, none);
+        let n = b.select(ends, zero, n);
         let past = b.icmp(IntCond::Sge, cursor, n);
         let (l_end, l_win) = (b.create_block(&[]), b.create_block(&[]));
         b.cond_br(past, (l_end, &[]), (l_win, &[]));
@@ -287,20 +291,26 @@ fn key_ir(b: &mut FunctionBuilder<'_>, key: fn(i64) -> i64, at: Value) -> (Value
 
 /// The fold's T1 afterwards: each key's `(rows, sum)` and whether the table bypassed.
 pub fn fold(c: Case) -> (std::collections::BTreeMap<i64, (i64, i64)>, bool) {
-    let r = fold_in(c, None, None, ARENA, false);
+    let r = fold_in(c, None, None, ARENA, false, 0);
     (r.0, r.1)
 }
 
 /// `fold` by road agg.same_key: a row with the key (and the NULL flag) of the one before it steps that row's record.
 pub fn fold_same(c: Case) -> (std::collections::BTreeMap<i64, (i64, i64)>, bool) {
-    let r = fold_in(c, None, None, ARENA, true);
+    let r = fold_in(c, None, None, ARENA, true, 0);
     (r.0, r.1)
 }
 
 /// `fold`, and the records T1 holds (its table's and its partitions' blocks').
 pub fn fold_records(c: Case) -> (std::collections::BTreeMap<i64, (i64, i64)>, bool, usize) {
-    let r = fold_in(c, None, None, ARENA, false);
+    let r = fold_in(c, None, None, ARENA, false, 0);
     (r.0, r.1, r.3)
+}
+
+/// `fold` in each of `claims` claims, then a section end; with the records T1 holds.
+pub fn fold_claims(c: Case, claims: usize) -> (std::collections::BTreeMap<i64, (i64, i64)>, usize) {
+    let r = fold_in(c, None, None, ARENA, false, claims);
+    (r.0, r.3)
 }
 
 /// `fold` of the derived form (`c.dense` Some(true)) through a per-code front of `cap` codes over the hashed table, a part
@@ -308,11 +318,11 @@ pub fn fold_records(c: Case) -> (std::collections::BTreeMap<i64, (i64, i64)>, bo
 /// came from the arena (`pc_bytes` of it drawn; a refused one leaves every row to the per-row path).
 pub fn fold_front(c: Case, cap: u32, per_part: i64, arena: usize) -> (std::collections::BTreeMap<i64, (i64, i64)>, bool) {
     let (front, rec) = (Percode::of(PcFold::Sum64.at(0) | PcFold::Count.at(1), c.null != 0, cap), c.layout().size() as u64);
-    let (keys, _, drawn, _) = fold_in(Case { table: &crate::table::bypass::HASHED, ..c }, Some(front), Some(per_part), arena, false);
+    let (keys, _, drawn, _) = fold_in(Case { table: &crate::table::bypass::HASHED, ..c }, Some(front), Some(per_part), arena, false, 0);
     (keys, drawn as u64 >= gravity_kernels::dict::strategies::percode::pc_bytes(rec))
 }
 
-fn fold_in(c: Case, front: Option<Percode>, per_part: Option<i64>, arena_bytes: usize, same: bool) -> (std::collections::BTreeMap<i64, (i64, i64)>, bool, usize, usize) {
+fn fold_in(c: Case, front: Option<Percode>, per_part: Option<i64>, arena_bytes: usize, same: bool, claims: usize) -> (std::collections::BTreeMap<i64, (i64, i64)>, bool, usize, usize) {
     let rig = gravity_driver::mem::root::Root::new("GravityPlanRig");
     let l = c.layout();
     let lane = (crate::cell::LaneId::col(1), 0);
@@ -320,7 +330,8 @@ fn fold_in(c: Case, front: Option<Percode>, per_part: Option<i64>, arena_bytes: 
     let dense = c.dense.map(|derived| crate::table::face::DenseFront { n: if derived { 1 } else { 2 }, derived, groups: 0 });
     let t = TableDecl { image_words: l.nkeys() as u16, record_bytes: 16, expect: None, depth: Depth::TOP, life: gravity_program::LifeId(0), layout: l, state_off: 0, key: KeyShape { code, dense, domain: Domain::Unknown }, facts: 0, copies: 0 };
     let same = same.then(|| Same::of(c.table.state_bytes(&t), 1));
-    let desc = gravity_program::Pipeline::eligible(0, gravity_program::End::Sink, 0);
+    let mut desc = gravity_program::Pipeline::eligible(0, gravity_program::End::Sink, 0);
+    desc.finish = claims != 0;
     let end = mcx::pg_box_dyn!(rig.mcx(), Fold(c.key, t, c.table, c.run, c.win, c.code, c.null, c.dense, front, same) => dyn EndMech);
     let mut m = Mechs { k: 0, source: mcx::pg_box_dyn!(rig.mcx(), Src(c.n, c.win, c.runs, per_part) => dyn SourceMech), steps: mcx::PgVec::new_in(rig.mcx()), end, site: Some(0), desc, words: None, state_word: None };
     let mut pb = ProgramBuilder::new();
@@ -349,7 +360,14 @@ fn fold_in(c: Case, front: Option<Percode>, per_part: Option<i64>, arena_bytes: 
         (*cp).arena_cur = arena.as_mut_ptr() as *mut u8;
         (*cp).arena_end = (arena.as_mut_ptr() as *mut u8).add(arena_bytes);
     }
-    assert_eq!(Interp::new(&p).run(f, &[cp as u64]).expect("runs")[0] as i64, status::DONE);
+    for claim in 0..claims.max(1) {
+        assert_eq!(Interp::new(&p).run(f, &[cp as u64]).expect("runs")[0] as i64, status::DONE, "claim {claim}");
+    }
+    if claims != 0 {
+        unsafe { (*cp).claim = gravity_abi::ctx::MorselRange::SECTION_END };
+        assert_eq!(Interp::new(&p).run(f, &[cp as u64]).expect("runs")[0] as i64, status::DONE, "the section end");
+        assert_eq!(unsafe { T1::view(partial(cp)) }.len, 0, "the section end drains the table");
+    }
     let t1 = unsafe { T1::view(partial(cp)) };
     let (mut keys, mut records) = (std::collections::BTreeMap::new(), 0);
     let mut take = |r: Rec<'_>| {

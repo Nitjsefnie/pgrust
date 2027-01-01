@@ -1,4 +1,4 @@
-use super::{T1, T1_HDR};
+use super::{T1, T1_FOLD_FIRST, T1_HDR};
 
 impl T1 {
     pub const fn held_blocks(&self) -> u32 {
@@ -34,7 +34,21 @@ impl T1 {
         }
     }
 
-    /// The table was emptied: `observe`'s window opens a turn later.
+    /// Doubled, but not past `T1_FOLD_FIRST` unfolded; 0: spent.
+    pub const fn pool_growth(&self) -> u64 {
+        let room = self.reserved_blocks().saturating_sub(self.nblocks);
+        let first =
+            (T1_FOLD_FIRST.div_ceil(self.block_bytes as u64) as u32).saturating_sub(self.nblocks);
+        let step = if first != 0 && first < self.nblocks {
+            first
+        } else {
+            self.nblocks
+        };
+        let more = if step < room { step } else { room };
+        more as u64 * self.block_bytes as u64
+    }
+
+    /// The table was emptied: the next window opens a turn later.
     pub const fn refills(&mut self) {
         self.win_at = self.inserts + self.cap as u64;
         self.win_ev = self.evictions;

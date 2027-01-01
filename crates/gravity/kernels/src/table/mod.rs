@@ -8,6 +8,7 @@ pub(crate) mod img_reclaim;
 pub mod names;
 pub mod owner_fold;
 pub mod params;
+mod pool_fold;
 pub mod route;
 pub use emit::EMIT_KEPT_OFF;
 pub use emit::EMIT_PTRS_OFF;

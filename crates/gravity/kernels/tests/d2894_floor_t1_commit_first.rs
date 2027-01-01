@@ -21,11 +21,11 @@ const RESERVE: u64 = 32 << 20;
 /// A floor in which a pool of `T1_FOLD_FIRST` doubles twice more.
 const LARGE_RESERVE: u64 = 5 * T1_FOLD_FIRST;
 const LAYOUT: RecordLayout = RecordLayout::new_nn(&[KeyKind::I64], &[SlotKind::Count]);
-/// Keys far past the table's slots (a miss evicts a record into the pool), few enough that their groups compact into a
-/// quarter of the share's pool; every key seen `ROWS / KEYS` times.
+/// Keys far past the table's slots, few enough that their groups compact into a quarter of the share's pool. Their rows
+/// stay under half of `T1_FOLD_FIRST`, from which the end merges them.
 const KEYS: u64 = 6_000;
-const ROWS: u64 = 240_000;
-/// The planner's groups the open sizes the table by: its slots far under `KEYS`.
+const ROWS: u64 = 80_000;
+/// The planner's groups: slots far under `KEYS`.
 const GROUPS: u64 = 64;
 
 /// One host's counts: the commits it granted, the other ops (a spill) it refused. Each test has its own host and counts
@@ -107,18 +107,26 @@ impl Bound {
         program.partial = &mut *partials;
         program.spill = Some(spill);
         let mut ctx = vec![0u64; ctx_size(0) / 8];
-        unsafe { (*(ctx.as_mut_ptr() as *mut Ctx)).program = &mut *program };
+        unsafe {
+            (*(ctx.as_mut_ptr() as *mut Ctx)).program = &mut *program;
+            (*(ctx.as_mut_ptr() as *mut Ctx)).claim = gravity_abi::ctx::MorselRange::ALL;
+        }
         Bound { ctx, _program: program, _partials: partials, _own: own }
     }
 }
 
-/// `ROWS` rows over `KEYS` keys folded through `agg_miss` into a T1 opened (`agg_open_grown` when `sized`) over a host
+/// `rows_of` rows over `KEYS` keys folded through `agg_miss` into a T1 opened (`agg_open_grown` when `sized`) over a host
 /// that answers a floor when `floor`; the table drained at the end. The T1's flags, the commits asked, the rows its
 /// records count, its records.
 fn fold(floor: bool, sized: bool) -> (u8, u64, u64, u64) {
     let (counts, spill) = if floor { (&FLOOR_COUNTS, floor_host as Host) } else { (&SETOP_COUNTS, setop_host as Host) };
-    let (flags, commits, rows, recs, _) = fold_over(counts, spill, RESERVE, sized, ROWS, |x| key(x % KEYS));
+    let (flags, commits, rows, recs, _) = fold_over(counts, spill, RESERVE, sized, rows_of(floor), |x| key(x % KEYS));
     (flags, commits, rows, recs)
+}
+
+/// The rows of `fold`: a set operation's side takes enough to compact several times.
+fn rows_of(floor: bool) -> u64 {
+    if floor { ROWS } else { 3 * ROWS }
 }
 
 /// The key numbered `k`.
@@ -179,20 +187,20 @@ fn a_set_operation_side_still_compacts_before_it_commits() {
         let (flags, commits, rows, recs) = fold(false, sized);
         assert_eq!(flags & (T1_RESERVED | T1_FLOOR), T1_RESERVED, "sized {sized}: laid out in the reservation, not a floor");
         assert_eq!(commits, 0, "sized {sized}: the compact made room, nothing committed");
-        assert_eq!(rows, ROWS, "sized {sized}: every row held");
-        assert!(recs < ROWS / 4, "sized {sized}: the compact folded records by key ({recs} records)");
+        assert_eq!(rows, rows_of(false), "sized {sized}: every row held");
+        assert!(recs < rows / 4, "sized {sized}: the compact folded records by key ({recs} records)");
     }
 }
 
 #[test]
 fn a_large_floor_folds_before_it_doubles_where_keys_repeat() {
     let rec = LAYOUT.size() as u64;
-    // records of three times `T1_FOLD_FIRST`: pool enough for all of them only after two more doublings
+    // all of them fit only after two doublings
     let nrows = 3 * T1_FOLD_FIRST / rec;
     let (flags, _, rows, recs, pool) = fold_over(&LARGE_COUNTS, large_host, LARGE_RESERVE, false, nrows, |x| key(x % (nrows / 24)));
     assert_eq!(flags & (T1_FLOOR | T1_NOFOLD), T1_FLOOR, "a floor that never ran out");
     assert_eq!(rows, nrows, "every row held");
-    assert!(recs < nrows / 2 && pool < 2 * T1_FOLD_FIRST + T1_FOLD_FIRST / 8, "repeated keys fold in place: {recs} records, a pool of {pool}");
+    assert!(recs < nrows / 2 && pool < T1_FOLD_FIRST + T1_FOLD_FIRST / 8, "repeated keys fold in place: {recs} records, a pool of {pool}");
     // seven twelfths of a full pool's records stay: folded, the pool as it was, though the first chains, which the fold
     // samples, keep two thirds (there every third key comes once alone)
     let keys = pool / rec * 7 / 12;
@@ -232,4 +240,32 @@ fn a_table_laid_whole_in_its_share_folds_before_it_takes_more_of_it() {
     let (_, _, rows, recs, pool) = over(&key);
     assert_eq!((rows, recs), (nrows, nrows), "nothing spilled");
     assert!(pool > 3 * T1_FOLD_FIRST, "a pool of {pool}");
+}
+
+#[test]
+fn a_large_floor_hands_over_a_record_a_key_where_keys_repeat() {
+    let rec = LAYOUT.size() as u64;
+    let over = |bytes: u64, repeats: u64| {
+        let nrows = bytes / rec;
+        let (_, _, rows, recs, _) = fold_over(&LARGE_COUNTS, large_host, LARGE_RESERVE, false, nrows, |x| key(x % (nrows / repeats)));
+        assert_eq!(rows, nrows, "every row held");
+        (nrows, recs)
+    };
+    let (nrows, recs) = over(2 * T1_FOLD_FIRST / 3, 4);
+    assert_eq!(recs, nrows / 4, "two thirds of the first fold's bytes merge at the end");
+    let (nrows, recs) = over(T1_FOLD_FIRST / 3, 4);
+    assert!(recs > nrows / 2, "a third stays as it came: {recs} records of {nrows} rows");
+    let (nrows, recs) = over(2 * T1_FOLD_FIRST / 3, 1);
+    assert_eq!(recs, nrows, "keys that come once stay");
+}
+
+#[test]
+fn a_merge_at_the_end_reads_other_chains_than_the_merge_before_it() {
+    // nine tenths of the keys come once before the pool's first merge, which its sample stops: the chains it read hold a
+    // record a key, all others the repeats that follow as well
+    let rec = LAYOUT.size() as u64;
+    let (keys, nrows) = (9 * T1_FOLD_FIRST / rec / 10, 13 * T1_FOLD_FIRST / rec / 10);
+    let (_, _, rows, recs, pool) = fold_over(&LARGE_COUNTS, large_host, LARGE_RESERVE, false, nrows, |x| key(x % keys));
+    assert!(pool > T1_FOLD_FIRST, "the first merge let the pool double: {pool}");
+    assert_eq!((rows, recs), (nrows, keys), "a record a key");
 }

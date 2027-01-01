@@ -605,7 +605,7 @@ impl<'p> EndMech for HashEnd<'_, 'p> {
     /// kernel fact words (decompose agg.rs `W_*`) go: they name slots of v4's own word plan (v4's facts are protocols).
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize, mut d: Pipeline) -> Pipeline {
         d.words = None;
-        d = crate::table::emit_key::resident(&self.rec, d);
+        d = crate::table::emit_key::resident(&self.rec, crate::table::bypass::sectioned(d, self.table.hashed() && self.split.is_none() && self.walk.is_none()));
         if let Some(o) = d.owner.as_mut() {
             (o.layout, o.acc) = (self.t.layout, self.t.layout);
             *o = match self.top { Some(t) => t, None => crate::ops::sort::topn::strategies::parted::owner(px, &self.rec, *o) };

@@ -145,6 +145,11 @@ impl Hashed {
     }
 }
 
+/// A table that `lives` past its claim gets a section end; a dense one's slots follow the claim's bounds.
+pub(crate) fn sectioned(d: gravity_program::Pipeline, lives: bool) -> gravity_program::Pipeline {
+    if lives && crate::ops::shared::sort::claim_driven(&d) && !d.finish { d.finishing() } else { d }
+}
+
 impl TableMech for Hashed {
     fn hashed(&self) -> bool {
         true
@@ -183,7 +188,8 @@ impl TableMech for Hashed {
         self.open_with(b, env, t, groups);
     }
 
-    /// The producer's end: the appended count published, the table drained into its partitions (`agg_finish`).
+    /// The producer's end: the appended count published, the table drained into its partitions (`agg_finish`), or left
+    /// to the section end's open.
     fn finish(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, t: &TableDecl, x: &Exits) {
         let st = state(b, env, t);
         let t1 = b.load(Type::Ptr, st, ST_T1);
@@ -191,6 +197,9 @@ impl TableMech for Hashed {
         let sum = b.int_bin(IntBinOp::Add, buffered, app);
         b.store(t1, T1_BUFFERED, sum);
         b.store(st, ST_APP, env.zero);
+        if env.at_section {
+            return;
+        }
         let fin = host(b, "agg_finish", &[Type::Ptr, Type::Ptr], gravity_abi::host_words!(abi::agg_finish(ctx, st)));
         let r = b.call_host(fin, &[env.ctx, st], Some(Type::I64)).expect("agg_finish returns a status");
         fail_on(b, env, x, r);
@@ -199,7 +208,7 @@ impl TableMech for Hashed {
 
 #[cfg(test)]
 mod tests {
-    use crate::ops::agg::testkit::{fold, want, Case};
+    use crate::ops::agg::testkit::{fold, fold_claims, want, Case};
     use super::HASHED;
 
     #[test]
@@ -209,5 +218,14 @@ mod tests {
             assert_eq!(got, want(n, key, 0), "{n} rows");
             assert_eq!(bypassed, bypass, "{n} rows: the bypass");
         }
+    }
+
+    #[test]
+    fn a_table_with_a_section_end_keeps_its_records_from_claim_to_claim() {
+        let n = 10_000;
+        let (got, records) = fold_claims(Case { n, win: 4096, key: |i| i % 37, table: &HASHED, run: None, runs: None, code: false, null: 0, dense: None }, 3);
+        let want: std::collections::BTreeMap<_, _> = want(n, |i| i % 37, 0).into_iter().map(|(k, (rows, sum))| (k, (3 * rows, 3 * sum))).collect();
+        assert_eq!(got, want);
+        assert_eq!(records, 37, "one record a key, not one a key and claim");
     }
 }
