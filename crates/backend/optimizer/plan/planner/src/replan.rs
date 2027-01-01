@@ -83,7 +83,7 @@ fn may_differ(q: &Query<'_>) -> bool {
     q.rtable.len() > 1 || subquery || q.hasWindowFuncs || q.hasSubLinks || q.setOperations.is_some() || !q.groupClause.is_nil() || !q.cteList.is_nil()
 }
 
-fn cost(p: &PlannedStmt<'_>) -> f64 {
+pub(crate) fn cost(p: &PlannedStmt<'_>) -> f64 {
     p.planTree.and_then(|t| t.as_plan().map(|p| p.total_cost)).unwrap_or(f64::INFINITY)
 }
 

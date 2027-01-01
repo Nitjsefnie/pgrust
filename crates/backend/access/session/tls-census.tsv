@@ -498,6 +498,7 @@ backend/nodes/outfuncs/src/lib.rs	WRITE_LOCATION_FIELDS	non-session
 backend/nodes/params/src/tests.rs	OUT	non-session
 backend/optimizer/plan/planner/src/agg_algebra.rs	FORCED_IN_TEST	non-session
 backend/optimizer/plan/planner/src/jsonb_stats.rs	INDEX_CACHE	non-session
+backend/optimizer/plan/planner/src/one_form.rs	KEPT	non-session
 backend/optimizer/plan/planner/src/predtest.rs	OPR_PROOF_CACHE	non-session
 backend/optimizer/plan/planner/src/replan_found.rs	FOUND	non-session
 backend/parser/gram_core/src/tests.rs	CTX	non-session

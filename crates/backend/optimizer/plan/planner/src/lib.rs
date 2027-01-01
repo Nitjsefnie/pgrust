@@ -56,6 +56,7 @@ pub mod prepunion;
 pub mod prepqual;
 pub mod predtest;
 pub mod prepjointree;
+mod one_form;
 mod pushdown;
 pub mod prepagg;
 pub mod relnode;
@@ -87,6 +88,8 @@ use types_nodes::Node;
 use types_portal::{ParamListHandle, CURSOR_OPT_FAST_PLAN, CURSOR_OPT_PARALLEL_OK};
 
 use crate::createplan::create_plan;
+pub use crate::one_form::standard_planner;
+use crate::one_form::Form;
 use crate::pathnode::get_cheapest_fractional_path;
 use crate::planmain::fetch_final_rel;
 use crate::run::PlannerRun;
@@ -150,19 +153,6 @@ pub mod gucs {
     );
 
     pub use ::costsize::gucs::*;
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
 }
 
 pub fn init_seams() {
@@ -373,13 +363,13 @@ fn plan_query<'mcx>(
     Ok(get_cheapest_fractional_path(&run, final_rel, tuple_fraction))
 }
 
-pub fn standard_planner<'mcx>(
+fn plan_forms<'mcx>(
     mcx: Mcx<'mcx>,
     parse: &'mcx mut Query<'mcx>,
-    _query_string: &str,
     cursor_options: i32,
     bound_params: ParamListHandle,
-) -> PgResult<PlannedStmt<'mcx>> {
+    only: Option<Form>,
+) -> PgResult<Option<(PlannedStmt<'mcx>, Option<Form>)>> {
     // C frees the planner's data with one context reset; the run is forgotten
     // (drop glue never runs), success or error — mcx reclaims it wholesale.
     // C glob->partition_directory (planner.c:358): NULL until plancat's
@@ -387,9 +377,10 @@ pub fn standard_planner<'mcx>(
     // forgotten run: its relation pins (partdesc.c:472) are released on the
     // success exit (planner.c:624-625) and, by the local's drop, on every
     // `?` exit (C: the resource owner's relcache release).
-    let alternative = decorrelate::alternative(mcx, parse)?;
-    let (unnested, restricted) = unnest::alternatives(mcx, parse)?;
-    let union = groupingsets_union::alternative(mcx, parse)?;
+    let Some((parse, others)) = one_form::forms(mcx, parse, only)? else { return Ok(None) };
+    let several = others.any();
+    let one_form::Others { decorrelated, unnested, restricted, union } = others;
+    let mut form = Form::Written;
     let force_union = union.is_some() && gucs::gravity_groupingsets_rewrite() == guc_tables::consts::GRAVITY_GS_REWRITE_FORCE;
     let mut partition_directory: Option<partdesc::PartitionDirectory<'mcx>> = None;
     let mut run_owner = mcx::ArenaForget::new(PlannerRun::new(mcx));
@@ -418,12 +409,13 @@ pub fn standard_planner<'mcx>(
 
     let written_rels = parse.rtable.len();
     let best_path = plan_query(&mut run_owner, &mut partition_directory, parse, bound_params, tuple_fraction)?;
-    let as_written = written_scroll::as_written(alternative.is_some() || unnested.is_some() || restricted.is_some() || union.is_some(), &run_owner, best_path, written_rels);
-    let (mut run, best_path) = match alternative {
+    let as_written = written_scroll::as_written(several, &run_owner, best_path, written_rels);
+    let (run, best_path) = match decorrelated {
         Some(alt) => {
             let alt_owner = alt_owner.insert(mcx::ArenaForget::new(PlannerRun::new(mcx)));
             let alt_path = plan_query(alt_owner, &mut alt_directory, alt, bound_params, tuple_fraction)?;
             if crate::gravity_width_cost::cheaper(alt_owner, alt_path, &run_owner, best_path, tuple_fraction) {
+                form = Form::Decorrelated;
                 (&mut **alt_owner, alt_path)
             } else {
                 (&mut *run_owner, best_path)
@@ -439,11 +431,12 @@ pub fn standard_planner<'mcx>(
             bound_params,
             tuple_fraction,
         ) {
-            Err(e) if types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_DATA_EXCEPTION => (run, best_path),
+            Err(e) if one_form::data_exception(&e) => (run, best_path),
             Err(e) => return Err(e),
             Ok(unnest_path) => {
                 let unnest_run = unnest_owner.as_deref_mut().expect("the unnested form's run was built above");
                 if crate::gravity_width_cost::cheaper(unnest_run, unnest_path, run, best_path, tuple_fraction) {
+                    form = Form::Unnested;
                     (unnest_run, unnest_path)
                 } else {
                     (run, best_path)
@@ -462,11 +455,12 @@ pub fn standard_planner<'mcx>(
             bound_params,
             tuple_fraction,
         ) {
-            Err(e) if types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_DATA_EXCEPTION => (run, best_path),
+            Err(e) if one_form::data_exception(&e) => (run, best_path),
             Err(e) => return Err(e),
             Ok(restricted_path) => {
                 let restricted_run = restricted_owner.as_deref_mut().expect("the restricted form's run was built above");
                 if crate::gravity_width_cost::cheaper(restricted_run, restricted_path, run, best_path, tuple_fraction) {
+                    form = Form::Restricted;
                     (restricted_run, restricted_path)
                 } else {
                     (run, best_path)
@@ -487,11 +481,12 @@ pub fn standard_planner<'mcx>(
             // evaluates (`10 / (coalesce(b, 4) - 4)` with b NULL raises 22012 while planning), where PostgreSQL nulls the
             // column at run time and the expression raises only on a row it reads. A data exception while planning the
             // union is the rewrite's own: the standard plan, planned above, stands.
-            Err(e) if types_error::errcode_to_category(e.sqlstate()) == types_error::ERRCODE_DATA_EXCEPTION => (run, best_path),
+            Err(e) if one_form::data_exception(&e) => (run, best_path),
             Err(e) => return Err(e),
             Ok(union_path) => {
                 let union_run = union_owner.as_deref_mut().expect("the union's run was built above");
                 if force_union || crate::gravity_width_cost::cheaper(union_run, union_path, run, best_path, tuple_fraction) {
+                    form = Form::Union;
                     (union_run, union_path)
                 } else {
                     (run, best_path)
@@ -655,7 +650,7 @@ pub fn standard_planner<'mcx>(
     if let Some(pdir) = partition_directory.take() {
         partdesc::DestroyPartitionDirectory(pdir);
     }
-    Ok(stmt)
+    Ok(Some((stmt, several.then_some(form))))
 }
 
 pub(crate) use clauses::{is_parallel_safe_exprs, is_parallel_safe_opt};

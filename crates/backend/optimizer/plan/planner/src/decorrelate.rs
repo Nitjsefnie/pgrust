@@ -88,7 +88,7 @@ pub(crate) fn alternative<'mcx>(mcx: Mcx<'mcx>, parse: &Query<'mcx>) -> PgResult
     Ok(Some(mcx::leak_in(mcx::alloc_in(mcx, copy)?)))
 }
 
-fn any_sublinks(q: &Query<'_>) -> bool {
+pub(crate) fn any_sublinks(q: &Query<'_>) -> bool {
     if q.hasSubLinks {
         return true;
     }

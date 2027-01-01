@@ -1,0 +1,77 @@
+Parsed test spec with 1 sessions
+
+starting permutation: cursor cursor cursor other other index cursor other
+s: NOTICE:  its own row: t, a row before it: t
+step cursor: 
+ DO $$
+ DECLARE c refcursor; r record; b record; k int;
+ BEGIN
+  OPEN c FOR EXECUTE 'SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t';
+  MOVE FORWARD 6 FROM c;
+  FETCH c INTO r;
+  UPDATE kfo_t SET n = n + 1 WHERE CURRENT OF c RETURNING id INTO k;
+  FETCH PRIOR FROM c INTO b;
+  RAISE NOTICE 'its own row: %, a row before it: %', k = r.id, b.id <> r.id;
+ END $$;
+
+s: NOTICE:  its own row: t, a row before it: t
+step cursor: 
+ DO $$
+ DECLARE c refcursor; r record; b record; k int;
+ BEGIN
+  OPEN c FOR EXECUTE 'SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t';
+  MOVE FORWARD 6 FROM c;
+  FETCH c INTO r;
+  UPDATE kfo_t SET n = n + 1 WHERE CURRENT OF c RETURNING id INTO k;
+  FETCH PRIOR FROM c INTO b;
+  RAISE NOTICE 'its own row: %, a row before it: %', k = r.id, b.id <> r.id;
+ END $$;
+
+s: NOTICE:  its own row: t, a row before it: t
+step cursor: 
+ DO $$
+ DECLARE c refcursor; r record; b record; k int;
+ BEGIN
+  OPEN c FOR EXECUTE 'SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t';
+  MOVE FORWARD 6 FROM c;
+  FETCH c INTO r;
+  UPDATE kfo_t SET n = n + 1 WHERE CURRENT OF c RETURNING id INTO k;
+  FETCH PRIOR FROM c INTO b;
+  RAISE NOTICE 'its own row: %, a row before it: %', k = r.id, b.id <> r.id;
+ END $$;
+
+step other: SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t WHERE id IN (3, 5) ORDER BY id;
+id|  sum
+--+-----
+ 3|13520
+ 5|13540
+(2 rows)
+
+step other: SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t WHERE id IN (3, 5) ORDER BY id;
+id|  sum
+--+-----
+ 3|13520
+ 5|13540
+(2 rows)
+
+step index: CREATE INDEX kfo_u_t ON kfo_u (t); ANALYZE kfo_u;
+s: NOTICE:  its own row: t, a row before it: t
+step cursor: 
+ DO $$
+ DECLARE c refcursor; r record; b record; k int;
+ BEGIN
+  OPEN c FOR EXECUTE 'SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t';
+  MOVE FORWARD 6 FROM c;
+  FETCH c INTO r;
+  UPDATE kfo_t SET n = n + 1 WHERE CURRENT OF c RETURNING id INTO k;
+  FETCH PRIOR FROM c INTO b;
+  RAISE NOTICE 'its own row: %, a row before it: %', k = r.id, b.id <> r.id;
+ END $$;
+
+step other: SELECT id, (SELECT sum(v) FROM kfo_u WHERE t = id) FROM kfo_t WHERE id IN (3, 5) ORDER BY id;
+id|  sum
+--+-----
+ 3|13520
+ 5|13540
+(2 rows)
+

@@ -34,6 +34,7 @@ parallel_seams = { workspace = true }
 transam_xlog = { workspace = true }
 costsize = { workspace = true }
 cost_profile = { workspace = true }
+gravity_deps = { workspace = true }
 gravity_fn = { workspace = true }
 allpaths = { workspace = true }
 pathnode = { workspace = true }

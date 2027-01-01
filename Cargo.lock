@@ -16789,6 +16789,7 @@ dependencies = [
  "fp_contract",
  "gin",
  "gist",
+ "gravity_deps",
  "gravity_entry_seams",
  "gravity_fn",
  "guc",

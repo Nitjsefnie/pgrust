@@ -24,7 +24,7 @@ thread_local! {
 }
 
 /// The query's text without its constants: a client that writes them into the text sends one query many times.
-pub(super) fn key(q: &Query<'_>, source: &str) -> u64 {
+pub(crate) fn key(q: &Query<'_>, source: &str) -> u64 {
     let from = usize::try_from(q.stmt_location).unwrap_or(0);
     let text = source.as_bytes().get(from..).unwrap_or(&[]);
     let len = usize::try_from(q.stmt_len).ok().filter(|&n| n > 0);
