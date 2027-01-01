@@ -1269,7 +1269,7 @@
     "crates/gravity/backend/wasm/tests/corpus.rs": 507,
     "crates/gravity/decompose/src/catalog/keysem/image.rs": 569,
     "crates/gravity/decompose/src/catalog/mod.rs": 1209,
-    "crates/gravity/decompose/src/corpus.rs": 1146,
+    "crates/gravity/decompose/src/corpus.rs": 1142,
     "crates/gravity/decompose/src/dump.rs": 541,
     "crates/gravity/decompose/src/effects/licence.rs": 750,
     "crates/gravity/decompose/src/effects/mod.rs": 1105,
