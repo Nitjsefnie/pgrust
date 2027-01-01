@@ -1249,7 +1249,8 @@ fn mbms_negative_member_is_loud() {
     let mut a: MultiBitmapset<'_> = mcx::PgVec::new_in(mcx);
     mbms_add_member(mcx, &mut a, 0, 1).unwrap();
     let e = "negative multibitmapset member index not allowed";
-    assert_eq!(raised(&|| drop(mbms_is_member(0, -1, &a))), e);
+    let is = || assert!(mbms_is_member(0, -1, &a));
+    assert_eq!(raised(&is), e);
     let add = || drop(mbms_add_member(mcx, &mut mcx::PgVec::new_in(mcx), -1, 1));
     assert_eq!(raised(&add), e);
 }
