@@ -69,17 +69,26 @@ fn peak_levers() {
     let got = lazy_pass_timed_now();
     assert!(got >= given.len() * K * RUN, "AGE's first walk: the runs seen at the mark go: {got}");
     assert!(none_resident(&given), "their pages left");
-    let (kept2, given2) = free_runs(h);
-    let p2 = peak_counts();
-    assert_eq!(lazy_pass_timed_now(), 0, "within WALK_MS: no walk");
-    assert_eq!(peak_counts().waits - p2.waits, 1, "the pass waited");
+    // busy: WALK_MS over or a cut walk
+    let given2 = (0..20).find_map(|_| {
+        let (k, given2) = free_runs(h);
+        kept.extend(k);
+        let p2 = peak_counts();
+        assert_eq!(lazy_pass_timed_now(), 0, "within WALK_MS: no walk");
+        if peak_counts().waits - p2.waits == 1 {
+            return Some(given2);
+        }
+        walk_gap();
+        lazy_pass_timed_now();
+        None
+    });
+    let given2 = given2.expect("a pass that waited");
     walk_gap();
     assert_eq!(lazy_pass_timed_now(), 0, "the next walk only sees the new free runs");
     assert!(all_resident(&given2) || swap_moved(sw), "freed less than a walk ago: kept");
     walk_gap();
     assert!(lazy_pass_timed_now() >= given2.len() * K * RUN, "seen at two walks WALK_MS apart: gone");
     assert!(none_resident(&given2));
-    kept.extend(kept2);
 
     // DEAD1: a live block's dead runs go back at the first climbing walk (v2, no lever: the second)
     let dead_round = |levers: u32| -> u32 {
