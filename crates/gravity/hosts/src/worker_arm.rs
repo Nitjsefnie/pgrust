@@ -344,6 +344,7 @@ impl ClaimState for Gucs {
         "backend/parser/scan_fgram/src/lib.rs\tBACKSLASH_QUOTE",
         "backend/parser/scan_fgram/src/lib.rs\tESCAPE_STRING_WARNING",
         "backend/parser/scan_fgram/src/lib.rs\tSTANDARD_CONFORMING_STRINGS",
+        "contrib/auth_delay/src/lib.rs\tDELAY_GUCS",
         "contrib/passwordcheck/src/lib.rs\tPWC_GUCS",
         "contrib/pgvector_hnsw/src/lib.rs\tEF_SEARCH",
         "contrib/pgvector_hnsw/src/lib.rs\tITERATIVE_SCAN",
@@ -612,10 +613,9 @@ pub fn is_armed() -> bool {
     ARMED.with(Cell::get)
 }
 
-// C7 runtime half (debug builds): the pool claims in progress on this thread, from SessionCarry::arm to its Carried's
-// drop. It is the leader_tls! probe: inside a claim, a leader-class static is the pool thread's own copy, never its
-// leader's. Outside one, an armed pool thread runs other work (a parallel VACUUM's workers, its invalidation processing),
-// which no leader's session carries into.
+// C7 runtime half (debug builds): the pool claims in progress on this thread. It is the leader_tls! probe: inside a
+// claim, a leader-class static is the pool thread's own copy, never its leader's. Outside one, an armed pool thread
+// runs other work (a parallel VACUUM's workers, its invalidation processing), which no leader's session carries into.
 #[cfg(debug_assertions)]
 thread_local! {
     static IN_CLAIM: Cell<u32> = const { Cell::new(0) };
