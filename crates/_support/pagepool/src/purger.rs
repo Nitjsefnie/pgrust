@@ -1,7 +1,6 @@
-//! The only code that gives memory back to the OS: on pressure (`set_pressure`, `purge_now`), or by age past the warm
-//! cap when `pool_release_mode` asks for it. Whole free superpages go back by remap (`pagegive::give_back`), contiguous
-//! ones in batches of at most `purge_batch`, never a MADV_DONTNEED over a whole 2 MiB range; under pressure, the free
-//! runs of superpages still in use too (`state::release_free_runs`).
+//! The only code that gives memory back to the OS: on pressure, or by age past the warm cap. Whole free superpages go
+//! by remap (`pagegive::give_back`), contiguous ones in batches of at most `purge_batch`, never by a MADV_DONTNEED
+//! over a whole 2 MiB range; under pressure also the free runs of superpages in use.
 
 use crate::central;
 use crate::reserve::zones;
@@ -14,14 +13,14 @@ use crate::sync::{tls as thread_local, AtomicBool, AtomicPtr, AtomicU32, AtomicU
 pub enum Pressure {
     None,
     Release { bytes: usize, class: Option<Class> },
-    /// Release every warm byte.
     Floor,
 }
 
 static ASK: AtomicUsize = AtomicUsize::new(0);
 static ASK_CLASS: AtomicU8 = AtomicU8::new(NO_CLASS);
 const NO_CLASS: u8 = 0xff;
-/// `PoolAlloc`'s dead threads' runs with every block home go back on this cadence (or an ask), never a session's end.
+/// `PoolAlloc`'s dead threads' runs with every block home go back on this cadence (or an ask), never at a session's
+/// end.
 const SWEEP_MS: u32 = 1_000;
 static THREAD: AtomicPtr<std::thread::Thread> = AtomicPtr::new(core::ptr::null_mut());
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -29,15 +28,14 @@ static PURGING: crate::Line<AtomicU32> = crate::Line(AtomicU32::new(0));
 static LAST_CLAIM: crate::Line<AtomicU32> = crate::Line(AtomicU32::new(0));
 static RETURN_ASK: AtomicBool = AtomicBool::new(false);
 static RETURNING: AtomicBool = AtomicBool::new(false);
-/// pppress card 10: pages of ranges an idle tail cut gives back whose superpage is still PMD-mapped; the purger splits
-/// their folios (D4760's MADV_COLD, `os::split_partial`) off the sessions' threads, which give the range back on their
-/// next slice. 0: a free slot.
+/// Pages of ranges an idle tail cut gives back whose superpage is still PMD-mapped: the purger splits their folios off
+/// the sessions' threads, which give the range back on their next slice. 0: a free slot.
 static SPLIT_ASKS: [AtomicUsize; SPLIT_SLOTS] = [const { AtomicUsize::new(0) }; SPLIT_SLOTS];
 const SPLIT_SLOTS: usize = 64;
 static SPLIT_ASKED: AtomicU64 = AtomicU64::new(0);
 static SPLIT_DONE: AtomicU64 = AtomicU64::new(0);
 
-/// A coarse clock (ms, wrapping), read at superpage grain only.
+/// In ms, wrapping; read at superpage grain only.
 #[inline]
 pub(crate) fn tick() -> u32 {
     (pg_clock::mono_ns() / 1_000_000) as u32
@@ -48,7 +46,6 @@ pub(crate) fn touch() {
     LAST_CLAIM.store(tick(), Relaxed);
 }
 
-/// Ask the purger for memory back (the broker, the ladder, the cap).
 pub fn set_pressure(p: Pressure) {
     let (bytes, class) = match p {
         Pressure::None => return,
@@ -73,7 +70,7 @@ pub fn set_pressure(p: Pressure) {
     unsafe { (*t).unpark() };
 }
 
-/// Release up to `bytes` now, on the calling thread (tests, the clock harness). The bytes released.
+/// On the calling thread (tests, the clock harness). The bytes released.
 pub fn purge_now(bytes: usize, class: Option<Class>) -> usize {
     if !crate::on() || bytes == 0 {
         return 0;
@@ -86,17 +83,12 @@ pub fn purge_now(bytes: usize, class: Option<Class>) -> usize {
     got
 }
 
-/// pagepool P3 (R1's warm return): the bytes a pressure release can give back now: whole free superpages
-/// (warm lazy spans' pages among them), the dead runs of live blocks, and last the claimer's prefaulted zero superpages
-/// (free memory whose only value is a saved fault), then the resident free runs of superpages not wholly free (a
-/// MADV_DONTNEED inside the superpage); never parked blocks. 0 with the pool off.
+/// The bytes a pressure release can give back now, never parked blocks.
 pub fn releasable() -> usize {
     if !crate::on() {
         return 0;
     }
     let pos = |v: isize| v.max(0) as usize;
-    // D4760 (`pool_thp_partial` 1): free runs and dead runs inside superpages in use stay held; none of the free runs
-    // and (to stay under, never over, what R1 gets) none of the dead runs count, though whole dead superpages still go
     let partial = if crate::thp_partial() == crate::THP_KEEP {
         0
     } else {
@@ -109,23 +101,21 @@ pub fn releasable() -> usize {
         .saturating_sub(crate::warmres::keep())
 }
 
-/// R1's ask not yet served by the purger (`return_warm`), in one word: the bytes asked (the low `ASK_BITS`) under a count
-/// of the asks, so the pass that serves it (`serve_ask`, in `return_warm_now`'s order) clears it only when no ask came
-/// meanwhile; and when it was asked (`tick`).
+/// R1's ask not yet served, in one word: the bytes asked (the low `ASK_BITS`) under a count of the asks, so that the
+/// pass that serves it clears it only when no ask came meanwhile; and when it was asked (`tick`).
 static LANDING: AtomicU64 = AtomicU64::new(0);
 const ASK_BITS: u32 = 48;
 const ASK_BYTES: u64 = (1 << ASK_BITS) - 1;
 static LANDING_AT: AtomicU32 = AtomicU32::new(0);
-/// `hooks::set_landing`: a landing the claimer holds for, with no ask for the purger to serve.
+/// A landing the claimer holds for, with no ask for the purger to serve.
 static LANDING_HELD: AtomicUsize = AtomicUsize::new(0);
 
-/// D4760 (pppress): `PGRUST_POOL_FAST_RELEASE=1`, read once (0: unread, 1: off, 2: on).
+/// 0: unread, 1: off, 2: on.
 static FAST_SWITCH: AtomicU32 = AtomicU32::new(0);
 
-/// D4760 (pppress): `PGRUST_POOL_FAST_RELEASE=1`, read ONCE (`pagepool::init`): an R1 serve costs what it gives back.
-/// The dead step skips an empty scan and walks the dead table a word at a time, only to the lazy zone's used part; the
-/// free-run step takes the superpages with the most free runs first (one folio split frees the most bytes); and an R1
-/// ask that comes during the purger's other passes is served between them, not after them.
+/// An R1 serve costs what it gives back: the dead step walks the dead table a word at a time, only to the lazy zone's
+/// used part; the free-run step takes the superpages with the most free runs first (one folio split frees the most
+/// bytes); an R1 ask that comes during the purger's other passes is served between them.
 pub(crate) fn fast_on() -> bool {
     match FAST_SWITCH.load(Relaxed) {
         0 => {
@@ -141,9 +131,9 @@ pub(crate) fn force_fast(on: bool) {
     FAST_SWITCH.store(if on { 2 } else { 1 }, Relaxed);
 }
 
-/// D4760 (pppress): R1's clock, counted with every switch off. `serve_ask`'s R1 serves: ask -> land, the oldest unserved
-/// ask's time to the end of the pass that served it, in `R1_BIN_MS` bins (ms, upper bounds; the last bin open); and
-/// every `return_warm_now` (the purger's and the ladder thread's own), by step: calls, bytes released, ns.
+/// R1's clock, counted with every switch off: ask to land, the oldest unserved ask's time to the end of the pass that
+/// served it, in `R1_BIN_MS` bins (upper bounds; the last open); and every `return_warm_now` by step: calls, bytes,
+/// ns.
 pub const R1_STEPS: usize = 5;
 pub const R1_STEP_ROWS: [&str; R1_STEPS] = ["r1_warm_dirty", "r1_dead", "r1_lazy_warm", "r1_warm_zero", "r1_free_runs"];
 pub const R1_BINS: usize = 16;
@@ -164,15 +154,13 @@ static CALL_MAX_NS: AtomicU64 = AtomicU64::new(0);
 static STEP_CALLS: [AtomicU64; R1_STEPS] = [const { AtomicU64::new(0) }; R1_STEPS];
 static STEP_BYTES: [AtomicU64; R1_STEPS] = [const { AtomicU64::new(0) }; R1_STEPS];
 static STEP_NS: [AtomicU64; R1_STEPS] = [const { AtomicU64::new(0) }; R1_STEPS];
-/// Asks served between the purger's other passes (`PGRUST_POOL_FAST_RELEASE`).
 static CUT_INS: AtomicU64 = AtomicU64::new(0);
-/// D4878: the statement-end hand-backs under ladder pressure (`note_end_give`): released now on the ending thread (and
-/// the bytes), asked of the purger.
+/// The statement-end hand-backs under ladder pressure: released on the ending thread (and the bytes), asked of the
+/// purger.
 static END_NOW: AtomicU64 = AtomicU64::new(0);
 static END_NOW_BYTES: AtomicU64 = AtomicU64::new(0);
 static END_ASK: AtomicU64 = AtomicU64::new(0);
 
-/// D4760 (pppress): R1's clock (`r1_counts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct R1Counts {
     pub fast_on: bool,
@@ -188,7 +176,6 @@ pub struct R1Counts {
     pub step_bytes: [u64; R1_STEPS],
     pub step_ns: [u64; R1_STEPS],
     pub cut_ins: u64,
-    /// D4878: statement-end hand-backs under ladder pressure, released now (and the bytes) / asked of the purger.
     pub end_now: u64,
     pub end_now_bytes: u64,
     pub end_ask: u64,
@@ -219,8 +206,7 @@ pub fn r1_counts() -> R1Counts {
     }
 }
 
-/// D4878: a statement end's hand-back under ladder pressure gave the pool's free memory back: `now` on its thread
-/// (`bytes` released), else asked of the purger. Counted only (`r1_counts`).
+/// `now`: on the statement's thread (`bytes` released), else asked of the purger. Counted only.
 pub fn note_end_give(now: bool, bytes: usize) {
     if now {
         END_NOW.fetch_add(1, Relaxed);
@@ -251,14 +237,12 @@ fn step(k: usize, f: impl FnOnce() -> usize) -> usize {
     got
 }
 
-/// pppress card 6: `PGRUST_POOL_GROW_GUARD=1`, read once (0: unread, 1: off, 2: on).
+/// 0: unread, 1: off, 2: on.
 static GUARD_SWITCH: AtomicU32 = AtomicU32::new(0);
 
-/// pppress card 6: `PGRUST_POOL_GROW_GUARD=1`, read ONCE (`pagepool::init`): RELEASE BEFORE GROW. While the ladder
-/// presses the pool (its last sample left less room under its line than a grow adds, `claimer::room`), a thread about to
-/// add pool charge (a span or block take past the shelves, a lazy span's commit or grow) first gives back the pool's own
-/// free memory inline (`grow_guard`), and a zeroed take of whole superpages takes a free warm one before a Cold one. The
-/// claimer already prefaults nothing while pressed (its room).
+/// Release before grow: while the ladder's last sample left less room under its line than a grow adds, a thread about
+/// to add pool charge first gives back the pool's own free memory inline (`grow_guard`), and a zeroed take of whole
+/// superpages takes a free warm one before a Cold one.
 pub(crate) fn guard_on() -> bool {
     match GUARD_SWITCH.load(Relaxed) {
         0 => {
@@ -274,20 +258,20 @@ pub(crate) fn force_guard(on: bool) {
     GUARD_SWITCH.store(if on { 2 } else { 1 }, Relaxed);
 }
 
-/// pppress card 8: the ladder's last sample left the pool no room (`set_claim_room(0)`: pressed, or a release landing).
+/// The ladder's last sample left no room (pressed, or a release landing).
 #[inline]
 pub(crate) fn ladder_pressed() -> bool {
     crate::claimer::room() == 0
 }
 
-/// pppress card 6: the ladder presses the pool for a grow of `bytes` (`PGRUST_POOL_GROW_GUARD` on; with no gate, never).
+/// With no gate, never.
 #[inline]
 pub(crate) fn pressed(bytes: usize) -> bool {
     guard_on() && crate::claimer::room() < bytes.max(1)
 }
 
-/// pppress card 6: the inline releases (`grow_guard`): count, bytes, ns, the longest ns, by `GUARD_BIN_US` (µs, upper
-/// bounds; the last open), and the asks that found another releaser running (none released).
+/// The inline releases: count, bytes, ns, the longest ns, by `GUARD_BIN_US` (µs, upper bounds; the last open), and the
+/// asks that found another releaser running.
 pub const GUARD_BINS: usize = 8;
 pub const GUARD_BIN_US: [u64; GUARD_BINS - 1] = [10, 50, 100, 500, 1_000, 5_000, 10_000];
 pub const GUARD_BIN_ROWS: [&str; GUARD_BINS] =
@@ -309,7 +293,6 @@ pub struct GuardCounts {
     pub max_ns: u64,
     pub skips: u64,
     pub bins: [u64; GUARD_BINS],
-    /// Zeroed whole-superpage takes served warm before Cold while pressed.
     pub warm_first: u64,
 }
 
@@ -331,13 +314,12 @@ pub(crate) fn note_warm_first() {
 }
 
 thread_local! {
-    /// pppress card 6: the pool charge this thread claimed while the ladder pressed, not yet given back (`settle`).
+    /// The pool charge this thread claimed while the ladder pressed, not yet given back (`settle`).
     static OWED: Cell<usize> = const { Cell::new(0) };
-    /// pppress card 6: the superpage this thread's last Cold claim took (its free runs were never touched).
+    /// The superpage this thread's last Cold claim took (its free runs were never touched).
     static FRESH: Cell<u32> = const { Cell::new(superpage::NONE) };
 }
 
-/// pppress card 6: `bytes` of pool charge claimed on this thread (`stats::claim`); while pressed, owed back.
 #[inline]
 pub(crate) fn owe(bytes: usize) {
     if pressed(bytes) {
@@ -345,7 +327,6 @@ pub(crate) fn owe(bytes: usize) {
     }
 }
 
-/// pppress card 6: superpage `i`, Cold, claimed on this thread while pressed (owed with it).
 #[inline]
 pub(crate) fn fresh(i: u32) {
     if pressed(SUPER) {
@@ -353,17 +334,15 @@ pub(crate) fn fresh(i: u32) {
     }
 }
 
-/// pppress card 6: RELEASE BEFORE GROW at a take's or grow's settle point (no pool lock held, before the caller touches
-/// what it took): what this thread claimed while the ladder pressed goes back from the pool's own free memory, inline:
-/// dead runs, free runs inside superpages in use (emptiest first, split first in `pool_thp_partial` 2; never the fresh
-/// superpage's untouched runs), warm lazy spans, then whole free superpages past the warm reserve's spare; up to the owed
-/// bytes, through `os::release` (give_back) only. One releaser at a time (the purger's lock, tried once): another
-/// running, none here (counted).
+/// A take's or grow's settle point, no pool lock held, before the caller touches what it took: what this thread
+/// claimed while the ladder pressed goes back from the pool's own free memory: dead runs, free runs inside superpages
+/// in use (emptiest first; never the fresh superpage's), warm lazy spans, then whole free superpages past the warm
+/// reserve's spare. One releaser at a time: with another running, none here (counted).
 #[inline]
 pub(crate) fn settle() {
     if guard_on() {
         let owed = OWED.with(|o| o.replace(0));
-        // read and cleared at every settle: a fresh superpage is skipped only by the release its own claim owes
+        // cleared at every settle: a fresh superpage is skipped only by the release its own claim owes
         let fresh = FRESH.with(|f| f.replace(superpage::NONE));
         if owed != 0 {
             guard_release(owed, fresh);
@@ -404,21 +383,19 @@ fn guard_release(want: usize, fresh: u32) -> usize {
     got
 }
 
-/// D4872: `PGRUST_POOL_HOST_PRESSURE` (default ON; `=0` turns it off), read once (0: unread, 1: off, 2: on): the host's
-/// memory pressure (`set_host_pressed`: the memory PSI's stall share or the file refault rate past its knob,
-/// `mempolicy::hostpress`, read at the memory watchdog's samples) releases the pool's free memory and stops the claimer's
-/// prefault, whatever the ladder's line says. Under the line, the pool otherwise keeps what it freed while the kernel
-/// evicts the page cache around it (D4872: a wide-table bulk load on a 32 GiB x86 box, 19 % slower than under
-/// mimalloc).
+/// 0: unread, 1: off, 2: on (default). The host's memory pressure (`set_host_pressed`: the PSI's stall share or the
+/// file refault rate past its knob) releases free memory and stops the claimer's prefault, whatever the ladder's line
+/// says: under the line the pool keeps what it freed while the kernel evicts the page cache around it (a wide bulk
+/// load on 32 GiB was 19 % slower).
 static HOST_SWITCH: AtomicU32 = AtomicU32::new(0);
 static HOST: AtomicBool = AtomicBool::new(false);
-/// D4872: the presses (a sample pressed after one that was not), the release asks made while pressed, and their bytes.
+/// The presses (a sample pressed after one that was not), the release asks made while pressed, and their bytes.
 static HOST_PRESSES: AtomicU64 = AtomicU64::new(0);
 static HOST_ASKS: AtomicU64 = AtomicU64::new(0);
 static HOST_BYTES: AtomicU64 = AtomicU64::new(0);
-/// D4872: the purger's pending ask is the host's (its bytes go to `HOST_BYTES`).
+/// The pending ask is the host's (its bytes go to `HOST_BYTES`).
 static HOST_ASKED: AtomicBool = AtomicBool::new(false);
-/// D4872 (B): a host ask releases whole free memory only (`host_release`), never the free runs of superpages in use.
+/// A host ask releases whole free memory only, never the free runs of superpages in use.
 static HOST_WHOLE_ASK: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn host_on() -> bool {
@@ -436,10 +413,8 @@ pub(crate) fn force_host(on: bool) {
     HOST_SWITCH.store(if on { 2 } else { 1 }, Relaxed);
 }
 
-/// D4872: the host's memory pressure at this sample (memruntime's watchdog, every sample). Pressed: the pool's whole free
-/// memory (`whole_releasable`: free superpages, warm lazy spans) is asked of the purger at each sample while pressed (what
-/// has aged `pool_host_age_ms` since goes too: `host_release`), and the claimer prefaults nothing (`host_pressed`). With
-/// the switch off or the pool off, nothing.
+/// Called by memruntime's watchdog at every sample: while pressed, each one asks the purger for the whole free memory,
+/// so that what has aged `pool_host_age_ms` since goes too.
 pub fn set_host_pressed(pressed: bool) {
     if !crate::on() || !host_on() {
         return;
@@ -463,8 +438,8 @@ pub fn set_host_pressed(pressed: bool) {
     }
 }
 
-/// D4872 (B): the whole free memory a host ask gives back: free superpages (dirty and zero, past the warm reserve's keep)
-/// and warm lazy spans; never a run of a superpage in use (round 2: releasing those under a busy load only churned).
+/// Free superpages past the warm reserve's keep and warm lazy spans; never a run of a superpage in use: releasing
+/// those under a busy load only churned.
 fn whole_releasable() -> usize {
     let pos = |v: isize| v.max(0) as usize;
     ((superpage::count(State::WarmDirty) + superpage::count(State::WarmZero)) * SUPER)
@@ -472,14 +447,9 @@ fn whole_releasable() -> usize {
         .saturating_sub(crate::warmres::keep())
 }
 
-/// D4872 (B): the host's ask, on the purger's thread: whole free superpages, warm lazy spans, then the claimer's zero
-/// superpages. The bytes released.
-/// D4872 churn guard (`pool_host_age_ms`): only what has been free that long or more (a superpage by its free stamp, a
-/// warm span by its give's), oldest first. A host whose page cache refaults for its own reasons (RO OLTP on a dataset
-/// past RAM: the refaults never stop, so the press never lets go) otherwise had every superpage a statement freed
-/// released at the next sample and faulted again by the next statement: 1,977 GB released in 300 s, THP faults x8,
-/// refaults -0.7 %. What stays free that long is memory the pool is not using; what a statement frees and the next
-/// takes is not the page cache's to have back.
+/// Only what has been free `pool_host_age_ms` or longer, oldest first. A host whose page cache refaults for its own
+/// reasons never stops pressing; without the age every superpage a statement freed was released at the next sample and
+/// faulted again by the next statement (1,977 GB in 300 s, THP faults x8, refaults -0.7 %). The bytes released.
 fn host_release() -> usize {
     let cfg = zones().cfg;
     let age = cfg.host_age_ms;
@@ -491,13 +461,12 @@ fn host_release() -> usize {
     got
 }
 
-/// D4872: the host is pressed (the claimer prefaults nothing).
 #[inline]
 pub(crate) fn host_pressed() -> bool {
     HOST.load(Relaxed)
 }
 
-/// D4872: the switch, whether pressed now, the presses, the asks made while pressed and the bytes they released.
+/// The switch, whether pressed now, the presses, the asks made while pressed and the bytes they released.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostCounts {
     pub on: bool,
@@ -517,16 +486,14 @@ pub fn host_counts() -> HostCounts {
     }
 }
 
-/// An R1 ask waits for the purger (`PGRUST_POOL_FAST_RELEASE`: the passes that may run long stop for it).
 #[inline]
 pub(crate) fn r1_waiting() -> bool {
     fast_on() && LANDING.load(Relaxed) & ASK_BYTES != 0
 }
 
-/// pagepool P3: R1's pool step OFF the memory runtime's loop thread (the watchdog's backstop past its
-/// pressure line, the ladder's R1): every releasable byte asked of the purger; this thread never remaps. The bytes asked
-/// are LANDING (`landing`) until the purger's pass that serves the ask has run: help on its way, never freed and never
-/// room. Never from a periodic tick or an idle path. The bytes landing now.
+/// R1's step off the memory runtime's loop thread: every releasable byte asked of the purger; this thread never
+/// remaps. Until served the bytes are landing: help on its way, never freed and never room. Never from a periodic tick
+/// or an idle path. The bytes landing now.
 pub fn return_warm() -> usize {
     let can = releasable();
     if can != 0 {
@@ -540,8 +507,7 @@ pub fn return_warm() -> usize {
             // SAFETY: published once by `start`, never freed.
             unsafe { (*t).unpark() };
         } else if cfg!(not(target_os = "linux")) {
-            // macOS / others (no pool threads): the plain release inline, as set_pressure did; served, so no longer
-            // landing unless another ask came meanwhile. The bytes asked are still R1's answer.
+            // no pool threads here: released inline, so no longer landing unless another ask came meanwhile
             let _ = purge_now(can as usize, None);
             let _ = LANDING.compare_exchange(bump(was), 0, AcqRel, Relaxed);
             return (bump(was) & ASK_BYTES) as usize;
@@ -550,11 +516,11 @@ pub fn return_warm() -> usize {
     (LANDING.load(Acquire) & ASK_BYTES) as usize
 }
 
-/// pagepool P3: R1's pool step on the calling thread, measured: up to `want` bytes released now, in R1's
-/// order: free superpages, dead runs, warm lazy spans, the claimer's zero superpages, then free runs inside superpages
-/// still in use. The bytes released.
+/// Up to `want` bytes released on the calling thread, in this order: free superpages, dead runs, warm lazy spans, the
+/// claimer's zero superpages (their only value is a saved fault), free runs inside superpages in use. The bytes
+/// released.
 pub fn return_warm_now(want: usize) -> usize {
-    // `PGRUST_POOL_FAST_RELEASE`: what is releasable is read after the central lists went home (their free runs count)
+    // what is releasable is read after the central lists went home: their free runs count
     let fast = fast_on();
     let want = if fast { want } else { want.min(releasable()) };
     if !crate::on() || want == 0 {
@@ -588,8 +554,8 @@ pub fn return_warm_now(want: usize) -> usize {
     got
 }
 
-/// The bytes an R1 ask (`return_warm`) is still landing: asked of the purger and not yet served, for at most `within_ms`
-/// after the ask (then 0: what is left is present to the reader again).
+/// The bytes an R1 ask is still landing, for at most `within_ms` after the ask (then 0: what is left is present
+/// again).
 pub fn landing(within_ms: u32) -> usize {
     let b = (LANDING.load(Acquire) & ASK_BYTES) as usize;
     if b == 0 || tick().wrapping_sub(LANDING_AT.load(Relaxed)) >= within_ms {
@@ -598,7 +564,7 @@ pub fn landing(within_ms: u32) -> usize {
     b
 }
 
-/// An R1 ask not yet served by the purger (no expiry: the claimer holds its prefault until the pass ran).
+/// No expiry: the claimer holds its prefault until the pass ran.
 pub(crate) fn landing_any() -> bool {
     LANDING.load(Acquire) & ASK_BYTES != 0 || LANDING_HELD.load(Acquire) != 0
 }
@@ -608,8 +574,8 @@ pub(crate) fn set_landing(bytes: usize) {
     LANDING_AT.store(tick().max(1), Relaxed);
 }
 
-/// Home `class`'s central lists (every class's with None) and free the block runs left whole; this thread's shelf of
-/// them goes first. True when anything moved. No OS release.
+/// Homes `class`'s central lists (every class's with None) and frees the block runs left whole; this thread's shelf
+/// first. True when anything moved. No OS release.
 pub(crate) fn home_lists(class: Option<Class>) -> bool {
     crate::shelf::flush_where(class);
     let mut moved = false;
@@ -625,8 +591,8 @@ pub(crate) fn home_lists(class: Option<Class>) -> bool {
     moved
 }
 
-/// Reuse before release on a failed claim (B1): `f` again after homing `class`'s lists, then every class's; then None
-/// and the purger's return pass is asked for. The calling thread never releases to the OS here.
+/// Reuse before release on a failed claim: `f` again after homing `class`'s lists, then every class's; then None, and
+/// the purger's return pass is asked for.
 pub(crate) fn reclaim<T>(class: Class, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     for c in [Some(class), None] {
         if home_lists(c) {
@@ -639,7 +605,7 @@ pub(crate) fn reclaim<T>(class: Class, mut f: impl FnMut() -> Option<T>) -> Opti
     None
 }
 
-/// Shelves come home (low_warm) until the purger's return pass (homing only, no release) finds a warm superpage.
+/// Shelves come home until the purger's return pass finds a warm superpage.
 fn ask_return() {
     let t = THREAD.load(Acquire);
     if t.is_null() || RETURN_ASK.swap(true, AcqRel) {
@@ -704,8 +670,8 @@ fn take_in(i: u32, st: State) -> bool {
     }
 }
 
-/// Release whole free superpages in `st`, oldest first (by a 32-bin histogram of their age), at least `min_age_ms` old,
-/// until `want` bytes are met.
+/// Whole free superpages in `st` at least `min_age_ms` old, oldest first (by a 32-bin histogram of their age), until
+/// `want` bytes are met.
 fn release_free(st: State, want: usize, min_age_ms: u32) -> usize {
     if superpage::count(st) == 0 || want == 0 {
         return 0;
@@ -755,7 +721,7 @@ fn release_free(st: State, want: usize, min_age_ms: u32) -> usize {
     got
 }
 
-/// Give superpages `first..first + n` (held) back to the OS: one remap. The bytes released.
+/// Superpages `first..first + n` (held) in one remap. The bytes released.
 fn release_run(first: u32, n: u32, st: State) -> usize {
     let bytes = n as usize * SUPER;
     // SAFETY: whole free superpages we hold: nothing reads them; the pool zone stays mapped (a remap, not an unmap).
@@ -781,8 +747,8 @@ fn warm() -> usize {
     (superpage::count(State::WarmDirty) + superpage::count(State::WarmZero)) * SUPER
 }
 
-/// Age release by `pool_release_mode`: (a) superpages free past `decay_ms` while warm free is past `warm_cap`; (b) the
-/// same only after 60 s with no claim; (c) none.
+/// By `pool_release_mode`: 0, superpages free past `decay_ms` while warm free is past `warm_cap`; 1, the same only
+/// after 60 s with no claim; 2, none.
 fn age_pass() {
     let cfg = zones().cfg;
     if cfg.release_mode >= 2 || cfg.decay_ms == 0 {
@@ -794,7 +760,6 @@ fn age_pass() {
     age_out(cfg.warm_cap, cfg.decay_ms);
 }
 
-/// Superpages free for `age` ms go back while warm free is past `keep`.
 fn age_out(keep: usize, age: u32) {
     let warm = warm();
     if warm <= keep {
@@ -802,11 +767,10 @@ fn age_out(keep: usize, age: u32) {
     }
     superpage::spin(&PURGING);
     let over = warm - keep;
-    // ppres: with PGRUST_POOL_RESERVE on, WarmDirty is the reserve too (recycled in place): the pass takes only the spare.
+    // with the reserve on, WarmDirty is the reserve too (recycled in place): the pass takes only the spare
     let got = release_free(State::WarmDirty, over.min(crate::warmres::age_cap()), age);
-    // pagepool P3 (F1): WarmZero up to the claimer's target stays. Under it the claimer prefaults again what this pass
-    // gives back (it fills to its target), a release and a refault a decay apart for as long as the server idles (ppsmall
-    // 19:11Z: ~13 MB/s idle). Past the target (it halves at idle) there is no refill, so that much goes.
+    // WarmZero up to the claimer's target stays: the claimer would prefault again what this pass gives back, a release
+    // and a refault a decay apart for as long as the server idles (about 13 MB/s)
     let spare = (superpage::count(State::WarmZero) * SUPER).saturating_sub(crate::claimer::target()).min(crate::warmres::age_cap());
     if got < over && spare > 0 {
         release_free(State::WarmZero, (over - got).min(spare), age);
@@ -818,7 +782,7 @@ static LAST_DECAY: AtomicU32 = AtomicU32::new(0);
 
 static SEEN_POPS: [AtomicU32; central::KEYS] = [const { AtomicU32::new(0) }; central::KEYS];
 
-/// Age release on: a central list no take popped since the last pass goes home (whole block runs freed). Homing only.
+/// A central list no take popped since the last pass goes home. No OS release.
 fn idle_home_pass() {
     for k in central::keys() {
         let p = central::pops(k);
@@ -831,51 +795,44 @@ fn idle_home_pass() {
     }
 }
 
-/// pagepool P3 (F1): `tick` of the last lazy pass and of the last age mark. The purger wakes on every claimer miss (about
-/// once a millisecond under a busy query), so the pass keeps its own period (`PRESENT_MS`).
+/// `tick` of the last lazy pass and of the last age mark. The purger wakes on every claimer miss (about once a
+/// millisecond under a busy query), so the pass keeps its own period.
 static LAZY_AT: AtomicU32 = AtomicU32::new(0);
 static MARK_AT: AtomicU32 = AtomicU32::new(0);
-/// pagepool P3 (F2): `tick` of the last cap pass, and its period (ms).
+/// `tick` of the last cap pass, and its period (ms).
 static CAP_AT: AtomicU32 = AtomicU32::new(0);
 const CAP_MS: u32 = 100;
-/// A give put the freed memory past `pool_lazy_cap` (`past_cap`): the purger gives the rest back at once, not a period
-/// later, so a statement's next region does not grow beside one it has just dropped.
+/// A give put the freed memory past `pool_lazy_cap`: the rest goes back at once, not a period later, so that a
+/// statement's next region does not grow beside one it has just dropped.
 static CAP_ASK: AtomicBool = AtomicBool::new(false);
-/// pagepool P3 (F1 / F2): where the running lazy pass's time ends (mono ns; `u64::MAX` outside one, and for a forced
-/// one): its gives-back stop there, the rest waits a pass, as at the budget. Bytes alone do not bound a pass: one of many
-/// small or contended remaps (a TLB flush each, an mmap_lock wait each) took 0.6 s within its 256 MiB (lane box, a 10
-/// GB join suite at W8, swap on, every range remapped).
+/// Where the running lazy pass's time ends (mono ns; `u64::MAX` outside one and for a forced one). Bytes alone do not
+/// bound a pass: many small or contended remaps (a TLB flush and an mmap_lock wait each) took 0.6 s within 256 MiB.
 static PASS_END: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
 const PASS_NS: u64 = 4_000_000;
 
-/// The running lazy pass is past its time (`PASS_END`): no further give-back this pass.
 pub(crate) fn pass_late() -> bool {
     let end = PASS_END.load(Relaxed);
     end != u64::MAX && pg_clock::mono_ns() >= end
 }
 
-/// pagepool P3 (F1 / F2): the purger's pass over freed pool memory that only pressure releases otherwise
-/// (`releasable`): warm lazy spans (a dropped region's), dead runs (the pages a live region gave up) and free runs of
-/// superpages still in use. With `pool_lazy_decay_ms`, whatever `pool_release_mode` says (the road without the pool gives
-/// a region's freed pages back at once), those untouched that long go back: a warm span by its give's stamp, dead runs
-/// and free runs by two age marks a decay apart (marks every decay; RIPE dead runs left by the budget go at the next
-/// passes). With `pool_lazy_cap`, the warm span and dead run bytes past it go back, oldest warm span first. Every
-/// `PRESENT_MS` (the purger's loop, rate-limited: it also wakes on claimer misses); at most `pool_age_pass_max` bytes remapped a pass, `pool_purge_batch` a remap, so a query
-/// thread's mmap_lock wait stays short. Through `os::release` (give_back), on the purger thread only (`force`: a test's
-/// seam on its own thread, every mark due). The bytes released, as counted (committed bytes, not only resident ones).
+/// Gives back freed memory that only pressure releases otherwise: warm lazy spans, dead runs (pages a live region gave
+/// up) and free runs of superpages in use. With `pool_lazy_decay_ms` those untouched that long go: a span by its
+/// give's stamp, runs by two age marks a decay apart (ripe dead runs the budget left go at the next passes). With
+/// `pool_lazy_cap` the span and dead run bytes past it go, oldest span first. At most `pool_age_pass_max` bytes a pass
+/// and `pool_purge_batch` a remap, so that a query thread's mmap_lock wait stays short. On the purger thread only
+/// (`force`: a test's, on its own thread, every mark due). The bytes released, as counted (committed bytes, not only
+/// resident ones).
 fn lazy_pass(now: u32, force: bool, spent: usize) -> usize {
     let cfg = zones().cfg;
     if cfg.lazy_decay_ms == 0 && cfg.lazy_cap == 0 {
         return 0;
     }
-    // ppround card 14: a pass every PEAK_MS while the claim climbs (`PRESENT_MS` otherwise)
     let period = if CLIMBING.load(Relaxed) { PEAK_MS } else { crate::present::PRESENT_MS };
     if !force && now.wrapping_sub(LAZY_AT.load(Relaxed)) < period {
         return 0;
     }
     LAZY_AT.store(now, Relaxed);
     let t0 = pg_clock::mono_ns();
-    // ppround card 14 (`PGRUST_POOL_PEAK_RELEASE`): the claim's climb over the last `CLIMB_MS`
     let climb = climbing(now, stats::claimed());
     CLIMBING.store(climb, Relaxed);
     PASS_END.store(if force { u64::MAX } else { t0 + if climb { PEAK_PASS_NS } else { PASS_NS } }, Relaxed);
@@ -888,15 +845,10 @@ fn lazy_pass(now: u32, force: bool, spent: usize) -> usize {
     };
     if cfg.lazy_decay_ms > 0 {
         let due = force || now.wrapping_sub(MARK_AT.load(Relaxed)) >= cfg.lazy_decay_ms;
-        // ppround card 14: while the claim climbs, first in the pass, the free-run and dead-run marks come every pass
-        // (`PEAK_MS` apart), not every decay: a run seen free at one pass and still free, never taken, at the next goes
-        // back. Cold ones only, as at a mark (`pool_thp_partial` 3's hot superpages keep theirs: the activity bits still
-        // clear only at the decay's marks)
+        // while the claim climbs the marks come every pass, not every decay: a run seen free at one pass and still
+        // free at the next goes back. Cold ones only: the activity bits still clear only at the decay's marks
         if climb && !due {
-            // ppround card 14 v3 (`PGRUST_POOL_PEAK_RELEASE` levers, `peak_levers`): AGE, the walk every `WALK_MS` (or
-            // straight on after a walk its budget cut), so a run goes back only when seen free at two walks a `WALK_MS`
-            // apart; SKIP, no free-run walk under `SKIP_MIN` of resident free runs and no dead walk under `SKIP_MIN` dead;
-            // DEAD1, the dead walk's mark makes a dead run ripe at once (one mark, not two)
+            // the levers: `peak_levers`
             let lev = peak_levers();
             let walk = lev & LEVER_AGE == 0 || WALK_LATE.load(Relaxed) || now.wrapping_sub(WALK_AT.load(Relaxed)) >= WALK_MS;
             if walk {
@@ -913,7 +865,6 @@ fn lazy_pass(now: u32, force: bool, spent: usize) -> usize {
                     (0, 0)
                 };
                 take(dead, &mut budget);
-                // WARM1: a freed lazy span ages out after one walk period, not the decay
                 if lev & LEVER_WARM1 != 0 {
                     take(span::age_warm(WALK_MS.min(cfg.lazy_decay_ms), usize::MAX, budget, batch), &mut budget);
                 }
@@ -931,7 +882,7 @@ fn lazy_pass(now: u32, force: bool, spent: usize) -> usize {
             take(state::age_free_runs(budget), &mut budget);
             api::dead_pass(api::DeadPass::Mark, 0, 0, batch);
             take(api::dead_pass(api::DeadPass::Ripe, usize::MAX, budget, batch), &mut budget);
-            // pppress card 8 (`pool_thp_partial` 3): a new decay for the activity bits, after the passes that read them
+            // a new decay for the activity bits, after the passes that read them
             state::clear_active();
         }
     }
@@ -947,13 +898,12 @@ fn lazy_pass(now: u32, force: bool, spent: usize) -> usize {
     got
 }
 
-/// The warm lazy span and dead run bytes past `cap`.
 fn over(cap: usize) -> usize {
     let pos = |v: isize| v.max(0) as usize;
     (pos(stats::LAZY_WARM.load(Relaxed)) + pos(stats::DEAD.load(Relaxed))).saturating_sub(cap)
 }
 
-/// `over(cap)` given back: the oldest warm span first, then dead runs. (Bytes released as counted, resident ones.)
+/// The oldest warm span first, then dead runs. (Bytes released as counted, resident ones.)
 fn release_over(cap: usize, budget: usize, batch: usize) -> (usize, usize) {
     let over = over(cap);
     if over == 0 {
@@ -967,7 +917,7 @@ fn release_over(cap: usize, budget: usize, batch: usize) -> (usize, usize) {
     (got + g, resident + r)
 }
 
-/// After a lazy span's give: the purger is woken if freed memory is past the cap now (one wake until it has answered).
+/// After a lazy span's give: wakes the purger if freed memory is past the cap (one wake until it has answered).
 pub(crate) fn past_cap() {
     let cap = zones().cfg.lazy_cap;
     if cap == 0 || over(cap) == 0 || CAP_ASK.swap(true, AcqRel) {
@@ -980,8 +930,7 @@ pub(crate) fn past_cap() {
     }
 }
 
-/// `past_cap`'s ask answered, in a lazy pass's time and budget (the rest waits for the cap's own period). The bytes
-/// released, as counted.
+/// In a lazy pass's time and budget; the rest waits for the cap's own period. The bytes released, as counted.
 fn serve_cap() -> usize {
     if !CAP_ASK.swap(false, AcqRel) {
         return 0;
@@ -996,31 +945,25 @@ fn serve_cap() -> usize {
     got
 }
 
-/// Test seam: the cap's ask answered on the calling thread. The bytes released, as counted.
+/// For tests, on the calling thread. The bytes released, as counted.
 #[doc(hidden)]
 pub fn serve_cap_now() -> usize {
     serve_cap()
 }
 
-/// ppround card 14: `PGRUST_POOL_PEAK_RELEASE=1`, read once (0: unread, 1: off, 2: on).
+/// 0: unread, 1: off, 2: on.
 static PEAK_SWITCH: AtomicU32 = AtomicU32::new(0);
 
-/// ppround card 14: `PGRUST_POOL_PEAK_RELEASE`, read ONCE (`pagepool::init`): RELEASE COLD FREE RUNS WHILE THE CLAIM
-/// CLIMBS. Default off; an odd value up to 31 is on and its other bits are the levers (`peak_levers`): 1 = v2 alone,
-/// 23 = v2 + SKIP + AGE + WARM1 (the candidate setting; DEAD1 measured no gain), 31 = every lever. The e15 peak's
-/// resident retention past the bytes in use is mostly free runs of superpages still in use (a grouping query at W16:
-/// 1,606 MB of them present at the memcg peak, dead runs only 216 MB present), and the age passes take two decay marks
-/// plus a 4 ms pass at a time to give them back, so they are still resident when the charge tops out. While the pool's
-/// claim has grown by `CLIMB_MIN` or more over the last `CLIMB_MS` (a climb: the slope of the claim, the pool's own
-/// reading, not the ladder's line, which an e15 peak never nears), the lazy pass runs every `PEAK_MS` instead of
-/// `PRESENT_MS`, and first in each pass marks and releases free runs and dead runs as a decay mark does (seen at one
-/// pass, still free and untouched at the next; cold superpages and pieces only), with a `PEAK_PASS_NS` time budget
-/// instead of `PASS_NS`. Through `os::age_release` (give_back) on the purger thread only, part of a superpage in use,
-/// never a whole 2 MiB range.
+/// `PGRUST_POOL_PEAK_RELEASE`: releases cold free runs while the claim climbs. Default off; an odd value is on and its
+/// other bits are the levers (`peak_levers`): 1 = none, 23 = SKIP + AGE + WARM1 (DEAD1 measured no gain), 31 = all.
+/// What a grouping query's peak holds past the bytes in use is mostly free runs of superpages in use (1,606 MB at the
+/// peak of one), which the age passes give back only after two decay marks. While the claim has grown by `CLIMB_MIN`
+/// or more over the last `CLIMB_MS`, the lazy pass runs every `PEAK_MS` and first releases runs seen free at one pass
+/// and still free and untouched at the next, within `PEAK_PASS_NS`. Part of a superpage in use only, never a whole 2
+/// MiB range.
 pub(crate) fn peak_on() -> bool {
     match PEAK_SWITCH.load(Relaxed) {
         0 => {
-            // v3: an odd value is on, its other bits the levers (1: v2 as it was; 31: every lever)
             let v = os::env_str(c"PGRUST_POOL_PEAK_RELEASE").and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
             let on = v & 1 == 1 && v <= 31;
             PEAK_LEVERS.store(if on { v & !1 } else { 0 }, Relaxed);
@@ -1035,19 +978,13 @@ pub(crate) fn force_peak(on: bool) {
     PEAK_SWITCH.store(if on { 2 } else { 1 }, Relaxed);
 }
 
-/// ppround card 14 v3: `PGRUST_POOL_PEAK_RELEASE`'s levers past its on bit, read with it (0: v2 as it was). Each makes the
-/// climbing passes cheaper, with no change when the switch is off:
-/// - `LEVER_SKIP` (2): a climbing walk skips its free-run part under `SKIP_MIN` of resident free runs in superpages in
-///   use (`stats::FREE_RUNS`) and its dead part under `SKIP_MIN` dead (`stats::DEAD`): no walk of every superpage or
-///   every dead slot for nothing to give back.
-/// - `LEVER_AGE` (4): the climbing walk runs once per `WALK_MS`, not every `PEAK_MS` pass (straight on at the next pass
-///   when its time budget cut it): a run goes back only after it was seen free at two walks `WALK_MS` apart, so no run
-///   freed less than `WALK_MS` ago (the release-then-refault churn of runs a query frees and takes again), and a fifth
-///   of the walks.
-/// - `LEVER_DEAD1` (8): the climbing walk's dead mark makes a dead run ripe at once (`DeadPass::Mark1`): the pages a
-///   live region gave up go back at the first walk, as the road without the pool gives them back at once.
-/// - `LEVER_WARM1` (16): the climbing walk gives back the warm lazy spans freed `WALK_MS` ago or more (`span::age_warm`),
-///   not only those past `pool_lazy_decay_ms`: a freed span ages out after one walk period, as DEAD1 for dead pages.
+/// The levers of `PGRUST_POOL_PEAK_RELEASE` past its on bit; each makes the climbing passes cheaper:
+/// - `LEVER_SKIP` (2): no free-run walk under `SKIP_MIN` of resident free runs in superpages in use, no dead walk under
+///   `SKIP_MIN` dead.
+/// - `LEVER_AGE` (4): the walk runs once per `WALK_MS` (straight on when its time budget cut it), so that no run freed
+///   less than `WALK_MS` ago goes back: a query frees and takes those again.
+/// - `LEVER_DEAD1` (8): the walk's dead mark makes a dead run ripe at once (`DeadPass::Mark1`).
+/// - `LEVER_WARM1` (16): warm lazy spans freed `WALK_MS` ago or more go back, not only those past `pool_lazy_decay_ms`.
 pub(crate) fn peak_levers() -> u32 {
     let _ = peak_on();
     PEAK_LEVERS.load(Relaxed)
@@ -1062,40 +999,36 @@ pub const LEVER_SKIP: u32 = 2;
 pub const LEVER_AGE: u32 = 4;
 pub const LEVER_DEAD1: u32 = 8;
 pub const LEVER_WARM1: u32 = 16;
-/// ppround card 14 v3: `LEVER_SKIP`'s floor of releasable bytes, and `LEVER_AGE`'s walk period (ms).
+/// `LEVER_SKIP`'s floor of releasable bytes, and `LEVER_AGE`'s walk period (ms).
 pub const SKIP_MIN: usize = 32 << 20;
 pub const WALK_MS: u32 = 100;
-/// ppround card 14 v3: the tick of the last climbing walk, whether its time budget cut it, and the walks the levers saved.
+/// The tick of the last climbing walk, whether its time budget cut it, and the walks the levers saved.
 static WALK_AT: AtomicU32 = AtomicU32::new(0);
 static WALK_LATE: AtomicBool = AtomicBool::new(false);
 static PEAK_WAITS: AtomicU64 = AtomicU64::new(0);
 static PEAK_SKIPS: AtomicU64 = AtomicU64::new(0);
 
-/// ppround card 14: the window the climb is read over (ms), and the claim growth over it that is a climb (128 MiB/s and
-/// up; a query building its working set grows the claim by GB/s).
+/// The window the climb is read over (ms), and the claim growth over it that is a climb (a query building its working
+/// set grows the claim by GB/s).
 pub const CLIMB_MS: u32 = 500;
 pub const CLIMB_MIN: usize = 64 << 20;
-/// ppround card 14: the lazy pass period while the claim climbs (`PRESENT_MS` otherwise): a stretch freed in a burst
-/// (a grouping query: 1.85 GB of free runs inside 0.5 s, the charge's top 0.8 s later) is seen within PEAK_MS and gone
-/// at the next pass.
+/// A stretch freed in a burst (1.85 GB of free runs inside 0.5 s, the charge's top 0.8 s later) is seen within PEAK_MS
+/// and gone at the next pass.
 const PEAK_MS: u32 = 20;
-/// ppround card 14: a climbing lazy pass's time budget (`PASS_NS` otherwise). Each give-back is a MADV_DONTNEED under
-/// the mmap_lock read side (no fault waits on it) and one TLB flush.
+/// Each give-back is a MADV_DONTNEED under the mmap_lock read side (no fault waits on it) and one TLB flush.
 const PEAK_PASS_NS: u64 = 12_000_000;
 
-/// The (tick, claim) of the last `CLIMB_SLOTS` lazy passes (the purger's thread, or a test's), a ring: at `PEAK_MS`,
-/// more than `CLIMB_MS` of them.
+/// The (tick, claim) of the last lazy passes, a ring: at `PEAK_MS`, more than `CLIMB_MS` of them.
 const CLIMB_SLOTS: usize = 32;
 static CLIMB_T: [AtomicU32; CLIMB_SLOTS] = [const { AtomicU32::new(0) }; CLIMB_SLOTS];
 static CLIMB_C: [AtomicUsize; CLIMB_SLOTS] = [const { AtomicUsize::new(0) }; CLIMB_SLOTS];
 static CLIMB_AT: AtomicUsize = AtomicUsize::new(0);
-/// Whether the last lazy pass climbed (the pass period and the purger's park).
 static CLIMBING: AtomicBool = AtomicBool::new(false);
-/// A test's seam: the next passes climb whatever the claim does (0: read the claim; 1: climbing; 2: not).
+/// For tests, whatever the claim does (0: read the claim; 1: climbing; 2: not).
 static CLIMB_FORCE: AtomicU8 = AtomicU8::new(0);
 
-/// ppround card 14: this pass's (tick, claim) into the ring, and whether the claim climbs: the switch on, and the claim
-/// grown by `CLIMB_MIN` or more since the lowest claim of the passes in the last `CLIMB_MS`.
+/// Puts this pass into the ring; true when the switch is on and the claim has grown by `CLIMB_MIN` or more since the
+/// lowest of the last `CLIMB_MS`.
 fn climbing(now: u32, claimed: usize) -> bool {
     let at = CLIMB_AT.fetch_add(1, Relaxed);
     let low = (0..at.min(CLIMB_SLOTS))
@@ -1114,8 +1047,8 @@ fn climbing(now: u32, claimed: usize) -> bool {
     }
 }
 
-/// ppround card 14: passes that climbed, the free-run and dead-run bytes they released (as counted) and gave back
-/// (resident), and climbing passes that ran out of time.
+/// Passes that climbed, the free-run and dead-run bytes they released (as counted) and gave back (resident), and
+/// climbing passes that ran out of time.
 static PEAK_PASSES: AtomicU64 = AtomicU64::new(0);
 static PEAK_RUN_BYTES: AtomicU64 = AtomicU64::new(0);
 static PEAK_RUN_RES: AtomicU64 = AtomicU64::new(0);
@@ -1131,21 +1064,19 @@ fn note_peak(runs: (usize, usize), dead: (usize, usize)) {
     PEAK_DEAD_RES.fetch_add(dead.1 as u64, Relaxed);
 }
 
-/// ppround card 14 (`PGRUST_POOL_PEAK_RELEASE`): what the climbing passes did, counted with the switch off too (all 0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PeakCounts {
     pub on: bool,
     /// Lazy passes that climbed with no decay mark due (the passes the switch added).
     pub passes: u64,
-    /// Free runs released by them: as counted (claim) and resident bytes given back (RSS).
+    /// As counted (claim), and resident bytes given back (RSS).
     pub run_bytes: u64,
     pub run_resident: u64,
-    /// Dead runs released by them: as counted (claim) and resident bytes given back (RSS).
+    /// As counted (claim), and resident bytes given back (RSS).
     pub dead_bytes: u64,
     pub dead_resident: u64,
-    /// Climbing passes that ran out of time (`PEAK_PASS_NS`): the rest waited a pass.
     pub late: u64,
-    /// v3: the levers on; climbing passes that waited for `WALK_MS` (`LEVER_AGE`); walk parts skipped (`LEVER_SKIP`).
+    /// The levers on; passes that waited for `WALK_MS`; walk parts skipped.
     pub levers: u32,
     pub waits: u64,
     pub skips: u64,
@@ -1166,8 +1097,7 @@ pub fn peak_counts() -> PeakCounts {
     }
 }
 
-/// Test seam (ppround card 14): the next lazy passes climb (`Some(true)`), never climb (`Some(false)`), or read the
-/// claim (`None`).
+/// For tests: climb (`Some(true)`), never climb (`Some(false)`), or read the claim (`None`).
 pub(crate) fn force_climb(c: Option<bool>) {
     CLIMB_FORCE.store(
         match c {
@@ -1179,8 +1109,8 @@ pub(crate) fn force_climb(c: Option<bool>) {
     );
 }
 
-/// Test seam (ppround card 14): one lazy pass now as the purger runs it (unforced: only the marks due, and with
-/// `PGRUST_POOL_PEAK_RELEASE` a climb's), its period not waited, on the calling thread. The bytes released, as counted.
+/// For tests, on the calling thread: a lazy pass as the purger runs it (only the marks due), its period not waited.
+/// The bytes released, as counted.
 #[doc(hidden)]
 pub fn lazy_pass_timed_now() -> usize {
     if !crate::on() {
@@ -1191,8 +1121,8 @@ pub fn lazy_pass_timed_now() -> usize {
     lazy_pass(now, false, 0)
 }
 
-/// Test seam: one lazy pass now (`pool_lazy_decay_ms` / `pool_lazy_cap` as configured, the period not waited), on the
-/// calling thread. The bytes released, as counted.
+/// For tests, on the calling thread: a lazy pass as configured, every mark due, its period not waited. The bytes
+/// released, as counted.
 #[doc(hidden)]
 pub fn lazy_pass_now() -> usize {
     if !crate::on() {
@@ -1201,7 +1131,7 @@ pub fn lazy_pass_now() -> usize {
     lazy_pass(tick(), true, 0)
 }
 
-/// The purger's pass over the pressure asked of it (`set_pressure`, R1's `return_warm`): released now. The bytes released.
+/// The bytes released.
 fn serve_ask() -> usize {
     let r1 = LANDING.load(Acquire);
     let bytes = ASK.swap(0, Acquire);
@@ -1214,16 +1144,13 @@ fn serve_ask() -> usize {
         got = purge_now(bytes, (c != NO_CLASS).then(|| Class::from_u8(c)));
     }
     let r1_got = got;
-    // D4872 (B): the host's whole-memory ask, after R1's and the ladder's
     let host = if HOST_WHOLE_ASK.swap(false, Acquire) { host_release() } else { 0 };
     if HOST_ASKED.swap(false, Relaxed) {
         HOST_BYTES.fetch_add(host as u64, Relaxed);
     }
     got += host;
-    // the warm reserve's shed (`warmres::reserve_ask`, the ladder's background pass), after R1's garbage
     got += crate::warmres::serve_shed().unwrap_or(0);
-    // R1's ask served (released, or nothing left to release): no longer landing, unless another came meanwhile (the
-    // next pass serves it)
+    // no longer landing, unless another ask came meanwhile (the next pass serves it)
     if r1 != 0 {
         let _ = LANDING.compare_exchange(r1, 0, AcqRel, Relaxed);
     }
@@ -1233,7 +1160,6 @@ fn serve_ask() -> usize {
     got
 }
 
-/// `PGRUST_POOL_FAST_RELEASE`: an R1 ask that came during the purger's other passes, served now.
 fn cut_in() {
     if r1_waiting() {
         CUT_INS.fetch_add(1, Relaxed);
@@ -1241,8 +1167,7 @@ fn cut_in() {
     }
 }
 
-/// Test seam: one purger pass over the pressure asked of it, on the calling thread (a test that starts no pool thread
-/// stands in for the purger's wake). The bytes released.
+/// For tests that start no pool thread: one purger pass over the pressure asked of it. The bytes released.
 #[doc(hidden)]
 pub fn serve_ask_now() -> usize {
     serve_ask()
@@ -1252,9 +1177,7 @@ fn run() {
     let cfg = zones().cfg;
     let wait = if cfg.release_mode < 2 && cfg.decay_ms > 0 { (cfg.decay_ms / 4).clamp(10, 1_000) } else { 3_600_000 };
     let window = cfg.idle_drain_ms.saturating_mul(4).max(1);
-    // pagepool P3 (c): the purger also sweeps the pool's present bytes every present.rs `SWEEP_MS`; the age pass keeps
-    // its own cadence (`wait`), run on an ask's wake as before, so the shorter park changes no release (the claimer's
-    // decay is rate-limited by its own window)
+    // the age pass keeps its own cadence beside the present sweep's shorter park
     let mut age_at = tick();
     let (mut home_at, mut swept_at, mut keep_at) = (age_at, age_at, age_at);
     let mut pinned = false;
@@ -1274,7 +1197,7 @@ fn run() {
         }
         serve_ask();
         serve_cap();
-        // C.23: given base spans back first (a dirty one blocks the next carve), out of the pass's remap budget
+        // first, since a dirty base span blocks the next carve; out of the pass's remap budget
         let spent = crate::span::clean_base(if cfg.age_pass_max == 0 { usize::MAX } else { cfg.age_pass_max });
         cut_in();
         let now = tick();
@@ -1296,8 +1219,8 @@ fn run() {
                 cut_in();
             }
         }
-        // pagepool P3 (F1): the free runs of small blocks reach their superpages' bitmaps only once their lists go home:
-        // with lazy release on and age release off, idle lists go home every lazy decay
+        // the free runs of small blocks reach their superpages' bitmaps only once their lists go home: with lazy
+        // release on and age release off, idle lists go home every lazy decay
         if !(cfg.release_mode < 2 && cfg.decay_ms > 0) && cfg.lazy_decay_ms > 0 && now.wrapping_sub(home_at) >= cfg.lazy_decay_ms {
             idle_home_pass();
             home_at = now;
