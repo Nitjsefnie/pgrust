@@ -102,8 +102,8 @@ impl Tag {
     pub const CLAIM: Tag = Tag(5);
     pub const BUILD: Tag = Tag(6);
     pub const PART: Tag = Tag(7);
-    /// pppress (B): the resident fp tables' build buffers while the cache holds them (`retag` from BUILD at the cache's
-    /// take, back at the table's drop); the present sweep counts them as cache. Never a door-1 tag.
+    /// The build buffers of tables the cache holds (`retag` from BUILD at the cache's take, back at the table's drop);
+    /// the present sweep counts them as cache.
     pub const DICT: Tag = Tag(8);
     pub const COND: Tag = Tag(9);
     pub const L2: Tag = Tag(10);
@@ -112,7 +112,7 @@ impl Tag {
     pub const BUFFER: Tag = Tag(13);
     /// The global allocator's blocks past the small tier.
     pub const HEAP: Tag = Tag(14);
-    /// Blocks and small-tier runs built inside a cache scope (`cache_alloc`): the cache's, never a statement's.
+    /// Built inside a cache scope (`cache_alloc`): the cache's, never a statement's.
     pub const CACHE: Tag = Tag(15);
     pub const COUNT: usize = 16;
 
@@ -122,13 +122,12 @@ impl Tag {
     }
 }
 
-/// How a take is served: its class, zero need, stats row and what it may grow to.
 #[derive(Clone, Copy, Debug)]
 pub struct Hint {
     pub class: Class,
     pub zero: Zero,
     pub tag: Tag,
-    /// What the memory may grow to, in KiB (0 = unknown).
+    /// In KiB (0 = unknown).
     pub expect_kib: u32,
 }
 
@@ -146,7 +145,7 @@ impl Hint {
     }
 }
 
-/// The pool's sizes (bytes unless named otherwise).
+/// In bytes unless named otherwise.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub va: usize,
@@ -160,28 +159,28 @@ pub struct Config {
     pub decay_ms: u32,
     pub purge_batch: usize,
     pub lazy_min: usize,
-    /// The first bytes of a span on base pages (`pool_region_base`; `span::huge_from`).
+    /// The first bytes of a span on base pages (`span::huge_from`).
     pub region_base: usize,
     pub idle_drain_ms: u32,
     pub block_min: usize,
-    /// 0 = age release, 1 = age release on pressure after 60 s idle, 2 = pressure only (`pool_release_mode`).
+    /// 0 = release by age, 1 = by age on pressure after 60 s idle, 2 = on pressure only.
     pub release_mode: u8,
-    /// pagepool P3 (F1): warm lazy spans and dead runs untouched this long go back by age, whatever `release_mode` says
-    /// (ms; `pool_lazy_decay_ms`); 0 = on pressure only.
+    /// Warm lazy spans and dead runs untouched this many ms go back, whatever `release_mode` says; 0 = on pressure
+    /// only.
     pub lazy_decay_ms: u32,
-    /// pagepool P3 (F2): warm lazy span and dead run bytes past this go back (`pool_lazy_cap`); 0 = no cap.
+    /// Warm lazy span and dead run bytes past this go back; 0 = no cap.
     pub lazy_cap: usize,
-    /// pagepool P3 (F1 / F2): the most one age or cap pass gives back by remap (`pool_age_pass_max`); 0 = no limit.
+    /// The most one age or cap pass gives back by remap; 0 = no limit.
     pub age_pass_max: usize,
-    /// D4760: a give-back of part of a superpage advised huge while it is in use (`pool_thp_partial`): 0 = as before,
-    /// 1 = keep (whole superpages only), 2 = split the folio first, 3 = split cold only (`thp_partial`).
+    /// A give-back of part of a huge superpage in use: 0 = plain, 1 = keep, 2 = split the folio first, 3 = split cold
+    /// only (`THP_*`).
     pub thp_partial: u8,
-    /// D4872 (the press's churn guard): pressed by the host (`set_host_pressed`), the pool gives back only free
-    /// superpages free this long or more (`pool_host_age_ms`); 0 = all its whole free memory at once.
+    /// Pressed by the host (`set_host_pressed`), only superpages free this many ms go back; 0 = all free memory at
+    /// once.
     pub host_age_ms: u32,
 }
 
-/// The frame zone's address space (frames' design: 16 TiB; 1 GiB under cfg(pagepool_tsan): no TSan app range holds 16 TiB).
+/// 16 TiB; 1 GiB under cfg(pagepool_tsan), where no TSan app range holds more.
 const FRAME_VA: usize = if cfg!(pagepool_tsan) { 1 << 30 } else if usize::BITS >= 64 { (16u64 << 40) as usize } else { 0 };
 
 impl Config {
@@ -190,7 +189,7 @@ impl Config {
         unreachable!("no memory policy in the loom build")
     }
 
-    /// The policy's knobs, sized by physical memory.
+    /// Sized by physical memory.
     #[cfg(not(loom))]
     pub fn from_policy() -> Config {
         use mempolicy::consts::{get, K};
@@ -221,10 +220,8 @@ impl Config {
     }
 }
 
-/// Which consumers draw from the pool (`PGRUST_POOL_*=1`, read once). In the pool-global build (`global`, the one that
-/// ships) `PGRUST_POOL_MCX` and `PGRUST_POOL_GRAVITY` are ON unless `=0` (the user 2026-10-18: every gate and no-loss take
-/// ran them on); the hatch (mimalloc serving: `PGRUST_ALLOCATOR=mimalloc`, or the server's default off Linux)
-/// still turns every switch off.
+/// Which consumers draw from the pool (`PGRUST_POOL_*=1`, read once). In the `global` build `PGRUST_POOL_MCX` and
+/// `PGRUST_POOL_GRAVITY` are on unless `=0`; with mimalloc serving, every switch is off.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Switches {
     pub mcx: bool,
@@ -244,12 +241,10 @@ impl Switches {
 const SWITCH_NAMES: [&core::ffi::CStr; 6] =
     [c"PGRUST_POOL_MCX", c"PGRUST_POOL_GRAVITY", c"PGRUST_POOL_CACHE", c"PGRUST_POOL_BUFFERS", c"PGRUST_POOL_KEEPERS", c"PGRUST_POOL_DEBUG"];
 const SWITCHES_READ: u16 = 1 << 15;
-/// The switches on unless `=0` (SWITCH_NAMES' first two, mcx and gravity) in the pool-global build; elsewhere every switch is
-/// `=1` to turn on.
+/// SWITCH_NAMES' first two, mcx and gravity, in the `global` build; elsewhere every switch needs `=1`.
 const TENANTS_DEFAULT_ON: bool = cfg!(all(feature = "global", not(target_family = "wasm")));
 static SWITCHES: AtomicU16 = AtomicU16::new(0);
 
-/// The switches, read from the environment at the first call.
 pub fn switches() -> Switches {
     let mut v = SWITCHES.load(Relaxed);
     if v & SWITCHES_READ == 0 {
@@ -280,7 +275,7 @@ pub(crate) static DEBUG: AtomicBool = AtomicBool::new(false);
 #[cfg_attr(not(feature = "global"), allow(dead_code))]
 pub(crate) static GLOBAL_ON: AtomicBool = AtomicBool::new(false);
 
-/// A value alone on 128 B (a line and its prefetch pair): written-by-many statics, kept off the lines takes read.
+/// A line and its prefetch pair: written-by-many statics, kept off the lines takes read.
 #[repr(align(128))]
 pub(crate) struct Line<T>(pub(crate) T);
 
@@ -293,7 +288,7 @@ impl<T> core::ops::Deref for Line<T> {
 }
 pub(crate) static CAP: AtomicUsize = AtomicUsize::new(0);
 
-/// Reserve the pool's address space: once, before the threads that take from it; no heap. False: the pool stays off.
+/// Reserves the address space: once, before the threads that take from it; no heap. False: the pool stays off.
 pub fn init(cfg: &Config) -> bool {
     if hatch_on() {
         return false;
@@ -304,35 +299,23 @@ pub fn init(cfg: &Config) -> bool {
         }
         return ON.load(Acquire);
     }
-    // ppres (memacct 9d 22:04:33Z): PGRUST_POOL_RESERVE is read once, here, before the pool's first put
+    // Each switch below is read once, here, before what follows it starts to run: a later read could change a rule in
+    // use.
     let _ = warmres::on();
     THP_PARTIAL.store(cfg.thp_partial.min(THP_COLD), Relaxed);
-    // pagepool P3 (F1): PGRUST_POOL_FENCE is read once, here, before the first lazy span
     let _ = span::fence_on();
-    // pagepool P3 (F1): PGRUST_POOL_TOUCH is read once, here, before the claimer starts
     let _ = claimer::touch_on();
-    // D4787: PGRUST_POOL_SPAN_TRIM is read once, here, before the first lazy span
     let _ = span::trim_on();
-    // D4760 (pppress): PGRUST_POOL_FAST_RELEASE is read once, here, before the purger starts; PGRUST_POOL_FINE_CLASSES
-    // at the first size lookup, at the latest here, before the first block
     let _ = purger::fast_on();
     let _ = run::fine_on();
-    // pppress card 6: PGRUST_POOL_GROW_GUARD is read once, here
     let _ = purger::guard_on();
-    // D4872: PGRUST_POOL_HOLE_FIT is read once, here, before the first partial superpage is listed
     let _ = state::hole_fit_on();
-    // pppress card 7: PGRUST_POOL_SPAN_MOVE is read once, here, before the first lazy span
     let _ = span::move_on();
-    // pppress: PGRUST_POOL_SPAN_FIT is read once, here, before the first span
     let _ = api::fit_on();
-    // pppress card 11: PGRUST_POOL_PRESENT_MINCORE is read once, here, before the first sweep
     present::init_reader();
-    // pppress card 10: PGRUST_POOL_IDLE_TAIL is read once, here, before the first session
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
     let _ = small::tail_on();
-    // ppround (card 12): PGRUST_POOL_FIT_TAIL is read once, here, before the first span
     let _ = api::fit_tail_on();
-    // ppround (card 14): PGRUST_POOL_PEAK_RELEASE is read once, here, before the purger starts
     let _ = purger::peak_on();
     let ok = match reserve::reserve(cfg) {
         Some(z) => {
@@ -352,12 +335,12 @@ pub fn init(cfg: &Config) -> bool {
     ok
 }
 
-/// Start the claimer and purger threads (after the runtime is up). False when the pool is off or a thread did not start.
+/// After the runtime is up. False when the pool is off or a thread did not start.
 pub fn start() -> bool {
     on() && claimer::start() && purger::start()
 }
 
-/// Stop the claimer and purger threads at their next wake (process exit, tests).
+/// Takes effect at the threads' next wake.
 pub fn stop() {
     claimer::stop();
     purger::stop();
@@ -365,8 +348,8 @@ pub fn stop() {
 
 static DOOR: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// The memory ledger's pool door: every change of the pool's claimed bytes. Under `global` (PoolAlloc claims from the
-/// process's first allocation, before the binary installs the door) also, at install, the claims made before it.
+/// The memory ledger's door: every change of the pool's claimed bytes; at install also the claims made before it
+/// (`PoolAlloc` claims from the process's first allocation on).
 pub fn set_door(f: fn(i64)) {
     #[cfg(feature = "global")]
     {
@@ -379,14 +362,12 @@ pub fn set_door(f: fn(i64)) {
     DOOR.store(f as *mut (), Release);
 }
 
-/// Whether this build has PoolAlloc compiled in (feature `global`, main_main's `pagepool-global`). A constant, so a
-/// caller's branch for the other build folds away and the off build keeps its code.
+/// A constant, so a caller's branch for the other build folds away.
 pub const GLOBAL_BUILD: bool = cfg!(feature = "global");
 
-/// pphatch: mimalloc serves this process's `PoolAlloc` calls, chosen at its first allocation (now, if none yet) by
-/// `PGRUST_ALLOCATOR=mimalloc` or, naming no allocator, by the default (`hearth_default`: in the server, mimalloc off
-/// Linux aarch64); the pool then neither reserves nor starts a thread, and the `PGRUST_POOL_*` switches read off. False
-/// in a build without `PoolAlloc`.
+/// mimalloc serves `PoolAlloc`'s calls, chosen at the first allocation (now, if none yet) by
+/// `PGRUST_ALLOCATOR=mimalloc` or, naming no allocator, by `hearth_default`; the pool then neither reserves nor starts
+/// a thread. False without `PoolAlloc`.
 #[inline]
 pub fn hatch_on() -> bool {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
@@ -395,7 +376,6 @@ pub fn hatch_on() -> bool {
     false
 }
 
-/// `PoolAlloc` serves this process's allocations: a `global` build without the hatch.
 #[inline]
 pub fn pool_allocates() -> bool {
     cfg!(all(feature = "global", not(target_family = "wasm"))) && !hatch_on()
@@ -409,21 +389,17 @@ pub fn allocator_decides() -> u32 {
     0
 }
 
-/// The user 2026-10-18 ("for now can we run mimalloc on x86 and hearth on graviton?"), then (D4872, "Yes, after one x86
-/// check": x86_64 Linux with SPAN_FIT off bulk-loads a wide table ~5.5 % faster than mimalloc, scan and join suites no
-/// worse): in the server, where `PGRUST_ALLOCATOR` names no allocator (unset, or another word), Hearth serves on Linux
-/// aarch64 (Graviton) and x86_64, mimalloc everywhere else (macOS on Apple silicon). One build: a default at run time,
-/// decided with `PGRUST_ALLOCATOR` at the first allocation. Only a binary that says `by_arch_default!()` (the server)
-/// takes it; any other keeps the pool.
+/// The server's default where `PGRUST_ALLOCATOR` names no allocator: Hearth on Linux aarch64 and x86_64 (a wide bulk
+/// load is about 5.5 % faster there than with mimalloc), mimalloc elsewhere. Only a binary that says
+/// `by_arch_default!()` takes it; any other keeps the pool.
 pub const HEARTH_BY_ARCH: bool = cfg!(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64")));
 
-/// `by_arch_default!`'s marks: the binary takes the per-architecture default; its constructor ran after the choice.
+/// `by_arch_default!` ran; its constructor ran after the choice.
 static BY_ARCH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static BY_ARCH_LATE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Whether Hearth serves for `PGRUST_ALLOCATOR`'s value `env` under a default of Hearth (`hearth_default`) or mimalloc:
 /// "mimalloc" never, "hearth" and the old "pagepool" always (ASCII case ignored), anything else or unset the default.
-/// Pure, so a test reads both architectures' rule on either.
+/// Pure, so that a test reads both architectures' rule.
 pub fn hearth_chosen(env: Option<&str>, hearth_default: bool) -> bool {
     match env {
         Some(v) if v.eq_ignore_ascii_case("mimalloc") => false,
@@ -432,35 +408,28 @@ pub fn hearth_chosen(env: Option<&str>, hearth_default: bool) -> bool {
     }
 }
 
-/// This process's allocator where `PGRUST_ALLOCATOR` names none: in a binary that said `by_arch_default!()` (the
-/// server), Hearth on Linux aarch64 and x86_64 (`HEARTH_BY_ARCH`) and mimalloc elsewhere; in any other (tests, tools),
-/// Hearth.
 pub fn hearth_default() -> bool {
     !BY_ARCH.load(core::sync::atomic::Ordering::Relaxed) || HEARTH_BY_ARCH
 }
 
-/// `by_arch_default!()` ran in this binary (it takes the per-architecture default).
 pub fn by_arch() -> bool {
     BY_ARCH.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// `by_arch_default!()`'s constructor ran after the allocator was chosen (another constructor allocated first), so the
-/// per-architecture default did not apply: the server's start line says so.
+/// Another constructor allocated first, so the per-architecture default did not apply: the server's start line says
+/// so.
 pub fn by_arch_late() -> bool {
     BY_ARCH_LATE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// `PGRUST_ALLOCATOR` as set (for the start line's why).
 pub fn allocator_env() -> Option<&'static str> {
     os::env_str(c"PGRUST_ALLOCATOR")
 }
 
-/// For the binary that installs `PoolAlloc` as its global allocator and ships (the server): where `PGRUST_ALLOCATOR`
-/// names no allocator, the per-architecture default (`HEARTH_BY_ARCH`) instead of Hearth. A constructor, so it runs before
-/// the binary's first allocation, where the choice is made: on Linux `.init_array.00050`, since the linker runs the
-/// prioritised constructors first and in ascending order, and the server's own `tune_allocator` (00100) and std's
-/// arguments (00099) come after it (an unprioritised `.init_array` ran after `tune_allocator`'s first allocation on x86:
-/// late); Mach-O `__mod_init_func` (unordered there; `by_arch_late` tells).
+/// For the server: `HEARTH_BY_ARCH` where `PGRUST_ALLOCATOR` names no allocator. A constructor, since the choice is
+/// made at the first allocation: `.init_array.00050` runs before std's arguments (00099) and the server's
+/// `tune_allocator` (00100), which allocate, and an unprioritised one after them. Mach-O's `__mod_init_func` has no
+/// order; `by_arch_late` tells.
 #[macro_export]
 macro_rules! by_arch_default {
     () => {
@@ -476,7 +445,6 @@ macro_rules! by_arch_default {
     };
 }
 
-/// `by_arch_default!`'s constructor (before the first allocation; late if a choice was made already).
 #[doc(hidden)]
 pub fn by_arch_default_now() {
     if allocator_decides() > 0 {
@@ -485,7 +453,7 @@ pub fn by_arch_default_now() {
     BY_ARCH.store(true, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// `PGRUST_ALLOCATOR`'s value when it names no allocator ("mimalloc", "hearth" or the old "pagepool"; ASCII case ignored).
+/// The value when it is none of the names `hearth_chosen` knows.
 pub fn allocator_env_unknown() -> Option<&'static str> {
     os::env_str(c"PGRUST_ALLOCATOR").filter(|v| !["mimalloc", "hearth", "pagepool"].iter().any(|n| v.eq_ignore_ascii_case(n)))
 }
@@ -500,7 +468,7 @@ pub(crate) fn door(delta: i64) {
     }
 }
 
-/// The most the pool claims from the OS (0 = the memory budget B; none before B is known). Past it a claim refuses.
+/// 0 = the memory budget (none before that is known). Past it a claim refuses.
 pub fn set_cap(bytes: usize) {
     CAP.store(bytes, Relaxed);
 }
@@ -518,8 +486,8 @@ pub fn on() -> bool {
     ON.load(Relaxed)
 }
 
-/// The session's idle point (after ReadyForQuery, before a thread parks): `PoolAlloc`'s cache runs and pending remote
-/// frees leave the thread. One relaxed load unless `PoolAlloc` serves the process.
+/// At the session's idle point, before its thread parks: `PoolAlloc`'s cache runs and pending remote frees leave the
+/// thread.
 #[inline]
 pub fn idle_point() {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
@@ -528,8 +496,8 @@ pub fn idle_point() {
     }
 }
 
-/// A cut's end: this thread's pending remote frees out, then abandoned runs with every block home back to the pool
-/// (their threads need not run). No allocation, no syscall. The runs given back.
+/// This thread's pending remote frees out, then abandoned runs with every block home back to the pool (their threads
+/// need not run). No allocation, no syscall. The runs given back.
 pub fn flush_remote() -> usize {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
     if GLOBAL_ON.load(Relaxed) {
@@ -538,55 +506,47 @@ pub fn flush_remote() -> usize {
     0
 }
 
-/// `PoolAlloc` serves this process's allocations (set at its first: the pool's start from it, or a thread's first small
-/// block). False in every binary without it, whatever `on()` says.
+/// Set at `PoolAlloc`'s first allocation; false in every binary without it, whatever `on()` says.
 pub fn global_on() -> bool {
     GLOBAL_ON.load(Relaxed)
 }
 
-/// D4760 (`pool_thp_partial`, set at `init`): what a give-back of part of a superpage the pool advised huge does while the
-/// superpage is in use. A MADV_DONTNEED inside a PMD-mapped THP splits the mapping but leaves the 2 MiB folio allocated
-/// and charged to the cgroup in full until the kernel splits it (deferred split: under reclaim only, and seldom), so the
-/// pages read as given back (RssAnon, the pool's own count) while memory.current keeps them: the D4760 cancels.
+/// What a give-back of part of a huge superpage in use does. A MADV_DONTNEED inside a PMD-mapped THP splits the
+/// mapping but leaves the 2 MiB folio charged to the cgroup until the kernel splits it (under reclaim only, and
+/// seldom): RssAnon falls, memory.current does not.
 static THP_PARTIAL: AtomicU8 = AtomicU8::new(0);
-/// 1: keep. Only whole superpages go back; the free and dead runs of a superpage in use stay held (resident, reusable,
-/// counted by the pool and in `releasable`'s complement). KNOWN LIMIT (pppress card 13 (3)): a parked Gravity pool
-/// region's dead runs there are in neither the ladder's R1 reach (`releasable`) nor its R2p reach (they are off the
-/// region's account); in 0, 2 and 3 R1 releases them under pressure.
+/// Only whole superpages go back; the free and dead runs of one in use stay held (resident, reusable, counted). Limit:
+/// a parked Gravity region's dead runs there are out of the ladder's reach; in 0, 2 and 3 R1 releases them.
 pub(crate) const THP_KEEP: u8 = 1;
-/// 2: split first. A MADV_COLD over one page of each partly given-back superpage splits its folio
-/// (`os::split_partial`), then the give-back as before frees and uncharges the pages.
+/// A MADV_COLD over one page of each partly given-back superpage splits its folio (`os::split_partial`), so that the
+/// give-back uncharges the pages.
 pub(crate) const THP_SPLIT: u8 = 2;
-/// 3 (pppress card 8): split only cold superpages. The purger's age passes (`pool_lazy_decay_ms`) give back the free and
-/// dead runs of a superpage in use, split first as 2 does, only once nothing was taken from, given back to or committed
-/// in that superpage (or lazy span piece) for a whole decay (`state::note_active`, cleared at each age mark); a hot one
-/// keeps them held and counted until it goes cold. An inline `give_back_any` over part of a superpage keeps it as 1
-/// does. With the ladder pressing (`purger::ladder_pressed`), and on every pressure road (R1, the purge, the guard, the
-/// cap), mode 2's split and give-back. Splitting the folio of a superpage a running query still uses costs that query
-/// (a top-N query's first try 2.3x A at mode 2, 188 splits, its query threads' minor faults doubled).
+/// Split only cold superpages: an age pass gives back the runs of a superpage in use, split first, once nothing was
+/// taken, given back or committed there for a whole decay (`state::note_active`); a hot one keeps them. Under pressure
+/// (`purger::ladder_pressed`, R1, the purge, the guard, the cap) as `THP_SPLIT`. Splitting a folio a running query
+/// uses doubled its minor faults (a top-N query took 2.3 times as long).
 pub(crate) const THP_COLD: u8 = 3;
 
-/// The mode now: `pool_thp_partial`, 0 where the host has no THP (no folio to keep whole).
+/// 0 where the host has no THP.
 #[inline]
 pub(crate) fn thp_partial() -> u8 {
     let m = THP_PARTIAL.load(Relaxed);
     if m == 0 || os::thp() == os::Thp::Never { 0 } else { m }
 }
 
-/// Test seam: the `pool_thp_partial` mode from here on (0 = as before, 1 = keep, 2 = split first, 3 = split cold only).
+/// For tests: one of `THP_*`.
 #[doc(hidden)]
 pub fn set_thp_partial(mode: u8) {
     THP_PARTIAL.store(mode.min(THP_COLD), Relaxed);
 }
 
-/// pppress card 8 (`pool_thp_partial` 3): the age passes' hot skips so far (superpages and lazy span pieces whose free or
-/// dead runs stayed held because something was taken, given back or committed there within the decay).
+/// Superpages and lazy span pieces an age pass left alone because they were active within the decay.
 pub fn thp_hot_skips() -> u64 {
     stats::THP_HOT_SKIPS.load(Relaxed)
 }
 
-/// D4787: reused warm lazy spans, either switch. `PGRUST_POOL_SPAN_TRIM` (on), zeroings (count, bytes, ns, the longest
-/// ns), trims (count, bytes off the commit as counted, resident bytes given back, ns).
+/// Reused warm lazy spans: zeroings (count, bytes, ns, the longest ns) and trims (count, bytes off the commit,
+/// resident bytes given back, ns).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpanReuse {
     pub trim_on: bool,
@@ -615,18 +575,17 @@ pub fn span_reuse() -> SpanReuse {
     }
 }
 
-/// pppress card 7 (`PGRUST_POOL_SPAN_MOVE`): lazy-span commits served by free warm superpages moved in, counted with the
-/// switch off too.
+/// Lazy-span commits served by free warm superpages moved in; counted with `PGRUST_POOL_SPAN_MOVE` off too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpanMoves {
     pub on: bool,
-    /// Commits that moved superpages in, the bytes moved, the bytes zeroed first, ns summed and the longest.
+    /// Commits, the bytes moved, the bytes zeroed first, ns summed and the longest.
     pub moves: u64,
     pub bytes: u64,
     pub zeroed: u64,
     pub ns: u64,
     pub max_ns: u64,
-    /// Moves refused (the map budget, or the remap).
+    /// By the map budget or the remap.
     pub refused: u64,
     /// Lazy grows whose remap the kernel refused (the caller copied).
     pub grow_refused: u64,
@@ -646,25 +605,24 @@ pub fn span_moves() -> SpanMoves {
     }
 }
 
-/// D4885: warm lazy spans whose address space a new span took, the lazy zone otherwise full (count, bytes of address
-/// space).
+/// Warm lazy spans whose address space a new span took, the lazy zone otherwise full (count, bytes).
 pub fn warm_va_drops() -> (u64, u64) {
     (span::WARM_VA_DROPS.load(Relaxed), span::WARM_VA_DROPPED.load(Relaxed))
 }
 
-/// D4760 (pppress): `PGRUST_POOL_FINE_CLASSES` (four size classes per doubling for 1-128 KiB blocks).
+/// Four size classes per doubling for blocks of 1 to 128 KiB.
 pub fn fine_classes_on() -> bool {
     run::fine_on()
 }
 
-/// D4760 (`pool_thp_partial`): (mode, partial give-backs kept and their bytes, split asks and their ns).
+/// (mode, partial give-backs kept and their bytes, split asks and their ns)
 pub fn thp_partial_counts() -> (u8, u64, u64, u64, u64) {
     use stats::{THP_KEPT, THP_KEPT_BYTES, THP_SPLITS, THP_SPLIT_NS};
     (thp_partial(), THP_KEPT.load(Relaxed), THP_KEPT_BYTES.load(Relaxed), THP_SPLITS.load(Relaxed), THP_SPLIT_NS.load(Relaxed))
 }
 
-/// The pool zone on base pages from here on, but for superpages a span fills whole (`span::huge_whole`) and regions of
-/// `pool_lazy_min` or more: on huge ones a session's first block would hold 2 MiB. False: the pool is off.
+/// The pool zone on base pages from here on, but for superpages a span fills whole and regions of `pool_lazy_min` or
+/// more: on huge ones a session's first block would hold 2 MiB. False: the pool is off.
 #[cfg(target_os = "linux")]
 pub fn blocks_on_base_pages() -> bool {
     if !on() {
@@ -679,13 +637,12 @@ pub fn blocks_on_base_pages() -> bool {
     true
 }
 
-/// Whether `a` lies in the pool zone while that is on base pages.
 #[cfg(target_os = "linux")]
 pub(crate) fn base_block(a: usize) -> bool {
     pagegive::base_pages_kept() && reserve::zones().pool.has(a)
 }
 
-/// From which address on the pool's pages at `a` are advised huge again when a remap gives them back.
+/// From which address on the pages at `a` are advised huge again when a remap gives them back.
 #[cfg(target_os = "linux")]
 fn huge_from(a: usize) -> usize {
     let z = reserve::zones();
@@ -719,8 +676,7 @@ pub unsafe fn give_back_any(lo: usize, len: usize, huge: bool) -> core::ffi::c_i
             // SAFETY: the caller's contract.
             THP_KEEP => return unsafe { give_back_whole(lo, len, huge) },
             THP_SPLIT => os::split_partial(lo, len),
-            // pppress card 8: an owner giving back part of its own superpage is using it: kept as 1, unless the ladder
-            // presses (then split as 2)
+            // An owner giving back part of its own superpage is using it: kept, unless the ladder presses.
             // SAFETY: the caller's contract.
             THP_COLD if !purger::ladder_pressed() => return unsafe { give_back_whole(lo, len, huge) },
             THP_COLD => os::split_partial(lo, len),
@@ -731,8 +687,8 @@ pub unsafe fn give_back_any(lo: usize, len: usize, huge: bool) -> core::ffi::c_i
     unsafe { if pool { remap(lo, len, huge) } else { pagegive::give_back(lo, len, pagegive::Mapping::Allocator { huge }) } }
 }
 
-/// `give_back_any` for blocks of a region whose owner writes to none of them again, however small they are: a superpage's
-/// folio is split before a part of it goes back, where the modes that spare a superpage in use would keep the part.
+/// `give_back_any` for blocks whose owner writes to none of them again: a superpage's folio is split where the other
+/// modes would keep the part.
 /// # Safety
 /// As `pagegive::give_back`.
 #[cfg(target_os = "linux")]
@@ -746,10 +702,8 @@ pub unsafe fn give_back_dead(lo: usize, len: usize) -> core::ffi::c_int {
     unsafe { remap(lo, len, true) }
 }
 
-/// D4760 `THP_KEEP` for `give_back_any`: the whole superpages inside `[lo, lo + len)` go back; the parts of superpages
-/// the range only covers in part stay mapped, written zero (the contract: the range reads zero after). With no whole
-/// superpage inside, nothing is done and -1 is returned: the callers' refusal road (they zero or keep the bytes
-/// themselves), so no superpage is left partly unmapped.
+/// The whole superpages inside `[lo, lo + len)` go back; the rest is written zero (the contract: the range reads zero
+/// after). With no whole superpage inside nothing is done and -1 returned, as for a refusal.
 /// # Safety
 /// As `give_back_any`, over the pool's own range.
 #[cfg(target_os = "linux")]
@@ -775,12 +729,10 @@ unsafe fn give_back_whole(lo: usize, len: usize, huge: bool) -> core::ffi::c_int
     0
 }
 
-/// pppress card 10 (`PGRUST_POOL_IDLE_TAIL`, on unless `0`: an idle connection held 2.2 MiB, 1.0 with it): at a session's
-/// idle release, each small run the calling thread owns with blocks out gives its whole pages past its last used block
-/// back to the OS, for 0.5 ms or so a call. The resident bytes given back (0 with the switch off, the pool off, or no
-/// small heap on this thread), and whether the call stopped at its budget with runs left: then call again with `resume`
-/// (a timer slice later), which goes on from the run it stopped at; without, a cut starts over at the first class. Idle
-/// only: it walks the thread's free lists.
+/// At a session's idle release each small run the calling thread owns with blocks out gives its whole pages past its
+/// last used block back to the OS, for about 0.5 ms a call (an idle connection held 2.2 MiB, 1.0 with it). The
+/// resident bytes given back, and whether runs are left: then call again with `resume`; without, it starts over at the
+/// first class. Idle only: it walks the thread's free lists.
 pub fn idle_tails(resume: bool) -> (usize, bool) {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
     if on() && small::tail_on() {
@@ -790,8 +742,8 @@ pub fn idle_tails(resume: bool) -> (usize, bool) {
     (0, false)
 }
 
-/// pppress card 10: (`PGRUST_POOL_IDLE_TAIL` on, runs cut, resident bytes they gave back, tails left for a later slice
-/// while the purger split their huge folio, splits the purger made for them).
+/// (switch on, runs cut, resident bytes they gave back, tails left while the purger split their huge folio, splits the
+/// purger made for them)
 pub fn idle_tail_counts() -> (bool, u64, u64, u64, u64) {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
     {
@@ -802,8 +754,8 @@ pub fn idle_tail_counts() -> (bool, u64, u64, u64, u64) {
     (false, 0, 0, 0, 0)
 }
 
-/// pppress card 10: idle cuts' times: (cuts, total ns, longest ns, cuts the budget stopped, cuts by ns: bin 0 under 1 us,
-/// bin k under 2^k us, the last bin the rest).
+/// (cuts, total ns, longest ns, cuts the budget stopped, cuts by ns: bin 0 under 1 us, bin k under 2^k us, the last
+/// bin the rest)
 pub fn idle_tail_times() -> (u64, u64, u64, u64, [u64; 16]) {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
     {
@@ -813,8 +765,8 @@ pub fn idle_tail_times() -> (u64, u64, u64, u64, [u64; 16]) {
     (0, 0, 0, 0, [0; 16])
 }
 
-/// C.23: `f`'s zeroed block of `bytes` as never-touched base pages (zero, committed at their first write, no give-back
-/// here). `None`, `f` not run, where `PoolAlloc` does not serve the process or `bytes` is under a superpage.
+/// `f`'s zeroed block as never-touched base pages (committed at their first write, no give-back here). `None`, `f` not
+/// run, where `PoolAlloc` does not serve the process or `bytes` is under a superpage.
 #[inline]
 pub fn base_pages<T>(bytes: usize, f: impl FnOnce() -> T) -> Option<T> {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
@@ -825,13 +777,12 @@ pub fn base_pages<T>(bytes: usize, f: impl FnOnce() -> T) -> Option<T> {
     None
 }
 
-/// Whether `p` lies in the pool's reservation.
 #[inline(always)]
 pub fn owns(p: *const u8) -> bool {
     (p as usize).wrapping_sub(LO.load(Relaxed)) < LEN.load(Relaxed)
 }
 
-/// `owns` less `PoolAlloc`'s blocks, which share the reservation (D4720): whether `take` handed `p` out.
+/// `owns` less `PoolAlloc`'s blocks, which share the reservation: whether `take` handed `p` out.
 #[inline]
 pub fn taken(p: *const u8) -> bool {
     #[cfg(all(feature = "global", not(target_family = "wasm")))]
@@ -841,7 +792,7 @@ pub fn taken(p: *const u8) -> bool {
     owns(p)
 }
 
-/// The reservation as (LO, LEN), for inline range tests elsewhere.
+/// (LO, LEN), for inline range tests elsewhere.
 pub fn range() -> (usize, usize) {
     (LO.load(Relaxed), LEN.load(Relaxed))
 }
@@ -864,9 +815,8 @@ pub mod hooks {
         crate::os::nodes()
     }
 
-    /// pagepool P3 (F1): a swap device is listed, so the age release reads a range's pages by pagemap (a swapped page
-    /// apart from one never faulted) and clears one with a swapped page by MADV_DONTNEED (off Linux: no; no residency
-    /// is read there, every range is remapped).
+    /// With a swap device the age release reads a range's pages by pagemap (a swapped page apart from one never
+    /// faulted) and clears one with a swapped page by MADV_DONTNEED. Off Linux no residency is read.
     pub fn swap_on() -> bool {
         #[cfg(target_os = "linux")]
         return crate::os::swap_on();
@@ -903,105 +853,99 @@ pub mod hooks {
         crate::stats::check()
     }
 
-    /// `PGRUST_POOL_RESERVE` as if the environment said `on` (before the claimer starts).
+    /// The `*_switch` functions act as if the environment said `on`; this one before the claimer starts.
     pub fn reserve_switch(on: bool) {
         crate::warmres::force(on)
     }
 
-    /// pagepool P3 (F1): `PGRUST_POOL_FENCE` as if the environment said `on` (before the pool's first lazy span).
+    /// Before the pool's first lazy span.
     pub fn fence_switch(on: bool) {
         crate::span::force_fence(on)
     }
 
-    /// pagepool P3 (F1): `PGRUST_POOL_TOUCH` as if the environment said `on` (before the claimer starts).
+    /// Before the claimer starts.
     pub fn touch_switch(on: bool) {
         crate::claimer::force_touch(on)
     }
 
-    /// D4787: `PGRUST_POOL_SPAN_TRIM` as if the environment said `on` (any time: it is read at each lazy span ask).
+    /// Any time.
     pub fn span_trim_switch(on: bool) {
         crate::span::force_trim(on)
     }
 
-    /// D4760 (pppress): `PGRUST_POOL_FAST_RELEASE` as if the environment said `on` (any time: read at each R1 serve).
+    /// Any time.
     pub fn fast_release_switch(on: bool) {
         crate::purger::force_fast(on)
     }
 
-    /// pppress: `PGRUST_POOL_SPAN_FIT` as if the environment said `on` (any time: read at each span take).
+    /// Any time.
     pub fn span_fit_switch(on: bool) {
         crate::api::force_fit(on)
     }
 
-    /// pppress card 10: `PGRUST_POOL_IDLE_TAIL` as if the environment said `on` (any time: read at each idle release).
+    /// Any time.
     #[cfg(feature = "global")]
     pub fn idle_tail_switch(on: bool) {
         crate::small::force_tail(on)
     }
 
-    /// pppress card 10: an idle cut's time budget in ns (0: one run a call; default 500,000).
+    /// In ns (0: one run a call; default 500,000).
     #[cfg(feature = "global")]
     pub fn idle_tail_budget(ns: u64) {
         crate::small::force_tail_budget(ns)
     }
 
-    /// pppress card 10: while `on`, the purger leaves the splits idle tail cuts ask for queued, as if it never ran.
+    /// While `on`, the purger leaves the splits idle tail cuts ask for queued.
     pub fn purger_split_hold(on: bool) {
         crate::purger::hold_splits(on)
     }
 
-    /// ppround (card 12): `PGRUST_POOL_FIT_TAIL` as if the environment said `on` (before the pool's first span: a live
-    /// span's commit must not change rule while it lives).
+    /// Before the pool's first span: a live span's commit must not change rule while it lives.
     pub fn fit_tail_switch(on: bool) {
         crate::api::force_fit_tail(on)
     }
 
-    /// D4872: `PGRUST_POOL_HOLE_FIT` as if the environment said `on` (before the pool's first superpage holds runs: the
-    /// lists are binned one way or the other).
+    /// Before the pool's first superpage holds runs: the lists are binned one way or the other.
     pub fn hole_fit_switch(on: bool) {
         crate::state::force_hole_fit(on)
     }
 
-    /// pppress card 7: `PGRUST_POOL_SPAN_MOVE` as if the environment said `on` (any time: read at each lazy commit).
+    /// Any time.
     pub fn span_move_switch(on: bool) {
         crate::span::force_move(on)
     }
 
-    /// ppround card 14: `PGRUST_POOL_PEAK_RELEASE` as if the environment said `on` (any time: read at each lazy pass).
+    /// Any time.
     pub fn peak_release_switch(on: bool) {
         crate::purger::force_peak(on)
     }
 
-    /// ppround card 14 v3: `PGRUST_POOL_PEAK_RELEASE`'s levers as if the environment said them (`LEVER_SKIP` /
-    /// `LEVER_AGE` / `LEVER_DEAD1` / `LEVER_WARM1`; 0: v2 as it was; any time: read at each climbing pass).
+    /// `PGRUST_POOL_PEAK_RELEASE`'s levers (`LEVER_*`); any time.
     pub fn peak_levers(levers: u32) {
         crate::purger::force_peak_levers(levers)
     }
 
-    /// ppround card 14: the next lazy passes climb (`Some(true)`), never climb (`Some(false)`), or read the claim's
-    /// climb as the purger does (`None`).
+    /// The next lazy passes climb (`Some(true)`), never climb (`Some(false)`), or read the claim's climb (`None`).
     pub fn peak_climb(c: Option<bool>) {
         crate::purger::force_climb(c)
     }
 
-    /// pppress card 6: `PGRUST_POOL_GROW_GUARD` as if the environment said `on` (any time: read at each grow).
+    /// Any time.
     pub fn grow_guard_switch(on: bool) {
         crate::purger::force_guard(on)
     }
 
-    /// D4872: `PGRUST_POOL_HOST_PRESSURE` as if the environment said `on` (any time: read at each sample).
+    /// Any time.
     pub fn host_pressure_switch(on: bool) {
         crate::purger::force_host(on)
     }
 
-    /// D4760 (pppress): `PGRUST_POOL_FINE_CLASSES` as if the environment said `on` (before the pool's first block: a
-    /// block's size class must not change while it lives).
+    /// Before the pool's first block: a block's size class must not change while it lives.
     pub fn fine_classes_switch(on: bool) {
         crate::run::force_fine(on)
     }
 
-    /// One claimer pass's reserve steps on the calling thread: the window and the target, and (`met`) the episode's end
-    /// and the spare's release.
+    /// One claimer pass's reserve steps on the calling thread; `met`: the episode's end and the spare's release too.
     pub fn reserve_pass(met: bool) {
         crate::warmres::tick(crate::purger::tick());
         if met {
@@ -1018,7 +962,7 @@ pub mod hooks {
         }
     }
 
-    /// An R1 ask landing (`bytes` > 0) or served (0), with no purger pass: the claimer's landing hold.
+    /// An R1 ask landing (`bytes` > 0) or served (0), with no purger pass.
     pub fn set_landing(bytes: usize) {
         crate::purger::set_landing(bytes)
     }
@@ -1027,12 +971,12 @@ pub mod hooks {
         crate::claimer::met()
     }
 
-    /// The claimer's room now: the ladder's last `set_claim_room` less the fills since (usize::MAX: no gate).
+    /// The ladder's last `set_claim_room` less the fills since (usize::MAX: no gate).
     pub fn claim_room_left() -> usize {
         crate::claimer::room()
     }
 
-    /// `steps` idle windows passed with no miss (the purger's decay, on a clock far past the last miss).
+    /// `steps` idle windows passed with no miss.
     pub fn claimer_idle(steps: u32) {
         static LAST: crate::sync::AtomicU32 = crate::sync::AtomicU32::new(0);
         let base = crate::purger::tick().wrapping_add(1 << 24);
