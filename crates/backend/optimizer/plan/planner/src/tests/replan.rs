@@ -137,6 +137,8 @@ fn a_refused_plan_is_planned_again() {
         "a plan that rechecks its rows"
     );
     crate::replan::found::forget();
+    // without hash joins one of the plans tried is the nested loop
+    hash("off");
     REFUSES.set(5);
     assert!(
         plan().as_merge_join().is_some(),
@@ -148,5 +150,6 @@ fn a_refused_plan_is_planned_again() {
         plan().as_merge_join().is_some(),
         "run by rows, the first plan ends before that nested loop"
     );
+    hash("on");
     REFUSES.set(0);
 }
