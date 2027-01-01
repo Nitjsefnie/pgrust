@@ -10,10 +10,13 @@ use gravity_abi::Ctx;
 use gravity_abi::limits::{MAPPED_ROAD_MAX_BYTES, MAPPED_ROAD_MIN_BYTES};
 use gravity_driver::{RegionBuf, TempMap};
 use gravity_kernels::ops::shared::object::entries as abi;
-use gravity_program::cost::runtime::{SEAL_COPY_CHUNK as SEAL_CHUNK, SEAL_COPY_FLOOR as SEAL_FLOOR, SPOOL_COPY_CHUNK as COPY_CHUNK};
+use gravity_program::cost::runtime::SPOOL_COPY_CHUNK as COPY_CHUNK;
 use types_error::PgResult;
 
 use crate::glue;
+
+mod owned;
+pub(crate) use owned::{new_owned, seal, sealed_total, OwnedObj};
 
 /// Each spool whose handle word is in `spools` restarted (ops/material/proto.rs `restart`): a re-armed CTE's store and its
 /// union's tables, whose count words the owner run reset. `ctx` is the caller's context, bound for this call (`m8_rerun`'s
@@ -57,8 +60,6 @@ pub(crate) type Draw = unsafe fn(*mut Ctx, usize) -> Option<RegionBuf>;
 pub(crate) struct SpoolObj {
     cell: abi::SpoolCell,
     rt: RefCell<SpoolRt>,
-    /// D3040: one owner's spool of an owned spool (`OwnedObj`): only that owner fills it, at any width.
-    owned: bool,
 }
 
 impl SpoolObj {
@@ -196,173 +197,37 @@ pub(crate) fn give_back(o: &SpoolObj) {
 
 /// An empty spool of `rec`-byte records (8-aligned, at most `MAX_RECORD`), its regions drawn by `draw`.
 pub(crate) fn new_obj(rec: u64, draw: Draw) -> PgResult<Box<SpoolObj>> {
-    Ok(Box::new(empty(rec, draw, false)?)) // alloc: Exec
+    Ok(Box::new(SpoolObj { cell: empty(checked(rec)?, op), rt: SpoolRt::new(draw) })) // alloc: Exec
 }
 
-fn empty(rec: u64, draw: Draw, owned: bool) -> PgResult<SpoolObj> {
-    if rec == 0 || rec % 8 != 0 || rec > MAX_RECORD {
+fn empty(rec: u64, op: unsafe fn(*mut abi::Head, *mut Ctx, u64, u64, u64) -> i64) -> abi::SpoolCell {
+    abi::SpoolCell { head: abi::Head { magic: abi::SPOOL_MAGIC, op }, base: 0, cap: 0, rec }
+}
+
+/// `rec`, when a spool takes records of that many bytes.
+fn checked(rec: u64) -> PgResult<u64> {
+    if rec == 0 || !rec.is_multiple_of(8) || rec > MAX_RECORD {
         return Err(glue::internal(&format!("gravity: nest.spool's record of {rec} bytes (8-aligned, 8 to {MAX_RECORD})"))); // alloc: Cold
     }
-    let cell = abi::SpoolCell { head: abi::Head { magic: abi::SPOOL_MAGIC, op }, base: 0, cap: 0, rec };
-    Ok(SpoolObj { cell, rt: RefCell::new(SpoolRt { draw, region: None, copies: Vec::new(), used: 0, large: Vec::new(), road: Road::default() }), owned }) // alloc: Exec
+    Ok(rec)
 }
 
-/// D3040 (`abi::SPOOL_OWNED`): an owned spool: the merged cell its readers read, and one spool per owner ordinal, each
-/// filled by its owner alone (a parallel fill), sealed into the merged cell by the leader after the fill (`seal`).
-#[repr(C)]
-pub(crate) struct OwnedObj {
-    spools: core::cell::UnsafeCell<abi::OwnedSpools>,
-    owners: Vec<SpoolObj>,
-    merged: RefCell<Option<Buf>>,
-    draw: Draw,
-}
-
-impl OwnedObj {
-    /// The handle word: the merged cell's address (the object's first field), as a plain spool's.
-    pub(crate) fn handle(&self) -> u64 {
-        self.spools.get() as u64
-    }
-}
-
-/// An empty owned spool of `rec`-byte records: a spool per owner ordinal, every count 0.
-pub(crate) fn new_owned(rec: u64, draw: Draw) -> PgResult<Box<OwnedObj>> {
-    let mut owners = Vec::with_capacity(gravity_abi::breaker::MAX_OWNERS); // alloc: Exec
-    (0..gravity_abi::breaker::MAX_OWNERS).try_for_each(|_| empty(rec, draw, true).map(|o| owners.push(o)))?; // alloc: Exec: no handle moves
-    let cell = abi::SpoolCell { head: abi::Head { magic: abi::SPOOL_MAGIC, op: op_merged }, base: 0, cap: 0, rec };
-    let slots = core::array::from_fn(|i| abi::OwnedSlot { cell: owners[i].handle(), n: 0, pad: [0; 6] });
-    let spools = core::cell::UnsafeCell::new(abi::OwnedSpools { cell, total: 0, pad: [0; 2], slots });
-    Ok(Box::new(OwnedObj { spools, owners, merged: RefCell::new(None), draw })) // alloc: Exec
-}
-
-/// D3040: owned spool `o` sealed after its fill pipeline, on the leader with no worker running (`ctx` the leader's): every
-/// owner's records copied in ordinal order into one region the merged cell names, `total` their count. The records'
-/// by-reference datums keep pointing into their owners' copies, which live to the execution's end; each owner's record
-/// region is given back.
-/// D4628 (road `spool.seal`, `wide` = `Some(width)`): no copy on the leader. One owner holding every record (width 1, or one
-/// worker's fill) lends its record region to the merged cell, which names its records where they lie; with several owners,
-/// owner by owner in ordinal order, its records are copied into the merged region by `width` pool threads (`copy_wide`),
-/// the leader parked until they are, and its region given back before the next owner's copy (the peak the leader's copy
-/// holds). An owner's records under `SEAL_FLOOR` chunks, or with no pool, the leader copies as above.
-pub(crate) fn seal(o: &OwnedObj, ctx: *mut Ctx, wide: Option<u16>) -> gravity_driver::Result<()> {
-    use gravity_driver::Error;
-    // SAFETY: no owner runs (the fill pipeline completed); the leader alone reads and writes the object here.
-    let sp = unsafe { &mut *o.spools.get() };
-    let rec = sp.cell.rec;
-    let total: u64 = sp.slots.iter().map(|s| s.n).sum();
-    let bytes = total.checked_mul(rec).filter(|&n| n <= isize::MAX as u64).ok_or(Error::Host("gravity: nest.spool: an owned spool past the address space".into()))? as usize;
-    for (slot, owner) in sp.slots.iter().zip(o.owners.iter()) {
-        if slot.n > 0 && (slot.n > owner.cell.cap || owner.cell.base == 0) {
-            return Err(Error::Host("gravity: nest.spool: an owner's count past its spool's records".into()));
-        }
-    }
-    let held = sp.slots.iter().filter(|s| s.n > 0).count();
-    if wide.is_some() && held == 1 {
-        // D4628: the one owner's region becomes the merged one, its records where they lie (its copies stay its own)
-        let Some(i) = sp.slots.iter().position(|s| s.n > 0) else { return Err(Error::Host("gravity: nest.spool: no owner holds the records".into())) };
-        let owner = &o.owners[i];
-        let Ok(mut rt) = owner.rt.try_borrow_mut() else { return Err(Error::Host("gravity: nest.spool: an owned spool sealed inside its own call".into())) };
-        let Some(region) = rt.region.take() else { return Err(Error::Host("gravity: nest.spool: an owner's records with no region".into())) };
-        sp.cell.base = owner.cell.base;
-        sp.cell.cap = total;
-        sp.total = total;
-        sp.slots[i].n = 0;
-        *o.merged.borrow_mut() = Some(region);
-        fires::fire("exec.spool.seal"); // shapecheck fire signal (D4628): an owned spool sealed with no copy
-        return Ok(());
-    }
-    let oom = |n: usize| {
-        let pool = &gravity_driver::POOL;
-        Error::OutOfMemory { bytes: n as u64, held: pool.held(), capacity: pool.capacity(), why: None }
-    };
-    let mut merged = match bytes {
-        0 => None,
-        // SAFETY: the leader's bound ctx (the caller's), as any grow's; past the pool's refusal a temp file (D3236, `Road`)
-        n => Some(match unsafe { (o.draw)(ctx, n) } {
-            Some(r) => Buf::Pool(r),
-            None => Buf::File(unsafe { gravity_driver::hostimpl::arena::object_map(ctx, n) }?.ok_or_else(|| oom(n))?),
-        }),
-    };
-    let (mut at, mut pooled) = (0usize, false);
-    for (slot, owner) in sp.slots.iter_mut().zip(o.owners.iter()) {
-        if slot.n == 0 {
-            continue;
-        }
-        let Ok(mut rt) = owner.rt.try_borrow_mut() else { return Err(Error::Host("gravity: nest.spool: an owned spool sealed inside its own call".into())) };
-        let n = (slot.n * rec) as usize;
-        if let Some(m) = merged.as_mut() {
-            // SAFETY: the owner's region holds `cap >= n` records from `base` (checked above); the merged region `total * rec`
-            // bytes, `at + n` at most `total * rec`
-            let (src, dst) = (owner.cell.base as *const u8, unsafe { m.as_mut_ptr().add(at) });
-            // D4628: by the pool's threads under the road, past the floor
-            let wide = match wide {
-                Some(width) => unsafe { copy_wide(src, dst, n, width) }?,
-                None => false,
-            };
-            if !wide {
-                // SAFETY: as above
-                unsafe { core::ptr::copy_nonoverlapping(src, dst, n) };
-            }
-            pooled |= wide;
-        }
-        at += n;
-        rt.region = None; // the owner's records are in the merged region; its copies stay
-        slot.n = 0;
-    }
-    sp.cell.base = merged.as_mut().map_or(0, |m| m.as_mut_ptr() as u64);
-    sp.cell.cap = total;
-    sp.total = total;
-    *o.merged.borrow_mut() = merged;
-    if pooled {
-        fires::fire("exec.spool.seal.wide"); // shapecheck fire signal (D4628): an owned spool's records copied by the pool's threads
-    }
-    Ok(())
-}
-
-/// D4628: `len` bytes from `src` copied to `dst` by `width` threads of the statement's pool, cut into `SEAL_CHUNK` chunks,
-/// each copied whole by one claim, so the destination's pages are first touched on many threads. `Ok(false)`: not run
-/// (under `SEAL_FLOOR` chunks, width 1, or no pool): the caller copies.
-/// # Safety
-/// `src` holds `len` readable bytes and `dst` `len` writable ones, disjoint, and nothing else writes either while it runs.
-unsafe fn copy_wide(src: *const u8, dst: *mut u8, len: usize, width: u16) -> gravity_driver::Result<bool> {
-    let chunks = len.div_ceil(SEAL_CHUNK);
-    let Some(pool) = gravity_parallel::installed_pool().filter(|_| width >= 2 && chunks >= SEAL_FLOOR) else { return Ok(false) };
-    let (src, dst) = (src as usize, dst as usize);
-    let job = |_: u16, claim: gravity_abi::MorselRange| -> gravity_driver::Result<()> {
-        for k in claim.lo as usize..(claim.hi as usize).min(chunks) {
-            let (lo, hi) = (k * SEAL_CHUNK, ((k + 1) * SEAL_CHUNK).min(len));
-            // SAFETY: bytes `lo..hi` of both ranges (the caller's); every byte is in one chunk, every chunk in one claim, so
-            // no two threads write one byte
-            unsafe { core::ptr::copy_nonoverlapping((src + lo) as *const u8, (dst + lo) as *mut u8, hi - lo) };
-        }
-        Ok(())
-    };
-    pool.run(width, &gravity_parallel::PartitionRange::new(chunks as u64, 1), &job).map_err(|f| f.error)?;
-    Ok(true)
-}
-
-/// D3054 (`nest.spool.chunks`): the sealed record count of the owned spool whose handle word is `h` (`OwnedObj::handle`),
-/// read on the leader after its fill pipeline (no worker runs).
-pub(crate) fn sealed_total(h: u64) -> u64 {
-    // SAFETY: `h` is an `OwnedObj`'s handle, its `OwnedSpools` (the object's first field), alive to the execution's end
-    unsafe { (*(h as *const abi::OwnedSpools)).total }
-}
-
-/// The merged cell's runtime: nothing appends to it (each owner fills its own spool).
-unsafe fn op_merged(_h: *mut abi::Head, _ctx: *mut Ctx, _code: u64, _a: u64, _b: u64) -> i64 {
-    fail("nest.spool: an owned spool's merged cell appended to (each owner fills its own spool)")
-}
-
-/// The object's runtime (`Head::op`): `OP_SPOOL_GROW` → the new capacity in records; `OP_SPOOL_COPY` (`a` the datum,
-/// `b` its bytes) → the copy's address; ERROR with the error stashed else.
+/// A plain spool's runtime (`Head::op`): `run` on the object's own state.
 unsafe fn op(h: *mut abi::Head, ctx: *mut Ctx, code: u64, a: u64, b: u64) -> i64 {
     // SAFETY: `h` is the first field of a live `SpoolObj` (`call` checked its magic), laid for this execution.
     let obj = &mut *h.cast::<SpoolObj>();
-    if !obj.owned && !ctx.is_null() && (*ctx).width != 1 {
+    if !ctx.is_null() && (*ctx).width != 1 {
         return fail("nest.spool: a spool filled by more than one worker (its producer is serial by name)");
     }
-    let Ok(mut rt) = obj.rt.try_borrow_mut() else { return fail("nest.spool: a spool entered inside its own call") };
+    run(&obj.rt, &mut obj.cell, ctx, code, a, b)
+}
+
+/// `OP_SPOOL_GROW` → the new capacity in records; `OP_SPOOL_COPY` (`a` the datum, `b` its bytes) → the copy's address;
+/// ERROR with the error stashed else.
+unsafe fn run(rt: &RefCell<SpoolRt>, cell: &mut abi::SpoolCell, ctx: *mut Ctx, code: u64, a: u64, b: u64) -> i64 {
+    let Ok(mut rt) = rt.try_borrow_mut() else { return fail("nest.spool: a spool entered inside its own call") };
     let r = match code {
-        abi::OP_SPOOL_GROW => rt.grow(ctx, &mut obj.cell),
+        abi::OP_SPOOL_GROW => rt.grow(ctx, cell),
         abi::OP_SPOOL_COPY => rt.copy(ctx, a as *const u8, b as usize),
         _ => Err(bad(&format!("nest.spool: no operation {code}"))), // alloc: Cold
     };
@@ -373,6 +238,10 @@ unsafe fn op(h: *mut abi::Head, ctx: *mut Ctx, code: u64, a: u64, b: u64) -> i64
 }
 
 impl SpoolRt {
+    fn new(draw: Draw) -> RefCell<SpoolRt> {
+        RefCell::new(SpoolRt { draw, region: None, copies: Vec::new(), used: 0, large: Vec::new(), road: Road::default() }) // alloc: Exec
+    }
+
     /// The region doubled (the first: `FIRST_RECORDS`), its `cap` records copied over; the cell names the new one.
     unsafe fn grow(&mut self, ctx: *mut Ctx, cell: &mut abi::SpoolCell) -> PgResult<i64> {
         let cap = if cell.cap == 0 { FIRST_RECORDS } else { cell.cap.checked_mul(2).ok_or_else(|| bad("nest.spool: a spool past 2^64 records"))? };
@@ -481,7 +350,7 @@ mod tests {
     use super::*;
 
     /// The test's regions: the grant pool outside any Node (`try_region`).
-    unsafe fn pool(_ctx: *mut Ctx, bytes: usize) -> Option<RegionBuf> {
+    pub(super) unsafe fn pool(_ctx: *mut Ctx, bytes: usize) -> Option<RegionBuf> {
         gravity_driver::try_region(bytes).ok()
     }
 
@@ -496,13 +365,17 @@ mod tests {
     /// The IR's append of record `n` (two words: a by-reference datum's address, its length): grow at `n == cap`, then
     /// store at `base + n * rec` read after the grow.
     unsafe fn append(o: &SpoolObj, n: u64, datum: &[u8]) {
-        let ctx: *mut Ctx = core::ptr::null_mut();
-        if n == o.cell.cap {
-            assert!(abi::m8_spool_grow(ctx as u64, h(o)) > n as i64, "{}", message());
+        append_at(h(o), n, datum)
+    }
+
+    pub(super) unsafe fn append_at(h: u64, n: u64, datum: &[u8]) {
+        let (ctx, cell): (*mut Ctx, _) = (core::ptr::null_mut(), h as *const abi::SpoolCell);
+        if n == (*cell).cap {
+            assert!(abi::m8_spool_grow(ctx as u64, h) > n as i64, "{}", message());
         }
-        let at = abi::m8_spool_copy(ctx, h(o), datum.as_ptr(), datum.len() as u64);
+        let at = abi::m8_spool_copy(ctx, h, datum.as_ptr(), datum.len() as u64);
         assert!(at > 0, "{}", message());
-        let rec = (o.cell.base as *mut u64).add((n * o.cell.rec / 8) as usize);
+        let rec = ((*cell).base as *mut u64).add((n * (*cell).rec / 8) as usize);
         rec.write(at as u64);
         rec.add(1).write(datum.len() as u64);
     }
@@ -513,7 +386,7 @@ mod tests {
         std::slice::from_raw_parts(rec.read() as *const u8, rec.add(1).read() as usize).to_vec() // alloc: Cold
     }
 
-    fn datum(i: u64) -> Vec<u8> {
+    pub(super) fn datum(i: u64) -> Vec<u8> {
         format!("datum {i} {}", "x".repeat((i % 37) as usize)).into_bytes() // alloc: Cold
     }
 
@@ -537,40 +410,6 @@ mod tests {
             let rec = unsafe { (o.cell.base as *const u64).add((n * 2) as usize).read() };
             assert_eq!(rec, addr, "record {n}'s by-reference datum never moved");
             assert_eq!(unsafe { read(&o, n) }, datum(n));
-        }
-    }
-
-    /// D4628: an owned spool sealed under road `spool.seal` (`wide`): one owner holding every record lends its region (the
-    /// merged cell names its records where they lie), several owners' records are copied in ordinal order (no pool in a
-    /// unit test: the leader's copy); off (`None`) the leader copies as before. Every record reads back by index.
-    #[test]
-    fn a_wide_seal_lends_one_owners_region_and_keeps_the_ordinal_order() {
-        let cases: [(&[u64], Option<u16>); 5] = [(&[0, 300, 0], Some(8)), (&[300], Some(1)), (&[5, 0, 200, 1], Some(8)), (&[5, 0, 200, 1], None), (&[300], None)];
-        for (counts, wide) in cases {
-            let o = new_owned(16, pool).expect("an owned spool");
-            let mut want = Vec::new(); // alloc: Cold
-            for (i, &n) in counts.iter().enumerate() {
-                for k in 0..n {
-                    unsafe { append(&o.owners[i], k, &datum(i as u64 * 1000 + k)) };
-                }
-                unsafe { (*o.spools.get()).slots[i].n = n };
-                want.extend((0..n).map(|k| datum(i as u64 * 1000 + k)));
-            }
-            let held: Vec<usize> = (0..counts.len()).filter(|&i| counts[i] > 0).collect(); // alloc: Cold
-            let lent = (wide.is_some() && held.len() == 1).then(|| o.owners[held[0]].cell.base);
-            seal(&o, core::ptr::null_mut(), wide).unwrap_or_else(|e| panic!("{counts:?} {wide:?}: {e:?}"));
-            let sp = unsafe { &*o.spools.get() };
-            assert_eq!((sp.total, sp.cell.cap), (want.len() as u64, want.len() as u64), "{counts:?} {wide:?}: the sealed count");
-            assert!(sp.slots.iter().all(|s| s.n == 0), "{counts:?} {wide:?}: every owner's count taken");
-            match lent {
-                Some(b) => assert_eq!(sp.cell.base, b, "{counts:?} {wide:?}: the one owner's region lent, no copy"),
-                None => assert!(o.owners.iter().all(|w| w.cell.base != sp.cell.base), "{counts:?} {wide:?}: a merged region of its own"),
-            }
-            for (k, w) in want.iter().enumerate() {
-                let rec = unsafe { (sp.cell.base as *const u64).add(k * 2) };
-                let got = unsafe { std::slice::from_raw_parts(rec.read() as *const u8, rec.add(1).read() as usize) };
-                assert_eq!(got, &w[..], "{counts:?} {wide:?}: record {k} in owner ordinal order");
-            }
         }
     }
 

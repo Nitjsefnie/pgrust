@@ -179,14 +179,16 @@ pub const SPOOL_OWNED: u64 = 1 << 40;
 /// merged region by the pool's threads, each a disjoint byte range. The records and the readers' view are as `SPOOL_OWNED`'s.
 pub const SPOOL_SEAL_WIDE: u64 = 1 << 41;
 
-/// One owner's slot of an `OwnedSpools`: its spool cell's handle (a `SpoolCell`'s address) and its record count; a cache
-/// line each, so two owners' counts never share one.
+/// One owner's slot of an `OwnedSpools`: its spool cell's handle (`own`'s address), its record count, the cell and the
+/// slot's ordinal; a cache line each, so two owners' counts never share one.
 #[repr(C)]
 pub struct OwnedSlot {
     pub cell: u64,
     pub n: u64,
-    pub pad: [u64; 6],
+    pub own: SpoolCell,
+    pub ordinal: u64,
 }
+const _: () = assert!(core::mem::size_of::<OwnedSlot>() == 64);
 
 /// D3040: an owned spool's object (`SPOOL_OWNED`): the merged cell the readers read, the sealed record count, then one slot
 /// per owner ordinal.
