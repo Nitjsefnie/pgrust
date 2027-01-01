@@ -302,6 +302,7 @@ pub(crate) fn build_image(a: ArenaRef, program: &Program, derive: &mut dyn Deriv
             lazy,
             lazy_all: lazy,
             claim_cut: None,
+            spent: None,
         },
         a,
     );

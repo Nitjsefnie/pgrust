@@ -16,6 +16,8 @@ use crate::slots::WorkerSlot;
 use crate::source::{Locker, Source, Writer};
 use crate::{Error, Result};
 
+mod call;
+pub use call::Call;
 mod image;
 mod locks;
 mod ends;
@@ -86,22 +88,6 @@ pub enum NodeState {
     Built,
     Bound,
     Parked,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Call {
-    pub out_cap: u32,
-    pub resume: bool,
-}
-
-impl Call {
-    pub const fn batch(out_cap: u32) -> Call {
-        Call { out_cap, resume: false }
-    }
-
-    pub const fn resume(out_cap: u32) -> Call {
-        Call { out_cap, resume: true }
-    }
 }
 
 /// D4631: a heap list kept across a worker slot's park (emptied at the statement's end, kept at its capacity) joins
@@ -242,9 +228,11 @@ pub(crate) struct Inner {
     /// bound yet, and the program's lazy slots (node/ends.rs).
     pub(crate) lazy: u64,
     pub(crate) lazy_all: u64,
-    /// skewsplit (D3320): the driving site of a running pool claim that entered a cut (`claimcut::enter`, the thread's
-    /// current cut), set by the section's `claim_on` for the claim's length; `None` on the leader and between claims.
+    /// The driving site of a running pool claim that entered a cut, set by the section's `claim_on`;
+    /// `None` on the leader and between claims.
     pub(crate) claim_cut: Option<u32>,
+    /// The site whose rows are over at a section end.
+    pub(crate) spent: Option<u32>,
 }
 
 /// D776: a RowOf mark site: the row its host stored names source site `of`'s own scan position, and a call's settle takes
@@ -2082,6 +2070,7 @@ impl Node {
         }
         self.inner.out.cap = self.program.layout.out_rows as i64;
         self.inner.rewind_ctx();
+        self.inner.spent = None;
         crate::entry::end_lap(t, 6);
     }
 

@@ -14,6 +14,10 @@ gravity_abi::host! {
             let st = &mut *s;
             let src = &mut *(st.src.ptr() as *mut S);
             if st.state != site::STATE_OPEN {
+                let n = inner(st.env.ptr());
+                if n.spent.is_some_and(|d| d as usize == (s as usize - (*n.ctx).sites.ptr() as usize) / gravity_abi::SITE_SIZE) {
+                    return 0;
+                }
                 let keys = core::slice::from_raw_parts(st.keys.ptr(), st.nkeys as usize);
                 let nulls = core::slice::from_raw_parts(st.keys_null.ptr(), st.nkeys as usize);
                 if let Err(e) = src.seek(keys, nulls) {

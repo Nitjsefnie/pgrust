@@ -645,3 +645,4 @@ test: kept-form
 test: trigger-before-insert-row
 test: cte-writes-apart
 test: limit-reads-no-further
+test: grouping-over-index-only

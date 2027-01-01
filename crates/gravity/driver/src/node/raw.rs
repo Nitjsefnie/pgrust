@@ -258,6 +258,8 @@ impl Node {
             let later = if core::mem::take(&mut n.later_claim) { FLAG_LATER_CLAIM } else { 0 };
             (*ctx).flags = arm | later | if resume { FLAG_RESUME } else { 0 };
             (*ctx).claim = claim;
+            let drive = n.program.pipelines[pipeline].driving_site;
+            n.inner.spent = (claim.is_section_end() && drive >= 0 && !n.inner.descs[drive as usize].is_range()).then_some(drive as u32);
             if !resume {
                 (*ctx).resume = RESUME_NONE;
                 (*ctx).arena_cur = gravity_abi::word(n.inner.scratch);
@@ -278,6 +280,7 @@ impl Node {
         // `ctx` is bound (the call above ran on it)
         let r = Inner::settle_call(crate::hostimpl::env_of(ctx), v, stopped);
         let n = &mut *this;
+        n.inner.spent = None;
         n.fold_grows(pipeline);
         // D824: a BuildWait keeps the claim and the sources' pins: the same claim resumes after the build
         if matches!(r, Ok(Ret::BuildWait { .. })) {
@@ -852,31 +855,4 @@ pub(super) fn host_own_lane(ctx: *mut Ctx, own: u16) {
 }
 
 #[cfg(test)]
-mod sealed_run_tests {
-    use super::sealed_fixed_run;
-    use gravity_abi::breaker::SortRun;
-
-    /// A sealed share-wide run of two 16-byte rows in a 4 KiB region, with `copy` bytes of var copies reserved.
-    fn run(buf: &mut [u64; 512], copy: u32) -> *mut u8 {
-        let p = buf.as_mut_ptr() as *mut u8;
-        // SAFETY: an armed region of 4096 bytes (word 2 = the share), 8-aligned
-        unsafe {
-            *(p.add(8) as *mut u32) = 4096;
-            let r = SortRun::at_share(p, 16);
-            r.len = 2;
-            if copy != 0 {
-                r.reserve_var(copy).expect("room for a copy");
-            }
-            r.pad[0] = super::super::ownspill::SORT_RUN_SEALED;
-        }
-        p
-    }
-
-    #[test]
-    fn a_run_with_var_copies_is_not_its_put_form() {
-        let mut buf = [0u64; 512];
-        assert!(sealed_fixed_run(run(&mut buf, 0), 4096), "a sealed run with no copy puts as it lies");
-        let mut buf = [0u64; 512];
-        assert!(!sealed_fixed_run(run(&mut buf, 16), 4096), "a run holding var copies (var_bytes 0 until its kernel's put) is not");
-    }
-}
+mod sealed_run_tests;
