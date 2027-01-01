@@ -1,0 +1,21 @@
+Parsed test spec with 1 sessions
+
+starting permutation: rows once
+step rows: EXECUTE rfo_q(3);
+ id|?column?
+---+--------
+162|      75
+ 82|      77
+(2 rows)
+
+step once: 
+ CREATE TEMP TABLE m AS SELECT rfo_ms() AS kept;
+ SET pgrust.gravity_admit = shape;
+ SELECT kept < 5 * rfo_ms() AS refused_once FROM m;
+ DROP TABLE m;
+
+refused_once
+------------
+t           
+(1 row)
+

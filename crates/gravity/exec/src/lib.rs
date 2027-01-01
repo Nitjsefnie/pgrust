@@ -83,10 +83,13 @@ pub struct Backend {
     /// holder, D4537 R2). FIRST field: a door-1 charge drops before the bytes it counts are freed.
     _held: memledger::Charge,
     /// D2908: the entry's refusals, each plan's key with its reason (at most
-    /// `OFF_REFUSALS`, the oldest given up first; gone with the plan's handle): read only while the memo still holds the
+    /// `admit::refused::OFF_REFUSALS`, the oldest given up first; gone with the plan's handle): read only while the memo still holds the
     /// entry's refusal of that key (`off_refusal`).
     /// On the per-backend holder as it grows (`BACKEND_OWNER`).
     off_refusals: memledger::ChargedVec<(PlanKey, String)>,
+    /// The refusals of kept plans that run by rows (admit/refused.rs), and what the last refused admission read.
+    refusals: memledger::ChargedVec<admit::refused::Kept>,
+    pub refused_read: Option<admit::refused::Read>,
     pub entry: Entry,
     /// The fetch sites' census at the last served line (`fetch_site::FETCH_DIAG`): the served line prints the statement's delta.
     fetch_seen: [u64; 2],
@@ -141,9 +144,6 @@ pub struct Backend {
 /// `KEPT_PROBE_OWNER`).
 pub(crate) const BACKEND_OWNER: memledger::Owner = memledger::Owner::Cache(memledger::Holder::Of(memledger::Consumer::PerBackend));
 
-/// D2908: the refusals `Backend::off_refusals` keeps.
-const OFF_REFUSALS: usize = 16;
-
 /// C3 S4c: `Backend::refused_reads` with nothing read, its mark unchecked.
 fn no_reads() -> (gravity_deps::Deps, core::cell::Cell<u64>) {
     (gravity_deps::Deps::default(), core::cell::Cell::new(gravity_deps::UNCHECKED))
@@ -196,7 +196,7 @@ impl Backend {
         // the seed once per backend (a process the postmaster did not draw for: single-user mode, a rig); a one-word read after the first
         gravity_hosts::dict::text_hosts::fp_seed();
         // PGRUST_GRAVITY_REPORT is read once per backend (a deep level's: once per thread); never per execution.
-        Backend { _held: held, fetch_seen: [0; 2], entry: Entry::new(park_nodes), cache: ProgramCache::new(64 << 20, cached), memo, plans, owners, execs, named_home: 0, next_gen: 1, served: 0, fallthrough: 0, narrow: None, admissions: 0, relowered: 0, graph_arena: None, graph_kept: gravity_driver::Held::NONE, graph_words: HashMap::with_hasher(admit::lean::KeyFold::new()), graph_registry: HashMap::with_hasher(admit::lean::KeyFold::new()), report, victim: 0, admit_ctx, admission: None, refused_reads: no_reads(), off_refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), plan_scratch: crate::runner::PlanScratch::new() } // alloc: Cold
+        Backend { _held: held, fetch_seen: [0; 2], entry: Entry::new(park_nodes), cache: ProgramCache::new(64 << 20, cached), memo, plans, owners, execs, named_home: 0, next_gen: 1, served: 0, fallthrough: 0, narrow: None, admissions: 0, relowered: 0, graph_arena: None, graph_kept: gravity_driver::Held::NONE, graph_words: HashMap::with_hasher(admit::lean::KeyFold::new()), graph_registry: HashMap::with_hasher(admit::lean::KeyFold::new()), report, victim: 0, admit_ctx, admission: None, refused_reads: no_reads(), off_refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), refused_read: None, plan_scratch: crate::runner::PlanScratch::new() } // alloc: Cold
     }
 
     /// D2845: the admission arena's handle, mapped on first use; a refused mapping (an address-space rail: `RLIMIT_AS`, no
@@ -220,7 +220,7 @@ impl Backend {
     /// builds it with its tables' allocations kept and its handle generations going on; its parked Nodes drop before its
     /// plans (D2190), its contexts are reset, the last admission's left to it while the pool keeps that one.
     pub(crate) fn empty_deep(&mut self) {
-        let Backend { _held: _, entry, fetch_seen, cache, memo, plans, owners, execs, named_home, next_gen: _, served, fallthrough, narrow, admissions, relowered, graph_arena, graph_kept, graph_words, graph_registry, report: _, victim, admit_ctx, admission, refused_reads, off_refusals, plan_scratch } = self;
+        let Backend { _held: _, entry, fetch_seen, cache, memo, plans, owners, execs, named_home, next_gen: _, served, fallthrough, narrow, admissions, relowered, graph_arena, graph_kept, graph_words, graph_registry, report: _, victim, admit_ctx, admission, refused_reads, off_refusals, refusals, refused_read, plan_scratch } = self;
         entry.empty();
         plan_scratch.drain();
         *fetch_seen = [0; 2];
@@ -246,6 +246,8 @@ impl Backend {
         }
         *refused_reads = no_reads();
         off_refusals.clear();
+        refusals.clear();
+        *refused_read = None;
     }
 
     /// D3881: an emptied deep level's own bytes, an estimate: its state and its tables' slots.
@@ -277,6 +279,7 @@ impl Backend {
         self.refused_reads = no_reads();
         self.memo.drop_refusals();
         self.off_refusals.clear();
+        self.refusals.clear();
     }
 
     /// C3 S4c: an admission whose catalog reads moved since it read them (`GraphWords::deps_hold`: D2663's support proc, a
@@ -463,22 +466,6 @@ impl Backend {
         }
     }
 
-    /// D2908: the entry's refusal of a keyed plan (`why`, the statement's error),
-    /// memoized as the entry's refusal with its reason, so the plan's next execution raises it without lowering again
-    /// (`off_refusal`); never over a verdict bind wrote (the reason is then not kept).
-    pub fn remember_off_refusal(&mut self, key: PlanKey, why: &str) {
-        self.remember_entry_refusal(key);
-        self.off_refusals.with_vec(|v| v.retain(|(k, _)| *k != key));
-        if self.memo.probe(key) != Some(Verdict::EntryRefused) {
-            return;
-        }
-        if self.off_refusals.len() >= OFF_REFUSALS {
-            self.off_refusals.with_vec(|v| drop(v.remove(0)));
-        }
-        // a refused growth keeps no reason: `off_refusal` then answers None, as for a reason never kept
-        let _ = self.off_refusals.push((key, why.to_string())); // alloc: Cold
-    }
-
     /// D2908: the reason `remember_off_refusal` kept for `key`, while the memo still holds the entry's refusal of it.
     pub fn off_refusal(&mut self, key: PlanKey) -> Option<&str> {
         if self.memo.probe(key) != Some(Verdict::EntryRefused) {
@@ -622,6 +609,7 @@ impl Backend {
         self.entry.park().drop_for(h);
         self.cache.drop_for(h);
         self.off_refusals.with_vec(|v| v.retain(|(k, _)| k.handle != h));
+        self.forget_refusals(h);
     }
 
     /// D3351: the parked Nodes drop before the admissions they may be built over (D2190), then the slots.
@@ -634,6 +622,7 @@ impl Backend {
             None => {
                 self.memo.clear();
                 self.off_refusals.clear();
+                self.refusals.clear();
                 self.entry.park().clear();
                 self.cache.reset();
                 self.graph_words.clear();

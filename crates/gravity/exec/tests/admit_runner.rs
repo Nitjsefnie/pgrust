@@ -95,6 +95,51 @@ fn a_refusal_is_kept_with_its_reason() {
     assert_eq!(b.admissions, 0, "a memo probe runs no admission");
 }
 
+/// A plan's refusal holds for the executions that read the same LIMIT; met again under another, for every one.
+#[test]
+fn a_refusal_by_rows_holds_for_what_it_read() {
+    use gravity_exec::admit::refused::Read;
+    use types_portal::params::{free, register, ParamExternData};
+    use types_portal::ParamListHandle;
+    let mut b = Backend::new_for_test();
+    let pstmt: &'static types_nodes::plannodes::PlannedStmt<'static> = Box::leak(Box::default());
+    let list = |v: i32| {
+        let p: &'static [ParamExternData] = Box::leak(Box::new([ParamExternData { value: datum::Datum::from_i32(v), isnull: false, pflags: 0, ptype: types_core::INT4OID }]));
+        // SAFETY: the slice is leaked, so it outlives the handle.
+        unsafe { register(p) }
+    };
+    let (five, six) = (list(5), list(6));
+    let read = |v: i64| Some(Read { folded: Box::new([(1, v)]), octaves: Box::new([]), deferred: Box::new([]) });
+    let k = key(0x50, 0);
+    b.keep_refusal(k, false, "why");
+    assert_eq!(b.kept_refusal(k, false, pstmt, five), None, "a refusal no graph gave");
+    b.refused_read = read(5);
+    b.keep_refusal(k, false, "why");
+    assert_eq!(b.kept_refusal(k, false, pstmt, five), Some("why"));
+    assert_eq!(b.kept_refusal(k, false, pstmt, six), None, "another LIMIT");
+    assert_eq!(b.kept_refusal(k, true, pstmt, five), None, "another reader");
+    assert_eq!(b.kept_refusal(key(0x50, 1), false, pstmt, five), None, "another generation");
+    b.refused_read = read(6);
+    b.keep_refusal(k, false, "other");
+    assert_eq!(b.kept_refusal(k, false, pstmt, five), None, "another refusal takes its place");
+    b.refused_read = read(5);
+    b.keep_refusal(k, false, "other");
+    assert_eq!(b.kept_refusal(k, false, pstmt, six), Some("other"));
+    assert_eq!(b.kept_refusal(k, false, pstmt, ParamListHandle::NULL), Some("other"));
+    b.drop_plans(Some(Handle(0x50)));
+    assert_eq!(b.kept_refusal(k, false, pstmt, five), None, "gone with the plan");
+    for h in 0..100 {
+        b.refused_read = read(5);
+        b.keep_refusal(key(h, 0), false, "why");
+    }
+    assert_eq!(b.kept_refusal(key(0, 0), false, pstmt, five), None, "the oldest is given up");
+    assert_eq!(b.kept_refusal(key(99, 0), false, pstmt, five), Some("why"));
+    b.drop_plans(None);
+    assert_eq!(b.kept_refusal(key(99, 0), false, pstmt, five), None);
+    free(five);
+    free(six);
+}
+
 /// perfdiag3 fix 1: whole-part claims only while every worker gets a part; per-part code groups always (V4R-10: not a site
 /// that only reads a code lane); an answerable site unless sparse.
 #[test]
