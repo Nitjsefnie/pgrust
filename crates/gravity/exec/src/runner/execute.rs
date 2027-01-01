@@ -1,20 +1,19 @@
 //! The Execute crossing and the simple-protocol run: bounded steps under `max_rows`, resume and release of a run.
-//! Split out of runner.rs (move-only, lane SPLIT 09-23).
 
 use super::*;
 use types_nodes::nodes_enums::CmdType;
 
 /// The Execute crossing. `None`: not a served portal. `Some(None)`: the kernel stopped at `max_rows` rows and the
 /// execution stays on the portal, whose next Execute resumes it. `Some(Some(qc))`: complete. The snapshot and the
-/// buffer pins belong to the portal's resource owner, under which portalmem ends the run too: a savepoint that ends
-/// between two Executes leaves them alone.
+/// buffer pins belong to the portal's resource owner: a savepoint that ends between two Executes leaves them alone.
 pub fn execute(portal: &Portal<'static>, max_rows: i64, receiver: &mut DestReceiver<'_>) -> PgResult<Option<Option<QueryCompletion>>> {
     if portal.borrow().gravity == 0 {
         return Ok(None);
     }
     // active while it runs, as PortalRun marks it: a function of the statement cannot close its own portal
     portalmem::MarkPortalActive(portal)?;
-    // a refused allocation unwinds: the portal fails then too (pquery `run_protected`), or no later statement could drop it
+    // a refused allocation unwinds: the portal fails then too (pquery `run_protected`), or no later statement could
+    // drop it
     // unwind-ok: c-callback
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pquery::with_portal_owner(portal, || step(portal, max_rows, receiver))));
     if !matches!(ran, Ok(Ok(_))) {
@@ -23,7 +22,8 @@ pub fn execute(portal: &Portal<'static>, max_rows: i64, receiver: &mut DestRecei
     let r = ran.unwrap_or_else(|payload| std::panic::resume_unwind(payload))?;
     portal.borrow_mut().status = types_portal::PORTAL_READY;
     if let Some(done) = &r {
-        // D2085: the portal's position, kept as PortalRunSelect keeps it, so a later SQL FETCH of the portal moves on from here
+        // the portal's position, kept as PortalRunSelect keeps it, so a later SQL FETCH of the portal moves on from
+        // here
         let count = if max_rows == FETCH_ALL || max_rows <= 0 { 0 } else { max_rows };
         let rows = done.as_ref().map_or(count as u64, |qc| qc.nprocessed);
         let mut p = portal.borrow_mut();
@@ -38,8 +38,8 @@ pub fn execute(portal: &Portal<'static>, max_rows: i64, receiver: &mut DestRecei
     Ok(r)
 }
 
-/// D2085: a SQL FETCH / MOVE forward over a portal bound here (pquery's PortalRunSelect, which keeps the portal's position):
-/// the next `count` rows (0: all) of the run the Execute messages step, to the fetch's receiver; the rows sent.
+/// A SQL FETCH / MOVE forward over a portal bound here (pquery's PortalRunSelect keeps the portal's position): the
+/// next `count` rows (0: all) of the run the Execute messages step, to the fetch's receiver; the rows sent.
 pub fn fetch(portal: &Portal<'static>, count: i64, receiver: &mut DestReceiver<'_>) -> PgResult<u64> {
     let max_rows = if count <= 0 { FETCH_ALL } else { count };
     match step(portal, max_rows, receiver)? {
@@ -61,11 +61,10 @@ fn step(portal: &Portal<'static>, max_rows: i64, receiver: &mut DestReceiver<'_>
         let p = portal.borrow();
         (p.formats.iter().copied().collect(), p.portalParams, p.resowner) // alloc: Cold
     };
-    // D3547: a named portal a statement's start sent away (`send_away`) runs from there
     if let Some((w, k)) = take_away(token) {
         return step_away(portal, w, k, &formats, params, owner, max_rows, receiver);
     }
-    // D3547: the portal's own message borrows the level: its `send_away` leaves this portal at home
+    // the portal's own message borrows the level: its `send_away` leaves this portal at home
     let _stepping = Stepping::set(token);
     let mut fell = None;
     let r = crate::with_backend(|b| -> PgResult<Option<Option<QueryCompletion>>> {
@@ -108,16 +107,16 @@ fn step_away(portal: &Portal<'static>, mut w: Away, k: usize, formats: &[i16], p
     }
 }
 
-/// The slot a step runs and its admission (D3547): the level's own exec slot and its plan's memo entry, or a portal sent
-/// away with the admission lent to it.
+/// The slot a step runs and its admission: the level's own exec slot and its plan's memo entry, or a portal sent away
+/// with the admission lent to it.
 enum At<'w> {
     Home(usize),
     Away(&'w mut ExecSlot, &'w mut Admitted),
 }
 
-/// One Execute (or FETCH) of the slot `at` names, on the driver entry of level `b`, which runs it. `home`: that level
-/// is the slot's own, whose park its Node comes from and goes back to; away from it the run opens under no key and its
-/// Node is torn down at its end.
+/// One Execute (or FETCH) of the slot `at` names, on the driver entry of level `b`. `home`: that level is the slot's
+/// own, whose park its Node comes from and goes back to; away from it the run opens under no key and its Node is torn
+/// down at its end.
 #[allow(clippy::too_many_arguments)]
 fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, formats: &[i16], params: ParamListHandle, owner: types_resowner::ResourceOwner, max_rows: i64, receiver: &mut DestReceiver<'_>) -> PgResult<Option<Option<QueryCompletion>>> {
     let Backend { entry, execs, plans, .. } = &mut *b;
@@ -130,7 +129,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         At::Away(slot, a) => (slot, Some(a)),
     };
     let mcx = slot.pins.cx.mcx();
-    // C8: what this step's run takes (its part uses) is the portal's
+    // what this step's run takes (its part uses) is the portal's
     let _owner = slot.pins.enter_owner();
     if slot.ended {
         // a portal whose run has ended sends no row and completes with a count of 0; a write without RETURNING ran its
@@ -142,7 +141,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         return Ok(Some(Some(gravity_wire::completion(tag, 0))));
     }
     let a = a.expect("admitted");
-    // D4131: the PL state before the open and the step, for what a dropped held error's callee leaves (below)
+    // the PL state before the open and the step, for what a dropped held error's callee leaves (below)
     let mark = super::Mark::now();
     let start = mark.pl;
     let (first, sent) = (!slot.active(), slot.wire.rows());
@@ -157,7 +156,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
                 (slot.pins.snap, slot.cid, slot.pins.owner) = (Some(snap), cid, owner);
             }
             let snap = slot.pins.snap.clone().expect("registered");
-            // the slot's key words, sized by the statement and bound in place (evaluated again at every Execute)
+            // evaluated again at every Execute
             slot.size_words(key_words(a));
             snapmgr::PushActiveSnapshot(&snap)?;
             let keyed = eval_keys(a, params, &mut slot.kparams, &mut slot.knulls, mcx, true);
@@ -179,8 +178,8 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         slot.served = 0;
         slot.rechecked = 0;
         if !slot.pins.run.as_ref().is_some_and(|r| r.fits(&a.program)) {
-            // memsig E-pub: the slot keeps its adapter from Bind to Bind (past each portal's end), so its buffer is the
-            // session's, whose backend holds the slot
+            // the slot keeps its adapter from Bind to Bind (past each portal's end), so its buffer is the session's,
+            // whose backend holds the slot
             let acct = memledger::current();
             let session = acct.is_backend().then_some((memledger::Owner::Session(acct), memledger::Kind::Region));
             super::drive::install_held_hooks();
@@ -205,14 +204,15 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         crate::ops::modifytable::after_query::begin(slot.cmd);
         let snap = s.pins.snap.clone().expect("registered");
         snapmgr::PushActiveSnapshot(&snap)?;
-        // D264: a serial pull over a granule relation resolves the statement's relations itself (no producers here)
+        // a serial pull over a granule relation resolves the statement's relations itself (no producers here)
         let opened = resolve_pull(mcx, &a.registry, &snap).and_then(|mut pulled| file_pull_sets(mcx, &a.program, &a.registry, a.pstmt, crate::ops::append::proto::Initial::params_of(a), pulled.as_deref_mut()).map(|()| pulled)).and_then(|pulled| {
             s.pins.pulled = pulled;
-            // D288: its v4 protocols too (a serial pgrc program's src.verdicts), their words bound as the entry's serial pull's
+            // its v4 protocols too (a serial pgrc program's src.verdicts), their words bound as the entry's serial
+            // pull's
             s.pins.serial = pull_words(mcx, a, &snap, &s.kparams[..s.nkparams], &s.knulls[..s.nkparams])?;
             let (kp, kn) = s.pins.serial.as_deref().map_or((&s.kparams[..s.nkparams], &s.knulls[..s.nkparams]), |w| w.words());
             let parts = glue::binding_parts(s.pins.snap.as_ref().expect("registered"), cid, kp, kn, s.pins.pulled.as_deref());
-            // the extended protocol's pull is not admitted (F8: its grant is the GUCs', no longer an 8 MiB default)
+            // the extended protocol's pull is not admitted: its grant is the GUCs'
             run.open(entry, key, &a.program, &mut a.registry, parts, crate::inputs::knobs::grant::unadmitted_for(&a.program, 1)).map_err(glue::pg_error)
         });
         snapmgr::PopActiveSnapshot()?;
@@ -225,8 +225,8 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
         }
         crate::phases::mark("open");
     }
-    // the wire is prepared at the first protocol Execute of the run: a run a FETCH opened (D2085's SQL FETCH; D3547: a
-    // PL/pgSQL FETCH of a portal sent away, before its first Execute) sent its rows to that statement's receiver
+    // the wire is prepared at the first protocol Execute of the run: a run a FETCH opened sent its rows to that
+    // statement's receiver
     if remote && !slot.wired && emits_rows(slot.cmd, slot.out_natts) {
         slot.wire.prepare(&a.program, fmts)?;
         slot.wired = true;
@@ -241,24 +241,24 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
     };
     snapmgr::PopActiveSnapshot()?;
     crate::phases::mark("step");
-    // D4131: an Execute that completed or suspended may have dropped an error held inside user code (evaluated ahead, on
-    // a row PostgreSQL never reaches): its callee's leftover (an SPI connection) is undone, as `simple_at` undoes it
+    // an Execute that completed or suspended may have dropped an error held inside user code (evaluated ahead, on a
+    // row PostgreSQL never reaches): its callee's leftover (an SPI connection) is undone, as `simple_at` undoes it
     if out.is_ok() && !start.kept() {
         start.restore();
     }
     match out {
         Ok(Some(rows)) => {
             let (cmd, tag, shape, code, via_) = (slot.cmd, a.tag(), a.shape, a.program.code_of(0).kind(), via(a));
-            // the census counts the run's rows; the tag, this Execute's (D307)
+            // the census counts the run's rows; the tag, this Execute's
             let run_rows = if cmd == Cmd::Select { slot.served } else { rows };
             let protocols = slot.pins.serial.as_deref().map_or(Ok(()), SerialWords::end);
             release_run(slot, entry, home); // the slot's snapshot leaves its owner here (one release for a completed, failed or dropped run)
             slot.ended = true;
             if !slot.pins.held_to_drop {
-                slot.pins.held = held::Held::default(); // D761: a write's ProcessQuery ends its executor within the Execute
+                slot.pins.held = held::Held::default(); // a write's ProcessQuery ends its executor within the Execute
             }
             protocols?;
-            check_after_teardown()?; // D376: an interrupt the teardown's spill walk left pending ends the statement
+            check_after_teardown()?; // an interrupt the teardown's spill walk left pending ends the statement
             crate::phases::mark("end");
             if crate::phases::on() {
                 eprintln!("PHASES stmt ext us:{}", crate::phases::line()); // alloc: Cold
@@ -295,14 +295,14 @@ fn fall_to_rows(slot: &mut ExecSlot, pstmt: Option<&'static PlannedStmt<'static>
     Ok(())
 }
 
-/// One Execute's worth of a served run: up to `max_rows` rows to the receiver (all of them for FETCH_ALL). `Some(rows)` when the run has
-/// ended (a SELECT's rows sent by THIS Execute, PortalRun's nprocessed, D307; a write's count), `None` when it suspended.
+/// One Execute's worth of a served run: up to `max_rows` rows to the receiver. `Some(rows)` when the run has ended (a
+/// SELECT's rows sent by this Execute, PortalRun's nprocessed; a write's count), `None` when it suspended.
 #[allow(clippy::too_many_arguments)]
 fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut ExecSlot, mcx: Mcx<'static>, max_rows: i64, remote: bool, receiver: &mut DestReceiver<'_>) -> PgResult<Option<u64>> {
     let cmd = slot.cmd;
     let _sent = gravity_driver::ahead_trace::statement(slot.served > 0); // construct C2 R3: an earlier Execute sent rows
     let rows_out = emits_rows(cmd, slot.out_natts);
-    // a write here emits no row: a RETURNING write is the portal's own (`entry_routed`, D315)
+    // a write here emits no row: a RETURNING write is the portal's own (`entry_routed`)
     let want = if max_rows == FETCH_ALL || max_rows <= 0 { usize::MAX } else { max_rows as usize };
     let dctx;
     let mut dest_sink = None;
@@ -346,9 +346,9 @@ fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut 
                 }) else { break total };
                 run.close(entry, true);
                 s.pins.unpark_orphan(entry, s.key);
-                check_after_teardown()?; // D376: a cancel or timeout landing between the Append arms ends the statement
-                // D264: the arm's own granule relations (the closed run's are no longer read); D288: the main program's protocol words are
-                // not the arm's (an arm binds its key params, as the entry's open_next_arm)
+                check_after_teardown()?; // a cancel or timeout landing between the Append arms ends the statement
+                // the arm's own granule relations (the closed run's are no longer read); the main program's protocol
+                // words are not the arm's
                 s.pins.serial.as_deref().map_or(Ok(()), SerialWords::end)?;
                 s.pins.serial = None;
                 s.pins.pulled = resolve_pull(mcx, &arm.registry, s.pins.snap.as_ref().expect("registered"))?;
@@ -376,7 +376,7 @@ fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut 
                     slot.served += (total + drained) as u64;
                     return Ok(Some((total + drained) as u64));
                 }
-                // runner need 18: the write resumes past the rechecked row
+                // the write resumes past the rechecked row
                 rechecked += more;
                 if !run.exec().is_some_and(resumes) {
                     return Ok(Some(slot.served + rechecked + run.rows_processed()));
@@ -411,7 +411,7 @@ pub(crate) fn executor_hooks_active() -> bool {
 
 /// Whether the portal runs its own strategy and the executor's entry serves the statement: a write with RETURNING
 /// rows, or any write in a named portal. Its AFTER triggers fire before a row is sent, and RunFromStore pages the
-/// rows. Decided on the plan before any admission, which the entry makes for itself.
+/// rows.
 pub(super) fn entry_routed(pstmt: &PlannedStmt<'_>, named_portal: bool) -> bool {
     pstmt.commandType != CmdType::CMD_SELECT && (pstmt.hasReturning || named_portal)
 }
@@ -440,8 +440,8 @@ fn held_bound(mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'static>) -> PgResu
     if !(one && builtin) || !relcache_seams::relation_get_trigger_desc::is_installed() {
         return Ok(false);
     }
-    // trigger.h: AFTER = neither BEFORE nor INSTEAD. fmgroids.h: the RI action functions (ri_triggers.c: CASCADE, SET NULL,
-    // SET DEFAULT on delete / update); NO ACTION / RESTRICT only raise.
+    // trigger.h: AFTER = neither BEFORE nor INSTEAD. fmgroids.h: the RI action functions (ri_triggers.c: CASCADE, SET
+    // NULL, SET DEFAULT on delete / update); NO ACTION / RESTRICT only raise.
     const TRIGGER_TYPE_BEFORE: i16 = 1 << 1;
     const TRIGGER_TYPE_INSTEAD: i16 = 1 << 6;
     const F_RI_FKEY_CASCADE_DEL: types_core::Oid = 1646;
@@ -461,8 +461,8 @@ pub(super) fn emits_rows(cmd: Cmd, out_natts: usize) -> bool {
     cmd == Cmd::Select || out_natts > 0
 }
 
-/// A kernel that leaves with a recheck and its resume word set continues past that row on the next
-/// call; one that leaves without it (the hand OL kernels: every call seeks afresh) is a one-row statement.
+/// A kernel that leaves with a recheck and its resume word set continues past that row on the next call; one that
+/// leaves without it (the hand OL kernels: every call seeks afresh) is a one-row statement.
 pub(super) fn resumes(exec: &Exec) -> bool {
     super::raw::resume(exec.node().ctx()) != gravity_abi::ctx::RESUME_NONE
 }
@@ -471,15 +471,15 @@ pub(super) fn resumes(exec: &Exec) -> bool {
 /// sets with interrupts held, and a cancel or timeout that lands there is raised here, as PostgreSQL raises it from
 /// fd.c's directory walk.
 pub fn check_after_teardown() -> PgResult<()> {
-    // D743: a statement_timeout whose deadline passed in the run fires here even if the timer thread has not run yet.
+    // a statement_timeout whose deadline passed in the run fires here even if the timer thread has not run yet
     if timeout_seams::fire_due::is_installed() {
         timeout_seams::fire_due::call();
     }
     cancelpoll::interrupts::check()
 }
 
-/// End a slot's execution (`PortalPins::close_run`) and zero its run's counters. D3547: `home` false: the run ends at
-/// another level than its slot's own, its Node torn down.
+/// End a slot's execution and zero its run's counters. `home` false: the run ends at another level than its slot's
+/// own, its Node torn down.
 pub(super) fn release_run(slot: &mut ExecSlot, entry: &mut gravity_driver::Entry, home: bool) {
     slot.pins.close_run(entry, home, slot.key);
     slot.served = 0;
@@ -489,13 +489,12 @@ pub(super) fn release_run(slot: &mut ExecSlot, entry: &mut gravity_driver::Entry
 
 /// The statement's context, the wire node and the context's root; the child drops before its root. The context is a
 /// wholesale child: an ExprState's result cell lives in it until the reset, and a root's leak check would fire on it.
-/// Field 0 is the box's own block on the per-backend holder (`KEPT` outlives the statement), first so that it drops
-/// before the block is freed.
+/// Field 0 is the box's own block on the per-backend holder, first so that it drops before the block is freed.
 type Kept = Box<(memledger::Charge, MemoryContext, gravity_wire::WireNode, gravity_driver::mem::root::Root)>;
 
 leader_tls::leader_tls! {
     thread_local! {
-        /// What the simple protocol keeps across statements (built anew it cost 2.2 µs each): the admission's memory
+        /// What the simple protocol keeps across statements (built anew it costs 2.2 µs each): the admission's memory
         /// context, reset at the statement's end, and the wire node, whose prepared formats serve the next statement
         /// of the same program. Taken by a statement and put back at its end; a nested one builds its own.
         static KEPT: core::cell::RefCell<Option<Kept>> = const { core::cell::RefCell::new(None) };
@@ -504,7 +503,7 @@ leader_tls::leader_tls! {
 }
 
 /// `KEPT` goes at session teardown, while the arenas its wire node's output caches point into still live: dropped by
-/// the thread's own destructor they crashed the exit. Re-armed for a reused thread.
+/// the thread's own destructor they crash the exit. Re-armed for a reused thread.
 fn drop_kept_at_teardown() {
     let _ = KEPT_CLEANUP_ARMED.try_with(|c| c.set(false));
     let kept = KEPT.try_with(|k| k.borrow_mut().take()).ok().flatten();
@@ -512,15 +511,16 @@ fn drop_kept_at_teardown() {
     super::point::drop_state_at_teardown();
 }
 
-/// D3517: the runner's kept state (KEPT, and the point path's run state) drops at the session's teardown, before the
-/// teardown frees the contexts it points into: one registration per session, by whichever keeps state first.
+/// The runner's kept state (KEPT, and the point path's run state) drops at the session's teardown, before the contexts
+/// it points into are freed: one registration per session, by whichever keeps state first.
 pub(super) fn arm_teardown() {
     if KEPT_CLEANUP_ARMED.try_with(|c| !c.replace(true)).unwrap_or(false) {
         ::mcx::register_session_cleanup(Box::new(drop_kept_at_teardown)); // alloc: Cold
     }
 }
 
-/// A statement's kept pieces, back to `KEPT` at drop with the context reset (every object admitted into it dropped before).
+/// A statement's kept pieces, back to `KEPT` at drop with the context reset (every object admitted into it dropped
+/// before).
 struct KeptGuard(Option<Kept>);
 
 fn kept_new() -> Kept {
@@ -552,7 +552,7 @@ pub fn simple(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>) -> PgResult<
     simple_at(pstmt, dest, None)
 }
 
-/// Re-plan and retry: the report line of a statement served by a plan made after its first plan was refused.
+/// The report line of a statement served by a plan made after its first plan was refused.
 pub fn note_replanned(settings: &str) {
     let _ = crate::with_existing_backend(|b| {
         if b.reporting() {
@@ -567,8 +567,8 @@ const KEY_WORDS_ON_FRAME: usize = 32;
 /// `kept_snap`: the snapshot of a licensed run that failed before a row left it, for the plan-order run in its place.
 fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap: Option<Rc<SnapshotData<'static>>>) -> PgResult<Option<QueryCompletion>> {
     stack_depth_core::check_stack_depth()?;
-    // D3198: an executor-hook module acts on this backend's statements: the statement takes the portal's way, whose
-    // executor seams fire the hooks for a statement the entry serves (admit::entry)
+    // an executor-hook module acts on this backend's statements: the portal's executor seams fire the hooks for a
+    // statement the entry serves
     if kept_snap.is_none() && executor_hooks_active() {
         return Ok(None);
     }
@@ -584,10 +584,10 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
     crate::phases::reset();
     let mut kept = KeptGuard::take();
     let (_, ctx, wire, _) = &mut **kept.0.as_mut().expect("kept");
-    wire.drop_held(); // D719: a failed held statement's messages are never sent
+    wire.drop_held(); // a failed held statement's messages are never sent
     let mcx: Mcx<'static> = super::raw::kept_mcx(ctx.mcx());
     let pstmt_s: &'static PlannedStmt<'static> = super::raw::current_stmt(pstmt);
-    // v5 errorhold: the failed licensed run's snapshot, registered once more for the plan-order run, and its error
+    // the failed licensed run's snapshot, registered once more for the plan-order run, and its error
     let mut again: Option<Rc<SnapshotData<'static>>> = None;
     let mut first: Option<Box<types_error::PgError>> = None;
     let r = crate::with_backend(|b| -> PgResult<Option<QueryCompletion>> {
@@ -602,13 +602,13 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         // postgres --single's receiver, started before the run and shut down after it; a licensed SELECT holds its
         // header as the wire holds its RowDescription, so the plan-order run may print its own
         let debug = matches!(dest.mydest(), CommandDest::Debug);
-        // D719 (V4R-254): a RETURNING write with a one-row bound stays here, its wire held to the statement's end
+        // a RETURNING write with a one-row bound stays here, its wire held to the statement's end
         let held = entry_routed(pstmt_s, false) && remote && admit::redelivering(|| held_bound(mcx, pstmt_s))?;
         if entry_routed(pstmt_s, false) && !held {
             return Ok(None);
         }
-        // C3 S4c: nothing files this admission (no plan key): it records no reads (`admit::unfiled`)
-        // D4454: the admission is written once into this frame's slot and read there (never moved through the layers)
+        // nothing files this admission (no plan key): it records no reads. It is written once into this frame's slot
+        // and read there, never moved through the layers
         let mut slot = None;
         let rows = crate::admit::entry::rows::takes(pstmt_s);
         match crate::admit::by_rows(rows, || crate::admit::unfiled(|| admit_any(b, mcx, pstmt_s, ParamListHandle::NULL, false, false, WORDS, &mut slot))) {
@@ -620,15 +620,15 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
             return if rows { Ok(None) } else { Err(refused(&last_refusal_line())) };
         };
         crate::phases::mark("admit");
-        // v5 errorhold: a licensed SELECT into another receiver goes to the portal path, which re-runs into it (`admit::entry`)
+        // a licensed SELECT into another receiver goes to the portal path, which re-runs into it (`admit::entry`)
         if (!remote && !debug && rechecks(a, pstmt_s)) || rows && crate::admit::entry::rows::rechecks(a) || off_scales(a)? {
             return Ok(None);
         }
         grant_start();
         start_checks(pstmt_s, a.cmd, b.admit_mcx())?;
         crate::phases::mark("perms");
-        // the portal's snapshot is taken before the statement's expressions run (PortalStart), and a bind-time
-        // word may run SQL (`INSERT … VALUES (f())` with an ANALYZE in `f`: SPI needs an outer snapshot)
+        // the portal's snapshot is taken before the statement's expressions run (PortalStart), and a bind-time word
+        // may run SQL (`INSERT … VALUES (f())` with an ANALYZE in `f`: SPI needs an outer snapshot)
         let snap = match kept_snap.take() {
             Some(s) => s,
             None => {
@@ -636,8 +636,8 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
                 register_snapshot()?
             }
         };
-        // A front row committed before this snapshot is one it sees: a changed answer is the portal's path, whose entry
-        // admits under the snapshot (routing, never a refusal: no `fall`)
+        // A front row committed before this snapshot is one it sees: a changed answer is the portal's path, whose
+        // entry admits under the snapshot (routing, never a refusal: no `fall`)
         if !a.roads.is_empty() {
             snapmgr::PushActiveSnapshot(&snap)?;
             let hold = a.roads.hold();
@@ -647,8 +647,8 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
                 return Ok(None);
             }
         }
-        // D761: the relations the statement's ExecutorStart opens, held until the run is over (before its key expressions);
-        // D2578: its initial pruning decided there once, under the snapshot (ExecDoInitialPruning's, after PortalStart's)
+        // the relations the statement's ExecutorStart opens, held until the run is over (before its key expressions);
+        // its initial pruning decided there once, under the snapshot
         let _held = match a.graph.as_ref().map_or(Ok(held::Held::default()), |g| held::take(mcx, pstmt_s, &g.held, ParamListHandle::NULL, Some(&snap))) {
             Ok(h) => h,
             Err(e) => {
@@ -657,8 +657,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
             }
         };
         let nw = key_words(a);
-        // pglfast C7: the key words on this frame when they fit (an OLTP statement's few), on the heap past that: no
-        // allocation per statement
+        // the key words on this frame when they fit: no allocation per statement
         let (mut stack_p, mut stack_n) = ([0u64; KEY_WORDS_ON_FRAME], [0u8; KEY_WORDS_ON_FRAME]);
         let mut heap = (nw > KEY_WORDS_ON_FRAME).then(|| {
             let o = gravity_driver::stmt_context().map(|(o, _)| o);
@@ -688,8 +687,9 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         crate::phases::mark("snapshot");
         let cmd = a.cmd;
         let nk = a.nkparams;
-        // Simple protocol: the server sends RowDescription before the rows (PostgreSQL's DrPrinttup startup does); extended Describe is separate.
-        // v5 errorhold: a licensed SELECT keeps its RowDescription until its first row, so its plan-order run may replace it
+        // The server sends RowDescription before the rows, as DrPrinttup's startup does; extended Describe is
+        // separate. A licensed SELECT keeps its RowDescription until its first row, so its plan-order run may replace
+        // it
         let rechecks = (remote || debug) && rechecks(a, pstmt_s);
         // so does one a wall met in the run (`walled`) sends to the portal, whose entry runs it by rows
         // shortcut: the portal runs it compiled once more before that, to be named to it when the walls get common
@@ -705,12 +705,13 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
             wire.send_rowdesc()?;
         }
         crate::phases::mark("rowdesc");
-        // D2573: the PL state the run starts with, read where an error may go on: an error that left any behind never
-        // re-runs in plan order, it is the statement's
+        // the PL state the run starts with, read where an error may go on: an error that left any behind never re-runs
+        // in plan order, it is the statement's
         let mark = super::Mark::now();
         let start = mark.pl;
         let pl = rechecks.then_some(start);
-        // D3134: standard_ExecutorRun's sendTuples (a SELECT, or a write with RETURNING) starts the receiver before any node runs
+        // standard_ExecutorRun's sendTuples (a SELECT, or a write with RETURNING) starts the receiver before any node
+        // runs
         let send = debug && (pstmt_s.commandType == CmdType::CMD_SELECT || pstmt_s.hasReturning);
         if send {
             if let (true, DestReceiver::DebugTup(dr)) = (rechecks, &mut *dest) {
@@ -718,10 +719,10 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
             }
             dest.startup(pstmt_s.commandType as i32, &desc_of(mcx, a))?;
         }
-        // serial census M0: under PGRUST_GRAVITY_REPORT the run's pipelines are recorded (driver entry/record.rs, closed
-        // right after the run, an error's included) for the served line's `pipes=` / `lead_ms=`
+        // under PGRUST_GRAVITY_REPORT the run's pipelines are recorded (closed right after the run, an error's
+        // included) for the served line's `pipes=` / `lead_ms=`
         let token = b.reporting().then(|| b.entry.record_open(&a.program));
-        // C5: the revoke counters around the run, for its report line (process-wide: one session's statement in a test)
+        // the revoke counters around the run, for its report line (process-wide: one session's statement in a test)
         let revoked0 = b.reporting().then(gravity_driver::mem::grow::revoke_counts);
         let loads0 = b.reporting().then(gravity_hosts::ops::scan::pgrc::residency::load_counts);
         let reads0 = b.reporting().then(gravity_driver::mem::spill::read_counts);
@@ -730,7 +731,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         let res = drive(mcx, &mut b.entry, &mut b.plan_scratch, a, None, &snap, &kparams[..nk], &knulls[..nk], cid, cmd, dest, Some(&mut *wire), None, true);
         let runs = token.map(|t| b.entry.record_close(t));
         // One line when the run's spilling breakers went past their grant on the uncapped road: `unnamed` ones took a
-        // road no lowering named (a bug key), `named` ones a SPILL-DEBT row's, by row. After the statement's own line,
+        // road no lowering named (a bug key), `named` ones a spill-debt row's, by row. After the statement's own line,
         // whose `fires=` it must not take.
         let uncapped = uncapped0.map(gravity_driver::mem::grow::uncapped_since).filter(|u| u[0] + u[1] > 0).map(|[unnamed, _, slot, past]| {
             let named = named0.map_or_else(|| "0".to_string(), gravity_driver::mem::grow::named_since); // alloc: Cold
@@ -752,13 +753,13 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         }
         snapmgr::UnregisterSnapshot(Some(&snap));
         crate::phases::mark("drive");
-        // D719: the held RowDescription and rows go after the AFTER triggers (drive's after_query::end), none on an error;
+        // the held RowDescription and rows go after the AFTER triggers (drive's after_query::end), none on an error;
         // an error follows its RowDescription
         let res = match res {
             Err(e) if recheck && again.is_some() => {
                 wire.drop_held();
                 if let DestReceiver::DebugTup(dr) = &mut *dest {
-                    dr.drop_header(); // D3134: the plan-order run's startup prints it
+                    dr.drop_header(); // the plan-order run's startup prints it
                 }
                 let ties = super::take_key_ties();
                 if b.reporting() {
@@ -772,7 +773,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
             }
             Err(e) if debug => {
                 if let DestReceiver::DebugTup(dr) = &mut *dest {
-                    dr.release_header(); // D3134: PostgreSQL printed it at the startup, before the error
+                    dr.release_header(); // PostgreSQL printed it at the startup, before the error
                 }
                 Err(e)
             }
@@ -787,7 +788,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         let ran = res.map_err(|mut e| {
             wire.drop_held();
             if let Some(why) = tag_refusal_of(&e) {
-                b.note_removed(why); // D4206: the named line of a run-ahead error's refusal (runner `note_tag_refused`)
+                b.note_removed(why); // the named line of a run-ahead error's refusal (runner `note_tag_refused`)
             }
             crate::glue::note_debt_refused(&mut e); // an out of memory a SPILL-DEBT row names: its server-only line
             if let Some(u) = &uncapped {
@@ -815,14 +816,14 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
                 b.report_line(&format!("gravity: revoked {} cuts={} refused={} given={}", a.shape, r1[0] - r0[0], r1[1] - r0[1], r1[2] - r0[2])); // alloc: Cold
             }
         }
-        // the part cache's LOAD GATE over the statement (process counters: concurrent statements' loads count too)
+        // process counters: concurrent statements' loads count too
         if let Some(l0) = loads0 {
             let l1 = gravity_hosts::ops::scan::pgrc::residency::load_counts();
             if l1 != l0 {
                 b.report_line(&format!("gravity: load gate {} asks={} trimmed={} waits={} wait_ms={} over={}", a.shape, l1[0] - l0[0], l1[1] - l0[1], l1[2] - l0[2], l1[3] - l0[3], l1[4] - l0[4])); // alloc: Cold
             }
         }
-        // D4215 / D4408: the spilled bytes read back over the statement, by path (process counters, as the load gate's)
+        // the spilled bytes read back over the statement, by path (process counters, as the load gate's)
         if let Some(r0) = reads0 {
             let r1 = gravity_driver::mem::spill::read_counts();
             if r1 != r0 {
@@ -839,7 +840,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         None => Ok(None),
     };
     match again {
-        // v5 errorhold: the statement once more in plan order (every licence denied); its rows or its error are the statement's
+        // the statement once more in plan order (every licence denied); its rows or its error are the statement's
         Some(snap) => {
             core::mem::drop(kept);
             let r = run_again(first.as_ref().is_some_and(|e| off_scale(e)), 0, || simple_at(pstmt, dest, Some(snap)));
@@ -852,9 +853,8 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
     }
 }
 
-/// v5 errorhold: a plan-order run that met a refusal (its admission's, a grant's or a run-time one) gives the failed
-/// licensed run's resource error back as the statement's (`surfaces_over_refusal`: an out-of-memory is never hidden
-/// behind a refusal).
+/// A plan-order run that met a refusal gives the failed licensed run's resource error back as the statement's
+/// (`surfaces_over_refusal`: an out-of-memory is never hidden behind a refusal).
 fn plan_order_or_first(r: PgResult<Option<QueryCompletion>>, mut first: Box<types_error::PgError>) -> PgResult<Option<QueryCompletion>> {
     match r {
         Err(e) if refusal_of(&e).is_some() => {
