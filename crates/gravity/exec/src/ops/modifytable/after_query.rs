@@ -14,12 +14,12 @@ pub fn begin(cmd: Cmd) {
     }
 }
 
-/// D2772 POST (regress triggers#500): the driver's turn hook (driver entry/post.rs `POST_TURN`), registered once per
-/// process. In a program with post pipelines (an unread data-modifying CTE's, lowerv4 ops/modifytable/post.rs) the driver
-/// turns after the statement's own pipelines: this queues the AFTER STATEMENT events of every writer bound so far (the
-/// statement's own; the CTE's writer is not bound yet), as PostgreSQL's ExecModifyTable queues them when the statement's
-/// ModifyTable ends, before ExecPostprocessPlan runs the CTE's. The CTE writer then binds (its BEFORE STATEMENT triggers)
-/// and its AFTER STATEMENT events queue at the statement's end (`finish`).
+/// The driver's turn hook (driver entry/post.rs `POST_TURN`), registered once per process. In a program with post
+/// pipelines (an unread data-modifying CTE's, lowerv4 ops/modifytable/post.rs) the driver turns after the statement's
+/// own pipelines: this queues the AFTER STATEMENT events of every writer bound so far (the CTE's writer is not bound
+/// yet), as PostgreSQL's ExecModifyTable queues them when the statement's ModifyTable ends, before ExecPostprocessPlan
+/// runs the CTE's. The CTE writer then binds (its BEFORE STATEMENT triggers) and its AFTER STATEMENT events queue at
+/// the statement's end (`finish`).
 fn turn_registered() {
     if gravity_driver::entry::POST_TURN.get().is_none() {
         let _ = gravity_driver::entry::POST_TURN.set(turn);

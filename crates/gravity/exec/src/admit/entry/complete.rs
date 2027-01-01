@@ -1,7 +1,7 @@
-//! Rung 14 contract C7, completion runs (docs/gravity/entry.md §11): COPY (query), CREATE TABLE AS, SELECT INTO and
-//! REFRESH MATERIALIZED VIEW run their SELECT to completion (`ExecutorRun(Forward, 0)`) into a dest, so a parallel or
-//! multi-pipeline program serves them through `runner::drive` (the tcop road's driver); every other caller keeps
-//! the serial pull adapter, and a bounded run of such a program is an error by name (no such caller exists).
+//! Completion runs (docs/gravity/entry.md §11): COPY (query), CREATE TABLE AS, SELECT INTO and REFRESH MATERIALIZED
+//! VIEW run their SELECT to completion (`ExecutorRun(Forward, 0)`) into a dest, so a parallel or multi-pipeline
+//! program serves them through `runner::drive`; every other caller keeps the serial pull adapter, and a bounded run of
+//! such a program is an error by name (no such caller exists).
 use crate::runner::{drive, eval_keys, key_words, via};
 use tcop_dest::DestReceiver;
 use types_dest::CommandDest;

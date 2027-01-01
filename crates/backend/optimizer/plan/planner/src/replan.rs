@@ -1,8 +1,7 @@
 //! Re-plan and retry: a plan Gravity refuses, or a write's without a recheck (`Fit::Unrechecked`), is planned again
 //! under other planner settings, and the cheapest plan it admits is the statement's. At the planner's one entry, so
-//! every road that plans takes it (the simple and extended protocols, EXECUTE, SPI, EXPLAIN, a cursor, CREATE TABLE
-//! AS), a write as well as a read: nothing has run yet, and any plan of a query is an answer PostgreSQL could give
-//! (the order of rows without an ORDER BY is the plan's, there too).
+//! every road that plans takes it, a write as well as a read: nothing has run yet, and any plan of a query is an
+//! answer PostgreSQL could give (the order of rows without an ORDER BY too).
 
 #[path = "replan_found.rs"]
 pub(crate) mod found;
@@ -47,7 +46,8 @@ const RIGHT_SEMI: &str = "right semi joins";
 /// How many times the cost of a write's plan without a recheck one with it may have.
 const RECHECK_WORTH: f64 = 5.0;
 
-/// How many times the cost of a refused plan, which runs by rows (1.5 to 4.4 times the instructions), a compiled one may have.
+/// How many times the cost of a refused plan, which runs by rows (1.5 to 4.4 times the instructions), a compiled one
+/// may have.
 const COMPILED_WORTH: f64 = 3.0;
 
 /// Right semi joins proposed again when it drops, an error's way out included.
