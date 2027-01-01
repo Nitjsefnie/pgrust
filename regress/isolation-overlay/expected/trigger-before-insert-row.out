@@ -1,0 +1,43 @@
+Parsed test spec with 1 sessions
+
+starting permutation: gen again check byb plain byt
+step gen: INSERT INTO tbi_g (id, a) VALUES (1, 1), (2, 2) RETURNING *;
+id| a| b|c      
+--+--+--+-------
+ 1|11|22|not yet
+ 2|12|24|not yet
+(2 rows)
+
+step again: INSERT INTO tbi_g (id, a) VALUES (2, 5), (4, 4) ON CONFLICT (id) DO UPDATE SET a = excluded.a RETURNING *;
+id| a| b|c      
+--+--+--+-------
+ 2|15|30|not yet
+ 4|14|28|not yet
+(2 rows)
+
+step check: INSERT INTO tbi_g (id, a) VALUES (3, 3);
+ERROR:  new row for relation "tbi_g" violates check constraint "tbi_g_b_check"
+step byb: SELECT * FROM tbi_g WHERE b > 0 ORDER BY b;
+id| a| b|c      
+--+--+--+-------
+ 1|11|22|not yet
+ 4|14|28|not yet
+ 2|15|30|not yet
+(3 rows)
+
+step plain: INSERT INTO tbi_p (id) SELECT generate_series(1, 4) RETURNING id, left(t, 9) AS t, length(t), d, z, ctid, tableoid::regclass;
+id|t        |length|d   |z|ctid |tableoid
+--+---------+------+----+-+-----+--------
+ 1|row 1c4ca|  1605|dflt|7|(0,1)|tbi_p   
+ 3|row 3eccb|  4805|dflt|7|(0,2)|tbi_p   
+ 4|row 4a87f|  6405|dflt|7|(0,3)|tbi_p   
+(3 rows)
+
+step byt: SELECT id, length(t), md5(t), d, z FROM tbi_p WHERE left(t, 9) >= 'row' ORDER BY left(t, 9);
+id|length|md5                             |d   |z
+--+------+--------------------------------+----+-
+ 1|  1605|f8be9e87319162f54e49669dd5a1a0ce|dflt|7
+ 3|  4805|10bb6b7808b07f10814febb118a75d27|dflt|7
+ 4|  6405|6c92ac1c309c6e2eb1003cb2de201612|dflt|7
+(3 rows)
+
