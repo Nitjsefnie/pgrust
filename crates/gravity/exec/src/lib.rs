@@ -87,9 +87,8 @@ pub struct Backend {
     /// entry's refusal of that key (`off_refusal`).
     /// On the per-backend holder as it grows (`BACKEND_OWNER`).
     off_refusals: memledger::ChargedVec<(PlanKey, String)>,
-    /// The refusals of kept plans that run by rows (admit/refused.rs), and what the last refused admission read.
-    refusals: memledger::ChargedVec<admit::refused::Kept>,
-    pub refused_read: Option<admit::refused::Read>,
+    /// The refusals of plans that run by rows, and what the last refused admission read.
+    pub refused: admit::refused::Refusals,
     pub entry: Entry,
     /// The fetch sites' census at the last served line (`fetch_site::FETCH_DIAG`): the served line prints the statement's delta.
     fetch_seen: [u64; 2],
@@ -196,7 +195,7 @@ impl Backend {
         // the seed once per backend (a process the postmaster did not draw for: single-user mode, a rig); a one-word read after the first
         gravity_hosts::dict::text_hosts::fp_seed();
         // PGRUST_GRAVITY_REPORT is read once per backend (a deep level's: once per thread); never per execution.
-        Backend { _held: held, fetch_seen: [0; 2], entry: Entry::new(park_nodes), cache: ProgramCache::new(64 << 20, cached), memo, plans, owners, execs, named_home: 0, next_gen: 1, served: 0, fallthrough: 0, narrow: None, admissions: 0, relowered: 0, graph_arena: None, graph_kept: gravity_driver::Held::NONE, graph_words: HashMap::with_hasher(admit::lean::KeyFold::new()), graph_registry: HashMap::with_hasher(admit::lean::KeyFold::new()), report, victim: 0, admit_ctx, admission: None, refused_reads: no_reads(), off_refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), refused_read: None, plan_scratch: crate::runner::PlanScratch::new() } // alloc: Cold
+        Backend { _held: held, fetch_seen: [0; 2], entry: Entry::new(park_nodes), cache: ProgramCache::new(64 << 20, cached), memo, plans, owners, execs, named_home: 0, next_gen: 1, served: 0, fallthrough: 0, narrow: None, admissions: 0, relowered: 0, graph_arena: None, graph_kept: gravity_driver::Held::NONE, graph_words: HashMap::with_hasher(admit::lean::KeyFold::new()), graph_registry: HashMap::with_hasher(admit::lean::KeyFold::new()), report, victim: 0, admit_ctx, admission: None, refused_reads: no_reads(), off_refusals: memledger::ChargedVec::new(Some(BACKEND_OWNER), memledger::Kind::Region), refused: admit::refused::Refusals::new(), plan_scratch: crate::runner::PlanScratch::new() } // alloc: Cold
     }
 
     /// D2845: the admission arena's handle, mapped on first use; a refused mapping (an address-space rail: `RLIMIT_AS`, no
@@ -220,7 +219,7 @@ impl Backend {
     /// builds it with its tables' allocations kept and its handle generations going on; its parked Nodes drop before its
     /// plans (D2190), its contexts are reset, the last admission's left to it while the pool keeps that one.
     pub(crate) fn empty_deep(&mut self) {
-        let Backend { _held: _, entry, fetch_seen, cache, memo, plans, owners, execs, named_home, next_gen: _, served, fallthrough, narrow, admissions, relowered, graph_arena, graph_kept, graph_words, graph_registry, report: _, victim, admit_ctx, admission, refused_reads, off_refusals, refusals, refused_read, plan_scratch } = self;
+        let Backend { _held: _, entry, fetch_seen, cache, memo, plans, owners, execs, named_home, next_gen: _, served, fallthrough, narrow, admissions, relowered, graph_arena, graph_kept, graph_words, graph_registry, report: _, victim, admit_ctx, admission, refused_reads, off_refusals, refused, plan_scratch } = self;
         entry.empty();
         plan_scratch.drain();
         *fetch_seen = [0; 2];
@@ -246,8 +245,7 @@ impl Backend {
         }
         *refused_reads = no_reads();
         off_refusals.clear();
-        refusals.clear();
-        *refused_read = None;
+        refused.clear();
     }
 
     /// D3881: an emptied deep level's own bytes, an estimate: its state and its tables' slots.
@@ -285,7 +283,7 @@ impl Backend {
         self.refused_reads = no_reads();
         self.memo.drop_refusals();
         self.off_refusals.clear();
-        self.refusals.clear();
+        self.refused.kept.clear();
     }
 
     /// C3 S4c: an admission whose catalog reads moved since it read them (`GraphWords::deps_hold`: D2663's support proc, a
@@ -628,7 +626,7 @@ impl Backend {
             None => {
                 self.memo.clear();
                 self.off_refusals.clear();
-                self.refusals.clear();
+                self.refused.forget();
                 self.entry.park().clear();
                 self.cache.reset();
                 self.graph_words.clear();

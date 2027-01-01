@@ -1,6 +1,8 @@
 # A kept plan the compiled engine refuses runs by rows; the refusal is remembered, so its next execution does not
 # compile it again. Ten executions of the kept plan take about as long as ten that are sent to the rows at once
 # (pgrust.gravity_admit = shape): the statement reads a few rows and its text is long, so a compile is most of its time.
+# A statement sent again with other constants keeps its refusal too: ten of them against ten sent to the rows at once. No
+# two constants of one text are equal: which are is part of what a refusal is kept by.
 
 setup
 {
@@ -19,11 +21,27 @@ setup
   END LOOP;
   RETURN best;
  END $$;
+ CREATE FUNCTION rfo_text(k int) RETURNS text LANGUAGE sql AS $$
+  SELECT 'SELECT i.id, '
+   || (SELECT string_agg(format('coalesce((SELECT sum(x.pts) FILTER (WHERE x.id > %s) FROM rfo_i x WHERE x.id = i.id + %s), 0)', k * 100 + g, 20 + g), ' + ' ORDER BY g) FROM generate_series(1, 20) g)
+   || format(' FROM rfo_i i JOIN (SELECT id FROM rfo_r WHERE owner = %s LIMIT 3) r ON r.id = i.r ORDER BY i.pts, i.id LIMIT 2 FOR UPDATE OF i', k % 10)
+ $$;
+ CREATE FUNCTION rfo_texts_ms() RETURNS float8 LANGUAGE plpgsql AS $$
+ DECLARE t timestamptz; best float8 := 'infinity'; n int; q text;
+ BEGIN
+  FOR k IN 1..10 LOOP
+   q := rfo_text(k);
+   t := clock_timestamp();
+   EXECUTE q INTO n;
+   best := least(best, extract(epoch FROM clock_timestamp() - t) * 1000);
+  END LOOP;
+  RETURN best;
+ END $$;
 }
 
 teardown
 {
- DROP FUNCTION rfo_ms();
+ DROP FUNCTION rfo_ms(), rfo_texts_ms(), rfo_text(int);
  DROP TABLE rfo_i, rfo_r;
 }
 
@@ -45,5 +63,14 @@ step once
  SELECT kept < 5 * rfo_ms() AS refused_once FROM m;
  DROP TABLE m;
 }
+step texts
+{
+ CREATE TEMP TABLE m AS SELECT rfo_texts_ms() AS kept;
+ SET pgrust.gravity_admit = shape;
+ SELECT kept < 5 * rfo_texts_ms() AS refused_once FROM m;
+ DROP TABLE m;
+}
+teardown { DEALLOCATE ALL; RESET pgrust.gravity_admit; }
 
 permutation rows once
+permutation texts

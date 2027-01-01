@@ -19,3 +19,16 @@ refused_once
 t           
 (1 row)
 
+
+starting permutation: texts
+step texts: 
+ CREATE TEMP TABLE m AS SELECT rfo_texts_ms() AS kept;
+ SET pgrust.gravity_admit = shape;
+ SELECT kept < 5 * rfo_texts_ms() AS refused_once FROM m;
+ DROP TABLE m;
+
+refused_once
+------------
+t           
+(1 row)
+

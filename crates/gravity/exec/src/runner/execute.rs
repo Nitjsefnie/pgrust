@@ -611,7 +611,7 @@ fn simple_at(pstmt: &PlannedStmt<'_>, dest: &mut DestReceiver<'_>, mut kept_snap
         // D4454: the admission is written once into this frame's slot and read there (never moved through the layers)
         let mut slot = None;
         let rows = crate::admit::entry::rows::takes(pstmt_s);
-        match crate::admit::unfiled(|| admit_any(b, mcx, pstmt_s, ParamListHandle::NULL, false, false, WORDS, &mut slot)) {
+        match crate::admit::by_rows(rows, || crate::admit::unfiled(|| admit_any(b, mcx, pstmt_s, ParamListHandle::NULL, false, false, WORDS, &mut slot))) {
             // the portal's entry runs it by rows
             Err(e) if rows && super::walled(&e) => return Ok(None),
             r => r?,

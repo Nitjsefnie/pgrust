@@ -129,12 +129,16 @@ pub type Bind = fn(&RecipeTpl, &mut HostRegistry, &BindCx<'_>, &mut KeyExprs) ->
 /// Each rung's source admission and recipe bind tables (§7.4): empty since lowerv3 was removed (its R1 / R1b / R7 arms are
 /// `exec/src/admit/v3_r{1,1b,7}.rs` at tag `lowerv3-final`); lowerv4 appends one `(ADMIT, BIND)` line per rung.
 const RUNGS: &[(&[Admit], &[Bind])] = crate::ops::RUNGS;
+pub(crate) use marks::{by_rows, unfiled};
+use marks::{InGraphEnd, BY_ROWS, IN_GRAPH, UNFILED_MARK};
+
 pub mod bound;
 pub mod entry;
 pub mod explain;
 mod gates;
 pub mod kept;
 pub mod lean;
+mod marks;
 pub mod memo;
 pub mod plan;
 mod raw;
@@ -1430,6 +1434,9 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
     if lean::on() {
         removed::check(pstmt)?;
     }
+    if let Some(why) = front.as_ref().filter(|_| b.refused.by_rows).and_then(|f| b.shape_refused(f.main)) {
+        return Ok(Err(why));
+    }
     // C3 S4d: what the admission reads from the walk to the fill (the walk again, decompose, the key walk, the program
     // lookup or its lowering): the front variant's dependencies (`front::Entry::deps`). Unfinished (a refusal), its reads
     // are the admission's recording's, if any.
@@ -1445,7 +1452,10 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
     // MERGE carries the target's old row as synthesized junk Vars, which need the node allocator (lower.md §8.9 need 14): `decompose_in` takes it, plain `decompose` refuses MERGE by name.
     let graph = match gravity_decompose::decompose_planned(arena, pstmt, &facts, mcx, pcx.mcx()) {
         Ok(g) => g,
-        Err(r) => return Ok(refuse("decompose", r.to_string())), // alloc: Cold
+        Err(r) => {
+            b.refused.front = front.as_ref().map(|f| (f.main, reads.finish()));
+            return Ok(refuse("decompose", r.to_string())); // alloc: Cold
+        }
     };
     let t_dec = us(t0);
     cancelpoll::interrupts::check()?;
@@ -1515,7 +1525,10 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
         Some(h) => h,
         None => match install(b, pcx, arena, &graph, &facts, pstmt, mcx, key, &nodes, &mut t, plan_deps.as_ref(), shared, salt)? {
             Ok(h) => h,
-            Err(r) => return Ok(Err(r)),
+            Err(r) => {
+                b.refused.front = front.as_ref().map(|f| (f.main, reads.finish()));
+                return Ok(Err(r));
+            }
         },
     };
     // KEY-PREDICTED-ROWS road (b): the key the program is filed under (its variant, `file_local`), which the front variant
@@ -2417,38 +2430,6 @@ pub(crate) fn redelivering<T>(f: impl FnOnce() -> PgResult<T>) -> PgResult<T> {
     g::TakeInterruptRaised().map_or(r, Err)
 }
 
-/// C3 S4c: `f`, an admission no memo files, served or refused (a plan without a plan key: runner `simple_at`, the entry's
-/// and EXPLAIN's unkeyed starts, the identity copy, the plan-order program): `graph` does not record what it reads. Any
-/// other admission records (a missed `unfiled` costs its recording only).
-pub(crate) fn unfiled<T>(f: impl FnOnce() -> T) -> T {
-    UNFILED.with(|c| c.set(c.get() | UNFILED_MARK));
-    let _end = UnfiledEnd;
-    f()
-}
-
-/// `unfiled`'s end on any exit (an unwind too): the mark a `graph` did not take goes.
-struct UnfiledEnd;
-
-impl Drop for UnfiledEnd {
-    fn drop(&mut self) {
-        UNFILED.with(|c| c.set(c.get() & !UNFILED_MARK));
-    }
-}
-
-/// `UNFILED`'s bits: `unfiled`'s mark, and (D4600, `lean` on) a `graph` running on this thread.
-const UNFILED_MARK: u8 = 1;
-const IN_GRAPH: u8 = 2;
-
-/// D4600: the end of a `graph` on any exit (an unwind too): the outer admission's `IN_GRAPH` bit back (`0` at the
-/// thread's outermost admission), the `unfiled` mark as it is.
-struct InGraphEnd(u8);
-
-impl Drop for InGraphEnd {
-    fn drop(&mut self) {
-        UNFILED.with(|c| c.set((c.get() & !IN_GRAPH) | self.0));
-    }
-}
-
 leader_tls::leader_tls! {
     thread_local! {
         /// `unfiled`: the next `graph` on this thread does not record (taken there, so a nested admission does). D4600:
@@ -2476,6 +2457,7 @@ pub fn graph(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'st
     let prev = UNFILED.with(|c| c.replace(if lean { IN_GRAPH } else { 0 }));
     let _in_graph = lean.then(|| InGraphEnd(prev & IN_GRAPH));
     let top = lean && prev & IN_GRAPH == 0;
+    b.refused.by_rows = prev & BY_ROWS != 0;
     let recording = (prev & UNFILED_MARK == 0).then(gravity_deps::Recording::start);
     let began = l2cache::view_moves();
     // PGRCSERVE G5: the statement's road answers, asked at each admission under its snapshot: decompose maps by them (hosts
@@ -2582,7 +2564,7 @@ pub fn graph(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'st
         }
     }
     if matches!(r, Ok(Err(_))) {
-        b.refused_read = Some(refused::Read { folded: folded.as_slice().into(), octaves: gp.octaves.clone(), deferred: deferred.as_slice().into() }); // alloc: Cold
+        b.refused.read = Some(refused::Read { folded: folded.as_slice().into(), octaves: gp.octaves.clone(), deferred: deferred.as_slice().into() }); // alloc: Cold
     }
     let r = r.map(|r| {
         r.map(|t| {

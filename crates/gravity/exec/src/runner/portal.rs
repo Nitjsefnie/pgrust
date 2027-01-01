@@ -373,7 +373,7 @@ fn bind_owned(portal: &Portal<'static>, cplan: CachedPlanHandle, params: ParamLi
             return Ok(false);
         };
         // a refusal or a full memo (D1789) notes its own fallthrough line
-        let Some(plan_idx) = crate::admit::refused::bound(b, key, stmts.first().filter(|_| rows).map(super::raw::pinned_stmt), params, |b| lookup_or_admit(b, key, cplan, params))?.filter(|&i| !rows || !b.plans[i].as_ref().is_some_and(|p| crate::admit::entry::rows::rechecks(&p.served))) else { return Ok(false) };
+        let Some(plan_idx) = crate::admit::refused::bound(b, key, stmts.first().filter(|_| rows).map(super::raw::pinned_stmt), params, |b| lookup_or_admit(b, key, cplan, params, rows))?.filter(|&i| !rows || !b.plans[i].as_ref().is_some_and(|p| crate::admit::entry::rows::rechecks(&p.served))) else { return Ok(false) };
         let stmts = plancache::CachedPlanStmtList(cplan);
         let Some(pstmt) = stmts.first() else { return Ok(false) };
         // a locking SELECT runs under the Bind-time snapshot (portal_snapshot.rs, as PortalStart's); a write here is an

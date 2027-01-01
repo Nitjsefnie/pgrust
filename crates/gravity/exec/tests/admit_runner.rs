@@ -113,23 +113,23 @@ fn a_refusal_by_rows_holds_for_what_it_read() {
     let k = key(0x50, 0);
     b.keep_refusal(k, false, "why");
     assert_eq!(b.kept_refusal(k, false, pstmt, five), None, "a refusal no graph gave");
-    b.refused_read = read(5);
+    b.refused.read = read(5);
     b.keep_refusal(k, false, "why");
     assert_eq!(b.kept_refusal(k, false, pstmt, five), Some("why"));
     assert_eq!(b.kept_refusal(k, false, pstmt, six), None, "another LIMIT");
     assert_eq!(b.kept_refusal(k, true, pstmt, five), None, "another reader");
     assert_eq!(b.kept_refusal(key(0x50, 1), false, pstmt, five), None, "another generation");
-    b.refused_read = read(6);
+    b.refused.read = read(6);
     b.keep_refusal(k, false, "other");
     assert_eq!(b.kept_refusal(k, false, pstmt, five), None, "another refusal takes its place");
-    b.refused_read = read(5);
+    b.refused.read = read(5);
     b.keep_refusal(k, false, "other");
     assert_eq!(b.kept_refusal(k, false, pstmt, six), Some("other"));
     assert_eq!(b.kept_refusal(k, false, pstmt, ParamListHandle::NULL), Some("other"));
     b.drop_plans(Some(Handle(0x50)));
     assert_eq!(b.kept_refusal(k, false, pstmt, five), None, "gone with the plan");
     for h in 0..100 {
-        b.refused_read = read(5);
+        b.refused.read = read(5);
         b.keep_refusal(key(h, 0), false, "why");
     }
     assert_eq!(b.kept_refusal(key(0, 0), false, pstmt, five), None, "the oldest is given up");

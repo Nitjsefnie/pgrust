@@ -44,6 +44,38 @@ pub struct Kept {
     read: Option<Read>,
 }
 
+pub struct Refusals {
+    pub(crate) kept: memledger::ChargedVec<Kept>,
+    pub read: Option<Read>,
+    shapes: memledger::ChargedVec<Shape>,
+    /// The front key of the admission refused last and what it read, until `keep_shape` takes it.
+    pub(super) front: Option<(u128, gravity_deps::Deps)>,
+    /// The running admission's statement may run by rows, so a refusal kept for its shape answers it.
+    pub(super) by_rows: bool,
+}
+
+impl Refusals {
+    pub(crate) fn new() -> Self {
+        Refusals {
+            kept: memledger::ChargedVec::new(Some(crate::BACKEND_OWNER), memledger::Kind::Region),
+            read: None,
+            shapes: memledger::ChargedVec::new(Some(crate::BACKEND_OWNER), memledger::Kind::Region),
+            front: None,
+            by_rows: false,
+        }
+    }
+
+    pub(crate) fn forget(&mut self) {
+        self.kept.clear();
+        self.shapes.clear();
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.forget();
+        (self.read, self.front, self.by_rows) = (None, None, false);
+    }
+}
+
 const OFF_REFUSALS: usize = 16;
 
 const MOST: usize = 64;
@@ -63,11 +95,11 @@ impl Backend {
     }
 
     pub fn keep_refusal(&mut self, key: PlanKey, partial: bool, why: &str) {
-        let Some(read) = self.refused_read.take() else {
+        let Some(read) = self.refused.read.take() else {
             return;
         };
         let mut read = Some(read);
-        self.refusals.with_vec(|v| {
+        self.refused.kept.with_vec(|v| {
             if let Some(i) = v.iter().position(|k| k.key == key && k.partial == partial) {
                 if v.remove(i).why == why {
                     read = None;
@@ -77,7 +109,7 @@ impl Backend {
             }
         });
         let why = why.to_string(); // alloc: Cold
-        let _ = self.refusals.push(Kept {
+        let _ = self.refused.kept.push(Kept {
             key,
             partial,
             why,
@@ -93,7 +125,8 @@ impl Backend {
         params: ParamListHandle,
     ) -> Option<&str> {
         let k = self
-            .refusals
+            .refused
+            .kept
             .iter()
             .find(|k| k.key == key && k.partial == partial)?;
         k.read
@@ -103,7 +136,65 @@ impl Backend {
     }
 
     pub(crate) fn forget_refusals(&mut self, h: Handle) {
-        self.refusals.with_vec(|v| v.retain(|k| k.key.handle != h));
+        self.refused
+            .kept
+            .with_vec(|v| v.retain(|k| k.key.handle != h));
+    }
+}
+
+/// A refusal kept for every plan of its front key: a statement sent again with other constants is not lowered again. What the
+/// key leaves out (estimates, sizes, images) may let a later one of them fit, so it is asked again after `span` uses, which
+/// double each time the answer is the same.
+pub struct Shape {
+    front: u128,
+    left: u16,
+    span: u16,
+    why: super::Refused,
+    reads: gravity_deps::Held,
+}
+
+const SPAN: u16 = 32;
+const LONGEST_SPAN: u16 = 4096;
+
+impl Backend {
+    pub(super) fn shape_refused(&mut self, front: u128) -> Option<super::Refused> {
+        self.refused.shapes.with_vec(|v| {
+            let i = v.iter().position(|s| s.front == front)?;
+            if !v[i].reads.stands() {
+                v.remove(i);
+                return None;
+            }
+            v[i].left = v[i].left.checked_sub(1)?;
+            v[i].reads.replay();
+            Some(v[i].why.clone()) // alloc: Cold
+        })
+    }
+
+    /// The refusal of the whole admission: `refused_front`'s plan did not fit in plan order either.
+    pub(crate) fn keep_shape(&mut self, why: super::Refused) -> super::Refused {
+        let Some((front, reads)) = self.refused.front.take().filter(|f| !f.1.lagged()) else {
+            return why;
+        };
+        self.refused.shapes.with_vec(|v| {
+            let old = v.iter().position(|s| s.front == front).map(|i| v.remove(i));
+            if v.len() >= MOST {
+                v.remove(0);
+            }
+            let span = old.map_or(SPAN, |s| (s.span * 2).min(LONGEST_SPAN));
+            v.push(Shape {
+                front,
+                left: span,
+                span,
+                why: why.clone(),
+                reads: gravity_deps::Held::of(reads),
+            }); // alloc: Cold
+        });
+        why
+    }
+
+    pub(crate) fn begin_admission(&mut self) {
+        self.admissions += 1;
+        self.refused.front = None;
     }
 }
 
@@ -114,7 +205,7 @@ pub(super) fn keep(
     pstmt: &'static PlannedStmt<'static>,
     why: &str,
 ) {
-    let Some(key) = key.filter(|_| b.refused_read.is_some()) else {
+    let Some(key) = key.filter(|_| b.refused.read.is_some()) else {
         return;
     };
     if why.contains(crate::GRAPH_ARENA_REFUSAL) || Roads::asks(pstmt).unwrap_or(true) {
@@ -148,7 +239,7 @@ pub(crate) fn bound(
     if kept(b, Some(key), pstmt, params).is_some() {
         return Ok(None);
     }
-    b.refused_read = None;
+    b.refused.read = None;
     match admit(b) {
         Err(e) if crate::runner::refusal_of(&e).is_some() => {
             keep(
@@ -196,6 +287,56 @@ mod tests {
             handle: Handle(handle),
             generation: Generation(7),
         }
+    }
+
+    #[test]
+    fn a_shape_is_asked_again_after_its_span_and_when_its_reads_move() {
+        let why = |what: &str| crate::admit::Refused {
+            stage: "lower",
+            what: what.to_string(), // alloc: Cold
+        };
+        let r: u32 = 0xFFFF_E3C6;
+        let _ = gravity_deps::recording(|| gravity_deps::note_rel(r)); // this thread's view is there
+        let mut b = Backend::new_for_test();
+        let keep = |b: &mut Backend, front| {
+            b.refused.front = Some((
+                front,
+                gravity_deps::recording(|| gravity_deps::note_rel(r)).1,
+            ));
+            b.keep_shape(why("a"));
+        };
+        let uses = |b: &mut Backend, front| {
+            (0..1000)
+                .take_while(|_| b.shape_refused(front).is_some())
+                .count()
+        };
+        assert_eq!(uses(&mut b, 1), 0);
+        b.keep_shape(why("a"));
+        assert_eq!(uses(&mut b, 1), 0, "a refusal without a front key");
+        keep(&mut b, 1);
+        assert_eq!(
+            b.shape_refused(1).map(|w| w.to_string()).as_deref(), // alloc: Cold
+            Some("graph: lower: a")
+        );
+        assert_eq!(uses(&mut b, 2), 0, "another shape");
+        assert_eq!(uses(&mut b, 1), 31);
+        keep(&mut b, 1);
+        assert_eq!(uses(&mut b, 1), 64, "the same answer holds twice as long");
+        for front in 10..=10 + MOST as u128 {
+            keep(&mut b, front);
+        }
+        assert_eq!(
+            (uses(&mut b, 10), uses(&mut b, 11)),
+            (0, 32),
+            "the oldest is given up"
+        );
+        let (_, replayed) = gravity_deps::recording(|| b.shape_refused(12));
+        assert!(
+            !replayed.is_empty(),
+            "the asker reads what the refusal read"
+        );
+        l2cache::invalidate_key(l2cache::Domain::Rel(r), l2cache::rel_key(r, 0));
+        assert_eq!(uses(&mut b, 12), 0, "the relation changed");
     }
 
     /// Another session's commit this thread has not taken in: a refusal read behind it holds until the thread's views move.

@@ -54,7 +54,7 @@ pub(super) fn note_unkeyed() {
     let _ = crate::with_backend(|b| b.note_fallthrough("bind: not a generic cached plan"));
 }
 
-pub(super) fn lookup_or_admit(b: &mut Backend, key: PlanKey, cplan: CachedPlanHandle, params: ParamListHandle) -> PgResult<Option<usize>> {
+pub(super) fn lookup_or_admit(b: &mut Backend, key: PlanKey, cplan: CachedPlanHandle, params: ParamListHandle, rows: bool) -> PgResult<Option<usize>> {
     if let Some(Verdict::Served(i)) = b.lookup(key) {
         // D2663, C3 S4c: a catalog row the admission read changed since (an invalidation read inside it too) re-admits
         if b.admitted(i as usize, key).is_some_and(|a| !Backend::serve_stale(a) && crate::admit::folded_hold(a, params)) && !crate::admit::regen::stale(b, i as usize, key)? {
@@ -70,7 +70,7 @@ pub(super) fn lookup_or_admit(b: &mut Backend, key: PlanKey, cplan: CachedPlanHa
     // D3828: the Bind admits the whole reader (no counted pull): a program the counted-pull marks make whole-read
     // (`whole_read`) is routed to the entry, whose start reads the portal's kind and whose first run reads an Execute's
     // max_rows (admit/entry `start_counts`, `counted_partial`, `counted_whole_read`)
-    match admit_kept(b, pstmt, params, true, false)? {
+    match admit::by_rows(rows, || admit_kept(b, pstmt, params, true, false))? {
         Some(a) => {
             b.cache.insert(Some(key), a.program.clone());
             // D1789: every slot's plan checked out: nothing filed, the portal routes the plan to the executor's entry, which
@@ -237,7 +237,7 @@ pub fn plan_fit(pstmt: &PlannedStmt<'_>, params: ParamListHandle) -> PgResult<gr
         return Ok(Fit::Served);
     }
     let _mark = Restore(admit::explain_only(true));
-    match crate::with_backend(|b| admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true)).map(|a| a.map(|a| a.program.write.unrechecked))) {
+    match crate::with_backend(|b| admit::by_rows(true, || admit::unfiled(|| admit_unkeyed(b, pstmt, params, false, true))).map(|a| a.map(|a| a.program.write.unrechecked))) {
         Some(Ok(None)) if REFUSAL.with(|r| ["graph: decompose: ", "graph: lower: "].iter().any(|s| r.borrow().starts_with(s)) && ![gravity_decompose::ops::subplan::MANY_INIT_PLANS, gravity_decompose::ops::modifytable::route_leaves::FOREIGN_LEAF].iter().any(|s| r.borrow().contains(s))) => Ok(Fit::Refused),
         Some(Ok(Some(true))) => Ok(Fit::Unrechecked),
         Some(Err(e)) if gravity_hosts::comes_once(&e) => Err(e),
@@ -413,7 +413,7 @@ fn admit_either(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<
     if !late {
         admit::removed::check(pstmt)?;
     }
-    b.admissions += 1;
+    b.begin_admission();
     let graph = if graph_mode {
         let admit_graph = || {
             let r = admit::graph(b, mcx, pstmt, params, &mut *out);
@@ -443,7 +443,7 @@ fn admit_either(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<
                 Some(r) => Some(r),
                 None => return Ok(true),
             },
-            Err(r) => Some(r),
+            Err(r) => Some(b.keep_shape(r)),
         };
         *out = None;
         refused

@@ -1157,10 +1157,10 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                         false => None,
                     };
                     // C3 S4c: a top-level one records what it reads (the memo's take checks them)
-                    let got = match key.is_some() && !kept_road {
+                    let got = crate::admit::by_rows(!counting && !zoning && !plan_order && rows::may(qd, eflags), || match key.is_some() && !kept_road {
                         true => crate::runner::admit_unkeyed(b, pstmt, params, completion, false),
                         false => crate::admit::unfiled(|| crate::runner::admit_unkeyed(b, pstmt, params, completion, false)),
-                    };
+                    });
                     stack_met(stack0, got.as_ref().is_ok_and(|a| a.is_some()))?;
                     if !inst && !plan_order {
                         keep(b, &got);
@@ -1185,11 +1185,11 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                     }
                 }
                 // C3 S4c: a plan without a plan key is filed nowhere, served or refused: its admission records no reads
-                let admitted = if keyed::key_of(cplan, pstmt).is_some() {
-                    crate::runner::admit_unkeyed(b, pstmt, params, completion, false)
-                } else {
-                    crate::admit::unfiled(|| crate::runner::admit_unkeyed(b, pstmt, params, completion, false))
-                };
+                let rows = !counting && !zoning && rows::may(qd, eflags);
+                let admitted = crate::admit::by_rows(rows, || match keyed::key_of(cplan, pstmt) {
+                    Some(_) => crate::runner::admit_unkeyed(b, pstmt, params, completion, false),
+                    None => crate::admit::unfiled(|| crate::runner::admit_unkeyed(b, pstmt, params, completion, false)),
+                });
                 stack_met(stack0, admitted.as_ref().is_ok_and(|a| a.is_some()))?;
                 if !counting && !zoning && !inst {
                     keep(b, &admitted);
