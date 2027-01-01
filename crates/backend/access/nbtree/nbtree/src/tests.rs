@@ -760,40 +760,6 @@ fn missing_key_returns_false() {
 }
 
 #[test]
-fn qualless_scan_walks_from_the_endpoint() {
-    let _serial = install();
-    build_single_leaf_index(&[7, 8]);
-    let cx = MemoryContext::new("t");
-    let rel = index_rel(cx.mcx());
-
-    let mut scan = begin_scan(cx.mcx(), &rel, &[]);
-    let mut seen = Vec::new();
-    while crate::btgettuple(&mut scan, ForwardScanDirection).unwrap() {
-        seen.push(ItemPointerGetBlockNumber(&scan.xs_heaptid));
-    }
-    assert_eq!(seen, vec![10, 11]);
-    crate::btendscan(&mut scan).unwrap();
-    assert_eq!(PINS.with(Cell::get), 0);
-}
-
-#[test]
-fn backward_scan_from_rightmost() {
-    let _serial = install();
-    build_single_leaf_index(&[7, 8, 9]);
-    let cx = MemoryContext::new("t");
-    let rel = index_rel(cx.mcx());
-
-    let mut scan = begin_scan(cx.mcx(), &rel, &[]);
-    let mut seen = Vec::new();
-    while crate::btgettuple(&mut scan, ::types_scan::sdir::BackwardScanDirection).unwrap() {
-        seen.push(ItemPointerGetBlockNumber(&scan.xs_heaptid));
-    }
-    assert_eq!(seen, vec![12, 11, 10]);
-    crate::btendscan(&mut scan).unwrap();
-    assert_eq!(PINS.with(Cell::get), 0);
-}
-
-#[test]
 fn contradictory_quals_end_scan_without_io() {
     let _serial = install();
     build_single_leaf_index(&[1, 2, 3]);
@@ -3387,6 +3353,7 @@ fn skip_datum_copy_reuses_the_arrays_buffer() {
     assert_eq!(crate::utils::skip_datum_copy(&mut buf, Datum::from_i32(7), true, 4).unwrap().as_usize(), 7);
 }
 
+mod from_the_end;
 mod seize_wait;
 
 #[test]

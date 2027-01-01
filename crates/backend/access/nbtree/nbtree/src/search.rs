@@ -1119,7 +1119,7 @@ fn bt_readpage<R: BtReadRel + ?Sized>(
             so.oppositeDirCheck = false;
         }
 
-        if !pstate.firstpage && minoff < maxoff {
+        if minoff < maxoff && (!pstate.firstpage || crate::utils::first_page::bt_reads_to_the_end(so, dir, &mut pstate, offnum)) {
             // SAFETY: page pinned+locked for this call.
             unsafe { bt_set_startikey(rel, so, &mut pstate, &mut ctx.frame)? };
         }
@@ -1236,7 +1236,7 @@ fn bt_readpage<R: BtReadRel + ?Sized>(
             so.oppositeDirCheck = false;
         }
 
-        if !pstate.firstpage && minoff < maxoff {
+        if minoff < maxoff && (!pstate.firstpage || crate::utils::first_page::bt_reads_to_the_end(so, dir, &mut pstate, offnum)) {
             // SAFETY: page pinned+locked for this call.
             unsafe { bt_set_startikey(rel, so, &mut pstate, &mut ctx.frame)? };
         }

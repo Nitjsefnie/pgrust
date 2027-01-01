@@ -3,6 +3,7 @@
 //! scheduling, the startikey page-level precheck, and _bt_killitems.
 //! Row compares are phase 2 (preprocessing rejects them).
 
+pub(crate) mod first_page;
 use ::bufmgr_seams as bufmgr;
 use ::datum::Datum;
 use ::mcx::Mcx;
@@ -1548,8 +1549,7 @@ pub(crate) unsafe fn bt_set_startikey<R: BtReadRel + ?Sized>(
     frame: &mut OrderProcFrame,
 ) -> PgResult<()> {
     let tupdesc: &TupleDescData<'_> = rel.tupdesc();
-    debug_assert!(!so.scanBehind && !pstate.firstpage && pstate.minoff < pstate.maxoff);
-    debug_assert!(pstate.startikey == 0);
+    debug_assert!(!so.scanBehind && pstate.minoff < pstate.maxoff && pstate.startikey == 0);
 
     if so.numberOfKeys == 0 {
         return Ok(());
