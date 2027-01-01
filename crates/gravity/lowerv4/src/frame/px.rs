@@ -1,6 +1,6 @@
-//! The program context (lowerv4 plan §2.1) every mechanism's make fn receives: expressions by `ExId` (shareable), sites,
-//! the out row, scratch, the frame words, the program's v4 protocols and write plan, and one extension slot per face for that
-//! face's compile-time state (keyed by face, never by milestone); the row path reads through `Env`.
+//! The program context every mechanism's make fn receives: expressions by `ExId` (shareable), sites, the out row,
+//! scratch, the frame words, the program's v4 protocols and write plan, and one extension slot per face for that
+//! face's compile-time state; the row path reads through `Env`.
 use core::any::TypeId;
 use std::rc::Rc;
 
@@ -25,7 +25,6 @@ use crate::hir::Ex;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ExId(pub u32);
 
-/// One extension slot per face.
 const FACES: usize = Face::RowOp as usize + 1;
 
 pub use crate::frame::raw::ExtG;
@@ -35,8 +34,8 @@ pub(crate) use crate::frame::raw::ext_g;
 pub(crate) trait Held {}
 impl<T: ?Sized> Held for T {}
 
-/// The faces' state slots (`Px::ext_mut`): each the `ExtG::Id` of the state it holds and the state, in the lowering's
-/// planning context (`frame/raw.rs` reads them back).
+/// The faces' state slots: each the `ExtG::Id` of the state it holds and the state, in the lowering's planning
+/// context.
 #[derive(Default)]
 pub(crate) struct Exts<'g> {
     pub(crate) slots: [Option<(TypeId, PgBox<'g, dyn Held + 'g>)>; FACES],
@@ -65,8 +64,8 @@ pub struct Out {
     pub region: u32,
 }
 
-/// A usize op position as a frame-word key `j` / `after` (u64 on every target): sign-extending, so `usize::MAX - c` (the
-/// source / end / per-slot positions) is `u64::MAX - c` on wasm32 as on 64-bit, where it is the identity.
+/// A usize op position as a frame-word key `j` / `after`: sign-extending, so `usize::MAX - c` (the source / end /
+/// per-slot positions) is `u64::MAX - c` on wasm32 too.
 pub(crate) const fn key_j(j: usize) -> u64 {
     j as isize as i64 as u64
 }
@@ -74,36 +73,37 @@ pub(crate) const fn key_j(j: usize) -> u64 {
 /// A frame word's owner: numbered once per program (`Px::frame_word`), 8 bytes each in the words site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WordKey {
-    /// Word `i` of face `face`'s mechanism at pipeline `k`, position `j` (a step's op index; `u64::MAX` for a source or end).
-    /// `j` and `after` are u64 on every target: tags compose into their high bits (`<< 32`, `<< 40`, `<< 55`, `<< 56`), and
-    /// wasm32's usize is 32 bits, so a key is built in u64 (a usize expression cannot reach a key without a cast).
+    /// Word `i` of face `face`'s mechanism at pipeline `k`, position `j` (a step's op index; `u64::MAX` for a source
+    /// or end). `j` and `after` are u64 on every target: tags compose into their high bits (`<< 32`, `<< 40`, `<< 55`,
+    /// `<< 56`), so a key is built in u64.
     Open { face: Face, k: usize, j: u64, i: u8 },
-    /// Word `i` of the union whose arm marker is op `after`, kept across the union's arms (D229).
+    /// Word `i` of the union whose arm marker is op `after`, kept across the union's arms.
     Union { union: u32, after: u64, i: u8 },
     /// The union's written flag: set by the first arm to open.
     UnionFlag { union: u32 },
     /// A resume word (`stop.rs`).
     Resume(ResumeWord),
-    /// M8 L0-c: executor parameter `id`'s word `i` (0 its value, 1 its flags: params.rs SET / NULL), numbered first (params.rs `reserve`).
+    /// Executor parameter `id`'s word `i` (0 its value, 1 its flags: params.rs SET / NULL), numbered first (params.rs
+    /// `reserve`).
     Param { id: i32, i: u8 },
 }
 
 /// The Runs face's pipeline words (`WordKey::Open { face: Runs, k, j: u64::MAX, i }`): one index per role, so two
-/// mechanisms of one pipeline (a run reader feeding a sort or top end) never pick the same number (D482; open.rs refuses
-/// two roles on one word). A new role takes the next free index here; mergeappend keys by its op `j`, not these.
+/// mechanisms of one pipeline (a run reader feeding a sort or top end) never pick the same number (open.rs refuses two
+/// roles on one word). A new role takes the next free index here; mergeappend keys by its op `j`, not these.
 pub mod runs_word;
 
 /// A protocol's `site` naming its own pipeline's drafted site, which `Mechs::new` replaces with the site's number.
 pub const DRAFT_SITE: i16 = -2;
 
-/// D4203 (`Px::licensed_late`): whether a pipeline running a node mapping read ahead under a recheck licence may run
-/// after a row left the statement, and by which road. Ordered by how much is known: `Ordered` is the most.
+/// Whether a pipeline running a node mapping read ahead under a recheck licence may run after a row left the
+/// statement, and by which road (`Px::licensed_late`). Ordered by how much is known.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Late {
     /// no reader can pull it after a row left: program order puts it before every emitting pipeline
     No,
     /// a road the lowering cannot time (a rerun set, an on-demand set, a lazy build, another CTE's plan): it may run
-    /// before or after the first row leaves (C2 debt)
+    /// before or after the first row leaves
     Unanswered,
     /// program order: it is pulled from a pipeline that runs after an emitting pipeline
     Ordered,
@@ -114,16 +114,14 @@ pub struct Px<'g, 'p> {
     pub gx: &'g Gx<'g, 'p>,
     pub plan: &'g mut dyn WordPlan<'p>,
     exs: Vec<Ex<'p>>,
-    /// D3585: `hosted_unsafe`'s answer over the first `.0` expressions (`.1`: one of them has a call a pool thread cannot
-    /// run); reset when the expressions are taken or changed.
+    /// `hosted_unsafe`'s answer over the first `.0` expressions; reset when the expressions are taken or changed.
     hosted_seen: core::cell::Cell<(usize, bool)>,
     pub sites: ArenaVec<SiteDesc>,
     /// Sites drafted at make time by pipeline (`set_site` / `site_mut`), numbered by `Mechs::new` after every make.
     drafts: Vec<(usize, SiteDesc)>,
     /// Each made pipeline's driving site, by graph index (`Mechs::new` records it).
     pipe_sites: PgVec<'g, Option<u16>>,
-    /// Each made pipeline's nominal driving site (no drafted site, its source's `nominal_site`), by graph index
-    /// (`Mechs::shaped` records it): `claims_site`'s answer where `pipeline_site` has none.
+    /// Each made pipeline's nominal driving site (no drafted site, its source's `nominal_site`), by graph index.
     nominal_sites: PgVec<'g, Option<u16>>,
     /// Sites numbered at emit after every source site (a row op's write and conflict sites: exec admit's host registry is
     /// positional over the source sites), each with the cell its number goes into (`add_late_site`).
@@ -134,32 +132,28 @@ pub struct Px<'g, 'p> {
     pub codes: Vec<CodeCol>,
     /// Read-only bytes the program owns (a long VALUES list's literal table), freed with it; a program holding any is never cached.
     pub data: Vec<Box<[u8]>>,
-    /// Objects the program owns beside its IR (expr.saop's prepared sets, V4R-SAOP), freed with it; unlike `data` they keep
-    /// the program cacheable: their contents follow literals the content key hashes by image.
+    /// Objects the program owns beside its IR (expr.saop's prepared sets), freed with it; unlike `data` they keep the
+    /// program cacheable: their contents follow literals the content key hashes by image.
     pub owned: Vec<Box<dyn core::any::Any>>,
-    /// planprod P4: the program's hosted product root ('GravityHosted', `hir::hosted_root`), made at the first
-    /// `program_cx` (whose contexts are its children, kept in `owned`) and handed to the hosted owner at the finish
-    /// (frame/program.rs, `finish_keeping`), so one adoption (`hir::adopt`) moves the owner and those contexts together. A root of its own,
-    /// never the planning context nor a child of it. None until a lowering asks.
+    /// The program's hosted product root ('GravityHosted', `hir::hosted_root`), made at the first `program_cx` (whose
+    /// contexts are its children, kept in `owned`) and handed to the hosted owner at the finish, so one adoption
+    /// (`hir::adopt`) moves the owner and those contexts together. Never the planning context nor a child of it.
     pub(crate) hosted_root: Option<mcx::PinnedContext>,
     /// The runtime protocols the program declares (`gravity_program::v4`), in declaration order.
     pub protos: Vec<Proto>,
-    /// D3585: the places in `protos` of protocols declared at `DRAFT_SITE` that no pipeline's shaping has given its site yet
-    /// (`declare_proto`, frame/mechs.rs `shaped`): shaping each pipeline searched every protocol (one per scan arm of an
-    /// Append over N partitions), quadratic in the arms.
+    /// The places in `protos` of protocols declared at `DRAFT_SITE` that no pipeline's shaping has given its site yet:
+    /// searching every protocol per pipeline is quadratic in the arms of an Append over N partitions.
     pub(crate) draft_protos: Vec<u32>,
-    /// Each made pipeline's own sites, its embedded inners' among them: `(k, first, past the last)` (`resolve` records it;
-    /// ops/subplan/result.rs `rescan_inners` reads it).
+    /// Each made pipeline's own sites, its embedded inners' among them: `(k, first, past the last)`.
     pub(crate) own_sites: Vec<(usize, usize, usize)>,
     /// The sites of each SubPlan step's inner that made more than one, `k` the pipeline that holds the step: `(k, site)`.
     pub(crate) sub_sites: Vec<(usize, usize)>,
-    /// The write plan a row-op end declares; `None`: a SELECT. C11 WriteOwner: private, the methods below are its only
-    /// readers and writers.
+    /// The write plan a row-op end declares; `None`: a SELECT. Private: the methods below are its only readers and
+    /// writers.
     write: Option<WritePlan>,
-    /// D2605: the graph pipeline whose row op claimed `write` (ops/modifytable/rowop.rs `claim`); `None` for a lock's plan.
+    /// The graph pipeline whose row op claimed `write` (ops/modifytable/rowop.rs `claim`); `None` for a lock's plan.
     pub write_k: Option<usize>,
-    /// D1687: the write plans beside `write`, each with its write site, ModifyTable node and graph pipeline
-    /// (ops/modifytable/rowop.rs `claim`).
+    /// The write plans beside `write`, each with its write site, ModifyTable node and graph pipeline.
     pub writes: Vec<(crate::ops::modifytable::rowop::Late, i32, WritePlan, usize)>,
     /// The roads that apply to the statement (`applies::applicable`), set before the mechanisms are made.
     pub strategies: StrategySet,
@@ -177,107 +171,100 @@ pub struct Px<'g, 'p> {
     pub(crate) new_slots: usize,
     /// `(k, union, marker op index)` per arm marker (its make sets it); a pipeline under nested unions has several.
     pub(crate) unions: Vec<(usize, u32, usize)>,
-    /// D824 (V4R-298): `(build, probe)` graph pipelines of each lazy build (PG's outer-first hash join over a user-function
-    /// build side): emit sets the build's `Pipeline::lazy_for` to the probe's program index; the probe's pipeline runs on
-    /// the leader (`Mechs::shaped`, D1005).
+    /// `(build, probe)` graph pipelines of each lazy build (PostgreSQL's outer-first hash join over a user-function
+    /// build side): emit sets the build's `Pipeline::lazy_for` to the probe's program index; the probe's pipeline runs
+    /// on the leader.
     pub(crate) lazy: Vec<(usize, usize)>,
-    /// The later readers of a lazy build: a union's arms after the one `lazy` names. Each stops at its own first row when no
-    /// earlier arm made one, so all a first reader needs holds for it (`waits`).
+    /// The later readers of a lazy build: a union's arms after the one `lazy` names. Each stops at its own first row
+    /// when no earlier arm made one (`waits`).
     pub(crate) later_waits: Vec<usize>,
-    /// D3609 (rerun/params_key.rs `input_cells`): graph pipelines whose walk evaluates a computed key at its seek and
-    /// probes a hash build; each probe's make refuses unless it takes D1902's `Order` (probe.rs).
+    /// Graph pipelines whose walk evaluates a computed key at its seek and probes a hash build (rerun/params_key.rs
+    /// `input_cells`); each probe's make refuses unless it takes the `Order` form (probe.rs).
     pub(crate) seek_keyed: Vec<usize>,
-    /// The program's `Program.locks` entries (a lock that is a `Program.locks` entry of its own), laid by lockrows plan.rs
-    /// `Plan` for the lock's make; empty: the program's one lock plan. D3379 FAMCLAIM HASH: their own field, as the
-    /// RowOp face's extension slot also holds a union write's arm state (modifytable rowop.rs `Arms`) in one program.
+    /// The program's `Program.locks` entries, laid by lockrows plan.rs `Plan` for the lock's make; empty: the
+    /// program's one lock plan. Their own field: the RowOp face's extension slot may hold a union write's arm state in
+    /// the same program.
     pub(crate) locks: Vec<gravity_program::program::LockSite>,
-    /// The lock plan's state (lockrows plan.rs `PlanState`: D4154 INITMULTI's handshake), written by its `Plan` only.
+    /// The lock plan's state (lockrows plan.rs `PlanState`), written by its `Plan` only.
     pub(crate) lock_plan: crate::ops::lockrows::plan::PlanState,
-    /// D2033 step 2: the graph pipelines a recheck keeps in the statement run's order (lockrows rerun.rs `first_held`,
-    /// the program's `recheck_hold`).
+    /// The graph pipelines a recheck keeps in the statement run's order (lockrows rerun.rs `first_held`, the program's
+    /// `recheck_hold`).
     pub(crate) recheck_hold: Vec<usize>,
-    /// D2033 step 3: of those, the epq probe's own held build (lockrows rerun.rs `epq_held`; the program's
-    /// `recheck_hold_epq`).
+    /// Of those, the epq probe's own held build (lockrows rerun.rs `epq_held`; the program's `recheck_hold_epq`).
     pub(crate) recheck_hold_epq: Vec<usize>,
-    /// D1236's held inner (ops/mergejoin/held_inner.rs): the graph pipelines whose full Sort's error waits for a merge
-    /// join's first inner call, or a pull merge's first read of the run's end (D449, ops/append/merge_pull.rs; the
+    /// The graph pipelines whose full Sort's error waits for a merge join's first inner call
+    /// (ops/mergejoin/held_inner.rs), or a pull merge's first read of the run's end (ops/append/merge_pull.rs; the
     /// program's `Pipeline::held_sort`).
     pub(crate) held_sort: Vec<usize>,
-    /// D2316: the `held_sort` Incremental Sort producers whose run keeps its rows (ops/sort/inc_held.rs; the program's
+    /// The `held_sort` Incremental Sort producers whose run keeps its rows (ops/sort/inc_held.rs; the program's
     /// `Pipeline::held_at`).
     pub(crate) held_at: Vec<usize>,
-    /// D3769: the sites exec admit pairs with a named source ahead of its walk order, `(site, the view index of the
-    /// pipeline whose source it reads)` (rerun/spool/site.rs `walk_site`; the program's `V4Descs::site_pins`).
+    /// The sites exec admit pairs with a named source ahead of its walk order, `(site, the view index of the pipeline
+    /// whose source it reads)` (rerun/spool/site.rs `walk_site`; the program's `V4Descs::site_pins`).
     pub(crate) site_pins: Vec<(usize, usize)>,
-    /// The relation and index of every source that shares them with another one, made at its first use (rerun/spool/site.rs
-    /// `pin_shared`).
+    /// The relation and index of every source that shares them with another one, made at its first use.
     pub(crate) shared_scans: Option<Vec<crate::rerun::spool::site::Key>>,
-    /// v5 errorhold: graph pipelines that depart under a recheck licence (`licensed`): emit sets their `Pipeline::recheck`.
+    /// Graph pipelines that depart under a recheck licence: emit sets their `Pipeline::recheck`.
     pub(crate) recheck: Vec<usize>,
-    /// D1922 (the portal-kind fact): graph pipelines served only to a reader that takes every row (`whole_read`): emit sets
-    /// their `Pipeline::whole_read`.
+    /// Graph pipelines served only to a reader that takes every row (`whole_read`): emit sets their
+    /// `Pipeline::whole_read`.
     pub(crate) whole_read: Vec<usize>,
-    /// `DECISIONS.md` 4 (D) b: graph pipelines that run code ahead of PostgreSQL's plan under a tagged licence
-    /// (`ahead_unchecked`), each with the plan node it names: emit sets their `Pipeline::ahead`.
+    /// Graph pipelines that run code ahead of PostgreSQL's plan under a tagged licence (`ahead_unchecked`), each with
+    /// the plan node it names: emit sets their `Pipeline::ahead`.
     pub(crate) ahead: Vec<(usize, gravity_program::AheadTag)>,
-    /// D3788 (`DECISIONS.md` 4 (D) b, build_class `raise_only`): `(build, reader, x)` per pipeline `x` a lazy group of that
-    /// build and reader waits past only because `x` raises and acts nowhere, recorded when `lazy_group_by` admits the
-    /// group (it reads `Px` shared); emit tags each `x` of a group declared lazy (`lazy`) as `ahead_unchecked` tags.
+    /// `(build, reader, x)` per pipeline `x` a lazy group of that build and reader waits past only because `x` raises
+    /// and acts nowhere, recorded when `lazy_group_by` admits the group (it reads `Px` shared); emit tags each `x` of
+    /// a group declared lazy as `ahead_unchecked` tags.
     pub(crate) lazy_raises: core::cell::RefCell<Vec<(usize, usize, usize)>>,
-    /// D1443: graph pipelines that run on the leader (join.drain's seeded arms over a resident keyed end, F-ARMS).
+    /// Graph pipelines that run on the leader (join.drain's seeded arms over a resident keyed end).
     pub(crate) serial: Vec<usize>,
     /// The builds a sort's rows point into and the pipeline that reads those rows (ops/sort/held_text.rs).
     pub(crate) held_texts: Vec<(usize, usize)>,
-    /// D3024 (b): graph pipelines whose keyed group emit runs wide (table/emit_group.rs `Emit::new`, made before the end): a
-    /// row sort or top at their end takes section ends though the decomposer's descriptor is serial (ops/sort/lower.rs,
-    /// topk_rows.rs). D3336 (A2 (iii)): and a CTE store's reader whose sort its record claims fill (ops/ctescan/lower.rs).
-    /// On the statement's mcx (the program's home), as `runs`.
+    /// Graph pipelines whose keyed group emit runs wide (table/emit_group.rs `Emit::new`, made before the end): a row
+    /// sort or top at their end takes section ends though the decomposer's descriptor is serial. And a CTE store's
+    /// reader whose sort its record claims fill (ops/ctescan/lower.rs).
     pub(crate) wide: PgVec<'g, usize>,
-    /// D3024 (b), sorted: the run tables of the group emits that sort in place and run wide (table/emit_runs.rs), filed by
-    /// their emits for their tops and the tops' drains.
+    /// The run tables of the group emits that sort in place and run wide (table/emit_runs.rs), filed by their emits
+    /// for their tops and the tops' drains.
     pub(crate) runs: PgVec<'g, crate::table::emit_runs::SortedRuns<'g>>,
-    /// M7-DRAIN (V4R-378): the tails made into a pipeline after its own steps (join.drain's fused form, `open_tail`).
+    /// The tails made into a pipeline after its own steps (join.drain's fused form, `open_tail`).
     pub(crate) tails: Vec<crate::frame::tail::Tail<'g>>,
     /// Literal occurrences placed before their own compile reads them (`claim_const`), each taken once (`take_claim`).
     claims: ArenaVec<(Node<'p>, Place)>,
-    /// NEW-72: by-reference literal occurrences placed for a reader that needs the word whether or not a compile reads the
-    /// literal (`offer_ref_const`): a compile that does takes it as a claim (`take_claim`); one left untaken is no bug.
+    /// By-reference literal occurrences placed for a reader that needs the word whether or not a compile reads the
+    /// literal (`offer_ref_const`): a compile that does takes it as a claim; one left untaken is no bug.
     offered: ArenaVec<(Node<'p>, Place)>,
     /// `(expression root, literal, IN list element or u32::MAX, place)` per literal occurrence placed (`lit_word`).
     lits: ArenaVec<(Node<'p>, Node<'p>, u32, Place)>,
-    /// D3585: `lits` by (root, literal, element) address, and each whole literal's first place (`lit_place`): a linear
-    /// search per literal made placing them quadratic in the statement's literals (each arm of an Append over N partitions
-    /// brings its own).
+    /// `lits` by (root, literal, element) address, and each whole literal's first place: a linear search is quadratic
+    /// in the statement's literals (each arm of an Append over N partitions brings its own).
     lit_at: std::collections::HashMap<(usize, usize, u32), Place>, // alloc: Program
     lit_first: std::collections::HashMap<usize, Place>, // alloc: Program
-    /// D3642: the word of each whole literal's share identity (`lit_word`): its copies in the arms of a set read it.
-    /// Read by key only (no walk), so a hash map in the lowering's context (its owner the statement's) holds what the
-    /// ordered map held, with a handful of shares inline.
+    /// The word of each whole literal's share identity (`lit_word`): its copies in the arms of a set read it. Read by
+    /// key only.
     shared: mcx::PgMemoMap<'g, gravity_lower::inputs::key::LitShare<'p>, Place>,
     ext: Exts<'g>,
-    /// The all-blockers mode's record of this lowering (`frame/diag.rs`, V4R-109); `None`: the mode is off.
+    /// The all-blockers mode's record of this lowering (`frame/diag.rs`); `None`: the mode is off.
     pub(crate) diag: Option<&'g core::cell::RefCell<crate::frame::diag::Log>>,
-    /// D3168: the admission's content key, the staged probe's memo key (`LowerOpts::shape`).
+    /// The admission's content key, the staged probe's memo key (`LowerOpts::shape`).
     pub(crate) shape: Option<u128>,
     /// The exact request's home (`frame/iface.rs`): every node's request, filled before any make, and the answers made.
     pub(crate) iface: crate::frame::iface::Iface,
-    /// The lifetime home's runtime half (`crate::lifetime`): every word declared with the scope that resets it.
+    /// Every word declared with the scope that resets it (`crate::lifetime`).
     pub lifetimes: crate::lifetime::Lifetimes,
-    /// Construct C2 (b): the licences held for graph pipelines run ahead of PostgreSQL's demand, by kind (`hold`),
-    /// filled only while the tracer is on (frame/program.rs `stamps_on`) and stamped on the program's
-    /// `Pipeline::licence`.
+    /// The licences held for graph pipelines run ahead of PostgreSQL's demand, by kind (`hold`), filled only while the
+    /// tracer is on and stamped on the program's `Pipeline::licence`.
     licences: Vec<(usize, gravity_program::LicenceStamp)>,
-    /// memsig E-prog: the lowering's lists root ('GravityHostedLists', owned by the running statement from its birth),
-    /// made at the first `lists_mcx`: each compiled expression builds its program's lists here in place (step/expr.rs
-    /// `compile_in_at`), and the finish takes the root with the programs (frame/program.rs, `hir::finish_keeping`), which
-    /// compacts each list into the holder's root (a template's or the owner's product root) and drops this one. Not taken,
-    /// it drops with the `Px`. LAST: every field above (`exs` and what a face keeps of a program) drops before it.
+    /// The lowering's lists root ('GravityHostedLists', owned by the running statement from its birth), made at the
+    /// first `lists_mcx`: each compiled expression builds its program's lists here in place, and the finish takes the
+    /// root with the programs (`hir::finish_keeping`), compacts each list into the holder's root and drops this one.
+    /// Not taken, it drops with the `Px`. LAST: every field above (`exs` and what a face keeps of a program) drops
+    /// before it.
     pub(crate) lists_root: Option<mcx::SendRoot>,
 }
 
 impl<'g, 'p> Px<'g, 'p> {
-    /// PLANMEM: the lowering's planning context (`Gx::mcx`): a mechanism made here keeps it (`mcx: Mcx<'g>`) for the
-    /// scratch its lowering allocates (`pg.rs`).
+    /// The lowering's planning context: a mechanism made here keeps it for the scratch its lowering allocates.
     #[inline]
     pub fn mcx(&self) -> mcx::Mcx<'g> {
         self.gx.mcx
@@ -341,35 +328,32 @@ impl<'g, 'p> Px<'g, 'p> {
         }
     }
 
-    /// v5 errorhold (interfaces §2.3, `Batch::Statement`): graph pipeline `k` departs from PostgreSQL's order under `l`.
-    /// A recheck licence marks its `Pipeline::recheck`, so an error the statement raises before any row left it is checked
-    /// by the plan-order run (exec `runner::recheck`); only a licence makes the bit. Ask `l` with `batch_effects`.
-    /// C11 WriteOwner: the program's one write plan (`None`: a SELECT so far).
+    /// Graph pipeline `k` departs from PostgreSQL's order under `l`. A recheck licence marks its `Pipeline::recheck`,
+    /// so an error the statement raises before any row left it is checked by the plan-order run (exec
+    /// `runner::recheck`); only a licence makes the bit. Ask `l` with `batch_effects`. The program's one write plan
+    /// (`None`: a SELECT so far).
     pub(crate) fn write_plan(&self) -> Option<&WritePlan> {
         self.write.as_ref()
     }
 
-    /// C11 WriteOwner: a second claimant of the one write plan (a lock or a write beside the one that holds it) refuses
-    /// NotBuilt nest.cte at its node.
+    /// A second claimant of the one write plan refuses NotBuilt nest.cte at its node.
     pub(crate) fn second_write(&self, node: i32) {
         if self.write.is_some() {
             crate::not_built!(node, crate::admit::refusal::Variant::Kind(crate::face::kinds::KindId::NestCte));
         }
     }
 
-    /// C11 WriteOwner: this make keeps the write plan.
     pub(crate) fn keep_write(&mut self, plan: WritePlan) {
         self.write = Some(plan);
     }
 
-    /// C11 WriteOwner: the make at `node` claims the one write plan, `plan` copied into the program's arena
-    /// (`second_write`, then `keep_write`).
+    /// The make at `node` claims the one write plan, `plan` copied into the program's arena.
     pub(crate) fn claim_write(&mut self, node: i32, plan: &WritePlan) {
         self.second_write(node);
         self.write = Some(plan.copy_in(self.arena));
     }
 
-    /// C11 WriteOwner: the program's write plan, taken at emit.
+    /// The program's write plan, taken at emit.
     pub(crate) fn take_write(&mut self) -> Option<WritePlan> {
         self.write.take()
     }
@@ -380,11 +364,10 @@ impl<'g, 'p> Px<'g, 'p> {
         }
     }
 
-    /// Construct C2 (b): graph pipeline `k` runs ahead of PostgreSQL's demand under `l`: its kind goes on the program's
-    /// `Pipeline::licence`, which the run-ahead tracer reads (driver ahead_trace.rs). Recorded only while the tracer is
-    /// on (frame/program.rs `stamps_on`): the lowering and its program are the same either way. The first licence held
-    /// for `k` stays, but an accepted one (`Px::accept`, the class asked where no other licence covers the run) gives way
-    /// to any other held later, which says more of the run (a recheck, a proof, a held error).
+    /// Graph pipeline `k` runs ahead of PostgreSQL's demand under `l`: its kind goes on the program's
+    /// `Pipeline::licence`, which the run-ahead tracer reads (driver ahead_trace.rs). Recorded only while the tracer
+    /// is on: the lowering and its program are the same either way. The first licence held for `k` stays, but an
+    /// accepted one (`Px::accept`) gives way to any other held later, which says more of the run.
     pub fn hold(&mut self, k: usize, l: &gravity_decompose::effects::Licence) {
         use gravity_program::LicenceStamp as S;
         if !crate::frame::program::stamps_on() {
@@ -415,9 +398,9 @@ impl<'g, 'p> Px<'g, 'p> {
         }
     }
 
-    /// D1: what the lowering checks of exact proof `p` held for graph pipeline `k`: a PgReadsWhole proof cites a node
-    /// whose input `k` runs (one of `k`'s plan nodes, its end's among them); the others' evidence was checked where the
-    /// proof was built, and their timing nothing here can tell (`Unchecked`).
+    /// What the lowering checks of exact proof `p` held for graph pipeline `k`: a PgReadsWhole proof cites a node
+    /// whose input `k` runs (one of `k`'s plan nodes, its end's among them); the others' evidence was checked where
+    /// the proof was built, and their timing nothing here can tell (`Unchecked`).
     fn proof_check(&self, k: usize, p: &gravity_decompose::effects::Proof) -> gravity_program::ProofCheck {
         use gravity_program::ProofCheck as C;
         if p.kind() != gravity_decompose::effects::ProofKind::PgReadsWhole {
@@ -435,22 +418,20 @@ impl<'g, 'p> Px<'g, 'p> {
         self.licences.iter().find(|&&(q, _)| q == k).map_or(gravity_program::LicenceStamp::None, |&(_, s)| s)
     }
 
-    /// D1922 (the portal-kind fact, shared with D2316 / D2647): graph pipeline `k` departs from PostgreSQL's order only in
-    /// what a reader that stops early would see (its first row waits on a run PostgreSQL makes as it hands rows on), so
-    /// the program is served to a reader that takes every row; the entry delegates it under a cursor FETCH, an SPI cursor
-    /// or PL/pgSQL FOR loop, or a SQL function's lazy row (exec admit/entry `PortalKind::partial`). This form holds no
-    /// licence: the code run ahead acts (a VOLATILE call, a write), and acting code never qualifies for the whole-read
-    /// licence, so its callers stay AHEAD-DEBT rows; code that does not act asks `read_whole`.
+    /// Graph pipeline `k` departs from PostgreSQL's order only in what a reader that stops early would see (its first
+    /// row waits on a run PostgreSQL makes as it hands rows on), so the program is served to a reader that takes every
+    /// row; the entry delegates it under a cursor FETCH, an SPI cursor or PL/pgSQL FOR loop, or a SQL function's lazy
+    /// row (exec admit/entry `PortalKind::partial`). This form holds no licence: the code run ahead acts (a VOLATILE
+    /// call, a write); code that does not act asks `read_whole`.
     pub fn whole_read(&mut self, k: usize) {
         if !self.whole_read.contains(&k) {
             self.whole_read.push(k); // alloc: Program
         }
     }
 
-    /// `whole_read` under the whole-read licence (`effects::whole_read`): graph pipeline `k` runs code with effects `own`
-    /// ahead of PostgreSQL's demand only for a reader that takes every row. Granted when `own` does not act: the program
-    /// is marked as `whole_read` marks it (the guard the run-ahead tracer checks at run time) and the licence handed
-    /// back. Denied (acting code), `k` is marked with no licence (`whole_read`'s form) and `None` comes back.
+    /// `whole_read` under the whole-read licence: graph pipeline `k` runs code with effects `own` ahead of
+    /// PostgreSQL's demand only for a reader that takes every row. Granted when `own` does not act; denied, `k` is
+    /// marked with no licence and `None` comes back.
     pub fn read_whole(&mut self, k: usize, own: gravity_decompose::effects::Effects) -> Option<gravity_decompose::effects::Licence> {
         let l = gravity_decompose::effects::whole_read(own).ok();
         debug_assert!(l.is_none_or(|l| l.whole_read()));
@@ -461,17 +442,14 @@ impl<'g, 'p> Px<'g, 'p> {
         l
     }
 
-    /// `DECISIONS.md` 4 (D) b: graph pipeline `k` runs code with effects `own` ahead of PostgreSQL's plan where no
-    /// plan-order run re-checks it (the family has none, `ahead_of_rows` fails, or this is the plan-order run, where the
-    /// family has no PostgreSQL form and asks it before a refusal). Code with no effects departs from nothing. Otherwise
-    /// the departure goes when `licence_unchecked` grants it, asked with the statement's acting set and
-    /// whether `k` or what feeds it calls user code (build_class `side`: a user or VOLATILE call, a row lock), or holds
-    /// what that class reads as Raises without looking inside (`effects::hides_user_code`, a WindowAgg read into: a SubPlan,
-    /// a Sort, a nest, a group's aggregates), where a user function may RAISE NOTICE or write (D3566). For code
-    /// that may raise, `k` and every pipeline feeding it (build_class `feed`) are tagged, each with the top plan node it
-    /// runs as EXPLAIN names it (`PipelineGraph::explain_of`; denied when EXPLAIN has no name for one), so an error a run
-    /// of the part ends in names the subtree it came from for the harness. Denied, the family emits its PostgreSQL form or
-    /// refuses by its own name.
+    /// Graph pipeline `k` runs code with effects `own` ahead of PostgreSQL's plan where no plan-order run re-checks it
+    /// (the family has none, `ahead_of_rows` fails, or this is the plan-order run). Code with no effects departs from
+    /// nothing. Otherwise the departure goes when `licence_unchecked` grants it, asked with the statement's acting set
+    /// and whether `k` or what feeds it calls user code (build_class `side`), or holds what that class reads as Raises
+    /// without looking inside (`effects::hides_user_code`: a SubPlan, a Sort, a nest, a group's aggregates), where a
+    /// user function may RAISE NOTICE or write. For code that may raise, `k` and every pipeline feeding it are tagged,
+    /// each with the top plan node it runs as EXPLAIN names it (denied when EXPLAIN has no name for one), so an error
+    /// names the subtree it came from. Denied, the family emits its PostgreSQL form or refuses by its own name.
     pub fn ahead_unchecked(&mut self, k: usize, own: gravity_decompose::effects::Effects) -> Option<gravity_decompose::effects::Licence> {
         use crate::ops::hashjoin::build_class::{feed, side, Side};
         use gravity_decompose::effects::{licence_unchecked, unobservable, Effects};
@@ -487,7 +465,7 @@ impl<'g, 'p> Px<'g, 'p> {
         }
         let ps = gx.pipelines();
         let src = if let gravity_decompose::Source::Breaker { slot } = ps[k].source { Some(slot) } else { None };
-        // D2849: a hash of a key under no collation raises 42P22, which no unchecked licence covers
+        // a hash of a key under no collation raises 42P22, which no unchecked licence covers
         if std::iter::once(k).chain(feed(gx, k, ps[k].desc.consumes.iter().copied().chain(src))).any(|q| crate::effects::hashes_raising_key(gx, q)) {
             return None;
         }
@@ -505,32 +483,31 @@ impl<'g, 'p> Px<'g, 'p> {
         Some(l)
     }
 
-    /// v5 errorhold: the effects a departure asks its licence with: its own, and when it may raise (its licence then
-    /// carries a recheck) the statement's acting set too (`PipelineGraph::acts`): the plan-order run repeats the whole
-    /// statement, so an acting call anywhere in it denies the licence.
+    /// The effects a departure asks its licence with: its own, and when it may raise the statement's acting set too
+    /// (`PipelineGraph::acts`): the plan-order run repeats the whole statement, so an acting call anywhere in it
+    /// denies the licence.
     pub fn batch_effects(&self, own: gravity_decompose::effects::Effects) -> gravity_decompose::effects::Effects {
         use gravity_decompose::effects::Effects;
         if own.may_raise { own.and(Effects { acts: self.gx.graph.acts, ..Effects::NONE }) } else { own }
     }
 
-    /// v5 errorhold: graph pipeline `k` runs code with effects `own` ahead of PostgreSQL's order (an eager build or inner
-    /// PostgreSQL may never run). Code with no effects departs from nothing. Otherwise the departure goes when the licence
-    /// is granted (`batch_effects`: an acting statement denies it, and so does the plan-order run) and, for code that may
-    /// raise, `k` runs whole before any row can leave the statement (`ahead_of_rows`: the plan-order run answers only an
-    /// error raised before then) and neither it nor what feeds it calls a user or VOLATILE function; the pipeline is then
-    /// marked for that run. Denied, the family emits its PostgreSQL form or refuses by its own name.
+    /// Graph pipeline `k` runs code with effects `own` ahead of PostgreSQL's order (an eager build or inner PostgreSQL
+    /// may never run). Code with no effects departs from nothing. Otherwise the departure goes when the licence is
+    /// granted (`batch_effects`) and, for code that may raise, `k` runs whole before any row can leave the statement
+    /// (the plan-order run answers only an error raised before then) and neither it nor what feeds it calls a user or
+    /// VOLATILE function; the pipeline is then marked for that run. Denied, the family emits its PostgreSQL form or
+    /// refuses by its own name.
     pub fn run_ahead(&mut self, k: usize, own: gravity_decompose::effects::Effects) -> Option<gravity_decompose::effects::Licence> {
         use gravity_decompose::effects::{licence, unobservable, Departure, Effects};
         if own == Effects::NONE {
             return unobservable(own).inspect(|l| self.hold(k, l));
         }
-        // v4's acting rule over `k` and all that feeds it (join/build_class.rs `side`): a user or VOLATILE call is never run
-        // ahead, whatever the licence (a PL error inside its own SPI may not re-run: D2573)
-        // D3587: nor where something in it hides a call from that class (`effects::hides_user_code`, as `ahead_unchecked`
-        // asks) in a statement that calls user code (`effects::statement_user_code`): a user function there may RAISE
-        // NOTICE before the plan-order run takes the statement; a statement of PostgreSQL's own code runs none
+        // a user or VOLATILE call in `k` or what feeds it (build_class `side`) is never run ahead, whatever the
+        // licence: a PL error inside its own SPI may not re-run nor where something in it hides a call from that class
+        // in a statement that calls user code: a user function there may RAISE NOTICE before the plan-order run takes
+        // the statement
         let hides = || crate::effects::hides_user_code(self.gx, k) && crate::effects::statement_user_code(self.gx, self.arena);
-        // D3816: a pinned non-acting builtin (a disk size, the lock status) is read as builtin code there (effects
+        // a pinned non-acting builtin (a disk size, the lock status) is read as builtin code there (effects
         // visible/hashjoin.rs `acting_side`)
         if own.may_raise && (!self.gx.ahead_of_rows(k) || crate::effects::visible::hashjoin::acting_side(self.gx, k) == crate::ops::hashjoin::build_class::Side::UserFn || hides()) {
             return None;
@@ -538,9 +515,8 @@ impl<'g, 'p> Px<'g, 'p> {
         let l = licence(self.batch_effects(own), Departure::Ahead).ok()?;
         self.licensed(k, &l);
         self.hold(k, &l);
-        // Construct C2 (b): what feeds `k` runs before it under the same licence. The acting rule above read `k` with its
-        // feeders (`side`, `hides_user_code`), and the plan-order run that answers an error of `k` answers any error the
-        // statement raises before a row left it, theirs too (exec `runner::rechecks`: one recheck pipeline in the program)
+        // what feeds `k` runs before it under the same licence: the acting rule above read `k` with its feeders, and
+        // the plan-order run answers any error the statement raises before a row left it
         if crate::frame::program::stamps_on() {
             let ps = self.gx.pipelines();
             let src = if let gravity_decompose::Source::Breaker { slot } = ps[k].source { Some(slot) } else { None };
@@ -551,13 +527,12 @@ impl<'g, 'p> Px<'g, 'p> {
         Some(l)
     }
 
-    /// Construct C2, the accepted class: graph pipeline `k` runs code with effects `own` (`k` with what feeds it) ahead of
-    /// PostgreSQL's demand where no other licence covers it. Code with no effects departs from nothing. Code that does not
-    /// act holds `effects::accepted` (an error PostgreSQL never hits, from early work), asked with whether `k` or what
-    /// feeds it calls user code (`effects::fed_user_code`, the class `ahead_unchecked` reads); code that acts holds
-    /// `effects::volatile_free` over the whole statement (every act a call-local builtin's, nothing in the statement that
-    /// could read one, no write, no row lock). The licence is held on `k` and on what feeds it (build_class `feed`) for
-    /// the run-ahead tracer; codegen reads nothing of it. `None`: neither grants, and the run stays the tracer's key.
+    /// Graph pipeline `k` runs code with effects `own` (`k` with what feeds it) ahead of PostgreSQL's demand where no
+    /// other licence covers it. Code with no effects departs from nothing. Code that does not act holds
+    /// `effects::accepted` (an error PostgreSQL never hits, from early work), asked with whether `k` or what feeds it
+    /// calls user code; code that acts holds `effects::volatile_free` over the whole statement (every act a call-local
+    /// builtin's, nothing that could read one, no write, no row lock). The licence is held on `k` and on what feeds it
+    /// for the run-ahead tracer; codegen reads nothing of it. `None`: neither grants.
     pub fn accept(&mut self, k: usize, own: gravity_decompose::effects::Effects) -> Option<gravity_decompose::effects::Licence> {
         use gravity_decompose::effects::{accepted, unobservable, volatile_free, Cx, Effects};
         if own == Effects::NONE {
@@ -581,20 +556,16 @@ impl<'g, 'p> Px<'g, 'p> {
         Some(l)
     }
 
-    /// D4203 (C2 (b)'s "before any row can leave" half for mapping's own departures): graph pipeline `q` runs a node
-    /// mapping read ahead of PostgreSQL's demand under a recheck licence (`PipelineGraph::licensed_nodes`: a sorted group
-    /// folded whole before its first group is handed on, a window's fill read past a stopping Limit), and may run after a
-    /// row left the statement, where that licence's plan-order run cannot answer its error (exec admit `recheck`:
-    /// `sent == 0`). `run_ahead` asks `ahead_of_rows` of the lowering's own departures; mapping cannot see when its nodes
-    /// run, so this asks it of them, and says which road (`Late`):
-    /// - `q` in a CTE's plan (exec ctescan/proto.rs: the plan runs at a reader's pull): `Ordered` when some reader's
-    ///   pulling graph pipeline (an embedded inner's owner, through every level, none in a rerun set) runs in program
-    ///   order after an emitting pipeline; `Unanswered` when a reader (or an owner on the way) sits in a rerun set
-    ///   (pulled again at a re-open), runs on demand (an InitPlan's, a hashed SubPlan's table, a lazy build) or is another
-    ///   CTE's plan: when that pull comes is not known here;
-    /// - else the same of `q` itself.
-    /// Its one caller is ops/ctescan/lower.rs (the CTE pull road). An `Unanswered` road, and a late node on another road,
-    /// is C2 debt (driver ahead_trace.rs's Recheck-after-send is the backstop).
+    /// Graph pipeline `q` runs a node mapping read ahead of PostgreSQL's demand under a recheck licence
+    /// (`PipelineGraph::licensed_nodes`: a sorted group folded whole before its first group is handed on, a window's
+    /// fill read past a stopping Limit), and may run after a row left the statement, where the plan-order run cannot
+    /// answer its error (exec admit `recheck`: `sent == 0`). `run_ahead` asks `ahead_of_rows` of the lowering's own
+    /// departures; mapping cannot see when its nodes run, so this asks it of them, and says which road (`Late`). `q`
+    /// in a CTE's plan, which runs at a reader's pull: `Ordered` when some reader's pulling graph pipeline (an
+    /// embedded inner's owner, through every level, none in a rerun set) runs in program order after an emitting
+    /// pipeline; `Unanswered` when a reader (or an owner on the way) sits in a rerun set, runs on demand (an
+    /// InitPlan's, a hashed SubPlan's table, a lazy build) or is another CTE's plan: when that pull comes is not known
+    /// here. Else the same of `q` itself.
     pub fn licensed_late(&self, q: usize, own: bool) -> Late {
         crate::stack_check();
         use gravity_decompose::ops::shared::subplan::{SubForm, SubLink};
@@ -645,8 +616,8 @@ impl<'g, 'p> Px<'g, 'p> {
         self.add_placed(Ex { c, places: Vec::new(), needs: Vec::new(), ext: None, held: Vec::new(), held_len: 0, volatile: false, late: None }) // alloc: Program
     }
 
-    /// Places `e`, its `volatile` read here, where the catalog is (effects/visible/expr.rs `volatile_site`), joined to
-    /// the bit its compiler read from the plan node (a claim operand's: step/expr.rs `compile_in`).
+    /// Places `e`, its `volatile` read here, where the catalog is, joined to the bit its compiler read from the plan
+    /// node (a claim operand's: step/expr.rs `compile_in`).
     pub fn add_placed(&mut self, mut e: Ex<'p>) -> ExId {
         e.volatile |= crate::effects::visible::expr::volatile_site(self.gx.facts, &e.c);
         e.late = crate::frame::hoist::late_roots(self.gx, &e);
@@ -663,9 +634,9 @@ impl<'g, 'p> Px<'g, 'p> {
         &mut self.exs[id.0 as usize].c
     }
 
-    /// D3585: whether an expression placed so far is `unsafe_ex` (hir.rs `hosted_serial`: a hosted call a pool thread
-    /// cannot run). Each heap source asks it of every expression of the program; the answer is kept over the expressions
-    /// already read (they are only added until `take_exs`), so a program of N arms reads each once, not N times.
+    /// Whether an expression placed so far is `unsafe_ex` (a hosted call a pool thread cannot run). Each heap source
+    /// asks it; the answer is kept over the expressions already read (they are only added until `take_exs`), so a
+    /// program of N arms reads each once, not N times.
     pub fn hosted_unsafe(&self, unsafe_ex: &dyn Fn(&Compiled<'p>) -> bool) -> bool {
         let (seen, any) = self.hosted_seen.get();
         let (mut n, mut any) = if seen <= self.exs.len() { (seen, any) } else { (0, false) };
@@ -709,7 +680,6 @@ impl<'g, 'p> Px<'g, 'p> {
         self.pipe_sites.get(k).copied().flatten().map(usize::from)
     }
 
-    /// The view indices `pipeline_site` may name a site for: those below this.
     pub(crate) fn pipe_sites_len(&self) -> usize {
         self.pipe_sites.len()
     }
@@ -721,9 +691,9 @@ impl<'g, 'p> Px<'g, 'p> {
         self.pipe_sites[k] = site.map(|s| s as u16);
     }
 
-    /// The site pipeline `k`'s claims are cut over: its numbered driving site (`pipeline_site`), else the nominal one its
-    /// source named (`SourceMech::nominal_site`: a wide group emit's, a co-split merge's, a spool reader's), which the
-    /// runner reads no row through. `None` before its `Mechs::new` or for a pipeline with neither (it runs on the leader).
+    /// The site pipeline `k`'s claims are cut over: its numbered driving site, else the nominal one its source named
+    /// (`SourceMech::nominal_site`: a wide group emit's, a co-split merge's, a spool reader's), which the runner reads
+    /// no row through. `None` before its `Mechs::new` or for a pipeline with neither (it runs on the leader).
     pub fn claims_site(&self, k: usize) -> Option<usize> {
         self.pipeline_site(k).or_else(|| self.nominal_sites.get(k).copied().flatten().map(usize::from))
     }
@@ -776,8 +746,8 @@ impl<'g, 'p> Px<'g, 'p> {
         at
     }
 
-    /// The late sites numbered, in request order (emit, before the words site); first the scans a recheck runs again whole
-    /// named (D3497, marks.rs `place_rescans`).
+    /// The late sites numbered, in request order (emit, before the words site); first the scans a recheck runs again
+    /// whole named (marks.rs `place_rescans`).
     pub fn place_late_sites(&mut self) {
         crate::rerun::epq::marks::place_rescans(self);
         crate::ops::subplan::result::rescan_inners(self);
@@ -829,8 +799,8 @@ impl<'g, 'p> Px<'g, 'p> {
         self.ext.get(f)
     }
 
-    /// The identity pipeline `k`'s makers declare sites, words and protocols under: `k` itself, or the program pipeline
-    /// `remake` (or a swap) makes `k`'s shape for. `set_site` / `site_mut` / `frame_word` / `declare_proto` apply it.
+    /// The identity pipeline `k`'s makers declare sites, words and protocols under: `k` itself, or the program
+    /// pipeline `remake` (or a swap) makes `k`'s shape for.
     pub fn ident(&self, k: usize) -> usize {
         if self.making.0 == k { self.making.1 } else { k }
     }
@@ -849,13 +819,13 @@ impl<'g, 'p> Px<'g, 'p> {
         r
     }
 
-    /// The base `proto_words` gives next (D4197: the `keys.user` word a program's functions read before it is declared).
+    /// The base `proto_words` gives next (the `keys.user` word a program's functions read before it is declared).
     pub fn next_proto_word(&self) -> u16 {
         u16::try_from(self.plan.nwords()).unwrap_or(u16::MAX)
     }
 
-    /// Whether pipeline `k` stops at its first row while a lazy build is pending: the reader the build is lazy for, or a
-    /// later arm that reads it (`later_waits`).
+    /// Whether pipeline `k` stops at its first row while a lazy build is pending: the reader the build is lazy for, or
+    /// a later arm that reads it.
     pub(crate) fn waits(&self, k: usize) -> bool {
         self.later_waits.contains(&k) || self.lazy.iter().any(|&(_, q)| q == k)
     }
@@ -895,17 +865,16 @@ impl<'g, 'p> Px<'g, 'p> {
     }
 
     /// By-value literal `node`'s word for a reader ahead of the compile that files it under expression root `root`
-    /// (step/consts.rs `place`: one word per (root, literal) occurrence, `lit_word`, D317): that compile's word, placed now
-    /// or found. Unlike `claim_const` it leaves no claim to take, so a root whose reader and compile run more than once
-    /// (the end each arm of a union makes over one aggregate, D2958) reads its one word every time.
+    /// (one word per (root, literal) occurrence, `lit_word`): that compile's word, placed now or found. Unlike
+    /// `claim_const` it leaves no claim to take, so a root whose reader and compile run more than once (the end each
+    /// arm of a union makes over one aggregate) reads its one word every time.
     pub fn root_const(&mut self, root: Node<'p>, node: Node<'p>) -> Option<Place> {
         let (nd, typ) = by_value_need(node)?;
         Some(self.lit_word(root, node, u32::MAX, |px| px.plan.need_at(&ParamNeed::Const(nd), typ, true, node)))
     }
 
-    /// `claim_const` for a by-reference literal (its word is its pointer, bound per execution): a reader ahead of its
-    /// compile (lowerv4 ops/scan/pgrc/lower.rs `tid_bounds`, a ctid clause's tid), the word taken once by that compile.
-    /// `None` for a NULL or by-value literal.
+    /// `claim_const` for a by-reference literal (its word is its pointer, bound per execution). `None` for a NULL or
+    /// by-value literal.
     pub fn claim_ref_const(&mut self, node: Node<'p>) -> Option<Place> {
         let c = node.as_const().filter(|c| !c.constbyval && !c.constisnull)?;
         if let Some(&(_, p)) = self.claims.iter().find(|x| x.0.ptr_eq(node)) {
@@ -916,11 +885,10 @@ impl<'g, 'p> Px<'g, 'p> {
         Some(p)
     }
 
-    /// NEW-72: `claim_ref_const` for a reader that needs the word whatever the compiles do (an IN list's array, bound per
-    /// execution for its zone predicates, lowerv4 ops/scan/pgrc/verdict_zone.rs `list_word`): a compile that places the
-    /// literal itself (a long list's array as an operand, step/expr_saop.rs `Arr::Sub`) takes this word, so the occurrence
-    /// stays one word (exec admit `template`); a compile that places only its elements' words or its set leaves it, and
-    /// that is no bug. `None` for a NULL or by-value literal.
+    /// `claim_ref_const` for a reader that needs the word whatever the compiles do (an IN list's array, bound per
+    /// execution for its zone predicates): a compile that places the literal itself takes this word, so the occurrence
+    /// stays one word (exec admit `template`); a compile that places only its elements' words or its set leaves it,
+    /// and that is no bug. `None` for a NULL or by-value literal.
     pub fn offer_ref_const(&mut self, node: Node<'p>) -> Option<Place> {
         let c = node.as_const().filter(|c| !c.constbyval && !c.constisnull)?;
         if let Some(&(_, p)) = self.claims.iter().chain(self.offered.iter()).find(|x| x.0.ptr_eq(node)) {
@@ -931,14 +899,14 @@ impl<'g, 'p> Px<'g, 'p> {
         Some(p)
     }
 
-    /// NEW-72: the place a compile already gave literal `at` as a whole (`lit_word`, never an IN list element's), the
-    /// first such occurrence: a reader after the compile shares its word.
+    /// The place a compile already gave literal `at` as a whole (never an IN list element's), the first such
+    /// occurrence: a reader after the compile shares its word.
     pub fn lit_place(&self, at: Node<'p>) -> Option<Place> {
         self.lit_first.get(&(at.as_raw().as_ptr() as usize)).copied()
     }
 
-    /// NEW-72: the word `offer_ref_const` offered literal `node`, while no compile took it (`take_claim`; one that did
-    /// placed it at `lit_place`).
+    /// The word `offer_ref_const` offered literal `node`, while no compile took it (one that did placed it at
+    /// `lit_place`).
     pub fn offered_place(&self, node: Node<'p>) -> Option<Place> {
         self.offered.iter().find(|x| x.0.ptr_eq(node)).map(|x| x.1)
     }
@@ -952,11 +920,11 @@ impl<'g, 'p> Px<'g, 'p> {
     }
 
     /// Literal `at` (element `k` of IN list `at`, else u32::MAX) under root `root`: its first compile's place, else
-    /// `place`'s (step/consts.rs). A root compiled twice (a top's drain re-projecting its entries, D317; a claimed
-    /// call) reads one word per traversal occurrence, as exec admit's template needs. D3642: a whole literal with a share
-    /// identity (gravity_lower key.rs `lit_share`: the copies of one literal in a set's arms, one EC's Const under its
-    /// clauses) reads its identity's word under every root, the keys holding its copies as one node (key.rs `alias`), so
-    /// the program's words follow the statement, not its arm count; a literal a reader claimed ahead keeps that word.
+    /// `place`'s. A root compiled twice (a top's drain re-projecting its entries; a claimed call) reads one word per
+    /// traversal occurrence, as exec admit's template needs. A whole literal with a share identity (gravity_lower
+    /// key.rs `lit_share`: the copies of one literal in a set's arms, one EC's Const under its clauses) reads its
+    /// identity's word under every root, so the program's words follow the statement, not its arm count; a literal a
+    /// reader claimed ahead keeps that word.
     pub fn lit_word(&mut self, root: Node<'p>, at: Node<'p>, k: u32, place: impl FnOnce(&mut Self) -> Place) -> Place {
         let key = (root.as_raw().as_ptr() as usize, at.as_raw().as_ptr() as usize, k);
         if let Some(&p) = self.lit_at.get(&key) {
@@ -1006,8 +974,8 @@ fn by_value_need(node: Node<'_>) -> Option<(NullableDatum, u32)> {
     Some((nd, c.consttype))
 }
 
-/// `DECISIONS.md` 4 (D) b (`Px::ahead_unchecked`, D3788's `lazy_raises`): the tag of graph pipeline `q` running ahead, the
-/// top plan node it runs as EXPLAIN names it (`PipelineGraph::explain_of`); `None` when EXPLAIN has no name for it.
+/// The tag of graph pipeline `q` running ahead, the top plan node it runs as EXPLAIN names it; `None` when EXPLAIN has
+/// no name for it.
 pub(crate) fn ahead_tag(gx: &Gx<'_, '_>, q: usize) -> Option<gravity_program::AheadTag> {
     let p = &gx.pipelines()[q];
     let top = p.node_ops.iter().rev().find(|n| !n.producer_top).or(p.node_ops.last()).map_or(p.node_id, |n| n.node_id);
@@ -1022,11 +990,10 @@ pub struct ExtraPass<'g> {
 }
 
 
-/// The statement census facts several families read (C11: the lock plan's, ops/lockrows/plan.rs `Census`, and the
-/// hash drain's and row op's admissions), on the graph context so no family names another's module.
+/// The statement census facts several families read, on the graph context so no family names another's module.
 impl Gx<'_, '_> {
-    /// D3379 LOCKPOST: the pipelines that run after the statement's emit and never at a recheck: `drained`'s, and the post
-    /// pipelines of an unread data-modifying CTE without RETURNING (ops/modifytable/post.rs `set`).
+    /// The pipelines that run after the statement's emit and never at a recheck: `drained`'s, and the post pipelines
+    /// of an unread data-modifying CTE without RETURNING (ops/modifytable/post.rs `set`).
     pub(crate) fn after_emit(&self) -> Vec<usize> {
         let mut v = crate::rerun::epq::marks::drained(self);
         let post: PgVec<'_, usize> = crate::ops::modifytable::post::set(self).into_iter().flatten().filter(|q| !v.contains(q)).collect_in(self.mcx);
@@ -1041,13 +1008,13 @@ impl Gx<'_, '_> {
         !qs.is_empty() && qs.iter().all(|&q| crate::ops::modifytable::rowop_epq::cte_in_ir(self, q))
     }
 
-    /// D3276 (DRAINED LOCK): the statement's row locks (outside every CTE, no write of its own) beside writing CTEs that are
-    /// all rerun/epq/marks.rs `drained` (nothing reads them: they run after the statement's emit, and the lock's recheck
-    /// never runs them, as EvalPlanQual's tree holds no CteScan of them), each an INSERT or a write that rechecks in its own
-    /// IR (`cte_write_alone`), and no lock inside a CTE. The CTE's write is then a write plan beside the lock's.
-    /// D3379 INITCTE: or writing CTEs only the statement's non-CTE InitPlans read, each write an INSERT (lockrows lock_init.rs
-    /// `init_ctes`): PostgreSQL runs such a CTE when the InitPlan first reads it, and the lock's EvalPlanQual runs neither
-    /// again (EvalPlanQualStart copies their values; the InitPlan's members are `recheck_skip`).
+    /// The statement's row locks (outside every CTE, no write of its own) beside writing CTEs that are all
+    /// rerun/epq/marks.rs `drained` (they run after the statement's emit, and the lock's recheck never runs them, as
+    /// EvalPlanQual's tree holds no CteScan of them), each an INSERT or a write that rechecks in its own IR
+    /// (`cte_write_alone`), and no lock inside a CTE. The CTE's write is then a write plan beside the lock's. Or
+    /// writing CTEs only the statement's non-CTE InitPlans read, each write an INSERT (lockrows lock_init.rs
+    /// `init_ctes`): PostgreSQL runs such a CTE when the InitPlan first reads it, and the lock's EvalPlanQual runs
+    /// neither again (EvalPlanQualStart copies their values).
     pub(crate) fn lock_beside_drained(&self) -> bool {
         let gx = self;
         let ps = gx.pipelines();
@@ -1055,7 +1022,7 @@ impl Gx<'_, '_> {
         if crate::ops::modifytable::rowop::main_writes(gx) || !(0..ps.len()).any(|k| !gx.cte_write(k) && lock(k)) || (0..ps.len()).any(|k| gx.cte_write(k) && lock(k)) {
             return false;
         }
-        // D3379 LOCKPOST: or the post CTE's (post.rs: one without RETURNING, run after the emit, bound at the turn)
+        // or the post CTE's (post.rs: one without RETURNING, run after the emit, bound at the turn)
         let drained = gx.after_emit();
         let inits = crate::rerun::epq::inits::init_ctes(gx).unwrap_or_default();
         let writes: PgVec<'_, usize> = (0..ps.len()).filter(|&k| ps[k].ops.iter().any(|o| matches!(o, gravity_decompose::Op::Write(w) if w.cmd != gravity_program::Cmd::Select))).collect_in(gx.mcx);
@@ -1063,9 +1030,8 @@ impl Gx<'_, '_> {
     }
 }
 
-/// v5 errorhold (`Gx::ahead_of_rows`): pipeline `k` is graph pipeline `q` or feeds it, transitively: through the slots each
-/// consumes and its breaker source, a union's feeds and arms and a MergeAppend's children (`Gx::producers_of`).
-/// D3824: also drain/spool_admit.rs `free_write` (APART) and `still_cte`.
+/// Pipeline `k` is graph pipeline `q` or feeds it, transitively: through the slots each consumes and its breaker
+/// source, a union's feeds and arms and a MergeAppend's children (`Gx::producers_of`).
 pub(crate) fn feeds(gx: &Gx<'_, '_>, q: usize, k: usize) -> bool {
     let ps = gx.pipelines();
     let mut todo = mcx::pg_vec![in gx.mcx; q];
@@ -1083,7 +1049,6 @@ pub(crate) fn feeds(gx: &Gx<'_, '_>, q: usize, k: usize) -> bool {
     false
 }
 
-/// D1: the program's stamp of a structural proof's kind.
 fn proof_stamp(k: gravity_decompose::effects::ProofKind) -> gravity_program::ProofStamp {
     use gravity_decompose::effects::ProofKind as K;
     use gravity_program::ProofStamp as S;
