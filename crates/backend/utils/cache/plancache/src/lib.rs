@@ -65,7 +65,7 @@ mod give_back;
 mod history;
 mod stamp;
 pub use give_back::or_give_back;
-use give_back::compact_into;
+use give_back::{compact_into, compact_query_arena};
 pub use history::*;
 pub use stamp::*;
 
@@ -96,6 +96,8 @@ struct CachedPlanSource {
     rewrite_row_security: bool,
     is_complete: bool,
     is_saved: bool,
+    /// Prepared under a name: kept for the session, so its analyzed tree is copied out of the arena analysis worked in.
+    is_named: bool,
     is_valid: Tracked<bool>,
     is_oneshot: bool,
     // Dropped source whose arenas must outlive it: custom plans share
@@ -197,63 +199,6 @@ fn with_plan<R>(h: CachedPlanHandle, f: impl FnOnce(&mut CachedPlan) -> R) -> R 
 
 fn leak_ctx(name: &'static str) -> *mut MemoryContext {
     Box::into_raw(Box::new(MemoryContext::new_start_small(name)))
-}
-
-struct QueryArenaCopy {
-    query_list: &'static [Query<'static>],
-    relation_oids: &'static [Oid],
-    inval_items: &'static [(i32, u32)],
-    search_path: Option<SearchPathMatcher<'static>>,
-}
-
-// At SaveCachedPlan: analysis callers are done with the arena and no plan
-// references it (live_plans == 0).
-fn compact_query_arena(h: CachedPlanSourceHandle) -> PgResult<()> {
-    let (query_ctx, live_plans, query_list, relation_oids, inval_items) = with_source(h, |src| {
-        (src.query_ctx, src.live_plans, src.query_list, src.relation_oids, src.inval_items)
-    });
-    if live_plans != 0 || query_ctx.is_null() {
-        return Ok(());
-    }
-    let matcher = with_source(h, |src| src.search_path.take());
-    let copied = compact_into(query_ctx, "CachedPlanQuery", |m| {
-        let mut v: PgVec<'static, Query<'static>> = PgVec::new_in(m);
-        v.try_reserve_exact(query_list.len()).map_err(|_| m.oom(query_list.len()))?;
-        for q in query_list {
-            v.push(copyfuncs::copy_query(m, q)?);
-        }
-        Ok(QueryArenaCopy {
-            query_list: mcx::vec_borrow_in(m, v)?,
-            relation_oids: mcx::slice_borrow_in(m, relation_oids)?,
-            inval_items: mcx::slice_borrow_in(m, inval_items)?,
-            search_path: match matcher.as_ref() {
-                Some(sp) => Some(catalog_namespace::CopySearchPathMatcher(m, sp)?),
-                None => None,
-            },
-        })
-    });
-    match copied {
-        Ok(Some((compacted, c))) => {
-            drop(matcher);
-            with_source(h, |src| {
-                src.query_ctx = compacted;
-                src.query_list = c.query_list;
-                src.relation_oids = c.relation_oids;
-                src.inval_items = c.inval_items;
-                src.search_path = c.search_path;
-            });
-            reclaim_ctx(query_ctx);
-            Ok(())
-        }
-        Ok(None) => {
-            with_source(h, |src| src.search_path = matcher);
-            Ok(())
-        }
-        Err(e) => {
-            with_source(h, |src| src.search_path = matcher);
-            Err(e)
-        }
-    }
 }
 
 fn ctx_ref<'a>(ctx: *mut MemoryContext) -> &'a MemoryContext {
@@ -480,6 +425,7 @@ fn create_cached_plan_flags(
             rewrite_row_security: false,
             is_complete: false,
             is_saved: false,
+            is_named: false,
             is_valid: Tracked(false),
             is_oneshot: false,
             dead: false,
@@ -598,6 +544,12 @@ pub fn SaveCachedPlan(h: CachedPlanSourceHandle) -> PgResult<()> {
         pc.saved_plan_list.push(h);
     });
     Ok(())
+}
+
+/// SaveCachedPlan for a statement prepared under a name, which the session keeps until DEALLOCATE.
+pub fn SaveNamedCachedPlan(h: CachedPlanSourceHandle) -> PgResult<()> {
+    with_source(h, |src| src.is_named = true);
+    SaveCachedPlan(h)
 }
 
 pub fn DropCachedPlan(h: CachedPlanSourceHandle) {
@@ -1136,6 +1088,9 @@ fn RevalidateCachedQuery(
     if let Some(ctx) = nested {
         reclaim_ctx(ctx);
     }
+    if with_source(h, |src| src.is_named) {
+        compact_query_arena(h)?;
+    }
     Ok(())
 }
 
@@ -1312,7 +1267,7 @@ fn BuildCachedPlan(
         }
         mcx::vec_borrow_in(m, v)
     };
-    let compacted = or_give_back(|| compact_into(plan_ctx, "CachedPlan", copy_stmts), || reclaim_ctx(plan_ctx));
+    let compacted = or_give_back(|| compact_into(plan_ctx, "CachedPlan", false, copy_stmts), || reclaim_ctx(plan_ctx));
     let (plan_ctx, stmt_list) = match compacted {
         Ok(Some((compacted, list))) => {
             ctx_ref(compacted).set_ident(Some(ident_prefix(query_string)));

@@ -133,7 +133,7 @@ pub(crate) fn install() {
     PLAN_CACHE_MODE_VAR.with(|c| c.set(guc_tables::consts::PLAN_CACHE_MODE_AUTO));
 }
 
-fn test_mcx() -> mcx::Mcx<'static> {
+pub(crate) fn test_mcx() -> mcx::Mcx<'static> {
     Box::leak(Box::new(MemoryContext::new("plancache-test"))).mcx()
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn push_snapshot() {
     snapmgr::PushActiveSnapshot(&snap).unwrap();
 }
 
-fn select_raw(mcx: mcx::Mcx<'static>) -> RawStmt<'static> {
+pub(crate) fn select_raw(mcx: mcx::Mcx<'static>) -> RawStmt<'static> {
     RawStmt {
         stmt: Some(Node::mk(mcx, SelectStmt::default()).unwrap()),
         stmt_location: 0,
@@ -154,7 +154,7 @@ fn select_raw(mcx: mcx::Mcx<'static>) -> RawStmt<'static> {
     }
 }
 
-fn select_query<'m>(mcx: mcx::Mcx<'m>, with_rel: bool) -> Query<'m> {
+pub(crate) fn select_query<'m>(mcx: mcx::Mcx<'m>, with_rel: bool) -> Query<'m> {
     let konst = Node::mk(
         mcx,
         Const {

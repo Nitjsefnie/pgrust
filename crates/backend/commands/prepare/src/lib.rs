@@ -406,7 +406,7 @@ pub fn StorePreparedStatement(
         (*e).from_sql = from_sql;
         (*e).prepare_time = cur_ts;
     }
-    plancache::SaveCachedPlan(plansource)
+    plancache::SaveNamedCachedPlan(plansource)
 }
 
 #[cold]
