@@ -54,6 +54,11 @@ fn in_sscanf_quirks_match_c() {
         macaddr_in("0x08:0x00:0x2b:0x01:0x02:0x03", None).unwrap(),
         CANON
     );
+    // a bare "0x" is a whole zero
+    for (s, want) in [("08:00:2b:01:0x:03", "08:00:2b:01:00:03"), ("0x002b010203", "00:00:2b:01:02:03")] {
+        assert_eq!(macaddr_in(s, None).unwrap(), macaddr_in(want, None).unwrap(), "{s}");
+    }
+    assert!(macaddr_in("08:00:2b:01:02:0xz", None).is_err());
     let err = macaddr_in("1ff:00:00:00:00:00", None).unwrap_err();
     assert_eq!(err.sqlstate(), ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE);
     assert_eq!(

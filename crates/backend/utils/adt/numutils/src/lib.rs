@@ -396,20 +396,17 @@ fn uintin_subr(b: &[u8], is_u32: bool, endloc: bool) -> Result<(u64, &[u8]), Num
         i += 1;
     }
 
-    // Base 0: 0x/0X is hex only when a hex digit follows (a bare "0x"
-    // backtracks: the 0 parses, endptr lands on the 'x'); a bare leading 0 is
-    // octal and is itself the first digit; otherwise decimal.
+    // Base 0: 0x is hex and 0b binary (glibc 2.38) only when a digit follows (a bare "0x" backtracks: endptr lands on
+    // the 'x'); a bare leading 0 is octal and is itself the first digit; otherwise decimal.
+    let digit = |base: u64| b.get(i + 2).copied().and_then(hexval).is_some_and(|v| v < base);
     let (base, digit_start) = match (b.get(i).copied(), b.get(i + 1).copied()) {
-        (Some(b'0'), Some(b'x' | b'X'))
-            if b.get(i + 2).copied().is_some_and(|c| hexval(c).is_some()) =>
-        {
-            i += 2;
-            (16u64, i)
-        }
+        (Some(b'0'), Some(b'x' | b'X')) if digit(16) => (16u64, i + 2),
+        (Some(b'0'), Some(b'b' | b'B')) if digit(2) => (2u64, i + 2),
         (Some(b'0'), _) => (8u64, i),
         _ => (10u64, i),
     };
 
+    i = digit_start;
     let mut cvt = 0u64;
     while i < len {
         let d = match b[i] {

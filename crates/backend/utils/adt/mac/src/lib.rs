@@ -138,8 +138,7 @@ impl<'a> Scanner<'a> {
                 self.pos += 1;
                 consumed += 1;
                 if consumed >= max || !self.peek().is_some_and(|b| b.is_ascii_hexdigit()) {
-                    // glibc keeps the leading '0' as the result, 'x' unread.
-                    self.pos -= 1;
+                    // glibc takes a bare "0x" as 0, the 'x' read.
                     return Some(0);
                 }
                 let mut value: u64 = 0;

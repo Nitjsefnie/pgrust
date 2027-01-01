@@ -159,6 +159,11 @@ fn unsigned_subr_strtoul_base0() {
     assert_eq!(uint32in_subr("0x", true, "oid", None).unwrap(), (0, "x"));
     assert!(uint32in_subr("0x", false, "oid", None).is_err());
     assert!(uint32in_subr("0o17", false, "oid", None).is_err());
+    assert_eq!(uint32in_subr("0b10", false, "xid", None).unwrap(), (2, ""));
+    assert_eq!(uint32in_subr("0b102", true, "oid", None).unwrap(), (2, "2"));
+    assert_eq!(uint64in_subr("-0B1", false, "xid8", None).unwrap(), (u64::MAX, ""));
+    assert!(uint32in_subr("0b", false, "xid", None).is_err());
+    assert!(uint32in_subr("0b2", false, "xid", None).is_err());
     assert!(uint32in_subr("08", false, "oid", None).is_err());
     assert!(uint32in_subr("4294967296", false, "oid", None).is_err());
     assert!(uint64in_subr("18446744073709551616", false, "xid8", None).is_err());
