@@ -6,6 +6,7 @@ setup
   create function ew(q text, batched bool default false) returns setof text language plpgsql as $$
   declare l text;
   begin
+    perform count(*) from ew_t; -- sets the hint bits: after a checkpoint, setting them is logged
     for l in execute 'explain (analyze, wal, costs off, timing off, summary off, buffers off) ' || q loop
       l := regexp_replace(l, ' (fpi|bytes|buffers full)=\d+', '', 'g');
       -- rows written together share a record
