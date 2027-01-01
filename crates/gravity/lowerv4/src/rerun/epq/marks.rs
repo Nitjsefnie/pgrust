@@ -104,7 +104,7 @@ pub fn sites<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark], ta
 pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark], target: &dyn Fn(u32) -> bool, inners: bool) -> Marks<'g> {
     let gx = px.gx;
     let mcx = px.mcx();
-    crate::rerun::epq::sub_lock::runner_check(gx, k, node); // lockrows SUBLOCK: the recheck node never locks again (D604)
+    crate::rerun::epq::sub_lock::runner_check(gx, k, node); // the recheck node never locks again
     // no product: the recheck substitutes the pipeline's own sites; a nest inner's marked row is stored at its RowOf
     // site, and a MERGE's own COPY row is the one row the recheck enters with (`copy_pos`)
     let others: PgVec<'_, &RowMark> = marks.iter().filter(|m| !m.parent && !target(m.rti)).collect_in(mcx);
@@ -225,7 +225,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
             let (q, pos, up) = copy_pos(px, k, node, m, write, inners, &copies);
             entry_own |= q == k;
             made.push_in(q);
-            made.extend_in(up.iter().copied()); // D732-rest: never rerun (recheck_skip)
+            made.extend_in(up.iter().copied()); // never rerun (recheck_skip)
             skip.extend_in(up);
             out.push_in(pos);
             kin.push_in(false);
@@ -272,7 +272,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
             shape(node, crate::admit::refusal::READS_PRODUCT);
         }
         if sample_of(&pq.source, m) {
-            fires::fire("epq.sample_ref"); // shapecheck fire signal (D3278 SAMPLE): a recheck substitutes a mark's row in a TABLESAMPLE scan
+            fires::fire("epq.sample_ref"); // a recheck substitutes a mark's row in a TABLESAMPLE scan
         }
         made.push_in(q);
         // a NULL ctid gives no row whichever pipeline's outer join null-extended it, a producer's LEFT join too
@@ -295,7 +295,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
     // a SubPlan's materialized rows rerun, as EvalPlanQual runs the subplan again
     let subs: PgVec<'_, usize> = (0..gx.pipelines().len()).filter(|&q| q != k && !made.contains(&q) && !init.contains(&q) && sub_producer(gx, k, q, marks, target)).collect_in(mcx);
     if !subs.is_empty() {
-        fires::fire("epq.subplan_rerun"); // shapecheck fire signal (D3278 SUBPLAN): a SubPlan's producer in the recheck's rerun set
+        fires::fire("epq.subplan_rerun"); // a SubPlan's producer in the recheck's rerun set
     }
     made.extend_in(subs);
     // a producer over a Result with no child reruns at a write's recheck, as EvalPlanQual evaluates it again; only one
@@ -304,7 +304,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
         let reads = |r: usize, q: usize, s: u8| gx.pipelines()[r].desc.consumes.contains(&s) && gx.life_of(r, s).is_some_and(|l| l.0 as usize == q);
         let consts: PgVec<'_, usize> = (0..gx.pipelines().len()).filter(|&q| q != k && !made.contains(&q) && !init.contains(&q) && const_producer(gx, q) && gx.pipelines()[q].desc.produces().is_some_and(|s| made.iter().copied().chain([k]).any(|r| reads(r, q, s)))).collect_in(mcx);
         if !consts.is_empty() {
-            fires::fire("epq.const_build"); // shapecheck fire signal (D3418 CONST-BUILD): a recheck reruns a Result's producer
+            fires::fire("epq.const_build"); // a recheck reruns a Result's producer
         }
         made.extend_in(consts);
     }
@@ -357,7 +357,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
     let lock_union = lock && union_of(k) && !feeds_made(&made[..], k);
     let drained = drained(gx);
     if !drained.is_empty() {
-        fires::fire("epq.drained_cte"); // shapecheck fire signal (D3278 DRAINED): a recheck beside an unread writing CTE's pipelines
+        fires::fire("epq.drained_cte"); // a recheck beside an unread writing CTE's pipelines
     }
     // a correlated SubPlan's rerun set whose step a rerun producer holds: a lock's, or a moving UPDATE's
     let moving = write && wd.is_some_and(moves);
@@ -367,7 +367,7 @@ pub fn sites_in<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, marks: &[RowMark],
     // or the set a hashed SubPlan step there probes, rebuilt or probed as built
     let hashed = if lock { hashed_sets(gx, k, &made[..], &skip[..]) } else if write { kept_sets(gx, k, &made[..], &skip[..]) } else { PgVec::new_in(mcx) };
     if subset.iter().any(|q| !made.contains(q) && !init.contains(q)) {
-        fires::fire("epq.sub_set"); // shapecheck fire signal (D3379 SUBSET): a lock's recheck reruns a producer's SubPlan step over its set
+        fires::fire("epq.sub_set"); // a lock's recheck reruns a producer's SubPlan step over its set
     }
     // the post pipelines run after the emit
     let after = gx.after_emit();
@@ -769,7 +769,7 @@ fn copy_pos<'g>(px: &mut Px<'g, '_>, k: usize, node: i32, m: &RowMark, write: bo
         shape(node, crate::admit::refusal::READS_PRODUCT);
     }
     if crate::rerun::epq::copy_row::read_elsewhere(gx, q, at, &quiet[..], &[]) && !through {
-        fires::fire("epq.copy_twice"); // shapecheck fire signal (D3278 CTE TWICE): another copy entry reads this mark's producers below its boundary
+        fires::fire("epq.copy_twice"); // another copy entry reads this mark's producers below its boundary
     }
     // made here, before its source (copy_row::entry and values/lower.rs reuse it there)
     if own && px.ext::<CopySites>(Face::End).is_none_or(|c| c.0.iter().all(|e| e.0 != m.rti)) {
@@ -831,7 +831,7 @@ fn own_pos(px: &mut Px<'_, '_>, k: usize, node: i32, m: &RowMark) -> MarkPos {
         shape(node, crate::admit::refusal::READS_PRODUCT);
     }
     if sample_of(&px.gx.pipelines()[k].source, m) {
-        fires::fire("epq.sample_ref"); // shapecheck fire signal (D3278 SAMPLE): a recheck substitutes a mark's row in a TABLESAMPLE scan
+        fires::fire("epq.sample_ref"); // a recheck substitutes a mark's row in a TABLESAMPLE scan
     }
     let mut d = SiteDesc::row_of(px.arena, DRAFT_OF, m.relid);
     d.index = k as u32;

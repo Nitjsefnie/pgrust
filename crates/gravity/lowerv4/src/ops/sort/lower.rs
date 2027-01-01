@@ -77,7 +77,7 @@ impl StepMech for Pass {
 }
 
 fn make_step<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, j: usize) -> PgBox<'g, dyn StepMech + 'g> {
-    crate::ops::sort::sort_noproc::checked(px.gx, k); // W8-EQUIVCLASS-SORTOP: a key PG cannot begin, outside a root merge's inner
+    crate::ops::sort::sort_noproc::checked(px.gx, k); // a key PG cannot begin, outside a root merge's inner
     // form G: the sort orders the records of the group it drains, so its run holds no rows (runs.topk_groups)
     if !run_holds_rows(px.gx, k) {
         crate::mechs_used::declined(crate::admit::refusal::Variant::Kind(KindId::RunsSort)); // MECHCORPUS: the node is another kind's form
@@ -113,7 +113,7 @@ pub(crate) struct RunEnd {
 }
 
 fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
-    let (p, node) = crate::ops::sort::sort_raise::checked(px.gx, k); // D1292: a raising Sort outside the served scope refuses
+    let (p, node) = crate::ops::sort::sort_raise::checked(px.gx, k); // a raising Sort outside the served scope refuses
     // a SQL / PL comparator over a hash join PostgreSQL may run in batches, unless it certainly holds it in one
     if crate::effects::visible::rep::user_batches(px.gx, k) && !crate::ops::shared::one_batch::served(px, k) {
         shape(node, crate::rep::keylane::USER_BATCHES);
@@ -125,7 +125,7 @@ fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g
     let (sd, cols) = sort_of(px, k);
     if sd.presorted > 0 {
         crate::mechs_used::declined(crate::admit::refusal::Variant::Kind(KindId::RunsSort)); // MECHCORPUS: the node is another kind's form
-        return (kind_impl::<EndMaker>(&node, KindId::RunsIncremental).0)(px, k); // I-C (D479): runs/incremental.rs
+        return (kind_impl::<EndMaker>(&node, KindId::RunsIncremental).0)(px, k); // runs/incremental.rs
     }
     // a CompareFn key over another breaker's rows under a SQL / PL comparator: the rows arrive in that breaker's
     // order, not PostgreSQL's (a hashed group's, ties of a sort's), unless they arrive from a feeding sort that keeps
@@ -157,7 +157,7 @@ fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g
     if let (true, Some(br), true) = (end.resident, breaker_of(&p.desc), union_arm.is_none_or(|i| i == 0)) {
         res::declare(px, k, br.slot, (!end.shape.var()).then_some((end.shape.spec, 2 * end.shape.keys.len() as u16)));
     }
-    crate::ops::sort::sort_raise::wrap(px.gx, k, mcx::pg_box_dyn!(px.mcx(), end => dyn EndMech + 'g)) // D1292: PG's 42P22 at the Sort's start
+    crate::ops::sort::sort_raise::wrap(px.gx, k, mcx::pg_box_dyn!(px.mcx(), end => dyn EndMech + 'g)) // PG's 42P22 at the Sort's start
 }
 
 /// Whether pipeline `k` ends in a row sort or a row top that takes section ends when its source is a wide keyed group
@@ -207,7 +207,7 @@ impl RunEnd {
         super::numbers::hold(px, k, &shape);
         let Arm { keylane, natural, resident, .. } = arm;
         let keylane = keylane && !exact && shape.keys.len() == keys.len(); // lane_key judged the first key, which a Const key drops
-        let w_run = px.frame_word(WordKey::Open { face: Face::Runs, k, j: u64::MAX, i: runs_word::END_RUN }) as i32 * 8; // D482
+        let w_run = px.frame_word(WordKey::Open { face: Face::Runs, k, j: u64::MAX, i: runs_word::END_RUN }) as i32 * 8;
         RunEnd { shape, node, finishing, keylane, natural, resident, w_run, held: Vec::new(), key_word: KeyWord::Sort }
     }
 
@@ -504,7 +504,7 @@ fn make_emit<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech 
     };
     // a held Incremental Sort's reader reads on the leader, never co-split
     let held = crate::ops::sort::inc_held::reader(px.gx, producer) == Some(k);
-    let cosplit = if held { None } else { crate::face::cosplit::declare(px, k, producer, &shape) }; // D3190: a co-split merge join's outer
+    let cosplit = if held { None } else { crate::face::cosplit::declare(px, k, producer, &shape) }; // a co-split merge join's outer
     // a parted window's fill reads its claim's K-cut part of the run as a co-split outer reads its range
     let rows = if held || cosplit.is_some() { None } else { crate::face::partfill::rows_form(px, k, producer, &shape) };
     let cut = rows.map(|(_, table)| (crate::face::partfill::object_word(px, k), table));
@@ -513,7 +513,7 @@ fn make_emit<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech 
     if held {
         emit.held = crate::ops::sort::inc_held::read(px, k, producer, emit.at.map(|(i, ..)| i));
     }
-    crate::ops::sort::sort_raise::wrap_emit(px.gx, k, mcx::pg_box_dyn!(px.mcx(), emit => dyn SourceMech + 'g)) // D1292: an empty producer's raise
+    crate::ops::sort::sort_raise::wrap_emit(px.gx, k, mcx::pg_box_dyn!(px.mcx(), emit => dyn SourceMech + 'g)) // an empty producer's raise
 }
 
 /// `make_emit` over explicit keys: pipeline `k` reads the run of `keys` over `cols`.
@@ -591,7 +591,7 @@ impl RunEmit {
             (Some((i, ..)), Some(c)) => (res::host(b, "sort_cosplit_begin", &[Type::Ptr, Type::Ptr, Type::I64, Type::Ptr], Type::I64, gravity_abi::host_words!(se::sort_cosplit_begin(ctx, tbl, k, ctab))), mcx::pg_vec![in env.mcx; b.iconst(Type::I64, i as i64), cosplit_table(b, env, c)]),
             (Some((i, s, _)), None) => (res::host(b, "sort_begin_at", &[Type::Ptr, Type::Ptr, Type::I64, Type::I64], Type::I64, gravity_abi::host_words!(k::sort_begin_at(ctx, tbl, k, slot))), mcx::pg_vec![in env.mcx; b.iconst(Type::I64, i as i64), b.iconst(Type::I64, s as i64)]),
         };
-        let saved = keep.then(|| b.load(Type::I64, env.ctx, hdr::RESUME as i32)).or_else(|| matches!(self.at, Some((.., true))).then(|| b.load(Type::I64, env.ctx, hdr::RESUME as i32))); // D1339 row B: the owner's resume word kept
+        let saved = keep.then(|| b.load(Type::I64, env.ctx, hdr::RESUME as i32)).or_else(|| matches!(self.at, Some((.., true))).then(|| b.load(Type::I64, env.ctx, hdr::RESUME as i32))); // the owner's resume word kept
         let none = b.iconst(Type::I64, RESUME_NONE);
         b.store(env.ctx, hdr::RESUME as i32, none);
         let mode = b.call_host(h, &mcx::concat_in(&[&[env.ctx, tbl][..], &at[..]], env.mcx), Some(Type::I64)).expect("sort_begin returns the mode");
@@ -689,7 +689,7 @@ impl RunEmit {
         let tbl = self.shape.table(b);
         self.reader.set(Some(Reader { tbl, mode }));
         let far = { let w = b.iconst(Type::I64, WINDOW); b.int_bin(IntBinOp::Add, cursor, w) };
-        let end = { let past = b.icmp(IntCond::Sgt, far, total); b.select(past, total, far) }; // D463: exactly its rows
+        let end = { let past = b.icmp(IntCond::Sgt, far, total); b.select(past, total, far) }; // exactly its rows
         Win { cursor, end, facts: WinConds::default() }
     }
 }

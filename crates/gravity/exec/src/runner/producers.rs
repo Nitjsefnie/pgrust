@@ -41,7 +41,7 @@ impl Producers {
         // the cache at no claim, so a part it kept would stay in use while other statements fill the cache past its
         // budget
         plan.resolved.set_part_release_at(Some(0));
-        plan.resolved.cells_from(&a.registry); // D300: this execution's verdict cells for the sources
+        plan.resolved.cells_from(&a.registry); // this execution's verdict cells for the sources
         let mut p = Box::new(Producers { held: memledger::Charge::NONE, plan, lease, salt: recipe_salt(a), width }); // alloc: Exec charged p.held
         if let Some((o, release)) = gravity_driver::stmt_context() {
             // the block is allocated (on this thread): its bytes move to the owner now
@@ -114,7 +114,7 @@ impl Producers {
             let _frame = gravity_parallel::publish(&self.plan, &mut leader);
             while exec.state() != gravity_driver::ExecState::Done && !gravity_driver::is_emit(&program, exec.next_pipeline()) {
                 let p = exec.next_pipeline();
-                gravity_driver::entry::post_turn(exec, binding, p).map_err(glue::pg_error)?; // D2772 POST (driver entry/post.rs)
+                gravity_driver::entry::post_turn(exec, binding, p).map_err(glue::pg_error)?; // driver entry/post.rs
                 debug_assert!(program.producers_of(p).all(|q| q < p), "pipeline {p} before its producers");
                 // a lazy build runs only when its outer-first probe's first row reaches it (`build_wait`)
                 if entry.skip_lazy(exec).map_err(glue::pg_error)? {
@@ -356,7 +356,7 @@ impl<'b> Leader<'_, 'b> {
                 entry.run_nested(exec, binding, members, &mut run)
             }
             Nested::Rerun => {
-                plan.reopen(members)?; // D2289: per-open state reset first
+                plan.reopen(members)?; // per-open state reset first
                 entry.rerun_nested(exec, binding, members, &mut run)
             }
             Nested::Refill => {
@@ -442,7 +442,7 @@ fn run_producer_now(entry: &mut gravity_driver::Entry, exec: &mut Exec, binding:
                 Ok(Step::Done) => break Ok(()),
                 Ok(Step::Suspended { .. }) => call = Call::resume(out_rows),
                 // the recheck's borrow ends with it
-                Ok(Step::Recheck { site }) if crate::rerun::epq::recheck_leader(entry, exec, binding, super::raw::registry(derive), None, site, None)? => call = Call::resume(out_rows), // D610
+                Ok(Step::Recheck { site }) if crate::rerun::epq::recheck_leader(entry, exec, binding, super::raw::registry(derive), None, site, None)? => call = Call::resume(out_rows),
                 Ok(Step::Recheck { site }) => return Err(gravity_driver::Error::Recheck(site)),
                 // a site-less producer stopped for its lazy build: the build runs, the call resumes at its row
                 Ok(Step::BuildWait { pipeline }) => match build_wait(entry, exec, binding, derive, pool, plan, program, pipeline) {

@@ -1,7 +1,6 @@
 use gravity_abi::{word, PtrWord, Word};
 use crate::host_abi::*;
 
-
 /// The claim state the IR reads by offset.
 #[repr(C)]
 pub struct AggState {
@@ -157,7 +156,7 @@ crate::contract::host! {
         let first = t1_bytes(groups, rec);
         let t = T1::at_laid(own, &*layout, pbits, first, first, SHARE, reserve, laid) as *mut T1;
         if floor && (*t).flags & gravity_abi::breaker::T1_RESERVED != 0 {
-            (*t).flags |= gravity_abi::breaker::T1_FLOOR; // D2894: its pool commits before it compacts
+            (*t).flags |= gravity_abi::breaker::T1_FLOOR; // its pool commits before it compacts
         }
         T1::hold_pool(t, gravity_abi::breaker::T1_FOLD_FIRST);
         // the hold is the claim's, not the region's: a pipeline without the hold word drops it
@@ -591,7 +590,6 @@ crate::contract::host! {
     }
 }
 
-
 /// `agg_cascade`'s descriptor (lowerv4 ops/agg/cascade.rs lays it on the stack): the header words, `2 * nparents`
 /// words (each candidate parent's consumed region and the tag word its records carry), the key words' AND masks and OR
 /// masks (`nkeys` each: the set's own tag; a NULL key's image words 0 and its flag set), then `nreps` slot indexes (a
@@ -688,7 +686,6 @@ crate::contract::host! {
         }
     }
 }
-
 
 /// The two-pass first pass's claim state (`agg_block` is its block): the bare T1's `AggState`, the floor's bound, the
 /// IR's append count since the last `agg_block`, which has to lie inside the struct, and the floor's words in the

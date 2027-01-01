@@ -38,8 +38,7 @@ pub unsafe fn open_words(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize,
 /// `open_words` over run stream `stream` (`slot + 1`; 0 the pipeline's own) laid in memory the caller owns (`home`,
 /// `usable` bytes), for a pipeline that merges one slot's runs while producing another's. The caller declares
 /// `SPILL_RUN_BASE home` before this and before every `drain_words`, so the fills land in `home`.
-/// # Safety
-/// as `open`, over `home`.
+/// # Safety — as `open`, over `home`.
 pub unsafe fn open_words_in(ctx: *mut Ctx, home: *mut u8, usable: usize, rec: usize, nkey: u16, stream: u64) -> Result<bool, i64> {
     open_by(ctx, home, usable, rec, nkey, true, stream, Cmp::of(&|a, b| cmp_words(nkey as usize, a, b)))
 }
@@ -58,14 +57,12 @@ pub unsafe fn open_by(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nk
 /// `open_by` over variable-length records: `rec` is the fixed head every record has, the record's total length
 /// (8-rounded) is the `u32` at `rec_off` inside it; a record longer than a run's buffer grows that buffer past the
 /// region (`grow`).
-/// # Safety
-/// as `open`.
+/// # Safety — as `open`.
 pub unsafe fn open_var_by(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, rec_off: u16, cmp: Cmp<'_>) -> Result<bool, i64> {
     open_impl(ctx, own, usable, rec, 0, true, 0, Some(rec_off), cmp)
 }
 /// `open_var_by` over run stream `stream` (`slot + 1`; 0 the pipeline's own).
-/// # Safety
-/// as `open`.
+/// # Safety — as `open`.
 pub unsafe fn open_var_in(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, rec_off: u16, stream: u64, cmp: Cmp<'_>) -> Result<bool, i64> {
     open_impl(ctx, own, usable, rec, 0, true, stream, Some(rec_off), cmp)
 }
@@ -103,8 +100,7 @@ unsafe fn open_impl(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey
 /// A co-split claim's merge over `nruns` runs whose readers `open(r)` opens (each outer run's slice,
 /// `SPILL_RUN_SLICE`) in one merge: no pass (the caller sized `usable` for every run's least buffer, else
 /// `UNSUPPORTED_SCRATCH`); `Ok(false)` without runs.
-/// # Safety
-/// as `open`, over `own`.
+/// # Safety — as `open`, over `own`.
 pub unsafe fn open_slices(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey: u16, var: Option<u16>, nruns: usize, open: &dyn Fn(usize) -> i64, cmp: Cmp<'_>) -> Result<bool, i64> {
     if nruns == 0 {
         return Ok(false);
@@ -153,8 +149,7 @@ pub(super) unsafe fn merge_passes(ctx: *mut Ctx, own: *mut u8, usable: usize, re
 /// access: a merge join's inner, which restores its mark), in passes of at most the region's fan-in over `own`'s
 /// `usable` bytes, each pass's groups as even as the fan-in leaves them: the run's token (`SPILL_RUN_OPEN`'s), `None`
 /// without runs. A lone put run is read as put (token 0: no pass).
-/// # Safety
-/// as `open`.
+/// # Safety — as `open`.
 #[cold]
 pub(crate) unsafe fn merge_to_one(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, stream: u64, var: Option<u16>, cmp: Cmp<'_>) -> Result<Option<u32>, i64> {
     let nruns = spill(ctx, SPILL_RUNS, stream as i64);
@@ -392,7 +387,7 @@ unsafe fn advance(ctx: *mut Ctx, own: *mut u8, m: &mut RunMerge, cmp: Cmp<'_>) -
     let c = &mut *curs.add(r as usize);
     let n = rec_len(m, at(own, c, c.pos));
     if n == 0 {
-        return Err(unsupported(UNSUPPORTED_SCRATCH)); // D2217: a corrupt run that never advances
+        return Err(unsupported(UNSUPPORTED_SCRATCH)); // a corrupt run that never advances
     }
     c.pos += n as u32;
     let alive = head_ready(m, own, c) || fill(ctx, own, m, c)?;

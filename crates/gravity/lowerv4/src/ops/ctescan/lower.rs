@@ -528,9 +528,9 @@ fn object<'g>(px: &mut Px<'g, '_>, k: usize, node: i32) -> (Rec<'g>, Option<PgVe
     // the census of the forms every other CTE took; the road's own fill fired `lower.cte.wholefill`
     if crate::ops::ctescan::wholefill::road_on(px) && !(fill && wholefill_only(px, k)) {
         fires::fire(match (fill, producers.is_some()) {
-            (true, _) => "lower.cte.wholefill.d3040", // shapecheck fire signal (D3336 A2 (iii)): D3040's own fill
-            (false, true) => "lower.cte.wholefill.no.ahead", // shapecheck fire signal (D3336 A2 (iii)): producers ahead, the CTE pulled
-            (false, false) => "lower.cte.wholefill.no.pulled", // shapecheck fire signal (D3336 A2 (iii)): the whole plan pulled
+            (true, _) => "lower.cte.wholefill.d3040",
+            (false, true) => "lower.cte.wholefill.no.ahead", // producers ahead, the CTE pulled
+            (false, false) => "lower.cte.wholefill.no.pulled", // the whole plan pulled
         });
     }
     // PostgreSQL 18.6 CteScanNext: the statement's first ExecProcNode reaches this CteScan first and pulls the CTE
@@ -879,7 +879,7 @@ fn batches(gx: &Gx<'_, '_>, k: usize, i: &InitPlan<'_>) -> Option<Licence> {
     let e = Effects::of_init_plan(i);
     let acts = e.acts || drains(gx, k) || feeds(gx, k, |op| matches!(op, Op::Lock(_)));
     let l = licence(Effects { acts, ..e }, Departure::Ahead).ok()?;
-    fires::fire("lower.cte.batch"); // shapecheck fire signal (D3256): a pulled CTE takes WINDOW rows a pull
+    fires::fire("lower.cte.batch"); // a pulled CTE takes WINDOW rows a pull
     Some(l)
 }
 
@@ -934,12 +934,12 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
     let sorts = chunks.is_some() && !claimable(gx, k);
     if sorts {
         px.wide.push_in(k);
-        fires::fire("lower.cte.wholefill.sort"); // shapecheck fire signal (D3336 A2 (iii)): a CTE reader's sort filled by record claims
+        fires::fire("lower.cte.wholefill.sort"); // a CTE reader's sort filled by record claims
     }
     if chunks.is_some() {
         let (rh, _) = rec.words();
         px.declare_proto(Proto::new(ProtoKind::SpoolChunks, k as u16).peer(q as u16).words(rh, 1));
-        fires::fire("lower.cte.claims"); // shapecheck fire signal (D3256): a CTE reader reads its sealed store by record claims
+        fires::fire("lower.cte.claims"); // a CTE reader reads its sealed store by record claims
         fires::fire("cte.claims"); // the road's own name, apart from cte.batch's in this file
     }
     let rows = gx.pipelines()[q].desc.predicted_rows;
