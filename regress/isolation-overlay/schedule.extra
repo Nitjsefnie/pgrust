@@ -644,3 +644,4 @@ test: fk-empty
 test: kept-form
 test: trigger-before-insert-row
 test: cte-writes-apart
+test: limit-reads-no-further

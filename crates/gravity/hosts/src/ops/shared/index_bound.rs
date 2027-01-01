@@ -12,8 +12,8 @@ use types_nodes::plannodes::PlannedStmt;
 /// so a row read ahead is a heap visit and a SIREAD lock it never takes. From the node up: a Limit with constant counts
 /// bounds the walk by OFFSET + LIMIT when every node between hands up at most one row per row of the walk (PostgreSQL
 /// then reads at least that many); a Sort, a Hash or a plain / hashed Agg between reads the whole input, and any other
-/// consumer (a join, a parameter count, a subplan's caller) leaves the windows as they were (`None`). A single-match nest
-/// loop's index inner reads one row per window (`Some(0)`, `single_match_inner`).
+/// consumer (a join that may match a row twice, a parameter count, a subplan's caller) leaves the windows as they were
+/// (`None`). A single-match nest loop's index inner reads one row per window (`Some(0)`, `single_match_inner`).
 pub fn limit_budget<'p>(pstmt: &PlannedStmt<'p>, id: i32) -> Option<u64> {
     let (up, _) = path_up(pstmt, id)?;
     if single_match_inner(&up) {
@@ -21,7 +21,8 @@ pub fn limit_budget<'p>(pstmt: &PlannedStmt<'p>, id: i32) -> Option<u64> {
     }
     let (mut budget, mut one_per_row) = (None, true);
     // bounded("other: one plan node per pass on the path from the walk up to the plan's root, at plan time; the plan's depth bounds them")
-    for n in up.iter().rev().skip(1) {
+    for w in up.windows(2).rev() {
+        let (n, below) = (&w[0], w[1]);
         if breaks(*n) {
             return None;
         }
@@ -33,7 +34,7 @@ pub fn limit_budget<'p>(pstmt: &PlannedStmt<'p>, id: i32) -> Option<u64> {
                 _ => continue,
             };
             budget = Some(budget.map_or(rows, |b: u64| b.min(rows)));
-        } else if !row_for_row(*n) {
+        } else if !row_for_row(*n, below) {
             one_per_row = false;
         }
     }
@@ -60,9 +61,19 @@ fn breaks(n: Node<'_>) -> bool {
     n.as_sort().is_some() || n.as_hash().is_some() || n.as_agg().is_some_and(|a| a.aggstrategy == AGG_PLAIN || a.aggstrategy == AGG_HASHED)
 }
 
-/// A node that hands up at most one row per row of its input (`limit_budget`'s one-row-per-row path).
-fn row_for_row(n: Node<'_>) -> bool {
-    n.as_result().is_some() || n.as_subquery_scan().is_some() || n.as_unique().is_some() || n.as_material().is_some() || n.as_incremental_sort().is_some() || n.as_window_agg().is_some() || n.as_gather().is_some() || n.as_gather_merge().is_some() || n.as_append().is_some() || n.as_merge_append().is_some()
+/// A node that hands up at most one row per row of its input `below` (`limit_budget`'s one-row-per-row path).
+fn row_for_row(n: Node<'_>, below: Node<'_>) -> bool {
+    one_match(n, below) || n.as_lock_rows().is_some() || n.as_result().is_some() || n.as_subquery_scan().is_some() || n.as_unique().is_some() || n.as_material().is_some() || n.as_incremental_sort().is_some() || n.as_window_agg().is_some() || n.as_gather().is_some() || n.as_gather_merge().is_some() || n.as_append().is_some() || n.as_merge_append().is_some()
+}
+
+/// A join whose outer side is `below` and that hands up at most one row per outer row: a SEMI or ANTI join, or an INNER or
+/// LEFT one whose inner side is unique for the join's keys. A RIGHT or FULL join adds the inner side's unmatched rows.
+fn one_match(n: Node<'_>, below: Node<'_>) -> bool {
+    use types_nodes::jointype::JoinType::{JOIN_ANTI, JOIN_INNER, JOIN_LEFT, JOIN_SEMI};
+    let Some(j) = n.as_nest_loop().map(|j| &j.join).or_else(|| n.as_merge_join().map(|j| &j.join)).or_else(|| n.as_hash_join().map(|j| &j.join)) else { return false };
+    let id = |n: Option<Node<'_>>| n.and_then(|n| n.as_plan()).map(|p| p.plan_node_id);
+    let once = matches!(j.jointype, JOIN_SEMI | JOIN_ANTI) || j.inner_unique && matches!(j.jointype, JOIN_INNER | JOIN_LEFT);
+    once && id(j.plan.lefttree) == id(Some(below))
 }
 
 /// The plan nodes from the root down to node `id` (its own last) and whether the root is the statement's plan tree (not a
@@ -139,8 +150,8 @@ impl LimitWord {
 
 /// D588 / D590: what bounds an index walk's rows at each execution, beyond `limit_budget`'s constant Limit: a parameter
 /// Limit over a one-row-per-row path (its count and offset, read from the execution's params: a generic plan's `LIMIT $1`),
-/// and whether every node from the walk to the statement's root hands up at most one row per row of the walk (no join, no
-/// breaker, no Gather), so a cursor's FETCH count bounds the walk. PostgreSQL reads no row past either.
+/// and whether every node from the walk to the statement's root hands up at most one row per row of the walk (no breaker,
+/// no Gather, no join but a `one_match`), so a cursor's FETCH count bounds the walk. PostgreSQL reads no row past either.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunBound {
     pub limit: Option<(LimitWord, LimitWord)>,
@@ -151,6 +162,16 @@ impl RunBound {
     pub fn any(&self) -> bool {
         self.limit.is_some() || self.root
     }
+
+    /// The rows a step of `count` rows (`None`: all) leaves the walk, for its run cell: the parameter Limit's at the
+    /// execution's `first` step, the step's own where the walk is root-bound, the smaller of both. `None`: the cell stays.
+    pub fn cell(&self, param: impl Fn(u32) -> Option<(u64, bool)>, first: bool, count: Option<u64>) -> Option<Option<u64>> {
+        let limit = self.limit.and_then(|(c, o)| Some(c.value(&param)?.max(0) as u64 + o.value(&param).unwrap_or(0).max(0) as u64));
+        match count.filter(|_| self.root) {
+            Some(n) => Some(Some(limit.map_or(n, |l| l.min(n)))),
+            None => first.then_some(limit),
+        }
+    }
 }
 
 /// The run bound of the walk at plan node `id` (`RunBound`).
@@ -158,7 +179,8 @@ pub fn run_bound<'p>(pstmt: &PlannedStmt<'p>, id: i32) -> RunBound {
     let Some((up, top)) = path_up(pstmt, id) else { return RunBound::default() };
     let (mut limit, mut one_per_row) = (None, true);
     // bounded("other: one plan node per pass on the path from the walk up to the plan's root, at plan time; the plan's depth bounds them")
-    for n in up.iter().rev().skip(1) {
+    for w in up.windows(2).rev() {
+        let (n, below) = (&w[0], w[1]);
         if breaks(*n) {
             return RunBound::default();
         }
@@ -170,9 +192,28 @@ pub fn run_bound<'p>(pstmt: &PlannedStmt<'p>, id: i32) -> RunBound {
                     }
                 }
             }
-        } else if !row_for_row(*n) || n.as_gather().is_some() || n.as_gather_merge().is_some() {
+        } else if !row_for_row(*n, below) || n.as_gather().is_some() || n.as_gather_merge().is_some() {
             one_per_row = false;
         }
     }
     RunBound { limit, root: top && one_per_row }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LimitWord, RunBound};
+
+    /// `LIMIT $1 OFFSET 3` at `$1` = 10: 13 rows at the open, then only a root-bound walk follows each step's count.
+    #[test]
+    fn a_walks_cell_takes_the_limit_once_and_each_steps_count() {
+        let ten = |_: u32| Some((10u64, false));
+        let limit = Some((LimitWord::Param { id: 1, width: 4 }, LimitWord::Const(3)));
+        let (walk, root) = (RunBound { limit, root: false }, RunBound { limit, root: true });
+        assert_eq!(walk.cell(ten, true, None), Some(Some(13)));
+        assert_eq!(walk.cell(ten, true, Some(5)), Some(Some(13)), "a join above: five rows may take more");
+        assert_eq!(walk.cell(ten, false, Some(5)), None, "a later step leaves what the limit still holds");
+        assert_eq!((root.cell(ten, false, Some(5)), root.cell(ten, false, Some(50))), (Some(Some(5)), Some(Some(13))));
+        assert_eq!(root.cell(ten, false, None), None);
+        assert_eq!(walk.cell(|_| Some((0, true)), true, None), Some(None), "a NULL limit clears a parked walk's count");
+    }
 }

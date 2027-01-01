@@ -36,6 +36,7 @@ pub fn run(qd: &mut QueryDesc, count: u64, dest: &mut DestReceiver<'_>) -> PgRes
         if !eval_keys(&mut serve.a, params, &mut kparams, &mut knulls, mcx, false)? {
             return Err(crate::glue::internal("gravity_entry: key parameters"));
         }
+        crate::ops::scan::row_bounds::bind(&serve.a, params, true, 0);
         let nk = serve.a.nkparams;
         // the desc is boxed and keeps its snapshot until free; the run ends inside this call
         let snap = super::raw::snapshot(snap_ptr);

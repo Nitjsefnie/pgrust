@@ -116,10 +116,6 @@ pub struct Serve {
     pub(crate) fetched: i64,
     /// PERF-OLTP E2: an execution of a serve the portal retained (`rearm`): its served line says `via=entry:rearmed`.
     rearmed: bool,
-    /// D588 / D590: this execution's parameter Limit rows (count + offset, the smallest over the walks) and whether a walk
-    /// is root-bound (a FETCH's count bounds it: each step sets its run cell and the adapter asks for owed rows only).
-    run_rows: Option<u64>,
-    root_bound: bool,
     /// A named cursor's portal started this execution (DECLARE, a PL/pgSQL cursor, a named protocol portal): each
     /// FETCH asks the adapter for the rows it owes only, as the rest of a block may never be asked for.
     pub(crate) named_cursor: bool,
@@ -208,7 +204,7 @@ impl Serve {
         let nw = crate::runner::key_words(&a);
         let hosted = a.program.owner.is_some() || a.registry.owner_of().is_some() || a.graph.as_ref().is_some_and(|g| g.arms.iter().any(|x| x.program.owner.is_some()) || g.inits.iter().any(|x| x.program.owner.is_some()));
         crate::runner::install_held_hooks();
-        Ok(Box::new(Serve { sent: 0, started: false, home: 0, key: None, completion: false, fill_rows: false, nested: None, producers: None, pulled: None, serial: None, limited: false, rechecked: 0, via: VIA, hosted, cmd: a.cmd, shape: a.shape, run: PullAdapter::new(natts, cap), a, kparams: vec![0; nw], knulls: vec![0; nw], keys_done: false, arm: 0, snap: core::ptr::null(), cid, tupdesc, ctx, es_processed: 0, rows: 0, entries: 0, done: false, elapsed_ns: 0, site_rows: Vec::new(), site_rels: Vec::new(), site_fetches: Vec::new(), site_skipped: Vec::new(), fetch_base, workers: 0, site_bitmap: Vec::new(), bitmap_base, bitmap_leaves: Vec::new(), leaf_base: Vec::new(), instr: Vec::new(), bufusage: Default::default(), walusage: Default::default(), report: None, ident: false, last_tid: None, fetched: i64::MIN, rearmed: false, run_rows: None, root_bound: false, named_cursor: false, fetch_portal: false, images: Vec::new(), held: Default::default(), inits: Default::default(), soft: false, pin: crate::admit::reentry::Pin::NONE })) // alloc: Exec
+        Ok(Box::new(Serve { sent: 0, started: false, home: 0, key: None, completion: false, fill_rows: false, nested: None, producers: None, pulled: None, serial: None, limited: false, rechecked: 0, via: VIA, hosted, cmd: a.cmd, shape: a.shape, run: PullAdapter::new(natts, cap), a, kparams: vec![0; nw], knulls: vec![0; nw], keys_done: false, arm: 0, snap: core::ptr::null(), cid, tupdesc, ctx, es_processed: 0, rows: 0, entries: 0, done: false, elapsed_ns: 0, site_rows: Vec::new(), site_rels: Vec::new(), site_fetches: Vec::new(), site_skipped: Vec::new(), fetch_base, workers: 0, site_bitmap: Vec::new(), bitmap_base, bitmap_leaves: Vec::new(), leaf_base: Vec::new(), instr: Vec::new(), bufusage: Default::default(), walusage: Default::default(), report: None, ident: false, last_tid: None, fetched: i64::MIN, rearmed: false, named_cursor: false, fetch_portal: false, images: Vec::new(), held: Default::default(), inits: Default::default(), soft: false, pin: crate::admit::reentry::Pin::NONE })) // alloc: Exec
     }
 
     /// D761: the relations the plan's ExecutorStart opens, held from the served ExecutorStart on (before any key
@@ -367,47 +363,14 @@ impl Serve {
         Ok(())
     }
 
-    /// D588 / D590: each index walk's run cell at the open: a parameter Limit's count + offset from this execution's params
-    /// (a generic plan's `LIMIT $1 OFFSET $2`), nothing new otherwise (a parked walk's last value cleared); a root-bound walk
-    /// makes the adapter ask for the rows each FETCH owes (`step` sets the cells from its count).
+    /// D588 / D590: each index walk's row bound at the open (`row_bounds::bind`); a root-bound walk makes the adapter ask for
+    /// the rows each FETCH owes.
     fn bind_runs(&mut self, params: types_portal::ParamListHandle) {
-        let param = |id: u32| -> Option<(u64, bool)> {
-            if params.is_null() {
-                return None;
-            }
-            types_portal::params::with(params, |ps| ps.get(id as usize - 1).map(|p| (p.value.as_u64(), p.isnull)))
-        };
-        let (mut rows, mut root) = (None::<u64>, false);
-        for i in 0..self.a.program.sites.len() {
-            let Some(r) = self.a.registry.recipe(i) else { continue };
-            let b = r.run_bound();
-            let n = b.limit.and_then(|(c, o)| Some(c.value(param)?.max(0) as u64 + o.value(param).unwrap_or(0).max(0) as u64));
-            r.set_run(n);
-            rows = match (rows, n) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
-            root |= b.root;
-        }
-        self.run_rows = rows;
-        self.root_bound = root;
+        let root = crate::ops::scan::row_bounds::bind(&self.a, params, true, 0);
         // any portal a later FETCH or Execute reaches asks for the rows each run owes only: PostgreSQL computes a row
         // in the run that reads it, so a SET between two runs reaches the rows after it. So does every run of a
         // program whose recursive union may drop rows: a block it asks for may never fill (`runner::thin_pull`)
         self.run.set_owed_cap(root || self.fetch_portal || crate::runner::thin_pull(&self.a));
-    }
-
-    /// D588: a root-bound walk's run cell at a step of `count` rows (0 = all: nothing new), no more than the parameter Limit's.
-    fn step_runs(&self, count: u64) {
-        if !self.root_bound || count == 0 {
-            return;
-        }
-        let n = self.run_rows.map_or(count, |r| r.min(count));
-        for i in 0..self.a.program.sites.len() {
-            if let Some(r) = self.a.registry.recipe(i).filter(|r| r.run_bound().root) {
-                r.set_run(Some(n));
-            }
-        }
     }
 
     /// One executor_run step inside the statement's level (`reentry::enter`): the open at the first, the pull, the close at
@@ -426,6 +389,9 @@ impl Serve {
             }
         }
         self.lease_slot(false);
+        if self.cmd == Cmd::Select {
+            crate::ops::scan::row_bounds::bind(&self.a, params, false, count as i64);
+        }
         let complete = match self.step(&mut b.entry, count, dest, pl) {
             Ok(c) => c,
             Err(e) => {
@@ -657,9 +623,6 @@ impl Serve {
         let mut consume = |v: &[u64], n: &[u8]| rows.row(v, n);
         let mut total = 0usize;
         self.limited = false;
-        if cmd == Cmd::Select {
-            self.step_runs(count);
-        }
         let served = loop {
             let n = if self.fill_rows { 1 } else { want - total };
             let fetched = match self.producers.as_deref().filter(|_| on_demand_protos(&self.a.program)) {

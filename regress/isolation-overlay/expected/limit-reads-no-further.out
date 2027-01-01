@@ -1,0 +1,80 @@
+Parsed test spec with 1 sessions
+
+starting permutation: lock
+step lock: select rd('select * from lr order by id desc limit 10 for update'), rd('select * from lr where k = 3 order by id limit 10 for update skip locked');
+rd|rd
+--+--
+10|66
+(1 row)
+
+
+starting permutation: nest joins generic execute cursor fetch commit
+step nest: set enable_nestloop = on;
+step joins: 
+  select rd('select lr.* from lr join lk using (id) order by lr.id limit 10') as inner_join,
+         rd('select lr.*, w from lr left join lk using (id) order by lr.id limit 10 offset 3') as left_join,
+         rd('select * from lr where exists (select from lk where lk.id = lr.id) order by id limit 10') as semi,
+         rd('select * from lr where not exists (select from lk where lk.id = -lr.id) order by id limit 10') as anti;
+
+inner_join|left_join|semi|anti
+----------+---------+----+----
+        10|       13|  10|  10
+(1 row)
+
+step generic: set plan_cache_mode = force_generic_plan; deallocate all; prepare p(int) as select lr.*, w from lr left join lk using (id) order by lr.id limit $1;
+step execute: select rd('execute p(10)');
+rd
+--
+10
+(1 row)
+
+step cursor: begin; declare c cursor for select lr.*, w from lr left join lk using (id) order by lr.id;
+step fetch: select rd('fetch 10 from c'), rd('fetch 5 from c');
+rd|rd
+--+--
+10| 5
+(1 row)
+
+step commit: commit;
+
+starting permutation: merge joins generic execute
+step merge: set enable_mergejoin = on;
+step joins: 
+  select rd('select lr.* from lr join lk using (id) order by lr.id limit 10') as inner_join,
+         rd('select lr.*, w from lr left join lk using (id) order by lr.id limit 10 offset 3') as left_join,
+         rd('select * from lr where exists (select from lk where lk.id = lr.id) order by id limit 10') as semi,
+         rd('select * from lr where not exists (select from lk where lk.id = -lr.id) order by id limit 10') as anti;
+
+inner_join|left_join|semi|anti
+----------+---------+----+----
+        10|       13|  10|  10
+(1 row)
+
+step generic: set plan_cache_mode = force_generic_plan; deallocate all; prepare p(int) as select lr.*, w from lr left join lk using (id) order by lr.id limit $1;
+step execute: select rd('execute p(10)');
+rd
+--
+10
+(1 row)
+
+
+starting permutation: hash joins generic execute
+step hash: set enable_hashjoin = on;
+step joins: 
+  select rd('select lr.* from lr join lk using (id) order by lr.id limit 10') as inner_join,
+         rd('select lr.*, w from lr left join lk using (id) order by lr.id limit 10 offset 3') as left_join,
+         rd('select * from lr where exists (select from lk where lk.id = lr.id) order by id limit 10') as semi,
+         rd('select * from lr where not exists (select from lk where lk.id = -lr.id) order by id limit 10') as anti;
+
+inner_join|left_join|semi|anti
+----------+---------+----+----
+        10|       13|  10|  10
+(1 row)
+
+step generic: set plan_cache_mode = force_generic_plan; deallocate all; prepare p(int) as select lr.*, w from lr left join lk using (id) order by lr.id limit $1;
+step execute: select rd('execute p(10)');
+rd
+--
+10
+(1 row)
+

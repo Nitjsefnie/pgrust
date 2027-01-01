@@ -234,6 +234,7 @@ fn step_slot(b: &mut Backend, at: At<'_>, home: bool, portal: &Portal<'static>, 
     let mechs = (a.program.key.0, a.program.used); // MECHCORPUS: the mechanisms line's key and record, read before the run
     let snap = slot.pins.snap.clone().expect("registered");
     snapmgr::PushActiveSnapshot(&snap)?;
+    crate::ops::scan::row_bounds::bind(a, params, first, max_rows);
     let out = match bounded_step(entry, a, slot, mcx, max_rows, remote, receiver) {
         Ok(Some(rows)) => crate::ops::modifytable::after_query::end(slot.cmd).map(|()| Some(rows)),
         Err(e) => Err(gravity_hosts::ops::modifytable::trigger_stmt::earlier_conflict(e)),
@@ -314,9 +315,8 @@ fn bounded_step(entry: &mut gravity_driver::Entry, a: &mut Admitted, slot: &mut 
     let wire = &mut slot.wire as *mut gravity_wire::WireNode;
     let sp: *mut ExecSlot = slot;
     let run = slot.pins.run.as_mut().expect("adapter");
-    // An Execute under max_rows asks for the rows it owes only: PostgreSQL computes a row in the Execute that reads
-    // it, so a SET between two Executes (TimeZone, DateStyle) reaches the rows after it. A write runs to its end
-    // whatever max_rows says.
+    // An Execute under max_rows asks for the rows it owes only: PostgreSQL computes a row in the Execute that reads it,
+    // so a SET between two Executes reaches the rows after it. A write runs to its end whatever max_rows says.
     run.set_owed_cap(rows_out && want != usize::MAX);
     let mut consume = |v: &[u64], n: &[u8]| -> Result<(), Error> {
         if !rows_out {

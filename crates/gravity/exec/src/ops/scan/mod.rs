@@ -5,6 +5,7 @@ pub(crate) mod param_key;
 pub(crate) mod param_sample;
 pub(crate) mod param_tid;
 pub(crate) mod raw;
+pub(crate) mod row_bounds;
 pub mod pgrc;
 pub(crate) mod sites;
 pub(crate) mod sites_heap;
