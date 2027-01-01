@@ -17,24 +17,24 @@ struct Entry {
     key: PlanKey,
     node: Box<Node>,
     stamp: u64,
-    /// `node.bytes()` as the park last read it: at the put, again after a shed (H16 (b) B2).
+    /// `node.bytes()` as the park last read it: at the put, again after a shed.
     bytes: usize,
-    /// The Node's regions went back since it parked (`Node::shed_regions`): a parked Node runs nothing, so a second shed
-    /// frees nothing and the over-budget loop passes it (`shed_once`).
+    /// The Node's regions went back since it parked: a parked Node runs nothing, so a second shed frees nothing and
+    /// the over-budget loop passes it (`shed_once`).
     shed: bool,
-    /// W1 (`Index`, read only while the park is indexed): the entries put just before and just after this one (the LRU,
-    /// by stamp), and the entries of its key put just before and just after it (its key's chain); `NIL` at an end.
+    /// The entries put just before and just after this one (the LRU, by stamp), and the entries of its key put just
+    /// before and just after it; `NIL` at an end. Read only while the park is indexed.
     older: u32,
     newer: u32,
     kolder: u32,
     knewer: u32,
-    /// W1: the relations its Node's sources keep state on (`RelsRead`, the Node's own; any relation while it holds worker
-    /// slots): a release record that names none of them releases nothing from it, so `release_recorded` passes it.
+    /// The relations its Node's sources keep state on (any relation while it holds worker slots): a release record
+    /// that names none of them releases nothing from it, so `release_recorded` passes it.
     rels: RelsRead,
 }
 
-/// `PGRUST_GRAVITY_SHED_ONCE` (exec knobs, set once per process at the first statement): a parked Node is shed at most once
-/// while it stays parked; off, every put over the park budget sheds every entry again, as before.
+/// `PGRUST_GRAVITY_SHED_ONCE` (set once per process at the first statement): a parked Node is shed at most once while
+/// it stays parked; off, every put over the park budget sheds every entry again.
 static SHED_ONCE: AtomicBool = AtomicBool::new(true);
 
 pub fn set_shed_once(on: bool) {
@@ -45,13 +45,11 @@ fn shed_once() -> bool {
     SHED_ONCE.load(Ordering::Relaxed)
 }
 
-/// A backend's parked Nodes. H16 (b) B2 (FRAME's design): the bytes are a running total kept at every put,
-/// take, eviction, drop and shed (never summed per put), and `take` looks at the last put's slot first; the LRU, the cap,
-/// the sheds and the park budget are as before.
+/// A backend's parked Nodes. The bytes are a running total kept at every put, take, eviction, drop and shed, and
+/// `take` looks at the last put's slot first.
 pub struct Park {
-    /// D3620: grown a slot at a time up to `cap`, as Nodes are put: a park holds no slot it never filled (an `Entry`
-    /// holds its Node boxed). A deep statement level's park (gravity_exec `DEEP_PARK_NODES`) is empty for
-    /// as long as its one statement runs, and every level of a deep SQL-function recursion holds one.
+    /// Grown a slot at a time up to `cap`, as Nodes are put: every level of a deep SQL-function recursion holds a
+    /// park, empty for as long as its one statement runs.
     slots: Vec<Option<Entry>>,
     cap: usize,
     clock: u64,
@@ -63,7 +61,7 @@ pub struct Park {
     live: usize,
     /// The last put's slot: when it still holds that entry (the newest of all) and the key matches, it is the newest of its key.
     hint: usize,
-    /// W1: the index over the slots (`PARK_INDEX`).
+    /// The index over the slots (`PARK_INDEX`).
     ix: Index,
     /// The parked Nodes `release_recorded` visited (a test's witness of the passes).
     visits: u64,
@@ -71,12 +69,11 @@ pub struct Park {
 
 pub use mempolicy::keep::PARK_BYTES;
 
-/// D3063 (b): what the pool holds for no running statement (the parked regions and the parked worker-slot sets: pages a
-/// statement touched, kept resident for the next one) trimmed, least recently put first, to a quarter of the pool at
-/// each admitted statement's end. The depots' own caps (regions 1/6, slots 1/3 of the pool) and the backends' parks (1/11
-/// each) let more than half the pool sit idle and resident between statements; a back-to-back run never reaches the
-/// idle release, and beside shared_buffers that residue took a 30 GiB box past its RAM (D3063: 'pool held 15889 of 17709
-/// MiB' with one 7629 MiB statement in flight). The bytes freed.
+/// What the pool holds for no running statement (the parked regions and worker-slot sets: pages a statement touched,
+/// kept resident for the next one) trimmed, least recently put first, to a quarter of the pool at each admitted
+/// statement's end. The depots' own caps (regions 1/6, slots 1/3 of the pool) and the backends' parks (1/11 each) let
+/// more than half the pool sit idle and resident between statements, and a back-to-back run never reaches the idle
+/// release. The bytes freed.
 pub fn trim_idle_holds() -> usize {
     let cap = crate::mem::grant::POOL.capacity() as usize;
     if cap == 0 {
@@ -93,12 +90,12 @@ pub fn trim_idle_holds() -> usize {
     freed
 }
 
-/// DR-18: a backend's park cap: 1/11 of the pool (`PARK_BYTES` at the measured pool).
+/// A backend's park cap: 1/11 of the pool.
 pub fn park_bytes() -> usize {
     mempolicy::keep::park_bytes(crate::mem::grant::POOL.capacity())
 }
 
-/// DR-18: the process's parked-region cap: 1/6 of the pool (`REGION_DEPOT_BYTES` at the measured pool).
+/// The process's parked-region cap: 1/6 of the pool.
 pub fn region_depot_bytes() -> usize {
     mempolicy::keep::region_depot_bytes(crate::mem::grant::POOL.capacity())
 }
@@ -128,9 +125,9 @@ impl Park {
         Some(e)
     }
 
-    /// D3147: every parked Node's pool regions and arena chunks to the depot (`Node::shed_regions`, its image kept), as a put
-    /// over the park budget sheds them: the idle release's reach into this backend's park. D3999: and its sources' kept
-    /// cursors and pins, each a use of its part, so an idle session pins no part of the part cache. The bytes shed.
+    /// Every parked Node's pool regions and arena chunks to the depot (its image kept): the idle release's reach into
+    /// this backend's park. And its sources' kept cursors and pins, so an idle session pins no part of the part cache.
+    /// The bytes shed.
     pub fn shed_all(&mut self) -> usize {
         let mut freed = 0;
         for i in 0..self.slots.len() {
@@ -205,7 +202,7 @@ impl Park {
         self.put_parked(key, node)
     }
 
-    /// D3881: every Node parked under `key`, still parked, out of the park onto `out` with its key (a freed statement
+    /// Every Node parked under `key`, still parked, out of the park onto `out` with its key (a freed statement
     /// level's, for the thread's pool of kept executions).
     pub fn take_parked_into(&mut self, key: PlanKey, out: &mut Vec<(PlanKey, Box<Node>)>) {
         self.sync_index();
@@ -219,7 +216,7 @@ impl Park {
         self.ix_checked("take_parked_into");
     }
 
-    /// D3881: a Node `take_parked_into` gave out, parked here under `key` as `put` parks one.
+    /// A Node `take_parked_into` gave out, parked here under `key` as `put` parks one.
     pub fn put_parked(&mut self, key: PlanKey, node: Box<Node>) -> bool {
         self.sync_index();
         self.clock += 1;
@@ -239,7 +236,7 @@ impl Park {
             }
         };
         let bytes = node.bytes();
-        // a Node holding worker slots (a parallel statement's, kept with it) is reached by every record, as before
+        // a Node holding worker slots (a parallel statement's, kept with it) is reached by every record
         let rels = if node.workers.is_empty() { node.rels } else { RelsRead::ANY };
         self.slots[idx] = Some(Entry { key, node, stamp: self.clock, bytes, shed: false, older: NIL, newer: NIL, kolder: NIL, knewer: NIL, rels });
         if self.ix.on {
@@ -253,9 +250,9 @@ impl Park {
             self.remove(victim);
             self.evictions += 1;
         }
-        // under a rail (the pool gated) a parked Node keeps its image, never its regions: another
-        // backend's park is out of admission's reach, and the depot the regions go to is trimmable;
-        // ungated, only over the park budget — largest first, the one just parked included
+        // with the pool gated a parked Node keeps its image, never its regions: another backend's park is out of
+        // admission's reach, and the depot the regions go to is trimmable; ungated, only over the park budget, largest
+        // first, the one just parked included
         if crate::mem::grant::POOL.max_inflight() != 0 {
             if let Some(e) = self.slots[idx].as_mut() {
                 e.node.shed_regions();
@@ -284,10 +281,9 @@ impl Park {
         free.is_some()
     }
 
-    /// D1507: `record` applied to every parked Node (its sources' kept cursors into `doomed`, dropped by the caller);
-    /// the bytes stay (a cursor is no Node byte). W1: with the switch on, a Node whose sources read none of the record's relations
-    /// (`Entry::rels`) is passed: `Source::release_rel` would release nothing from it. The check releases it anyway and
-    /// counts a mismatch if that released anything.
+    /// `record` applied to every parked Node (its sources' kept cursors into `doomed`, dropped by the caller); the
+    /// bytes stay (a cursor is no Node byte). With the switch on, a Node whose sources read none of the record's
+    /// relations is passed; the check releases it anyway and counts a mismatch if that released anything.
     pub(crate) fn release_recorded(&mut self, record: &crate::slots::Released, doomed: &mut Vec<Box<dyn core::any::Any>>) {
         if !park_index() {
             for e in self.slots.iter_mut().flatten() {
@@ -340,7 +336,7 @@ impl Park {
         self.cap
     }
 
-    /// D3620: the slots the park holds now (grown with its puts, up to `capacity`).
+    /// The slots the park holds now (grown with its puts, up to `capacity`).
     #[doc(hidden)]
     pub fn held_slots(&self) -> usize {
         self.slots.len()
@@ -350,7 +346,7 @@ impl Park {
         self.evictions
     }
 
-    /// W1: the parked Nodes the release passes visited so far (a record's pass skips those it cannot reach, indexed).
+    /// The parked Nodes the release passes visited so far.
     #[doc(hidden)]
     pub fn release_visits(&self) -> u64 {
         self.visits
@@ -363,20 +359,19 @@ impl Park {
         self.ix_clear();
     }
 
-    /// D3881: the bytes of the slots grown so far and of the boxed Nodes the occupied ones hold, and (W1) the index's.
+    /// The bytes of the slots grown so far, of the boxed Nodes the occupied ones hold, and of the index.
     pub fn slot_bytes(&self) -> usize {
         self.slots.capacity() * core::mem::size_of::<Option<Entry>>() + self.live * core::mem::size_of::<Node>() + self.ix.bytes()
     }
 
 }
 
-/// The process-wide region depot (partitioned-record.md §4.5 as landed): breaker regions parked by size class (a power of
-/// two from `REGION_MIN`) when their Node drops, taken by the next slot open. Capacity only: nothing reads a parked region's
-/// bytes (`open_slot` zeroes `ZERO_PREFIX`, every table lays out its own extent), so a fresh backend takes resident pages
-/// instead of first-touch faults. `REGION_DEPOT_BYTES` caps the parked bytes; over it the least recently put regions drop first.
-/// D2687: a statement's spill regions park here at its end too (`arena::drop_result_spills`), their pages MADV_FREE'd first.
-/// D405: over the grant pool's park budget a put evicts the least recently put regions (any class) down to the budget and
-/// parks the returned one; it drops the returned one only when evicting every parked region would not bring the pool under.
+/// The process-wide region depot: breaker regions parked by size class (a power of two from `REGION_MIN`) when their
+/// Node drops, taken by the next slot open, so a fresh backend takes resident pages instead of first-touch faults.
+/// Capacity only: nothing reads a parked region's bytes (`open_slot` zeroes `ZERO_PREFIX`, every table lays out its
+/// own extent). A statement's spill regions park here at its end too, their pages MADV_FREE'd first. Over the byte cap
+/// or the grant pool's park budget a put evicts the least recently put regions (any class) and parks the returned one,
+/// dropped only when evicting every parked region would not bring the pool under.
 pub struct RegionDepot {
     classes: Mutex<Classes>,
     bytes: AtomicUsize,
@@ -384,7 +379,7 @@ pub struct RegionDepot {
     puts: AtomicU64,
     allocs: AtomicU64,
     evictions: AtomicU64,
-    /// RULE 7: the unspent reservations of the statements whose regions park now (`parking_beside`).
+    /// The unspent reservations of the statements whose regions park now (`parking_beside`).
     beside: AtomicU64,
 }
 
@@ -416,7 +411,7 @@ impl Classes {
         self.q.iter().map(VecDeque::len).sum()
     }
 
-    /// P3: the stamp of the region put most recently, if any is parked.
+    /// The stamp of the region put most recently, if any is parked.
     fn newest(&self) -> Option<u64> {
         self.q.iter().filter_map(|q| q.back().map(|e| e.0)).max()
     }
@@ -444,7 +439,8 @@ fn park_class_of(len: usize) -> usize {
     ((usize::BITS - 1 - len.max(REGION_MIN).leading_zeros()) as usize - REGION_MIN_SHIFT).min(REGION_CLASSES - 1)
 }
 
-/// The bytes a fresh region maps for a take of `bytes`: page-rounded (D157: the power-of-two class drew up to twice the share).
+/// The bytes a fresh region maps for a take of `bytes`: page-rounded (the power-of-two class would draw up to twice
+/// the share).
 pub fn region_bytes(bytes: usize) -> usize {
     bytes.max(REGION_MIN).next_multiple_of(REGION_MIN)
 }
@@ -457,7 +453,7 @@ impl RegionDepot {
 
     /// `take` charged to `life` (else `stmt`'s G).
     pub fn take_for(&self, bytes: usize, stmt: Option<&crate::mem::grant::Reservation>, life: Option<&std::rc::Rc<crate::mem::grant::StmtCtx>>) -> crate::Result<RegionBuf> {
-        // a slot's or a program constant's region: never under a strict reservation (H16 (a); arena chunks take `take_parked`)
+        // a slot's or a program constant's region: never under a strict reservation (arena chunks take `take_parked`)
         if let Some(s) = stmt {
             s.region_draw()?;
         }
@@ -471,20 +467,17 @@ impl RegionDepot {
         }
     }
 
-    /// A parked region of at least `bytes` (the class one up before none, D157 / D223), recharged to the taker (D191).
-    /// D3074 / D3089, one rule for every taker (a slot's share, a worker's, an arena chunk): (R1) a region within an eighth
-    /// of the page-rounded ask (D225's fit, which a two-key group-by taking 512 MiB for 277 named); (R2) none, and the
-    /// alternative is a fresh draw: the smallest region covering the ask, at most four times it (the class one up). (R3)
-    /// Either is fitted to the ask before it is charged (`RegionBuf::fit_to`): the taker is charged the ask, never the
-    /// region's size, and the rest of the allocation is an uncharged tail with its pages given back. Before R2, a slot that
-    /// took a 512 MiB worker region for 227 MiB mapped 227 MiB fresh beside it; an arena chunk took 32 MiB for 8 MiB and
-    /// charged W or G all 32.
+    /// A parked region of at least `bytes`, recharged to the taker. One rule for every taker (a slot's share, a
+    /// worker's, an arena chunk): a region within an eighth of the page-rounded ask; none, and the alternative is a
+    /// fresh draw: the smallest region covering the ask, at most four times it. Either is fitted to the ask before it
+    /// is charged (`RegionBuf::fit_to`): the taker is charged the ask, never the region's size, and the rest of the
+    /// allocation is an uncharged tail with its pages given back.
     pub fn take_parked(&self, bytes: usize, stmt: Option<&crate::mem::grant::Reservation>, life: Option<&std::rc::Rc<crate::mem::grant::StmtCtx>>) -> Option<RegionBuf> {
         let c = class_of(bytes);
-        // D369: the ask is the page-rounded region a fresh take maps; against the raw ask a sub-page one never fit its own
-        // parked page, so every take mapped and parked another (+1 entry a take, the scan under the lock growing with them)
+        // the ask is the page-rounded region a fresh take maps: against the raw ask a sub-page one never fits its own
+        // parked page, so every take would map and park another
         let want = region_bytes(bytes);
-        // option c': a parked reservation serves only a reservation ask (`take_reserved`), never a plain share
+        // a parked reservation serves only a reservation ask (`take_reserved`), never a plain share
         let fits = |b: &RegionBuf| !b.is_reserved() && b.whole() >= bytes && b.whole().saturating_sub(want) <= want / 8;
         let covers = |b: &RegionBuf| !b.is_reserved() && b.whole() >= bytes && b.whole() <= want.saturating_mul(4);
         let parked = {
@@ -502,14 +495,14 @@ impl RegionDepot {
                 }
                 best.and_then(|(_, k, i)| classes.q[k].remove(i)).map(|e| e.1)
             });
-            // D4587: out of the count under the lock that took it out (a count changed only under the lock is the parked
-            // regions' bytes whenever the lock is free: subtracted after it, a `clear` between took the count below zero)
+            // out of the count under the lock that took it out: subtracted after it, a `clear` between would take the
+            // count below zero
             if let Some(b) = &taken {
                 self.bytes.fetch_sub(b.len(), Ordering::Relaxed);
             }
             taken
         };
-        // take-back: past the depot, a queued whole give of the ask's shape (its pages still resident) before a fresh one
+        // past the depot, a queued whole give of the ask's shape (its pages still resident) before a fresh one
         let (parked, back) = match parked {
             Some(b) => (Some(b), 0),
             None => crate::mem::giveback::take_back_give(want).map_or((None, 0), |(b, n)| (Some(b), n)),
@@ -520,8 +513,8 @@ impl RegionDepot {
         match parked {
             Some(mut buf) => {
                 buf.unparked();
-                // fitted to the ask (its pool hold with it), then charged to the taker; larger than the taker's grant holds
-                // (S7), or no pool room for a growth into its tail: dropped, the taker allocates what it asked
+                // fitted to the ask (its pool hold with it), then charged to the taker; larger than the taker's grant
+                // holds, or no pool room for a growth into its tail: dropped, the taker allocates what it asked
                 if !buf.fit_to(want) || !buf.recharge(stmt, life) {
                     self.evictions.fetch_add(1, Ordering::Relaxed);
                     // a region taken back goes back to the lane as its owner gave it (no give on this thread)
@@ -543,10 +536,9 @@ impl RegionDepot {
         }
     }
 
-    /// Option c': a parked reservation for a `Budget::Pool` side's ask (`reserved_region`): its share within an eighth over
-    /// the page-rounded `bytes` (D225's fit) and an address space of at least `reserve`. Its share's pages are resident, as a
-    /// parked share's are: a fresh reservation faulted every page its table laid, every statement (c-setop's worst case at
-    /// W8: nine shares mapped fresh a run). It comes back with its settled hold; the taker charges it anew.
+    /// A parked reservation for a `Budget::Pool` side's ask (`reserved_region`): its share within an eighth over the
+    /// page-rounded `bytes` and an address space of at least `reserve`. Its share's pages are resident, where a fresh
+    /// reservation faults every page its table lays. It comes back with its settled hold; the taker charges it anew.
     pub(crate) fn take_reserved(&self, bytes: usize, reserve: usize) -> Option<RegionBuf> {
         let c = class_of(bytes);
         let want = region_bytes(bytes);
@@ -554,7 +546,7 @@ impl RegionDepot {
         let buf = {
             let mut classes = self.classes.lock().unwrap_or_else(|p| p.into_inner());
             let taken = (c.saturating_sub(1)..=(c + 1).min(REGION_CLASSES - 1)).find_map(|k| classes.q[k].iter().rposition(|e| fits(&e.1)).and_then(|i| classes.q[k].remove(i)).map(|e| e.1));
-            // D4587: out of the count under the lock that took it out (`take_parked`)
+            // out of the count under the lock that took it out (`take_parked`)
             if let Some(b) = &taken {
                 self.bytes.fetch_sub(b.len(), Ordering::Relaxed);
             }
@@ -569,15 +561,13 @@ impl RegionDepot {
         Some(buf)
     }
 
-    /// A parked region that started small (`RegionBuf::is_laid`), its grown pages resident (`uncommit` keeps
-    /// them in its length), for a laid ask (`region::laid_region`): the longest of at least `bytes` and at most `reserve`
-    /// whose reservation is at least `reserve`. It comes back with its settled hold; the taker holds it anew. A region shorter
-    /// than the start is never taken and lengthened in place: its pages past its length are no part of what its taker lays.
-    /// D3794: the bound is the ask's reservation (what its taker lays at and may commit in place up to), not its share: a
-    /// partitioned hash aggregate's worker starts small and commits past its share in place, so a share bound never took
-    /// its region back, and every repeat of the statement mapped a fresh reservation per worker and faulted its growth
-    /// again (each first write of a huge page zeroed by the kernel). One longer than the reservation is not taken: its
-    /// taker could commit nothing past it.
+    /// A parked region that started small (`RegionBuf::is_laid`), its grown pages resident, for a laid ask
+    /// (`region::laid_region`): the longest of at least `bytes` and at most `reserve` whose reservation is at least
+    /// `reserve`. It comes back with its settled hold; the taker holds it anew. A region shorter than the start is
+    /// never taken and lengthened in place: its pages past its length are no part of what its taker lays. The bound is
+    /// the ask's reservation, not its share: a partitioned hash aggregate's worker starts small and commits past its
+    /// share in place, so a share bound would never take its region back. One longer than the reservation is not
+    /// taken: its taker could commit nothing past it.
     pub(crate) fn take_laid(&self, bytes: usize, reserve: usize) -> Option<RegionBuf> {
         let fits = |b: &RegionBuf| b.is_laid() && b.len() >= bytes && b.len() <= reserve && b.reserve() >= reserve;
         let mut buf = {
@@ -592,7 +582,7 @@ impl RegionDepot {
             }
             let (_, k, i) = best?;
             let taken = classes.q[k].remove(i).map(|e| e.1);
-            // D4587: out of the count under the lock that took it out (`take_parked`)
+            // out of the count under the lock that took it out (`take_parked`)
             if let Some(b) = &taken {
                 self.bytes.fetch_sub(b.len(), Ordering::Relaxed);
             }
@@ -603,9 +593,9 @@ impl RegionDepot {
         Some(buf)
     }
 
-    /// A fresh region of `bytes` is about to be mapped since no parked one fits, or one grows by them in place: the least recently put regions drop first, up
-    /// to `bytes` of them in all, so the statement's resident memory stays as it is. They stayed parked beside it: two 64 MiB
-    /// reservations its first sorts had left (no plain ask takes those) were 109 MiB of a statement's 850 at its peak.
+    /// A fresh region of `bytes` is about to be mapped since no parked one fits, or one grows by them in place: the
+    /// least recently put regions drop first, up to `bytes` of them in all, so the statement's resident memory stays
+    /// as it is.
     pub(crate) fn make_way(&self, bytes: usize) {
         if bytes < MAKE_WAY_MIN {
             return;
@@ -626,9 +616,9 @@ impl RegionDepot {
         doomed.into_iter().for_each(RegionBuf::make_way);
     }
 
-    /// A region whose life ended mid-statement: its charge handed to the pool (G's room back), then parked; dropped without capacity.
-    /// RULE 7: parked beside `stmt`'s unspent reservation (`parking_beside`), which now holds the region's bytes too: counted
-    /// whole, a reservation past half the pool dropped a slot freed mid-statement (CB9 W8's 3.3 GiB slot-0 share every run).
+    /// A region whose life ended mid-statement: its charge handed to the pool (G's room back), then parked; dropped
+    /// without capacity. Parked beside `stmt`'s unspent reservation (`parking_beside`), which now holds the region's
+    /// bytes too: counted whole, a reservation past half the pool would drop a slot freed mid-statement.
     pub fn put_from_life(&self, mut buf: RegionBuf, stmt: Option<&crate::mem::grant::Reservation>) {
         if buf.to_pool() {
             self.parking_beside(stmt.map_or(0, crate::mem::grant::Reservation::left), || self.put(buf));
@@ -637,8 +627,8 @@ impl RegionDepot {
         }
     }
 
-    /// D3063 (b): the least recently put regions dropped until at most `keep` bytes stay parked; the bytes freed.
-    /// D4398: in the ladder thread's pass, nothing while another thread holds the depot (`memledger::ladder_pass`).
+    /// The least recently put regions dropped until at most `keep` bytes stay parked; the bytes freed. In the ladder
+    /// thread's pass, nothing while another thread holds the depot (`memledger::ladder_pass`).
     pub fn trim_to(&self, keep: usize) -> usize {
         let Some(mut classes) = memledger::ladder_pass::lock_or_skip(&self.classes) else { return 0 };
         let mut freed = 0;
@@ -656,19 +646,19 @@ impl RegionDepot {
         freed
     }
 
-    /// P3 (`parked_trim_rung`), R2p's reach over the parked regions: what `trim_account_but_newest` could take off their
-    /// account now, every parked region's account bytes (`RegionBuf::account_bytes`) but the newest's (the next statement
-    /// takes it first). Never their lengths: a mapping's unwritten or purged pages and a heap region's given-back ones are on
-    /// no account and free nothing. 0 in the ladder thread's pass while another thread holds the depot (D4398).
+    /// What `trim_account_but_newest` could take off their account now: every parked region's account bytes but the
+    /// newest's (the next statement takes it first). Never their lengths: a mapping's unwritten or purged pages and a
+    /// heap region's given-back ones are on no account and free nothing. 0 in the ladder thread's pass while another
+    /// thread holds the depot.
     pub fn trimmable_account_bytes(&self) -> usize {
         let Some(classes) = memledger::ladder_pass::lock_or_skip(&self.classes) else { return 0 };
         let newest = classes.newest();
         classes.q.iter().flat_map(|q| q.iter()).filter(|e| Some(e.0) != newest).map(|e| e.1.account_bytes()).sum()
     }
 
-    /// P3, R2p's trim: the least recently put regions dropped, the newest kept, until `want` of their account bytes are
-    /// (`trimmable_account_bytes`' measure). The account bytes the drops take off; a large mapped one goes to the reaper.
-    /// Nothing in the ladder thread's pass while another thread holds the depot (D4398).
+    /// The least recently put regions dropped, the newest kept, until `want` of their account bytes are. The account
+    /// bytes the drops take off; a large mapped one goes to the reaper. Nothing in the ladder thread's pass while
+    /// another thread holds the depot.
     pub fn trim_account_but_newest(&self, want: usize) -> usize {
         let mut freed = 0;
         // one region a turn, dropped after the lock (its drop gives its pages back, or hands a large mapped one to the
@@ -697,8 +687,7 @@ impl RegionDepot {
         RegionDepot { classes: Mutex::new(Classes { q: [const { VecDeque::new() }; REGION_CLASSES], clock: 0 }), bytes: AtomicUsize::new(0), takes: AtomicU64::new(0), puts: AtomicU64::new(0), allocs: AtomicU64::new(0), evictions: AtomicU64::new(0), beside: AtomicU64::new(0) }
     }
 
-    /// The tests' read of the parked regions' charges: each one's committed bytes, as its move to PARKED's account booked
-    /// them (`RegionBuf::parked`, `Charge::transfer`).
+    /// The parked regions' charges: each one's committed bytes, as its move to PARKED's account booked them.
     #[cfg(test)]
     pub(crate) fn charged_bytes(&self) -> u64 {
         let classes = self.classes.lock().unwrap_or_else(|p| p.into_inner());
@@ -708,15 +697,16 @@ impl RegionDepot {
     /// Every parked region dropped (the grant pool under pressure, `GrantPool::admit`; an idle backend's release), their
     /// pool bytes back when it returns: a large mapped one went to the reaper (`mem::reap`), which it waits for.
     pub fn trim(&self) -> usize {
-        // H3 step (4): no wait for the give-back service's jobs (`giveback::drain_here`); past the cancel line its whole
-        // gives queued before this trim are given back here first, its park jobs stay the service's (each owns its region)
+        // no wait for the give-back service's jobs; past the cancel line its whole gives queued before this trim are
+        // given back here first, its park jobs stay the service's (each owns its region)
         crate::mem::giveback::drain_here(false);
         let freed = self.trim_handed();
         crate::mem::reap::drain_reaper();
         freed
     }
 
-    /// `trim` without its wait for the reaper (D4098: a draw inside a kernel call waits for it polled, `GrantPool::take_wait`).
+    /// `trim` without its wait for the reaper (a draw inside a kernel call waits for it polled,
+    /// `GrantPool::take_wait`).
     pub(crate) fn trim_handed(&self) -> usize {
         let mut classes = self.classes.lock().unwrap_or_else(|p| p.into_inner());
         let mut freed = 0;
@@ -731,12 +721,11 @@ impl RegionDepot {
         freed
     }
 
-    /// RULE 7: `f` parks a statement's regions at its end (`Entry::release`) while its reservation is still held: the park
-    /// budget (half the pool) leaves out the `room` of it the statement never drew, which goes back with G a moment later
-    /// (or is drawn again at the same statement's next open); statements parking at once leave out their rooms' sum.
-    /// Counted, a reservation past half the pool dropped every region its statement put back and the next run mapped them
-    /// fresh: CB9 W8 under DR-12's parallel-owner reservation dropped 8 of 11 regions a run, 189-252 k minor faults a warm
-    /// run against 16-59 k parked (trace, box 18).
+    /// `f` parks a statement's regions at its end (`Entry::release`) while its reservation is still held: the park
+    /// budget (half the pool) leaves out the `room` of it the statement never drew, which goes back with G a moment
+    /// later (or is drawn again at the same statement's next open); statements parking at once leave out their rooms'
+    /// sum. Counted, a reservation past half the pool would drop every region its statement put back and the next run
+    /// would map them fresh.
     pub fn parking_beside<R>(&self, room: u64, f: impl FnOnce() -> R) -> R {
         struct Beside<'a>(&'a AtomicU64, u64);
         impl Drop for Beside<'_> {
@@ -749,20 +738,18 @@ impl RegionDepot {
         f()
     }
 
-    /// Park `buf` (an empty one is nothing). Over the grant pool's park budget the least recently put regions drop first
-    /// (D405: dropping `buf` instead kept earlier statements' classes parked and threw the running statement's own sizes
-    /// away at every put: a regexp_replace text group-by after a run of other analytic statements mapped 86.6 GiB fresh over 7 statements, 37.6 alone);
-    /// `buf` drops only when the pool stays over the budget with nothing parked. Over the cap the least recently put regions
-    /// other than `buf` drop (D2869: dropping the largest classes threw away the statement just run's own regions when they
-    /// were the largest: after another statement's ~3 GiB, a W8 statement mapped ~1 GiB of fresh huge pages every run, ~50
-    /// MiB run first).
+    /// Park `buf` (an empty one is nothing). Over the grant pool's park budget the least recently put regions drop
+    /// first: dropping `buf` instead would keep earlier statements' classes and throw the running statement's own
+    /// sizes away at every put. `buf` drops only when the pool stays over the budget with nothing parked. Over the cap
+    /// the least recently put regions other than `buf` drop, not the largest, which may be the statement just run's
+    /// own.
     pub fn put(&self, buf: RegionBuf) {
         if buf.is_empty() {
             return;
         }
-        // H3 step (4) C1-c: what its fold committed past the share goes back on the give-back service's thread, which
-        // parks it after (`giveback::park`); a put beside a statement's reservation (`parking_beside`) stays here, as its
-        // budget reads that reservation now
+        // what its fold committed past the share goes back on the give-back service's thread, which parks it after
+        // (`giveback::park`); a put beside a statement's reservation stays here, as its budget reads that reservation
+        // now
         let mut buf = if self.beside.load(Ordering::Relaxed) == 0 {
             match crate::mem::giveback::park(buf) {
                 Ok(()) => return,
@@ -771,15 +758,15 @@ impl RegionDepot {
         } else {
             buf
         };
-        // option c': a reservation parks with its share only: what its fold committed past the share goes back first (pages
-        // to the kernel, holds released), so a later taker never holds those pages uncounted; only `take_reserved` takes it
+        // a reservation parks with its share only: what its fold committed past the share goes back first (pages to
+        // the kernel, holds released), so a later taker never holds those pages uncounted
         buf.uncommit();
         buf.settle();
         self.insert(buf);
     }
 
-    /// `put`'s insertion of a settled region, onto the depot's account, under the park budget and the cap. A park job's
-    /// region (`giveback::park`) is the depot's since its put (E2): `parked` moves nothing then.
+    /// `put`'s insertion of a settled region, onto the depot's account, under the park budget and the cap. A park
+    /// job's region is the depot's since its put: `parked` moves nothing then.
     pub(crate) fn insert(&self, mut buf: RegionBuf) {
         buf.parked();
         let pool = &crate::mem::grant::POOL;
@@ -845,8 +832,8 @@ impl RegionDepot {
         self.bytes.load(Ordering::Relaxed)
     }
 
-    /// Drop every parked region (the tests; a process never needs it). D4587: their bytes leave the count as a trim's do
-    /// (every change to the count is under the lock, so it is exactly what was parked).
+    /// Drop every parked region (the tests; a process never needs it). Every change to the count is under the lock, so
+    /// it is exactly what was parked.
     pub fn clear(&self) {
         let mut classes = self.classes.lock().unwrap_or_else(|p| p.into_inner());
         let mut freed = 0;
