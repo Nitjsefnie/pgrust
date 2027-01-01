@@ -1,10 +1,8 @@
-//! What the server keeps of nodeModifyTable.c / execMain.c's per-row write checks now that Gravity's entry serves every
-//! write: ExecConstraints (NOT NULL and CHECK, with C's error text and Failing-row detail), ExecComputeStoredGenerated
-//! and the virtual-generated NOT NULL checks, the view WITH CHECK OPTION violation, the generated-column extra updated
-//! columns, and the FDW-modify routine registry. Their callers are COPY FROM, the logical replication apply worker,
-//! EXPLAIN (the FDW-modify explain hook), postgres_fdw and Gravity's write hosts. The ModifyTable row node itself
-//! (ExecInitModifyTable / ExecModifyTable / ExecEndModifyTable with its INSERT / UPDATE / DELETE / MERGE / ON CONFLICT
-//! arms, RETURNING, row triggers and EvalPlanQual) was deleted with the row executor (rowexec deletion E4).
+//! What the server keeps of nodeModifyTable.c / execMain.c's per-row write checks: ExecConstraints (NOT NULL and
+//! CHECK, with C's error text and Failing-row detail), ExecComputeStoredGenerated and the virtual-generated NOT NULL
+//! checks, the view WITH CHECK OPTION violation, the generated-column extra updated columns, and the FDW-modify
+//! routine registry. Callers: COPY FROM, the logical replication apply worker, EXPLAIN (the FDW-modify explain hook),
+//! postgres_fdw and Gravity's write hosts.
 #![allow(non_snake_case)]
 
 use datum::Datum;
@@ -17,13 +15,11 @@ use types_nodes::plannodes::ModifyTable;
 use types_rel::Relation;
 use types_slot::SlotData;
 
-// The FDW-modify half of C's FdwRoutine (fdwapi.h), installed per FdwKind by
-// the provider's init_seams (nodeforeignscan's FdwExecRoutine pattern). Not
-// installed = the provider has no ExecForeign{Insert,Update,Delete}
-// (CheckValidResultRel's 0A000 arm). Batch insert / direct modify unmodeled.
+// The FDW-modify half of C's FdwRoutine (fdwapi.h), installed per FdwKind by the provider's init_seams. Not installed
+// = the provider has no ExecForeign{Insert,Update,Delete} (CheckValidResultRel's 0A000 arm).
 pub struct FdwModifyRoutine {
-    /// BeginForeignModify: decode fdwPrivLists[list_index], open the remote
-    /// connection, return ri_FdwState (None under EXPLAIN_ONLY).
+    /// BeginForeignModify: decode fdwPrivLists[list_index], open the remote connection, return ri_FdwState (None under
+    /// EXPLAIN_ONLY).
     pub begin: for<'mcx> fn(
         &'mcx ModifyTable<'mcx>,
         u32,   // rti
@@ -31,9 +27,8 @@ pub struct FdwModifyRoutine {
         &mut EStateData<'mcx>,
         i32, // eflags
     ) -> PgResult<Option<Box<dyn core::any::Any>>>,
-    /// ExecForeignInsert/Update/Delete: true = a remote row was affected
-    /// ("do nothing" = false). `slot` is the new-tuple slot (INSERT/UPDATE)
-    /// or the RETURNING slot (DELETE); RETURNING data is stored into it.
+    /// ExecForeignInsert/Update/Delete: true = a remote row was affected ("do nothing" = false). `slot` is the
+    /// new-tuple slot (INSERT/UPDATE) or the RETURNING slot (DELETE); RETURNING data is stored into it.
     pub exec_insert: for<'mcx> fn(
         &mut dyn core::any::Any,
         &mut EStateData<'mcx>,
@@ -52,30 +47,26 @@ pub struct FdwModifyRoutine {
         ExecSlotId,
         ExecSlotId,
     ) -> PgResult<bool>,
-    /// EndForeignModify: deallocate the prepared statement, release the
-    /// connection.
+    /// EndForeignModify.
     pub end: fn(Box<dyn core::any::Any>) -> PgResult<()>,
     /// ExplainForeignModify; None = nothing extra to print (C's NULL slot).
     pub explain: Option<FdwModifyExplain>,
-    /// Flush provider-buffered batch inserts (C ExecPendingInserts' per-rel
-    /// half); None = provider never buffers.
+    /// Flush provider-buffered batch inserts (C ExecPendingInserts' per-rel half); None = provider never buffers.
     pub flush: Option<for<'mcx> fn(&mut dyn core::any::Any, &mut EStateData<'mcx>) -> PgResult<()>>,
     /// GetForeignModifyBatchSize over ri_FdwState; None = 1.
     pub batch_size: Option<fn(&dyn core::any::Any) -> i32>,
-    /// Make `exec_insert` send each row at once: C's CIM_SINGLE COPY calls
-    /// ExecForeignInsert and never ExecForeignBatchInsert. None = the
-    /// provider never buffers.
+    /// Make `exec_insert` send each row at once: C's CIM_SINGLE COPY calls ExecForeignInsert and never
+    /// ExecForeignBatchInsert. None = the provider never buffers.
     pub disable_batching: Option<fn(&mut dyn core::any::Any)>,
-    /// BeginForeignInsert: a routed foreign partition's insert state; None =
-    /// the provider routes with no ri_FdwState (C's NULL callback).
+    /// BeginForeignInsert: a routed foreign partition's insert state; None = the provider routes with no ri_FdwState
+    /// (C's NULL callback).
     pub begin_insert: Option<FdwBeginInsert>,
 }
 
-/// BeginForeignInsert's arguments: the plan, the routed foreign leaf, the RT
-/// index whose entry (copied, relid swapped) describes the leaf and carries
-/// the perminfo, the RT index the leaf's RETURNING/WCO Vars use, those lists
-/// translated to leaf attnos, and whether the leaf is also an UPDATE subplan
-/// result relation (postgresBeginForeignInsert's aux_fmstate guard).
+/// BeginForeignInsert's arguments: the plan, the routed foreign leaf, the RT index whose entry (copied, relid swapped)
+/// describes the leaf and carries the perminfo, the RT index the leaf's RETURNING/WCO Vars use, those lists translated
+/// to leaf attnos, and whether the leaf is also an UPDATE subplan result relation (postgresBeginForeignInsert's
+/// aux_fmstate guard).
 pub type FdwBeginInsert = for<'mcx> fn(
     &'mcx ModifyTable<'mcx>,
     &mut EStateData<'mcx>,
@@ -87,8 +78,8 @@ pub type FdwBeginInsert = for<'mcx> fn(
     bool,
 ) -> PgResult<Option<Box<dyn core::any::Any>>>;
 
-/// ExplainForeignModify surface: (fdwPrivLists[j], relid, has_wco, flags,
-/// emit). Plan-level — callable from EXPLAIN without executor state.
+/// ExplainForeignModify surface: (fdwPrivLists[j], relid, has_wco, flags, emit). Plan-level: callable from EXPLAIN
+/// without executor state.
 pub type FdwModifyExplain = for<'mcx> fn(
     &types_nodes::NodeList<'mcx>,
     Oid,
@@ -118,10 +109,8 @@ pub fn fdw_modify_routine(kind: types_nodes::FdwKind) -> Option<&'static FdwModi
     unsafe { p.as_ref() }
 }
 
-// CheckValidResultRel's foreign-table arm (execMain.c:1123): the FDW must
-// supply the operation's ExecForeign* callback and IsForeignRelUpdatable
-// must allow it. COPY FROM into a foreign table checks CMD_INSERT here
-// (copyfrom.c:921).
+// CheckValidResultRel's foreign-table arm (execMain.c:1123): the FDW must supply the operation's ExecForeign* callback
+// and IsForeignRelUpdatable must allow it. COPY FROM into a foreign table checks CMD_INSERT here (copyfrom.c:921).
 pub fn check_valid_foreign_result_rel<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     rel: &Relation<'mcx>,
@@ -129,8 +118,8 @@ pub fn check_valid_foreign_result_rel<'mcx>(
     kind: types_nodes::FdwKind,
 ) -> PgResult<()> {
     use types_nodes::nodes_enums::CmdType;
-    // MERGE on a foreign target is rejected in parse analysis / createplan,
-    // so the per-operation arms are exhaustive here (C's default: elog).
+    // MERGE on a foreign target is rejected in parse analysis / createplan, so the per-operation arms are exhaustive
+    // here.
     let (verb, not_allowed) = match operation {
         CmdType::CMD_INSERT => ("insert into", "does not allow inserts"),
         CmdType::CMD_UPDATE => ("update", "does not allow updates"),
@@ -177,17 +166,12 @@ pub struct CheckExpr<'mcx> {
     state: Option<PgBox<'mcx, ExprState<'mcx>>>,
 }
 
-// (The lane-admission shape probe `mt_lane_shape_refusal` — sole caller
-// lanev2/dml.rs — was DELETED at p72 D-2 with the DML hosting island.)
 
-/// ExecGetExtraUpdatedCols' leg of ExecGetAllUpdatedCols (execUtils.c) —
-/// ExecInitStoredGenerated(CMD_UPDATE)'s ri_extraUpdatedCols
-/// (execExpr.c): every generated column whose expression depends on an
-/// updated column joins `cols` (encoded attno - FirstLowInvalidHeapAttributeNumber);
-/// with a BEFORE ROW UPDATE trigger (which may change any column) every
-/// generated column does. Shared with the logical apply worker's
-/// ExecSimpleRelationUpdate (execReplication.c), whose updatedCols are the
-/// remote-changed columns (worker.c:2606-2626).
+/// ExecGetExtraUpdatedCols' leg of ExecGetAllUpdatedCols (execUtils.c): every generated column whose expression
+/// depends on an updated column joins `cols` (encoded attno - FirstLowInvalidHeapAttributeNumber); with a BEFORE ROW
+/// UPDATE trigger (which may change any column) every generated column does. Shared with the logical apply worker's
+/// ExecSimpleRelationUpdate (execReplication.c), whose updatedCols are the remote-changed columns
+/// (worker.c:2606-2626).
 pub fn add_generated_extra_updated_cols<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     rel: &Relation<'mcx>,
@@ -236,9 +220,8 @@ pub fn add_generated_extra_updated_cols<'mcx>(
 
 
 
-// ExecComputeStoredGenerated + ExecInitGenerated (nodeModifyTable.c). The
-// slot must be virtual: retained by-ref values point at subplan/projection
-// memory that survives the clear+restore (C datumCopies instead).
+// ExecComputeStoredGenerated + ExecInitGenerated (nodeModifyTable.c). The slot must be virtual: retained by-ref values
+// point at subplan/projection memory that survives the clear+restore (C datumCopies instead).
 pub fn exec_compute_stored_generated<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     generated_exprs: &mut Option<mcx::PgVec<'mcx, GeneratedExpr<'mcx>>>,
@@ -259,10 +242,8 @@ pub fn exec_compute_stored_generated_in_row<'mcx>(
     exec_compute_stored_generated_impl::<true>(mcx, row_mcx, generated_exprs, None, rel, slot)
 }
 
-// Executor form (ExecComputeStoredGenerated): the expressions and the
-// by-ref copies of every column evaluate in the per-tuple context
-// (GetPerTupleMemoryContext, reset per row), the slot is then materialized
-// into `mcx` — nothing per row is left in es_query_cxt.
+// The executor form: the expressions and the by-ref copies of every column evaluate in the per-tuple context (reset
+// per row), the slot is then materialized into `mcx`, so nothing per row is left in es_query_cxt.
 pub fn exec_compute_stored_generated_in<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     row_mcx: mcx::Mcx<'_>,
@@ -274,9 +255,8 @@ pub fn exec_compute_stored_generated_in<'mcx>(
     exec_compute_stored_generated_impl::<true>(mcx, row_mcx, generated_exprs, updated_cols, rel, slot)
 }
 
-// `updated_cols` is ExecInitGenerated's UPDATE filter (nodeModifyTable.c:496):
-// Some(ExecGetUpdatedCols) skips generated columns depending on no target
-// column; None compiles every stored generated column.
+// `updated_cols` is ExecInitGenerated's UPDATE filter (nodeModifyTable.c:496): Some(ExecGetUpdatedCols) skips
+// generated columns depending on no target column; None compiles every stored generated column.
 fn exec_compute_stored_generated_impl<'mcx, const ROW: bool>(
     mcx: mcx::Mcx<'mcx>,
     row_mcx: mcx::Mcx<'_>,
@@ -289,9 +269,7 @@ fn exec_compute_stored_generated_impl<'mcx, const ROW: bool>(
     if generated_exprs.is_none() {
         let mut compiled: mcx::PgVec<'mcx, GeneratedExpr<'mcx>> = mcx::PgVec::new_in(mcx);
         for i in 0..rel.rd_att.natts as usize {
-            // nodeModifyTable.c:496: only STORED generated columns are
-            // prepared (and computed); a VIRTUAL column's expression never
-            // runs here and its slot value stays NULL.
+            // nodeModifyTable.c:496: a VIRTUAL column's expression never runs here and its slot value stays NULL.
             if rel.rd_att.attr(i).attgenerated != STORED_GEN {
                 continue;
             }
@@ -307,8 +285,8 @@ fn exec_compute_stored_generated_impl<'mcx, const ROW: bool>(
                         String::from_utf8_lossy(rel.rd_rel.relname.name_str())
                     )
                 });
-            // cookDefault coerced the stored tree to the column type, so
-            // build_column_default's re-coercion is a no-op; skipped.
+            // cookDefault coerced the stored tree to the column type, so build_column_default's re-coercion is a
+            // no-op; skipped.
             let node = readfuncs::stringToNode(mcx, adbin.as_str())?;
             if let Some(cols) = updated_cols {
                 let mut attrs_used = types_nodes::Bitmapset::empty();
@@ -432,9 +410,7 @@ pub fn view_wco_violation<'mcx>(
     Box::new(e)
 }
 
-// ExecConstraints (execMain.c): NOT NULL + CHECK arms live.
-// GetPerTupleMemoryContext(estate): the row-scoped context mt_row_prologue
-// resets before the next child row.
+// GetPerTupleMemoryContext(estate): the row-scoped context mt_row_prologue resets before the next child row.
 fn per_tuple_mcx<'mcx>(estate: &mut EStateData<'mcx>) -> mcx::Mcx<'mcx> {
     let per_tuple: core::ptr::NonNull<mcx::MemoryContext> =
         core::ptr::NonNull::from(estate.get_per_tuple_memory().context());
@@ -511,8 +487,8 @@ fn exec_constraints_impl<'mcx, const ROW: bool>(
                 }
             }
         }
-        // execMain.c:2030: gate on pg_class.relchecks, not on the rows the
-        // relcache found (ExecRelCheck reports the difference).
+        // execMain.c:2030: gate on pg_class.relchecks, not on the rows the relcache found (ExecRelCheck reports the
+        // difference).
         if constr.relchecks > 0 {
             if let Some(failed) = exec_rel_check::<ROW>(mcx, row_mcx, check_exprs, rel, slot)? {
                 return Err(check_violation(
@@ -529,9 +505,8 @@ fn exec_constraints_impl<'mcx, const ROW: bool>(
     Ok(())
 }
 
-// ExecRelCheck (execMain.c): compile once into check_exprs, evaluate with the
-// slot as the scan tuple; ExecCheck semantics (NULL result passes). Returns
-// the failing constraint's index.
+// ExecRelCheck (execMain.c): compile once into check_exprs, evaluate with the slot as the scan tuple; ExecCheck
+// semantics (NULL result passes). Returns the failing constraint's index.
 fn exec_rel_check<'mcx, const ROW: bool>(
     mcx: mcx::Mcx<'mcx>,
     row_mcx: mcx::Mcx<'_>,
@@ -540,8 +515,8 @@ fn exec_rel_check<'mcx, const ROW: bool>(
     slot: &mut SlotData<'mcx>,
 ) -> PgResult<Option<usize>> {
     let constr = rel.rd_att.constr.as_deref().expect("caller checked");
-    // execMain.c:1796-1798: CheckNNConstraintFetch let a short pg_constraint
-    // scan pass with a WARNING; enforcing an incomplete CHECK set is an ERROR.
+    // execMain.c:1796-1798: CheckNNConstraintFetch let a short pg_constraint scan pass with a WARNING; enforcing an
+    // incomplete CHECK set is an ERROR.
     let ncheck = constr.check.len() as i32;
     if ncheck != constr.relchecks as i32 {
         return Err(Box::new(PgError::error(format!(
@@ -566,17 +541,16 @@ fn exec_rel_check<'mcx, const ROW: bool>(
             let ccbin = c.ccbin.as_ref().expect("ccbin");
             let mut node = readfuncs::stringToNode(mcx, ccbin.as_str())?;
             if constr.has_generated_virtual {
-                // execMain.c:1818 expand_generated_columns_in_expr.
+                // execMain.c:1818
                 node = expand_generated_columns_in_expr(mcx, node, rel, 1)?.unwrap_or(node);
             }
-            // C ExecPrepareExpr: expression_planner before init — the stored
-            // ccbin is parse output (CollateExpr survives until const-fold).
+            // C ExecPrepareExpr: expression_planner before init: the stored ccbin is parse output (CollateExpr
+            // survives until const-fold).
             node = clauses::eval_const_expressions(mcx, node)?;
             nodes_core::fix_opfuncids(node)?;
             let mut state = execexpr::exec_init_expr(mcx, Some(node), execexpr::ParamBind::NONE)?
                 .expect("check constraint expr");
-            // Whole-row/composite steps return by-ref datums (C evaluates in
-            // the per-tuple context).
+            // Whole-row/composite steps return by-ref datums (C evaluates in the per-tuple context).
             state.arm_result_mcx(mcx);
             compiled.push(CheckExpr {
                 name,
@@ -645,9 +619,8 @@ fn exec_not_null_constraints<'mcx>(
 const VIRTUAL_GEN: i8 = types_core::catalog::ATTRIBUTE_GENERATED_VIRTUAL as i8;
 const STORED_GEN: i8 = types_core::catalog::ATTRIBUTE_GENERATED_STORED as i8;
 
-// build_generation_expression (rewriteHandler.c:4520), adbin-direct copy: the
-// rewrite_handler home is unreachable (planner -> execmain -> this crate
-// cycle) and cookDefault stored a coerced tree, so re-coercion is a no-op.
+// build_generation_expression (rewriteHandler.c:4520), adbin-direct copy: the rewrite_handler home is unreachable
+// (planner -> execmain -> this crate cycle) and cookDefault stored a coerced tree, so re-coercion is a no-op.
 fn build_generation_expression<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     rel: &Relation<'mcx>,
@@ -681,8 +654,8 @@ fn build_generation_expression<'mcx>(
     Ok(expr)
 }
 
-// expand_generated_columns_in_expr (rewriteHandler.c:4493): Vars naming a
-// virtual generated column of rel at varno become the generation expression.
+// expand_generated_columns_in_expr (rewriteHandler.c:4493): Vars naming a virtual generated column of rel at varno
+// become the generation expression.
 fn expand_generated_columns_in_expr<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     node: types_nodes::Node<'mcx>,
@@ -694,10 +667,9 @@ fn expand_generated_columns_in_expr<'mcx>(
             return Ok(None);
         }
         if v.varattno == 0 {
-            // ReplaceVarsFromTargetList whole-row arm (rewriteManip.c:1801):
-            // a named-rowtype whole-row Var becomes a RowExpr over per-field
-            // Vars (dropped columns as NULL int4 consts, expandRTE shape),
-            // each field then replaced so virtual columns expand.
+            // ReplaceVarsFromTargetList whole-row arm (rewriteManip.c:1801): a named-rowtype whole-row Var becomes a
+            // RowExpr over per-field Vars (dropped columns as NULL int4 consts, expandRTE shape), each field then
+            // replaced so virtual columns expand.
             let mut args = types_nodes::list::NodeList::nil();
             for i in 0..rel.rd_att.natts as usize {
                 let att = rel.rd_att.attr(i);
@@ -751,8 +723,8 @@ fn expand_generated_columns_in_expr<'mcx>(
     })
 }
 
-// ExecRelGenVirtualNotNull (execMain.c:2098): NullTest(IS NOT NULL) over the
-// generation expression per virtual not-null column; compiled once.
+// ExecRelGenVirtualNotNull (execMain.c:2098): NullTest(IS NOT NULL) over the generation expression per virtual
+// not-null column; compiled once.
 pub fn exec_rel_gen_virtual_notnull<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     row_mcx: mcx::Mcx<'_>,
@@ -848,9 +820,8 @@ fn not_null_violation<'mcx>(
     Box::new(e)
 }
 
-// ExecConstraints' ri_RootResultRelInfo leg: a routed leaf's failing row is
-// reported in the root's rowtype (execMain.c reverse attrmap); modified_cols
-// is numbered in the description relation's (root's) attnos.
+// ExecConstraints' ri_RootResultRelInfo leg: a routed leaf's failing row is reported in the root's rowtype (execMain.c
+// reverse attrmap); modified_cols is numbered in the description relation's (root's) attnos.
 fn root_slot_value_description<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     rel: &Relation<'mcx>,
@@ -900,17 +871,14 @@ fn check_violation<'mcx>(
     Box::new(e)
 }
 
-// CheckExpr / GeneratedExpr / VirtualNnExpr: their caller (COPY FROM, the logical apply worker, Gravity's write hosts)
-// owns and releases each one's state; the bundle is forgettable once it has.
+// Their callers (COPY FROM, the logical apply worker, Gravity's write hosts) own and release each one's state; the
+// bundle is forgettable once they have.
 mcx::forget_safe_struct!(
     CheckExpr<'_> { name; state },
     GeneratedExpr<'_> { attnum; state },
     VirtualNnExpr<'_> { attnum; state },
 );
 
-// (The WAVE-9 WS-AG fusion-D1a append region — mt_rowchain_shape_mask +
-// the five mt_ins_* chain seams, sole driver the stitched row chain in
-// lanev2/dml.rs — was DELETED at p72 D-2 with the DML hosting island.)
 
 #[cfg(test)]
 mod copy_row_tests;
