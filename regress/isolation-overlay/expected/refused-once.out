@@ -26,3 +26,15 @@ refused_once
 t           
 (1 row)
 
+
+starting permutation: both
+step both: 
+ SELECT coalesce(first > 0 AND later < 5, true) AS refused_once
+ FROM (SELECT rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(1, 10) k)) AS first,
+              rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
+
+refused_once
+------------
+t           
+(1 row)
+

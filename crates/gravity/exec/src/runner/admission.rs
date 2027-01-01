@@ -401,7 +401,7 @@ fn admit_either(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<
     if !late {
         admit::removed::check(pstmt)?;
     }
-    b.begin_admission();
+    b.begin_admission(extended || counted);
     let graph = if graph_mode {
         let admit_graph = || {
             let r = admit::graph(b, mcx, pstmt, params, &mut *out);

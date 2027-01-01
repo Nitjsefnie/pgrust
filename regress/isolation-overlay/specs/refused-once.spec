@@ -22,12 +22,24 @@ setup
    || (SELECT string_agg(format('coalesce((SELECT sum(x.pts) FILTER (WHERE x.id > %s) FROM rfo_i x WHERE x.id = i.id + %s), 0)', k * 100 + g, 20 + g), ' + ' ORDER BY g) FROM generate_series(1, 20) g)
    || format(' FROM rfo_i i JOIN (SELECT id FROM rfo_r WHERE owner = %s LIMIT 3) r ON r.id = i.r ORDER BY i.pts, i.id LIMIT 2 FOR UPDATE OF i', k % 10)
  $$;
+ CREATE TABLE rfo_a (id int PRIMARY KEY);
+ INSERT INTO rfo_a SELECT generate_series(1, 2000);
+ CREATE TABLE rfo_p (id int PRIMARY KEY, a int, v int);
+ INSERT INTO rfo_p SELECT i, i % 50 + 1, i FROM generate_series(1, 2000) i;
+ CREATE TABLE rfo_b (LIKE rfo_p INCLUDING ALL);
+ INSERT INTO rfo_b SELECT * FROM rfo_p;
+ CREATE INDEX ON rfo_p (a);
+ CREATE INDEX ON rfo_b (a);
+ ANALYZE rfo_a, rfo_p, rfo_b;
+ CREATE FUNCTION rfo_both(k int) RETURNS text LANGUAGE sql AS $$
+  SELECT format('SELECT t.id, x.v FROM rfo_a t JOIN LATERAL (SELECT v FROM rfo_p WHERE a = t.id UNION ALL SELECT b.v FROM rfo_b b JOIN rfo_p p ON p.id = b.id WHERE b.a = t.id) x ON true WHERE t.id = %s', k)
+ $$;
 }
 
 teardown
 {
- DROP FUNCTION rfo_lowered(text[]), rfo_text(int);
- DROP TABLE rfo_i, rfo_r;
+ DROP FUNCTION rfo_lowered(text[]), rfo_text(int), rfo_both(int);
+ DROP TABLE rfo_i, rfo_r, rfo_a, rfo_p, rfo_b;
 }
 
 session s
@@ -48,7 +60,15 @@ step texts
  FROM (SELECT rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(1, 10) k)) AS first,
               rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
 }
+# refused in plan order too
+step both
+{
+ SELECT coalesce(first > 0 AND later < 5, true) AS refused_once
+ FROM (SELECT rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(1, 10) k)) AS first,
+              rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
+}
 teardown { DEALLOCATE ALL; }
 
 permutation rows once
 permutation texts
+permutation both

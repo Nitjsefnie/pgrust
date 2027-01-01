@@ -1453,7 +1453,7 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
     let graph = match gravity_decompose::decompose_planned(arena, pstmt, &facts, mcx, pcx.mcx()) {
         Ok(g) => g,
         Err(r) => {
-            b.refused.front = front.as_ref().map(|f| (f.main, reads.finish()));
+            b.refused.refused_front(front.as_ref().map(|f| f.main), reads.finish());
             return Ok(refuse("decompose", r.to_string())); // alloc: Cold
         }
     };
@@ -1526,7 +1526,7 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
         None => match install(b, pcx, arena, &graph, &facts, pstmt, mcx, key, &nodes, &mut t, plan_deps.as_ref(), shared, salt)? {
             Ok(h) => h,
             Err(r) => {
-                b.refused.front = front.as_ref().map(|f| (f.main, reads.finish()));
+                b.refused.refused_front(front.as_ref().map(|f| f.main), reads.finish());
                 return Ok(Err(r));
             }
         },
