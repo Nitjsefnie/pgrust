@@ -1083,6 +1083,14 @@ pub fn FuncnameGetCandidates<'mcx>(
     )
 }
 
+/// The argument types two candidates are told apart by: the defaulted ones are left out.
+fn signature<'mcx>(mcx: mcx::Mcx<'mcx>, c: &FuncCandidate<'mcx>) -> PgResult<mcx::PgBox<'mcx, [Oid]>> {
+    let sig = &c.args[..(c.nargs - c.ndargs) as usize];
+    let mut key = mcx::vec_with_capacity_in(mcx, sig.len())?;
+    key.extend_from_slice(sig);
+    Ok(key.into_boxed_slice())
+}
+
 pub fn FuncnameGetCandidatesExtended<'mcx>(
     mcx: mcx::Mcx<'mcx>,
     names: &[&str],
@@ -1112,8 +1120,11 @@ pub fn FuncnameGetCandidatesExtended<'mcx>(
 
     let raw = syscache_seams::lookup_pg_proc_name_candidates::call(mcx, funcname)?;
     let mut result: mcx::PgVec<'mcx, FuncCandidate<'mcx>> = mcx::PgVec::new_in(mcx);
-    let mut by_sig: mcx::PgFxHashMap<'mcx, mcx::PgBox<'mcx, [Oid]>, usize> =
-        mcx::PgFxHashMap::with_capacity_and_hasher_in(raw.len(), Default::default(), mcx);
+    // pg_proc's unique index keeps the argument lists of one name apart within a schema: without special candidates the
+    // lists are compared only once a second schema's turns up
+    let mut by_sig: Option<mcx::PgFxHashMap<'mcx, mcx::PgBox<'mcx, [Oid]>, usize>> = None;
+    let mut first_schema = None;
+    let mut schemas_differ = include_out_arguments;
     let mut removed: mcx::PgVec<'mcx, bool> = mcx::vec_with_capacity_in(mcx, raw.len())?;
     let mut any_special = false;
     let mtn = my_temp_namespace();
@@ -1235,20 +1246,22 @@ pub fn FuncnameGetCandidatesExtended<'mcx>(
         }
 
         let effective_nargs = pronargs.max(nargs);
-        let mut args = mcx::vec_with_capacity_in(mcx, effective_nargs as usize)?;
-        match &argnumbers {
+        let mut args = match &argnumbers {
             // C: re-order the argument types into the call's logical order.
             Some(nums) => {
+                let mut args = mcx::vec_with_capacity_in(mcx, effective_nargs as usize)?;
                 for j in 0..pronargs as usize {
                     args.push(proargtypes[nums[j] as usize]);
                 }
+                args
             }
-            None => {
-                for &a in proargtypes.iter() {
-                    args.push(a);
-                }
+            None if include_out_arguments => {
+                let mut args = mcx::vec_with_capacity_in(mcx, effective_nargs as usize)?;
+                args.extend_from_slice(proargtypes);
+                args
             }
-        }
+            None => cand.proargtypes,
+        };
         let nvargs = if variadic {
             // C: expand the variadic slot into N copies of the element type.
             args.truncate(pronargs as usize - 1);
@@ -1275,9 +1288,18 @@ pub fn FuncnameGetCandidatesExtended<'mcx>(
         // C ignores defaulted arguments when deciding what is a duplicate,
         // prefers the earlier-in-path then the non-variadic form, and marks
         // an undecidable pair ambiguous (oid = InvalidOid, new one dropped).
-        let sig = &new.args[..(new.nargs - new.ndargs) as usize];
-        if !result.is_empty() && (any_special || namespace_id.is_none()) {
-            if let Some(&prev) = by_sig.get(sig) {
+        schemas_differ |= *first_schema.get_or_insert(cand.pronamespace) != cand.pronamespace;
+        if any_special || (namespace_id.is_none() && schemas_differ) {
+            if by_sig.is_none() {
+                let mut map = mcx::PgFxHashMap::with_capacity_and_hasher_in(result.len() + 1, Default::default(), mcx);
+                for (i, c) in result.iter().enumerate() {
+                    map.insert(signature(mcx, c)?, i);
+                }
+                by_sig = Some(map);
+            }
+            let by_sig = by_sig.as_mut().expect("made above");
+            let sig = signature(mcx, &new)?;
+            if let Some(&prev) = by_sig.get(&sig) {
                 let preference = if pathpos != result[prev].pathpos {
                     pathpos - result[prev].pathpos
                 } else if variadic && result[prev].nvargs == 0 {
@@ -1296,10 +1318,8 @@ pub fn FuncnameGetCandidatesExtended<'mcx>(
                     continue;
                 }
             }
+            by_sig.insert(sig, result.len());
         }
-        let mut key = mcx::vec_with_capacity_in(mcx, sig.len())?;
-        key.extend_from_slice(sig);
-        by_sig.insert(key.into_boxed_slice(), result.len());
         result.push(new);
         removed.push(false);
     }
@@ -1314,68 +1334,4 @@ pub fn FuncnameGetCandidatesExtended<'mcx>(
 }
 
 #[cfg(test)]
-mod match_named_call_tests {
-    use super::*;
-    use mcx::{MemoryContext, PgString, PgVec};
-
-    const INT4OID: Oid = 23;
-
-    // 100 IN parameters (all defaulted) plus 10 OUT parameters: pronargs stays
-    // at FUNC_MAX_ARGS (ProcedureCreate only caps the IN count) but
-    // proallargtypes has 110 entries, so the OUT parameters sit at proargs
-    // positions 100..109.
-    fn f110_arrays<'mcx>(mcx: mcx::Mcx<'mcx>) -> syscache_seams::PgProcResultArraysShape<'mcx> {
-        let mut types: PgVec<'mcx, Oid> = mcx::vec_with_capacity_in(mcx, 110).unwrap();
-        let mut modes: PgVec<'mcx, i8> = mcx::vec_with_capacity_in(mcx, 110).unwrap();
-        let mut names: PgVec<'mcx, PgString<'mcx>> = PgVec::new_in(mcx);
-        for i in 1..=100 {
-            types.push(INT4OID);
-            modes.push(FUNC_PARAM_IN);
-            names.push(PgString::from_str_in(&format!("a{i}"), mcx).unwrap());
-        }
-        for i in 1..=10 {
-            types.push(INT4OID);
-            modes.push(b'o' as i8);
-            names.push(PgString::from_str_in(&format!("o{i}"), mcx).unwrap());
-        }
-        syscache_seams::PgProcResultArraysShape {
-            proallargtypes: Some(types),
-            proargmodes: Some(modes),
-            proargnames: Some(names),
-        }
-    }
-
-    // upstream 7f0e1aac7a7b (18.6): Replace fixed-size, too-short array with a palloc'd one.
-    // CALL f110(o1 => 1, ..., o10 => 1): include_out_arguments = true, so the
-    // named OUT arguments land at proargs positions >= FUNC_MAX_ARGS in the
-    // named-argument loop. No candidate matches (a1..a100 are not given and
-    // the defaults loop refuses position 0), which is C's `return false`.
-    #[test]
-    fn named_out_args_beyond_func_max_args_do_not_match() {
-        let ctx = MemoryContext::new("test");
-        let mcx = ctx.mcx();
-        let arrays = f110_arrays(mcx);
-        let names: Vec<String> = (1..=10).map(|i| format!("o{i}")).collect();
-        let argnames: Vec<&str> = names.iter().map(String::as_str).collect();
-        let got = MatchNamedCall(mcx, &arrays, 100, 100, 10, &argnames, true, 110).unwrap();
-        assert!(got.is_none());
-    }
-
-    // upstream 7f0e1aac7a7b (18.6): Replace fixed-size, too-short array with a palloc'd one.
-    // CALL p110(<100 positional>, o1 => NULL, ..., o5 => NULL): positions
-    // 100..104 are set by the named-argument loop and 105..109 are filled in
-    // by the defaults loop -- both index arggiven past FUNC_MAX_ARGS.
-    #[test]
-    fn positional_plus_named_out_args_beyond_func_max_args_match() {
-        let ctx = MemoryContext::new("test");
-        let mcx = ctx.mcx();
-        let arrays = f110_arrays(mcx);
-        let names: Vec<String> = (1..=5).map(|i| format!("o{i}")).collect();
-        let argnames: Vec<&str> = names.iter().map(String::as_str).collect();
-        let got = MatchNamedCall(mcx, &arrays, 100, 100, 105, &argnames, true, 110)
-            .unwrap()
-            .expect("all 110 parameters resolve");
-        let expected: Vec<i32> = (0..110).collect();
-        assert_eq!(got.as_slice(), expected.as_slice());
-    }
-}
+mod match_named_call_tests;
