@@ -33,7 +33,7 @@ pub(crate) fn compile_prefilter(mcx: Mcx<'static>, qual: &NodeList<'static>, bin
 
 /// A compiled qual as a filter whose calls' results live in a root of its own, reset after every page-sized run of rows.
 fn by_rows(mut state: PgBox<'static, execexpr::ExprState<'static>>) -> FilterFn {
-    let root = gravity_driver::mem::root::Root::wholesale("GravityPrefilterRow"); // alloc: Program
+    let root = gravity_driver::mem::root::Root::wholesale_lazy("GravityPrefilterRow"); // alloc: Program
     // SAFETY: the root sits in the closure's cell after the state, so it drops after it (tuple order), and the state reads
     // the handle only inside the closure; every reset is followed by a fresh handle (`Root::held`)
     state.arm_result_mcx(unsafe { root.held() });

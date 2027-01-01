@@ -517,7 +517,7 @@ impl AmWalk {
         let qcmp: QueueCmp = Box::new(move |a, b| cmp((&b.vals, &b.nulls), (&a.vals, &a.nulls), &ssup)); // alloc: Node
         let n = am.orderby.len();
         // D2944: reset wholesale per row (FormIndexDatum's values live until the next row's reset, a per-tuple context)
-        let row = Root::wholesale("gravity index recheck row"); // alloc: Node
+        let row = Root::wholesale_lazy("gravity index recheck row"); // alloc: Node
         AmWalk { held: HeldCharge::new(), synced: 0, orderby: am.orderby.clone(), queue: PairingHeap::new(qcmp), reached_end: false, vals: vec![Datum::null(); n], nulls: vec![true; n], fcinfo: LocalFcinfo::<2>::new(0), ivals: [Datum::null(); INDEX_COLS], inull: [true; INDEX_COLS], row, row_at: None } // alloc: Node
     }
 

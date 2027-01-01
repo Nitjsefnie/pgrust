@@ -22,6 +22,12 @@ impl Root {
         boxed(MemoryContext::new_wholesale(name))
     }
 
+    /// `wholesale` that holds no block before its first allocation: a per-row root a kept plan makes for each compiled
+    /// qual, most of which never allocate.
+    pub fn wholesale_lazy(name: &'static str) -> Root {
+        boxed(MemoryContext::new_wholesale_sized(name, 8 * 1024))
+    }
+
     /// D4494: a root whose first block is small (mcx new_start_small) for a long-lived root that keeps little between uses;
     /// a kept 8 kB first block shared mimalloc's 8 kB page class with the planner's per-statement blocks, and the planner's
     /// page was freed and fetched again every statement.
@@ -123,6 +129,21 @@ mod tests {
         let h = unsafe { moved[0].held() };
         assert_eq!(h.context() as *const _, before);
         assert_eq!(h.context().name(), "GravityRootTest");
+    }
+
+    #[test]
+    fn a_lazy_root_holds_no_block_before_its_first_allocation() {
+        // a dropped root parks its first block for the next one
+        let used = Root::new("GravityRootParks");
+        let _ = used.mcx().alloc_bytes(64).unwrap();
+        drop(used);
+        let eager = Root::wholesale("GravityRootEager").footprint();
+        assert_eq!(eager, 8192, "the parked block is there to be taken");
+        let mut lazy = Root::wholesale_lazy("GravityRootLazy");
+        assert_eq!(lazy.footprint(), 0);
+        lazy.mcx().alloc_bytes(64).unwrap();
+        lazy.reset();
+        assert_eq!((lazy.used(), lazy.footprint()), (0, 8192), "a reset drops the row's values and keeps the block");
     }
 
     #[test]

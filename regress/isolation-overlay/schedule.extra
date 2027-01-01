@@ -647,3 +647,4 @@ test: cte-writes-apart
 test: limit-reads-no-further
 test: grouping-sets-count-input-once
 test: grouping-over-index-only
+test: prepared-memory

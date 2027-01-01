@@ -1,0 +1,198 @@
+Parsed test spec with 2 sessions
+
+starting permutation: run trees run run run run run run run conditions plans redefine run trees
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step trees: 
+  select count(*) as statements, max(total_bytes) <= 16384 as small from pg_backend_memory_contexts where name = 'CachedPlanQuery';
+
+statements|small
+----------+-----
+         3|t    
+(1 row)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step conditions: 
+  select count(*) as holding from pg_backend_memory_contexts where name in ('GravityPrefilterRow', 'gravity index recheck row') and total_bytes > 0;
+
+holding
+-------
+      0
+(1 row)
+
+step plans: select name, generic_plans > 0 as generic from pg_prepared_statements order by name;
+name|generic
+----+-------
+c   |t      
+j   |t      
+n   |t      
+(3 rows)
+
+step redefine: alter table pay add column w int; alter table bill add column w int;
+step run: execute j(7); execute c(7); execute n(7);
+id| v|a| v
+--+--+-+--
+ 6| 6|7| 6
+56|56|7|56
+(2 rows)
+
+id|count| max
+--+-----+----
+ 7|   40|1956
+(1 row)
+
+id
+--
+ 8
+10
+(2 rows)
+
+step trees: 
+  select count(*) as statements, max(total_bytes) <= 16384 as small from pg_backend_memory_contexts where name = 'CachedPlanQuery';
+
+statements|small
+----------+-----
+         3|t    
+(1 row)
+
