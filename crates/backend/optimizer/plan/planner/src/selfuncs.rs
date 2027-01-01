@@ -1916,18 +1916,15 @@ pub fn all_rows_selectable<'mcx>(
     }
 
     let mut varno = varno;
-    let mut cur_attnos: Option<mcx::PgVec<'_, i16>> = varattnos.map(|s| {
-        let mut v = mcx::PgVec::new_in(run.mcx);
-        v.extend(s.iter().copied());
-        v
-    });
+    let mut mapped: mcx::PgVec<'_, i16>;
+    let mut cur_attnos = varattnos;
     if !root.append_rel_array.is_empty() {
         let mut appinfo = root.append_rel_array.get(varno as usize).and_then(|a| a.as_ref());
         while let Some(ai) = appinfo {
             if rte_at(run, root, ai.parent_relid as usize).rtekind != RTEKind::RTE_RELATION {
                 break;
             }
-            if let Some(attnos) = &cur_attnos {
+            if let Some(attnos) = cur_attnos {
                 let mut parent_attnos: mcx::PgVec<'_, i16> = mcx::PgVec::new_in(run.mcx);
                 for &attno in attnos.iter() {
                     if attno == 0 {
@@ -1952,7 +1949,8 @@ pub fn all_rows_selectable<'mcx>(
                         parent_attnos.push(parent_attno);
                     }
                 }
-                cur_attnos = Some(parent_attnos);
+                mapped = parent_attnos;
+                cur_attnos = Some(&mapped);
             }
             varno = ai.parent_relid as i32;
             appinfo = root.append_rel_array.get(varno as usize).and_then(|a| a.as_ref());
@@ -1971,7 +1969,7 @@ pub fn all_rows_selectable<'mcx>(
         return Ok(true);
     }
 
-    let Some(attnos) = &cur_attnos else {
+    let Some(attnos) = cur_attnos else {
         return Ok(false);
     };
 
@@ -3801,10 +3799,10 @@ fn estimate_num_groups_core<'mcx>(
     let mut varinfos: mcx::PgVec<'_, GroupVarInfo<'mcx>> = mcx::PgVec::new_in(mcx);
     let mut numdistinct = 1.0f64;
     let mut srf_multiplier = 1.0f64;
-    // D3142-B: the product of every key's provable bound caps the estimate (none when a key is unbounded). Keys that are
-    // all bare Vars skip it: their bounds' product (each Var's ndistinct, + 1 for NULL) is never below the estimate.
+    // D3142-B: the product of every key's provable bound caps the estimate (none when a key is unbounded). Bare Vars
+    // alone skip it: their bounds' product (each Var's ndistinct, + 1 for NULL) is never below the estimate.
     let mut cap: Option<f64> =
-        (expr_group_bound_on() && group_exprs.iter().any(|&(_, n)| strip_relabel(n).as_var().is_none())).then_some(1.0);
+        (group_exprs.iter().any(|&(_, n)| strip_relabel(n).as_var().is_none()) && expr_group_bound_on()).then_some(1.0);
     for (listidx, &(id, node)) in group_exprs.iter().enumerate() {
         if pgset.is_some_and(|s| !s.contains(&(listidx as i32))) {
             continue;
@@ -3829,8 +3827,9 @@ fn estimate_num_groups_core<'mcx>(
             add_unique_group_var(run, &mut varinfos, node, &vardata)?;
             continue;
         }
-        let mut bounded = if expr_group_image_on() { expression_group_image(run, node)? } else { expression_group_bound(run, node)? };
-        if expr_group_bound_on() {
+        let plain = strip_relabel(node).as_var().is_some(); // has no bound
+        let mut bounded = if plain { None } else if expr_group_image_on() { expression_group_image(run, node)? } else { expression_group_bound(run, node)? };
+        if !plain && expr_group_bound_on() {
             if let Some((b, var)) = one_var_expr_bound(run, node)? {
                 bounded = Some(match bounded {
                     Some((b0, v0)) => (b0.min(b), v0),
