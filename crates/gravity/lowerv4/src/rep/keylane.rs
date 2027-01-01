@@ -1,10 +1,9 @@
-//! Road `sort.keylane` (cards/M3.md L4, H26e): the producer's key lane. Every run row leads with one `[flags, word]` pair
-//! per key (`pairs`: rep.word.order's image, or a C-ordered `name`'s first eight bytes, with DESC and NULLS FIRST / LAST
-//! folded by `fold`; flags 0 a NULLS FIRST NULL, 1 a value, 2 a NULLS LAST NULL, the word 0 for a NULL so NULLs tie). When
-//! the road applies (props `lane_key`: key 0 is one order word, its pair the whole key), the run's first row sets
-//! `RUN_KEYLANE` in its `pad[2]` (natural.rs `mark`) and the hosts order the run by key 0's pair with an LSD radix, ties by
-//! the full row compare (kernels host_abi/v4/m3_sort.rs). Forced off, the run is sorted by the compare alone. Budget 160
-//! lines. Owner M3-SORT.
+//! Road `sort.keylane`: the producer's key lane. Every run row leads with one `[flags, word]` pair per key (`pairs`:
+//! an order word, or a C-ordered `name`'s first eight bytes, with DESC and NULLS FIRST / LAST folded by `fold`; flags
+//! 0 a NULLS FIRST NULL, 1 a value, 2 a NULLS LAST NULL, the word 0 for a NULL so NULLs tie). When the road applies
+//! (props `lane_key`: key 0 is one order word, its pair the whole key), the run's first row sets `RUN_KEYLANE` in its
+//! `pad[2]` (natural.rs `mark`) and the hosts order the run by key 0's pair with an LSD radix, ties by the full row
+//! compare. Forced off, the run is sorted by the compare alone.
 use gravity_decompose::ops::shared::sort::SortKey;
 use gravity_decompose::catalog::typefacts::{FixedNorm, KeyColl, TypeFacts};
 use gravity_ir::{HostFlags, IntBinOp, IntUnOp, Type, Value};
@@ -32,9 +31,9 @@ pub(crate) const ROWS: Table = Table { strategies: &[(SORT_KEYLANE, &())], ..cra
 
 pub(crate) use types_core::catalog::NAMEOID as NAME;
 
-/// A sort key: its run column, its direction and NULLS placement, its collation, its tail's `SortSpec` entry (0: none), and
-/// whether it orders by bpchar's operator (`SortKey::is_bpchar`: trailing blanks ignored, whatever its column's type), and
-/// for a key ordered by its type's comparator (rep.hosted.order) the btree support function its tail calls (0: none).
+/// A sort key: its run column, its direction and NULLS placement, its collation, its tail's `SortSpec` entry (0:
+/// none), whether it orders by bpchar's operator (trailing blanks ignored, whatever its column's type), and for a key
+/// ordered by its type's comparator the btree support function its tail calls (0: none).
 #[derive(Clone, Copy)]
 pub(crate) struct Key {
     pub col: u16,
@@ -44,31 +43,30 @@ pub(crate) struct Key {
     pub tail: u16,
     pub bpchar: bool,
     pub proc: u32,
-    /// A comparator-ordered key of its type's default btree family (not D1346's `own_family`): a numeric one's prefix word
-    /// is typesem's order word (`payload_word`: a numeric's, an inet / cidr's, a bit / varbit's), not the hosted constant 0.
+    /// A comparator-ordered key of its type's default btree family: a numeric one's prefix word is typesem's order
+    /// word (`payload_word`), not the constant 0.
     pub dflt: bool,
-    /// setop_core-0129: an anonymous record key whose equal copies `record_cmp` cannot raise on (decompose `SortKey::eq_tie`):
-    /// the table flags it `KFLAG_EQTIE` (face/runs.rs), so equal copies tie with no call.
+    /// An anonymous record key whose equal copies `record_cmp` cannot raise on: flagged `KFLAG_EQTIE`, equal copies
+    /// tie with no call.
     pub eq_tie: bool,
-    /// A text key ordered by its fingerprint's first word, then by its bytes (decompose `SortKey::hashed`): the table flags
-    /// it `KFLAG_HASHED` (face/runs.rs). It has its text for a tail, the fingerprint being no order by itself.
+    /// A text key ordered by its fingerprint's first word, then by its bytes (`KFLAG_HASHED`). It has its text for a
+    /// tail, the fingerprint being no order by itself.
     pub hashed: bool,
-    /// A leading key of a window's partition whose order no reader sees (decompose `SortKey::apart`): the table flags it
-    /// `KFLAG_APART` where the run's reader allows it (ops/sort/exact_feed.rs `lone_reader`).
+    /// A leading key of a window's partition whose order no reader sees: flagged `KFLAG_APART` where the run's reader
+    /// allows it (ops/sort/exact_feed.rs `lone_reader`).
     pub apart: bool,
-    /// USEROP: the key's comparator may be the user's (`cmp_proc`): the table flags it `KFLAG_USER` (face/runs.rs), so the
-    /// run orders by PostgreSQL's qsort over the arrival order and calls the comparator on the pairs PostgreSQL's does,
-    /// the first raise being PostgreSQL's.
+    /// The key's comparator may be the user's: flagged `KFLAG_USER`, so the run orders by PostgreSQL's qsort over the
+    /// arrival order and calls the comparator on the pairs PostgreSQL's does, the first raise being PostgreSQL's.
     pub user: bool,
-    /// TOTAL-ORDER: the key's comparator is a builtin's that reaches no user code (`cmp_proc`'s third answer, `total_cmp`):
-    /// its order is total, so the table flags it `KFLAG_TOTAL` (face/runs.rs) and its run keeps std's sort; every other
-    /// hosted key orders by PostgreSQL's qsort (kernels `Order::Lenient`), which never panics on an order that is not total.
+    /// The key's comparator is a builtin's that reaches no user code: its order is total, so it is flagged
+    /// `KFLAG_TOTAL` and its run keeps std's sort; every other hosted key orders by PostgreSQL's qsort (kernels
+    /// `Order::Lenient`), which never panics on an order that is not total.
     pub total: bool,
 }
 
-/// Key `k`'s type facts over column facts `col`: bpchar's when the key orders by bpchar's operator over a text / varchar
-/// column (a merge join's side sorts `t USING <` of bpchar's when its clause relabels `t`, R2 13b), so its prefix word and
-/// its tail's `KFLAG_BPCHAR` trim as `bpcharcmp` does; else the column's own.
+/// Key `k`'s type facts over column facts `col`: bpchar's when the key orders by bpchar's operator over a text /
+/// varchar column (a merge join's side sorts `t USING <` of bpchar's when its clause relabels `t`), so its prefix word
+/// and its tail trim as `bpcharcmp` does; else the column's own.
 pub(crate) fn key_tf(col: &TypeFacts, k: &Key) -> TypeFacts {
     match col.image.is_plain_text() {
         true if k.bpchar && col.typlen == -1 => *gravity_decompose::catalog::typefacts::row_of(BPCHAR).unwrap_or(col),
@@ -79,16 +77,13 @@ pub(crate) fn key_tf(col: &TypeFacts, k: &Key) -> TypeFacts {
 use types_core::catalog::BPCHAROID as BPCHAR;
 use types_core::catalog::{CIDROID as CIDR, INETOID as INET};
 
-/// The keys as run columns and the run's `SortSpec`. A key's resno is a column of the sorted row through `tlist` (a Sort's
-/// target list, its entries `OUTER_VAR`), or of the row itself when `None` (MergeAppend's keys). A key over a column with
-/// an image tail (`tails[col]`: `(offset, width)`, a `name`'s 64-byte image or a var slot, `VAR_WIDTH`) compares the tail
-/// after its word ties, reversed for DESC: keys 0-3 through the `SortSpec`, keys from 4 through their var table entries
-/// (`Key::tail`, V4R-265: such a key makes a var run, `var_key`; past the kernels' `ROWCMP_KEYS` (`gravity_kernels::host_abi`) read from the table,
-/// W8-SETOP-WIDEKEYS); every other key is decided by its word. `proc(key, col)`: a hosted key's comparator (runs/sort.rs),
-/// 0 for any other key, whether it may reach user code (`cmp_proc`, `Key::user`), and whether it is a builtin's total order
-/// (`Key::total`). USEROP / D2041: a key past `ROWCMP_KEYS` whose
-/// comparator may reach user code serves like any other (`RowCmp::cmp_far` calls it by its table entry); its refusal
-/// guarded only how often the comparator is called, and the user's ruling (2026-10-04) makes call counts free.
+/// The keys as run columns and the run's `SortSpec`. A key's resno is a column of the sorted row through `tlist` (a
+/// Sort's target list, its entries `OUTER_VAR`), or of the row itself when `None` (MergeAppend's keys). A key over a
+/// column with an image tail (`tails[col]`: `(offset, width)`, a `name`'s 64-byte image or a var slot, `VAR_WIDTH`)
+/// compares the tail after its word ties, reversed for DESC: keys 0-3 through the `SortSpec`, keys from 4 through
+/// their var table entries (`Key::tail`; such a key makes a var run, `var_key`; past the kernels' `ROWCMP_KEYS` read
+/// from the table). Every other key is decided by its word. `proc(key, col)`: a hosted key's comparator, 0 for any
+/// other key, whether it may reach user code (`Key::user`), and whether it is a builtin's total order (`Key::total`).
 pub(crate) fn keys(node: i32, sk: &[SortKey], tlist: Option<&NodeList<'_>>, tails: &[Option<(u32, u16)>], proc: &dyn Fn(&SortKey, usize) -> (u32, bool, bool)) -> (Vec<Key>, u64) {
     let shape = |why| -> ! { crate::refuse!(node, Reason::Shape { why: ShapeWhy(why) }) };
     let mut keys = Vec::with_capacity(sk.len()); // alloc: Program
@@ -104,8 +99,8 @@ pub(crate) fn keys(node: i32, sk: &[SortKey], tlist: Option<&NodeList<'_>>, tail
             }
         }
         let (proc, user, total) = if tail != 0 { proc(sk, col as usize) } else { (0, false, false) };
-        // D1346 / core-0241: text_pattern_ops' and bpchar_pattern_ops' keys come under "C", whose bytes order is theirs
-        // (a bpchar's image trims its trailing blanks, as internal_bpchar_pattern_compare)
+        // text_pattern_ops' and bpchar_pattern_ops' keys come under "C", whose bytes order is theirs (a bpchar's image
+        // trims its trailing blanks, as internal_bpchar_pattern_compare)
         if sk.compare_fn() && proc == 0 {
             shape("a sort key of a non-default btree family off its comparator (D1346)");
         }
@@ -124,41 +119,38 @@ pub(crate) fn key_col(sk: &SortKey, tlist: Option<&NodeList<'_>>, ncols: usize) 
     attno.filter(|&a| a >= 1 && a as usize <= ncols).map(|a| a as u16 - 1)
 }
 
-/// USEROP: each run column some key orders by its family's comparator alone (`SortKey::compare_fn`, the CompareFn key kind):
-/// `tails` gives such a column its comparator's argument as its tail whatever its type.
+/// Each run column some key orders by its family's comparator alone (`SortKey::compare_fn`): `tails` gives such a
+/// column its comparator's argument as its tail whatever its type.
 pub(crate) fn cmp_cols<'m>(sk: &[SortKey], tlist: Option<&NodeList<'_>>, ncols: usize, mcx: Mcx<'m>) -> PgVec<'m, bool> {
     let mut out = mcx::pg_vec![in mcx; false; ncols];
     sk.iter().filter(|k| k.compare_fn()).filter_map(|k| key_col(k, tlist, ncols)).for_each(|c| out[c as usize] = true);
     out
 }
 
-/// Whether key `i`'s tail makes a var run: an enum word (V4R-386), any tail from key 4 (V4R-548: a `SortSpec` holds four), or
-/// a hosted key's (`proc`: its comparator and collation ride the var section, a `name` under a non-C collation).
+/// Whether key `i`'s tail makes a var run: an enum word, any tail from key 4 (a `SortSpec` holds four), or a hosted
+/// key's (`proc`: its comparator and collation ride the var section).
 pub(crate) fn var_key(i: usize, tail: u16, proc: u32) -> bool { tail >> 8 & 0x7f == WORD_WIDTH || i >= 4 && tail != 0 || proc != 0 }
 
-/// Whether a varlena column orders by its type's comparator (rep.hosted.order: a numeric no packed lane holds, an inet / cidr,
-/// an array, a range, a record, a user type): its key's tail is its var copy, compared by `cmp_proc`'s function; or an
-/// enum word (rep.hosted.order.fixed, V4R-386), whose tail is its datum word (`WORD_WIDTH`).
+/// Whether a varlena column orders by its type's comparator (a numeric no packed lane holds, an inet / cidr, an array,
+/// a range, a record, a user type): its key's tail is its var copy; or an enum word, whose tail is its datum word
+/// (`WORD_WIDTH`).
 pub(crate) fn hosted(tf: &TypeFacts) -> bool {
     tf.byval && tf.image.is_enum() || tf.typlen == -1 && rep::arm_kind(Rep::VarlenaPtr, rep::Accessor::Order, tf) == KindId::RepHostedOrder || no_image(tf)
 }
 
-/// USEROP: a fixed-width type with no order image (box, point, circle, lseg, a user fixed-width or by-value type: the
-/// type table's `Canonical`), which only a user opclass orders (a DEFAULT one too): its key orders by that family's
-/// comparator (`cmp_proc`) over its datum word or its image's address, its prefix word the constant 0 (`pairs`), never by
-/// rep.hosted.order.fixed's refusal.
+/// A fixed-width type with no order image (box, point, circle, lseg, a user fixed-width or by-value type), which only
+/// a user opclass orders: its key orders by that family's comparator over its datum word or its image's address, its
+/// prefix word the constant 0.
 pub(crate) fn no_image(tf: &TypeFacts) -> bool { tf.typlen > 0 && tf.image.is_canonical() }
 
 const _: () = assert!(WORD_WIDTH < 128 && WORD_WIDTH != VAR_WIDTH); // a tail's width is its 7 bits (`off / 8 | width << 8 | desc << 15`)
 
-/// D3931: per run column, whether its key keeps a narrow pgrc packed numeric lane's exact word with no tail (`tails`, HO
-/// condition (d)): the one decision a run's writers and its reader all read. One writer (a Sort's fill): the column's
-/// decompose output is such a lane. A MergeAppend's run, which every arm writes from its own row (ops/append/merge.rs
-/// `writer_arms`): every arm's cell there is such a lane at one scale (cell.rs `row_col_rep`, the cell the arm builds).
-/// An arm that hands a varlena (a drained Sort's run, whose target list decompose files over the fill's row; a SetOp's
-/// emit; a heap arm) or a lane at another scale keys the column by its var tail in every arm and in the reader, and
-/// `pairs` takes D2974's `num_order_word` from either cell: one image for the merge, never a packed key over a varlena
-/// cell ('a word order image that is not one exact word') or two scales' mantissa words compared as one.
+/// Per run column, whether its key keeps a narrow pgrc packed numeric lane's exact word with no tail: the one decision
+/// a run's writers and its reader all read. One writer (a Sort's fill): the column's decompose output is such a lane.
+/// A MergeAppend's run, which every arm writes from its own row: every arm's cell there is such a lane at one scale.
+/// An arm that hands a varlena (a drained Sort's run, a SetOp's emit, a heap arm) or a lane at another scale keys the
+/// column by its var tail in every arm and in the reader: one image for the merge, never a packed key over a varlena
+/// cell or two scales' mantissa words compared as one.
 pub(crate) fn packed_words<'g>(gx: &crate::graph::Gx<'g, '_>, cols: &NodeList<'_>) -> PgVec<'g, bool> {
     let lane = |r: Option<Rep>| match r {
         Some(Rep::PackedNum { facts, .. }) if facts.narrow() => Some(facts.scale),
@@ -176,12 +168,11 @@ pub(crate) fn packed_words<'g>(gx: &crate::graph::Gx<'g, '_>, cols: &NodeList<'_
     }).collect_in(gx.mcx)
 }
 
-/// Each run column's key tail `(offset, width)` (runs/sort.rs `Shape::plan_coded`): a name's image, a uuid's, an interval's
-/// big-endian pair (M6-TYPES), a bytes-ordered or `hosted` varlena's copy (not a packed lane's numeric, HO condition (d)),
-/// an enum's datum word at `datum` (`WORD_WIDTH`); else none. USEROP: a column a CompareFn key orders (`cmp`, `cmp_cols`)
-/// takes its comparator's argument whatever its type (`keysem::call`'s datum): its datum word (`WORD_WIDTH`), its
-/// fixed image as it is stored (its width), or its varlena copy (`VAR_WIDTH`); a packed lane's numeric or a code column
-/// keeps none (keys refuses the key by D1346's name).
+/// Each run column's key tail `(offset, width)`: a name's image, a uuid's, an interval's big-endian pair, a
+/// bytes-ordered or `hosted` varlena's copy (not a packed lane's numeric), an enum's datum word at `datum`
+/// (`WORD_WIDTH`); else none. A column a CompareFn key orders (`cmp`) takes its comparator's argument whatever its
+/// type: its datum word, its fixed image as it is stored (its width), or its varlena copy (`VAR_WIDTH`); a packed
+/// lane's numeric or a code column keeps none (`keys` refuses the key).
 pub(crate) fn tails<'m>(cols: &[Col], packed: &[bool], datum: &dyn Fn(usize) -> u32, cmp: &[bool], mcx: Mcx<'m>) -> PgVec<'m, Option<(u32, u16)>> {
     cols.iter().enumerate().map(|(i, c)| match (c.tf.base, c.form) {
         _ if cmp.get(i).copied().unwrap_or(false) => match c.form {
@@ -200,10 +191,9 @@ pub(crate) fn tails<'m>(cols: &[Col], packed: &[bool], datum: &dyn Fn(usize) -> 
     }).collect_in(mcx)
 }
 
-/// A key's comparator: 0 unless its column is `hosted`; then the btree support function 1 of its sort operator's opfamily
-/// (the catalog's), else, for a built-in ordering operator (`catalog::opdir::builtin_dir`, the bootstrap catalog's) where the catalog has no answer, the type's own
-/// (`TypeFacts::cmp`, its default opclass's); none refuses by shape. And whether it may be the user's (the home's `user_cmp`), and
-/// whether it is a builtin's total order (`total_cmp`).
+/// A key's comparator: 0 unless its column is `hosted`; then the btree support function 1 of its sort operator's
+/// opfamily, else, for a built-in ordering operator where the catalog has no answer, the type's own; none refuses. And
+/// whether it may be the user's, and whether it is a builtin's total order (`total_cmp`).
 pub(crate) fn cmp_proc<'m>(catalog: &dyn gravity_expr::Catalog<'m>, node: i32, sk: &SortKey, tf: &TypeFacts) -> (u32, bool, bool) {
     if !hosted(tf) && !coll_name(tf, sk.coll) && !sk.compare_fn() {
         return (0, false, false);
@@ -212,48 +202,44 @@ pub(crate) fn cmp_proc<'m>(catalog: &dyn gravity_expr::Catalog<'m>, node: i32, s
 }
 
 /// A key of a run PostgreSQL's qsort orders in arrival order (ops/sort/exact_feed.rs): its comparator whatever its
-/// type, called on the pairs that qsort calls it on (`Key::user`, KFLAG_USER: kernels `sort_exact`), never std's sort.
+/// type, called on the pairs that qsort calls it on (`Key::user`), never std's sort.
 pub(crate) fn exact_proc<'m>(catalog: &dyn gravity_expr::Catalog<'m>, node: i32, sk: &SortKey, tf: &TypeFacts) -> (u32, bool, bool) {
     (native_cmp(catalog, node, ordering_proc(catalog, node, sk, tf), tf.typid), true, false)
 }
 
-/// The btree support function 1 of `sk`'s sort operator's opfamily (the catalog's), else, for a built-in ordering operator
-/// where the catalog has no answer, the type's own; none refuses by shape.
+/// The btree support function 1 of `sk`'s sort operator's opfamily, else, for a built-in ordering operator where the
+/// catalog has no answer, the type's own; none refuses.
 fn ordering_proc<'m>(catalog: &dyn gravity_expr::Catalog<'m>, node: i32, sk: &SortKey, tf: &TypeFacts) -> u32 {
     let c_level = |p: u32| matches!(catalog.func(p).ok().and_then(|f| f.prolang), Some(LANG_INTERNAL | LANG_C));
     match catalog.ordering_cmp_proc(sk.opno) {
         Ok(p) if p != 0 => p,
         _ if tf.cmp != 0 && gravity_decompose::catalog::opdir::builtin_dir(sk.opno).is_some() => tf.cmp,
-        // W8-EQUIVCLASS-SORTOP (D2206): a key PG cannot begin is never compared where served (the Sort raises at its first
-        // call, ops/sort/sort_noproc.rs); its type's C-level comparator stands in for a run nothing reads
+        // a key PostgreSQL cannot begin is never compared where served (the Sort raises at its first call,
+        // ops/sort/sort_noproc.rs); its type's C-level comparator stands in for a run nothing reads
         _ if tf.cmp != 0 && sk.no_proc.is_some() && c_level(tf.cmp) => tf.cmp,
         _ => crate::refuse!(node, Reason::Shape { why: ShapeWhy("a comparator-ordered sort key whose operator names no btree support function") }),
     }
 }
 
-/// TOTAL-ORDER (`Key::total`, kernels `KFLAG_TOTAL`): whether a hosted key's comparator is built-in code that reaches no
-/// user code, so its order is total (builtin btree comparators are) and std's sort may order it: a key of its type's
-/// default family (not a CompareFn key), over a type with an order image, whose default btree comparator is built in with
-/// every component a DISPATCH one reads through the type cache (the effects home's `cmp_free`: btarraycmp's element,
-/// btrecordcmp's named columns, range_cmp's subtype class; never an anonymous record's). numeric_cmp, bttextcmp /
-/// btnamecmp under a collation, enum_cmp, network_cmp, bitcmp and an array's or a range's over built-in types are. Any
-/// other hosted key may meet an order that is not total (a user comparator, or one a record's / an array's reaches) and
-/// orders by PostgreSQL's qsort.
+/// Whether a hosted key's comparator is built-in code that reaches no user code, so its order is total and std's sort
+/// may order it: a key of its type's default family, over a type with an order image, whose default btree comparator
+/// is built in with every component one reads through the type cache (the effects home's `cmp_free`: btarraycmp's
+/// element, btrecordcmp's named columns, range_cmp's subtype class; never an anonymous record's). Any other hosted key
+/// may meet an order that is not total and orders by PostgreSQL's qsort.
 fn total_cmp<'m>(catalog: &dyn gravity_expr::Catalog<'m>, sk: &SortKey, tf: &TypeFacts) -> bool {
     !sk.compare_fn() && !no_image(tf) && crate::effects::cmp_free(catalog, tf.typid)
 }
 
-/// A `name` key (or a domain over one) under a collation that does not order by bytes: PostgreSQL's `btnamecmp` is then
-/// `varstr_cmp` of the strings under the collation, so its 64-byte image tail is compared by that support function
-/// (rep.hosted.order over the image's address, kernels `tail_pair`), its prefix word 0 (`pairs`).
+/// A `name` key (or a domain over one) under a collation that does not order by bytes: PostgreSQL's `btnamecmp` is
+/// then `varstr_cmp` under the collation, so its 64-byte image tail is compared by that support function, its prefix
+/// word 0.
 pub(crate) fn coll_name(tf: &TypeFacts, coll: KeyColl) -> bool { tf.base == NAME && !coll.bytes_order }
 
 /// A comparator that runs in pool workers, checked and resolved at lowering (`gravity_fn::resolved::native`): its
-/// `pg_proc.prolang` is internal or C (uc1, 09-28: a LANGUAGE sql opclass raised "cannot execute SQL without an outer
-/// snapshot or portal" at W8), and the key's word is its resolution's id, so a worker binds a copy with no catalog
-/// access (main 09-28). Any other comparator refuses by the Shape `native` names.
-/// A comparator a pool worker cannot call (`gravity_fn::resolved::pool_safe`: all but a scalar builtin's, over `typid`)
-/// sends the pipeline to the leader (frame/mechs.rs), served serial (main 09-28, wp1).
+/// `pg_proc.prolang` is internal or C (a worker has no outer snapshot or portal to run SQL in), and the key's word is
+/// its resolution's id, so a worker binds a copy with no catalog access. Any other comparator refuses by the Shape
+/// `native` names. One a pool worker cannot call (`gravity_fn::resolved::pool_safe`: all but a scalar builtin's, over
+/// `typid`) sends the pipeline to the leader (frame/mechs.rs).
 pub(crate) fn native_cmp<'m>(catalog: &dyn gravity_expr::Catalog<'m>, node: i32, p: u32, typid: u32) -> u32 {
     match gravity_fn::typesem::keysem::rep::sort_cmp_site(catalog.func(p).ok().and_then(|f| f.prolang), p, typid) {
         Ok(id) => id,
@@ -265,39 +251,34 @@ pub(crate) fn native_cmp<'m>(catalog: &dyn gravity_expr::Catalog<'m>, node: i32,
 const LANG_INTERNAL: u32 = 12;
 const LANG_C: u32 = 13;
 
-/// USEROP: whether ordering operator `opno`'s btree comparator (its family's support function 1) is C or internal: it runs
-/// no SQL, so a sort whose rows arrive in an order of their own (a breaker's rows, a merge's arms) calls it on pairs PG's
-/// need not meet without a statement of its own. One in SQL or a procedural language may raise on a pair PostgreSQL's sort
-/// never meets (its message names the pair), so such a sort (ops/sort lower.rs) or merge (ops/append merge.rs) refuses by
-/// name (`USER_ARRIVAL`).
-/// D3082: or a LANGUAGE sql comparator whose body, as PostgreSQL's planner would inline it, raises on no input
-/// (`effects::quiet_call` over `Facts::sql_inlined`: `CREATE FUNCTION rev_cmp(int8, int8) .. LANGUAGE sql AS
-/// 'SELECT btint8cmp($2, $1)'`), which meets any pair without a raise. D3713: or its body as fmgr_sql runs it, past a
-/// SECURITY DEFINER or a SET clause that names no search_path (`effects::quiet_pairs`): the wrapper's own raise does
-/// not depend on the pair.
+/// Whether ordering operator `opno`'s btree comparator is C or internal: it runs no SQL, so a sort whose rows arrive
+/// in an order of their own (a breaker's rows, a merge's arms) may call it on pairs PostgreSQL's need not meet. One in
+/// SQL or a procedural language may raise on a pair PostgreSQL's sort never meets, so such a sort or merge refuses
+/// (`USER_ARRIVAL`). Or a LANGUAGE sql comparator whose body, as PostgreSQL's planner would inline it, raises on no
+/// input (`effects::quiet_call` over `Facts::sql_inlined`: `SELECT btint8cmp($2, $1)`), or its body as fmgr_sql runs
+/// it, past a SECURITY DEFINER or a SET clause that names no search_path (`effects::quiet_pairs`): the wrapper's own
+/// raise does not depend on the pair.
 pub(crate) fn c_level_cmp(gx: &crate::graph::Gx<'_, '_>, opno: u32) -> bool {
     gx.facts.key(gravity_decompose::catalog::KeyReq::sort(opno)).is_some_and(|o| {
         o.cmp != 0 && (matches!(gx.catalog.func(o.cmp).ok().and_then(|f| f.prolang), Some(LANG_INTERNAL | LANG_C)) || gravity_decompose::effects::quiet_pairs(gx.facts, o.cmp))
     })
 }
 
-/// USEROP: the Shape of a sort keyed by another family's comparator in SQL or a procedural language whose rows do not
-/// arrive in PostgreSQL's order (`c_level_cmp`).
+/// A sort keyed by another family's comparator in SQL or a procedural language whose rows do not arrive in
+/// PostgreSQL's order (`c_level_cmp`).
 pub(crate) const USER_ARRIVAL: &str = "a sort over another breaker's rows or a merge's arms keyed by another family's comparator in SQL or a procedural language (its rows arrive in an order PostgreSQL's sort does not see, so a raise would name another pair)";
 
-/// USEROP: the Shape of a sort keyed by another family's comparator in SQL or a procedural language (`c_level_cmp`) over
-/// a hash join in its own pipeline (its probe, or a right / full join's drain). PostgreSQL's hash join, once it runs in
-/// batches (its inner past work_mem x hash_mem_multiplier, as planned or grown at run time), returns batch 0's rows, then
-/// each later batch's: an order this join does not keep, so the comparator meets other pairs, and one that raises on a
-/// pair raised where PostgreSQL returned rows, or returned rows where PostgreSQL raised (sort lane probe zz_sort_hj_raise
-/// 3, 10-04: 49 of 216 raising pairs differed at work_mem 1MB, W0 and W8; none at 64MB, one batch). `USER_ARRIVAL`'s
-/// rule for a breaker's rows, applied to a join whose order PostgreSQL's batches decide. Served where PostgreSQL certainly
+/// A sort keyed by another family's comparator in SQL or a procedural language over a hash join in its own pipeline.
+/// PostgreSQL's hash join, once it runs in batches (its inner past work_mem x hash_mem_multiplier, as planned or grown
+/// at run time), returns batch 0's rows, then each later batch's: an order this join does not keep, so the comparator
+/// meets other pairs and may raise where PostgreSQL returns rows, or the reverse. Served where PostgreSQL certainly
 /// holds the table in one batch and each outer row meets at most one inner row, or rows no sort key tells apart
 /// (ops/shared/one_batch.rs).
 pub(crate) const USER_BATCHES: &str = "a sort keyed by another family's comparator in SQL or a procedural language over a hash join in its pipeline (PostgreSQL's hash join in batches returns its rows in another order, so a raise would name another pair)";
 
-/// M6-TYPES: an interval column; its run image is followed by a 16-byte key tail, rep.fixed.hash's `[days, usecs]` pair
-/// (`interval_cmp_value`'s span, signed word by word) stored big-endian with the sign bit flipped: memcmp is its order.
+/// An interval column; its run image is followed by a 16-byte key tail, the `[days, usecs]` pair
+/// (`interval_cmp_value`'s span, signed word by word) stored big-endian with the sign bit flipped: memcmp is its
+/// order.
 pub(crate) fn ivl(tf: &TypeFacts) -> bool { tf.image.fixed_norm() == Some(FixedNorm::Interval) }
 
 /// Column `c`'s interval tail words (0 for a NULL: its flags word orders it first).
@@ -312,12 +293,11 @@ pub(crate) fn ivl_tail(cx: &mut Lx<'_, '_, '_>, node: i32, row: &RowVals, c: usi
     })
 }
 
-/// A comparator-ordered key's prefix word, the kernels host `host` (`name`) over its payload (0 on a NULL row, which `fold`
-/// places): inexact, its var tail (the comparator) decides a tie, so most compares never call it. A numeric's is
-/// `typesem::numeric::order_word` (kernels `NumOrderWord`, `numeric_cmp`'s order); an inet / cidr's `typesem::prefix::net_word`
-/// (`NetOrderWord`, PostgreSQL's network abbreviation, `network_cmp`'s order; setop_core-0221); a bit / varbit's
-/// `typesem::prefix::bits_word` (`BitsOrderWord`, `bit_cmp`'s order; setop_core-0124); a dictionary-coded bpchar's
-/// `typesem::prefix::bytes_word` over its trimmed render (`BytesOrderWord`; sort_pgrc-0002, the dict bpchar tops).
+/// A comparator-ordered key's prefix word, the kernels host `host` over its payload (0 on a NULL row, which `fold`
+/// places): inexact, its var tail decides a tie, so most compares never call the comparator. A numeric's is
+/// `typesem::numeric::order_word`; an inet / cidr's `typesem::prefix::net_word` (PostgreSQL's network abbreviation); a
+/// bit / varbit's `typesem::prefix::bits_word`; a dictionary-coded bpchar's `typesem::prefix::bytes_word` over its
+/// trimmed render.
 fn payload_word(cx: &mut Lx<'_, '_, '_>, c: rep::CellRef<'_>, tf: &TypeFacts, name: &'static str, host: usize) -> Value {
     let (p, null) = rep::datum(cx, c, tf);
     let zero = cx.b.iconst(Type::I64, 0);
@@ -330,24 +310,23 @@ fn payload_word(cx: &mut Lx<'_, '_, '_>, c: rep::CellRef<'_>, tf: &TypeFacts, na
     let flags = HostFlags { touches_memory: true, pure: true, ..HostFlags::default() };
     let h = cx.b.declare_host_once(name, &[Type::Ptr, Type::Ptr, Type::I64], Some(Type::I64), host, flags);
     let w = cx.b.call_host(h, &[ctx, bytes, len], Some(Type::I64)).expect("an order word host returns its word");
-    // D2239: a detoasted copy goes back to the Call's scratch once the word is taken
+    // a detoasted copy goes back to the Call's scratch once the word is taken
     crate::rep::varlena::hash::release(cx, mark);
     cx.b.br(l_out, &[w]);
     cx.b.switch_to(l_out);
     cx.b.block_params(l_out)[0]
 }
 
-/// Whether key `key`'s word (over its key type facts `tf`, `key_tf`) is a bit / varbit's `typesem::prefix::bits_word`, which
-/// marks itself whole by its low bit (up to 56 bits): the table flags it `KFLAG_WORDEXACT` (face/runs.rs), so an equal
-/// whole word ties with no payload read and no call. `pairs` takes bits_word for exactly these keys.
+/// Whether key `key`'s word is a bit / varbit's `typesem::prefix::bits_word`, which marks itself whole by its low bit
+/// (up to 56 bits): flagged `KFLAG_WORDEXACT`, an equal whole word ties with no payload read and no call. `pairs`
+/// takes bits_word for exactly these keys.
 pub(crate) fn word_exact_marked(tf: &TypeFacts, key: &Key) -> bool {
     key.dflt && key.tail >> 8 & 0x7f == VAR_WIDTH && tf.image.is_bits()
 }
 
-/// The `[flags, word]` pair of each key over `row` (`tfs`: the run columns' type facts). A key whose order is not a word's
-/// or a C-ordered name's refuses by its order kind's name (rep.varlena.order, rep.packed.order, rep.fixed.order, ...). A
-/// key with a tail (a var copy, M6 L0-a; a uuid's image or an interval's pair, M6-TYPES) takes its arm's prefix word,
-/// inexact: the tail decides its ties.
+/// The `[flags, word]` pair of each key over `row` (`tfs`: the run columns' type facts). A key whose order is not a
+/// word's or a C-ordered name's refuses by its order kind's name. A key with a tail (a var copy, a uuid's image or an
+/// interval's pair) takes its arm's prefix word, inexact: the tail decides its ties.
 pub(crate) fn pairs<'m>(cx: &mut Lx<'_, '_, '_>, node: i32, row: &RowVals, keys: &[Key], tfs: &[TypeFacts], mcx: Mcx<'m>) -> PgVec<'m, [Value; 2]> {
     let mut out = mcx::reserved_in(keys.len(), mcx);
     for key in keys.iter() {
@@ -355,27 +334,26 @@ pub(crate) fn pairs<'m>(cx: &mut Lx<'_, '_, '_>, node: i32, row: &RowVals, keys:
         let tf = &key_tf(&tfs[key.col as usize], key);
         let var = key.tail >> 8 & 0x7f == VAR_WIDTH;
         let img = match cr.cell.rep {
-            // a full sort orders a code by its rendered text across parts (its var tail), never by an in-part rank (V4R-118)
+            // a full sort orders a code by its rendered text across parts (its var tail), never by an in-part rank
             Rep::Code { .. } if !var => crate::not_built!(node, Variant::Kind(KindId::RepVarlenaOrder)),
-            // a bpchar code under a bytes-ordered collation: its trimmed render's first 8 bytes (rep.code.order's prefix keeps
-            // the blanks, which bpchar does not compare), its tail trims (`KFLAG_BPCHAR`); under another collation it refuses
-            // by rep.varlena.order's name below, as before
-            // (not a comparator of a family of its own: a user opclass's order need not be the bytes')
+            // a bpchar code under a bytes-ordered collation: its trimmed render's first 8 bytes (rep.code.order's
+            // prefix keeps the blanks, which bpchar does not compare), its tail trims (`KFLAG_BPCHAR`); under another
+            // collation it refuses by rep.varlena.order's name below (not a comparator of a family of its own: a user
+            // opclass's order need not be the bytes')
             Rep::Code { .. } if tf.image.is_bpchar() && key.coll.bytes_order && (key.proc == 0 || key.dflt) => {
                 crate::rep::code::datum::not_image_only(cx, cr.cell, "an image-only key cell read as an order image");
                 payload_word(cx, cr, tf, "bytes_order_word", gravity_kernels::contract::entry2::<gravity_kernels::ops::sort::entries::BytesOrderWord> as *const () as usize)
             }
             Rep::Code { .. } if tf.image.is_bpchar() => crate::not_built!(node, Variant::Kind(KindId::RepVarlenaOrder)),
-            // USEROP: a CompareFn key (a non-default family's comparator, `Key::dflt` false), a key of a type with no order
-            // image (`no_image`) or any key whose comparator may be the user's (`Key::user`) orders by its comparator alone:
-            // the constant word, inexact, so its tail decides every pair (the pairs PostgreSQL calls it on); never its type's
-            // image, whose order need not be the family's
+            // a non-default family's comparator, a key of a type with no order image or any key whose comparator may
+            // be the user's orders by its comparator alone: the constant word, so its tail decides every pair, never
+            // its type's image, whose order need not be the family's
             _ if key.proc != 0 && (!key.dflt || no_image(tf) || key.user) => cx.b.iconst(Type::I64, 0),
             Rep::FixedPtr { len: NAME_BYTES } if tf.base == NAME && key.proc != 0 && coll_name(tf, key.coll) => cx.b.iconst(Type::I64, 0), // its comparator decides (types-0015)
             Rep::FixedPtr { len: NAME_BYTES } if tf.base == NAME => name_image(cx, cr, tf, key.coll)[0], // D513: a domain over name too
-            // D2974: a packed lane's numeric (pgrc) takes the same prefix word as a varlena's, from its rendered datum: one
-            // run is fed by every arm of an Append, and a heap arm's varlena and a pgrc arm's packed lane must give one
-            // value one word (its mantissa word ordered the pgrc rows apart from the heap rows: 99.9 sorted above 100.9)
+            // a packed lane's numeric takes the same prefix word as a varlena's, from its rendered datum: one run is
+            // fed by every arm of an Append, and a heap arm's varlena and a pgrc arm's packed lane must give one value
+            // one word
             Rep::VarlenaPtr | Rep::PackedNum { .. } if key.dflt && var && tf.image.is_num_form() => {
                 payload_word(cx, cr, tf, "num_order_word", gravity_kernels::contract::entry2::<gravity_kernels::ops::sort::entries::NumOrderWord> as *const () as usize)
             }
@@ -396,7 +374,7 @@ pub(crate) fn pairs<'m>(cx: &mut Lx<'_, '_, '_>, node: i32, row: &RowVals, keys:
                 _ => crate::refuse!(node, Reason::Bug { payload: "a word order image that is not one exact word" }),
             },
         };
-        // D443: a key is NULL exactly when its column is
+        // a key is NULL exactly when its column is
         let pair = match fold(cx.b, img, cr.null, false, key.desc, key.nulls_first) {
             Folded::Pair(p) => p,
             Folded::One(w) => {
@@ -447,9 +425,9 @@ mod tests {
         (w[0], w[1])
     }
 
-    /// D508 (the row walk's bound, exec v4/m3_sort.rs `run_bound`): an ASC integer value's pair is `[1, w]` under NULLS FIRST
-    /// and LAST, and `(w ^ 1 << 63) as i64` is the value, sign-extended at the type's width; a DESC pair's word is not (the
-    /// walk never arms on DESC).
+    /// The row walk's bound (exec v4/m3_sort.rs `run_bound`): an ASC integer value's pair is `[1, w]` under NULLS
+    /// FIRST and LAST, and `(w ^ 1 << 63) as i64` is the value, sign-extended at the type's width; a DESC pair's word
+    /// is not (the walk never arms on DESC).
     #[test]
     fn an_asc_integer_pair_round_trips_to_its_value() {
         let kinds: [(u32, u32, &[i64]); 6] = [
@@ -473,7 +451,7 @@ mod tests {
         }
     }
 
-    /// D443 per key kind: the pairs, compared as the run compares them (flags, then the word, unsigned), put the values in
+    /// Per key kind: the pairs, compared as the run compares them (flags, then the word, unsigned), put the values in
     /// the type's order (reversed for DESC) and every NULL first or last as NULLS FIRST / LAST says, NULLs tied.
     #[test]
     fn the_null_rule_and_direction_order_as_postgres() {
@@ -523,10 +501,10 @@ mod tests {
         assert!(format!("{e:?}").contains("RepVarlenaOrder"), "{e:?}");
     }
 
-    /// M6 L0-a: a var column's key carries a `VAR_WIDTH` tail entry, in the `SortSpec` at keys 0-3 and on the key alone past
-    /// them (the var table's, V4R-265); an int key keeps its one word (G4); a tail past sixteen keys rides its key too (the
-    /// comparator reads it from the var table, W8-SETOP-WIDEKEYS). V4R-548: a fixed image's tail (a name / uuid / interval)
-    /// past four rides its key the same way, and makes its run a var run (`var_key`); at keys 0-3, or with no tail, it does not.
+    /// A var column's key carries a `VAR_WIDTH` tail entry, in the `SortSpec` at keys 0-3 and on the key alone past
+    /// them; an int key keeps its one word; a tail past sixteen keys rides its key too. A fixed image's tail (a name /
+    /// uuid / interval) past four rides its key the same way, and makes its run a var run; at keys 0-3, or with no
+    /// tail, it does not.
     #[test]
     fn a_var_key_carries_its_tail_entry() {
         use gravity_decompose::ops::shared::sort::KeyImage;
@@ -555,8 +533,8 @@ mod tests {
         let seventeen: Vec<SortKey> = (0..17).map(|i| sk(if i == 16 { 2 } else { 1 }, false)).collect();
         let (ks, spec) = crate::catch(9, || keys(9, &seventeen, None, &tails, &|_, _| (0, false, false))).expect("a seventeenth tail serves");
         assert_eq!((ks[16].tail, spec), (12 | VAR_WIDTH << 8, 0), "a seventeenth key's entry rides the key");
-        // USEROP / D2041 lifted: past sixteen keys with a tail, a key whose comparator may reach user code (column 1's here)
-        // serves at any position, its comparator riding its key; with none, or with no tail past sixteen, as before
+        // past sixteen keys with a tail, a key whose comparator may reach user code (column 1's here) serves at any
+        // position, its comparator riding its key
         let (tails3, user) = ([None, Some((96, VAR_WIDTH)), Some((104, VAR_WIDTH))], |c: usize| if c == 1 { (7, true, false) } else { (0, false, false) });
         let run = |at: i32, last: i16| -> Vec<SortKey> { (0..18).map(|i| sk(if i == at { 2 } else if i == 17 { last } else { 1 }, false)).collect() };
         for at in [0, 16, 17] {
@@ -570,7 +548,7 @@ mod tests {
         assert_eq!((ks[0].proc, ks.len()), (7, 17), "the user-reach key keeps its comparator where trunk served it");
     }
 
-    /// R2 13b: a key sorted by bpchar's operator over a text / varchar column takes bpchar's facts (its prefix and tail trim);
+    /// A key sorted by bpchar's operator over a text / varchar column takes bpchar's facts (its prefix and tail trim);
     /// by any other operator, or over a bpchar, name or bytea column, the column's own.
     #[test]
     fn a_bpchar_key_over_text_trims() {
@@ -585,8 +563,8 @@ mod tests {
         assert_eq!(ks.iter().map(|k| k.bpchar).collect::<Vec<_>>(), [true, true, false], "bpcharlt / bpchargt, not textlt");
     }
 
-    /// TOTAL-ORDER (b): a key is `total` (its table's `KFLAG_TOTAL`: std's sort) only with a comparator that `cmp_proc` calls
-    /// a builtin's total order, never one that may be the user's, and never a key with no comparator.
+    /// A key is `total` only with a comparator that `cmp_proc` calls a builtin's total order, never one that may be
+    /// the user's, and never a key with no comparator.
     #[test]
     fn only_a_builtin_total_comparator_key_is_total() {
         use gravity_abi::breaker::KeyKind;
