@@ -1,10 +1,4 @@
-//! The window family's raw half (rule R6): every `unsafe` of the window object, each a named function with its SAFETY
-//! text, bodies as they were in the family's files: the object's runtime behind `Head::op` (`op`), the stored row's put
-//! and cell reads (`Store::put`, `cell_at`), the results' validity bytes (`set_valid`), the frame offsets' read
-//! (`Frame::set_offsets`), the aggregates' function binding, datum copies and result contexts (`bind`, `datum_copy`,
-//! `read_only`, `result_into`), the lazy arguments' context, parameter list and row result context (`lazy_mcx`,
-//! `spec_params`, `arm_row_result`), the executor-parameter path (`m10_win_params`, W3), a rerun set's re-arm of the object
-//! by its handle word (`rearm_at`, D4237), and the row store's crate test (`store_tests`, D3345).
+//! The window family's raw half: every `unsafe` of the window object, each a named function with its SAFETY text.
 #![allow(unsafe_code)]
 
 use datum::{Datum, NullableDatum};
@@ -30,13 +24,13 @@ use crate::ops::window::frame::Frame;
 use crate::ops::window::object::{abi, bad, WinObj, WinSpec, CHUNK_ROWS};
 use crate::ops::window::store::Store;
 
-/// D4237: the window object whose handle word is `h` re-armed (`WinObj::rearm`) by the run of the rerun set holding its
-/// pulled fill (exec rerun/mod.rs `run`, through exec ops/window/raw.rs `rearm_windows`). A null handle or one whose cell
-/// is not a live window object's is a Bug by name.
+/// The window object whose handle word is `h` re-armed by the run of the rerun set holding its pulled fill (exec
+/// rerun/mod.rs `run`). A null handle or one whose cell is not a live window object's is a Bug by name.
 ///
 /// # Safety
-/// `h` is zero or the handle word exec's prepare laid for this execution (`WinObj::handle`), the object live until the
-/// execution's end; no call of the object is running on this thread except through `WinObj::rearm`'s own borrow check.
+/// `h` is zero or the handle word exec's prepare laid for this execution (`WinObj::handle`), the object live until
+/// the execution's end; no call of the object is running on this thread except through `WinObj::rearm`'s own borrow
+/// check.
 pub unsafe fn rearm_at(h: u64) -> PgResult<()> {
     let cell = h as *const abi::WinCell;
     // SAFETY: the caller's contract: a nonzero `h` is a laid cell's address, its magic read before any other field
@@ -63,16 +57,16 @@ pub(crate) fn param_records<'a>(vals: *const u64, n: u64) -> Option<&'a [u64]> {
 /// One `m10_win_params` record's words: paramid, datum, NULL (0 / 1), the type's `typlen | byval << 16`.
 pub(crate) const PARAM_WORDS: usize = 4;
 
-/// By-reference datum `v` of a type of length `typlen` copied into `keep` (PG `datumCopy`).
+/// By-reference datum `v` of a type of length `typlen` copied into `keep`.
 pub(crate) fn copy_param(keep: &MemoryContext, v: Datum, typlen: i16) -> PgResult<Datum> {
     // SAFETY: `v` is the parameter's by-reference value, live while the reader's open runs (its owner's row or slot), and
     // `typlen` its type's, as the lowerer's type facts give it.
     unsafe { execexpr::agg_datum_copy(keep.mcx(), v, typlen) }
 }
 
-/// A heap segment's zeroed words: the global allocator's block (the zeroed vector's calloc road: fresh pages stay untouched
-/// until carved), or pagepool P3's (`PGRUST_POOL_GRAVITY=1`, an owned store's, 1 KiB and up): the page pool's block, all
-/// of what it handed out. Freed to whichever served it.
+/// A heap segment's zeroed words: the global allocator's block (calloc: fresh pages stay untouched until carved), or
+/// the page pool's (`PGRUST_POOL_GRAVITY=1`, an owned store's, 1 KiB and up), all of what it handed out. Freed to
+/// whichever served it.
 pub(super) struct Words {
     ptr: core::ptr::NonNull<u64>,
     len: usize,
@@ -106,17 +100,15 @@ impl Drop for Words {
     }
 }
 
-/// pagepool P3: a window store's segment from the page pool, statement-lived and zeroed.
 const POOL_HINT: pagepool::Hint = pagepool::Hint::new(pagepool::Class::Task, pagepool::Tag::OP).zero(pagepool::Zero::Dense);
 
-/// pagepool P3: an owned store's segments of 1 KiB and up come from the page pool (the server's switch, read by the pool,
-/// with the pool reserved).
+/// An owned store's segments of 1 KiB and up come from the page pool (the server's switch, with the pool reserved).
 pub(super) fn pooled() -> bool {
     pagepool::on() && pagepool::switches().gravity
 }
 
-/// A heap segment's `n` zeroed words (`pool`: the page pool's when it serves them, `pooled`), the allocator's refusal the
-/// statement's 53200 (PG's palloc failure in the tuplestore's context).
+/// A heap segment's `n` zeroed words (`pool`: the page pool's when it serves them), the allocator's refusal the
+/// statement's 53200 (PostgreSQL's palloc failure in the tuplestore's context).
 pub(super) fn zeroed_words(n: usize, pool: bool) -> PgResult<Words> { // alloc: Exec charged the store's charge (Store::sync)
     let oom = || {
         Box::new(PgError::error("out of memory".to_string()).with_sqlstate(types_error::ERRCODE_OUT_OF_MEMORY).with_detail(format!("Failed on request of size {} in a window's stored rows.", n * 8))) // alloc: Cold
@@ -162,8 +154,8 @@ pub(super) unsafe fn op(h: *mut abi::Head, ctx: *mut Ctx, code: u64, a: u64, b: 
     }
     // the fill's operations take the store alone: a pulled fill runs them inside the object's own call
     let fill = match code {
-        // CONVERT wave 2 (site 12): the store's heap segments go to the breaker the fill's pipeline runs for under its
-        // kind (the statement's, Region, when none), looked up at its first stored row
+        // the store's heap segments go to the breaker the fill's pipeline runs for under its kind (the statement's,
+        // Region, when none), looked up at its first stored row
         abi::OP_PUT | abi::OP_PUT_WITHIN => Some(obj.store.try_borrow_mut().map_err(|_| bad("m10_win_put: the stored rows in use")).and_then(|mut s| {
             if s.needs_owner() {
                 s.own(OpArena::slot_owner_kind(ctx));
@@ -205,7 +197,7 @@ pub(super) unsafe fn op(h: *mut abi::Head, ctx: *mut Ctx, code: u64, a: u64, b: 
             let r = &mut *rt;
             r.f.set_offsets(&r.spec, a as *const u64).map(|()| 0)
         }
-        // a reader's open: D3951, whether a later open walks the same stored rows again (no partition freed then)
+        // a reader's open: whether a later open walks the same stored rows again (no partition freed then)
         abi::OP_OPEN if a == abi::OPEN_READER || a == abi::OPEN_REWALK => {
             rt.rewalks = a == abi::OPEN_REWALK;
             if let Ok(mut s) = obj.store.try_borrow_mut() {
@@ -280,8 +272,9 @@ impl Store {
             if d.as_u64() == 0 {
                 return Err(bad("m10_win_put: a by-reference cell with no datum"));
             }
-            // D3584: a computed argument's wide value is not kept: the object evaluates it again where a function reads
-            // it (`Rt::eval_lazy`), as PG's spool keeps the input row and WinGetFuncArg* evaluates the argument over it
+            // a computed argument's wide value is not kept: the object evaluates it again where a function reads it
+            // (`Rt::eval_lazy`), as PostgreSQL's spool keeps the input row and WinGetFuncArg* evaluates the argument
+            // over it
             if self.defer.get(c).is_some_and(|&x| x) && wide(d, typlen) {
                 at.add(c).write(0);
                 nulls.add(c).write(abi::CELL_LAZY);
@@ -442,7 +435,7 @@ impl Store {
     }
 }
 
-/// D3584: by-reference value `d` (of `typlen`) is wider than `gravity_program::cost::WINDOW_DEFER_BYTES`, or an expanded
+/// By-reference value `d` (of `typlen`) is wider than `gravity_program::cost::WINDOW_DEFER_BYTES`, or an expanded
 /// object (its flat size is not read here).
 /// # Safety
 /// `d` is a live by-reference datum of `typlen`.
@@ -514,8 +507,8 @@ pub(super) fn same_image(x: Datum, y: Datum) -> bool {
     }
 }
 
-/// Validity byte `i` of the result cells' validity words `valid` set to `v`; every caller passes `i` below the
-/// function count, so the byte lies inside the words (`nf.div_ceil(8)` of them).
+/// Validity byte `i` of the result cells' validity words `valid` set to `v`; `i` is below the function count, so the
+/// byte lies inside the words.
 pub(super) fn set_valid(valid: &mut [u64], i: usize, v: u8) {
     let bytes = valid.as_mut_ptr() as *mut u8;
     // SAFETY: byte `i` of the validity words, `i < nf`.
@@ -536,7 +529,6 @@ pub(super) fn bind(f: Oid, rettype: Oid, types: Vec<Oid>, coll: Oid, carriers: &
     Ok(info)
 }
 
-/// MakeExpandedObjectReadOnly.
 pub(super) fn read_only(v: NullableDatum, typlen: i16) -> Datum {
     if v.isnull || typlen != -1 {
         return v.value;
@@ -560,9 +552,9 @@ pub(super) fn lazy_mcx(cx: &PinnedContext) -> Mcx<'static> {
     unsafe { cx.handle() }
 }
 
-/// D1355: the execution's parameter list the lazy states read (`$n`), copied at prepare. `spec.params` is a heap box the
+/// The execution's parameter list the lazy states read (`$n`), copied at prepare. `spec.params` is a heap box the
 /// object's `spec` keeps (its address stable when the spec moves into the object) and drops after the states are last
-/// evaluated (the object's lifetime).
+/// evaluated.
 pub(super) fn spec_params(spec: &WinSpec) -> &'static [ParamExternData] {
     // SAFETY: as above: the box outlives every state that reads the slice.
     unsafe { &*(&spec.params[..] as *const [ParamExternData]) }
@@ -583,7 +575,6 @@ fn chunk_known(s: &crate::ops::window::store::Store, j: u64, known: &abi::Known)
 
 #[cfg(test)]
 mod store_tests {
-    /// A test store's layout lists, charged to no one.
     pub(super) fn uncharged<T: Clone>(s: &[T]) -> memledger::ChargedVec<T> {
         let mut v = memledger::ChargedVec::<T>::new(None, memledger::Kind::Region);
         v.with_vec(|x| x.extend_from_slice(s)); // alloc: Cold
@@ -621,9 +612,9 @@ mod store_tests {
         }
     }
 
-    /// D3345: rows and their copies carved across segments read back after the segments before their partition are freed
-    /// (PG release_partition): the heap drops to the live partitions' segments, the chunk numbers stay the rows', the
-    /// watermark is each partition's start, and `clear` (the fill's next open) starts from no rows.
+    /// Rows and their copies carved across segments read back after the segments before their partition are freed: the
+    /// heap drops to the live partitions' segments, the chunk numbers stay the rows', the watermark is each
+    /// partition's start, and `clear` (the fill's next open) starts from no rows.
     #[test]
     fn partitions_release_their_segments() {
         let mut s = Store::new(uncharged(&[(8, true), (-1, false)]), uncharged(&[false; 2]), MemoryContext::new("t")); // alloc: Cold
@@ -732,8 +723,8 @@ mod store_tests {
         }
     }
 
-    /// CONVERT wave 2 (site 12): the heap segments and the spare are on the owner's charge as they are made, released
-    /// (a partition's start), kept as the spare and cleared, and leave it with the store.
+    /// The heap segments and the spare are on the owner's charge as they are made, released (a partition's start),
+    /// kept as the spare and cleared, and leave it with the store.
     #[test]
     fn the_heap_segments_and_the_spare_follow_the_owners_charge() {
         std::thread::spawn(|| {
