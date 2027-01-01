@@ -77,6 +77,8 @@ mod t_core_m1_frame;
 mod t_core_mechs_used;
 #[path = "../../lowerv4/tests/core_rep.rs"]
 mod t_core_rep;
+#[path = "../../lowerv4/tests/ctescan_writes.rs"]
+mod t_ctescan_writes;
 #[path = "../../lowerv4/tests/d407_literal_free.rs"]
 mod t_d407_literal_free;
 #[path = "../../lowerv4/tests/dump_fixture.rs"]

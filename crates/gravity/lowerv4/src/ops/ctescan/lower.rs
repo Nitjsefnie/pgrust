@@ -31,6 +31,7 @@
 //! Refused by name: a CTE whose producer a pipeline outside it also reads (frame/program.rs), and a CTE whose rerun
 //! set reads a once-run producer the pulls do not keep whole.
 mod rearm;
+mod writes;
 pub(crate) use rearm::{rearm_set, rearmed_inner, rearms};
 
 use core::cell::Cell as Once;
@@ -775,20 +776,21 @@ fn record_row(gx: &Gx<'_, '_>, k: usize) -> bool {
 /// The rows one pull asks of the CTE's plan.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pull {
-    /// One row per miss (PostgreSQL's CteScanNext): a plan that calls user or VOLATILE code, locks rows or writes.
+    /// One row per miss (PostgreSQL's CteScanNext): a plan that calls user or VOLATILE code, locks rows or writes (not `Writes`).
     One,
     /// A quiet plan: WINDOW rows.
     Window,
     /// WINDOW rows of a plan that may raise (`batches`): its producers run whole at the first pull whatever the
     /// budget, so only the pulled pipeline's rows run ahead of the readers, a raise among them held as `Grow`'s. The
     /// licence it runs ahead under.
-    Batch(gravity_decompose::effects::Licence),
+    Batch(Licence),
     /// A plan that may raise but runs no user or VOLATILE code, locks and writes nothing (`grows`): as many rows as
     /// are stored (1 at the first pull, so the store doubles), at most WINDOW. So its plan never runs further ahead of
     /// PostgreSQL's than the rows its readers have read, and a raise is held by the CTE object (exec ops/ctescan
-    /// proto.rs `pull`) until a reader reads past the rows stored before it. The licence it runs ahead under
-    /// (`grows`'s, or a quiet plan's).
-    Grow(gravity_decompose::effects::Licence),
+    /// proto.rs `pull`) until a reader reads past the rows stored before it.
+    Grow(Licence),
+    /// WINDOW rows of a plan that writes (`writes::ahead`), its error never held.
+    Writes(Licence),
 }
 
 /// The CTE object's answer for an error it holds behind the rows its pull stored (exec ops/ctescan/proto.rs `HELD`).
@@ -892,7 +894,7 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
     let cte = cte_of(px, q, p.node_id);
     let pull = match crate::effects::visible::ctescan::quiet(gx, q, cte) {
         true => Pull::Window,
-        false => batches(gx, q, cte).map(Pull::Batch).or_else(|| grows(gx, q, cte).map(Pull::Grow)).unwrap_or(Pull::One),
+        false => batches(gx, q, cte).map(Pull::Batch).or_else(|| grows(gx, q, cte).map(Pull::Grow)).or_else(|| writes::ahead(px, q).map(Pull::Writes)).unwrap_or(Pull::One),
     };
     let node = p.node_ops.first().map_or(p.node_id, |n| n.node_id);
     let bound = match px.request(node).bound {
@@ -912,9 +914,7 @@ fn make_source<'g>(px: &mut Px<'g, '_>, k: usize) -> PgBox<'g, dyn SourceMech + 
         b => (pull, b),
     };
     if matches!(pull, Pull::Batch(_)) {
-        // `batches` fires lower.cte.batch when it grants the licence; this one fires only where the reader keeps
-        // `Pull::Batch`
-        fires::fire("cte.batch");
+        fires::fire("cte.batch"); // the reader kept it, where `batches` only granted it
     }
     let (rec, keep, h, x) = object(px, q, p.node_id);
     let all = px.gx.never_null(q, cols(px, q, p.node_id));
@@ -962,7 +962,7 @@ impl<'g> CteRows<'g> {
         let w = b.iconst(Type::I64, WINDOW);
         let v = match self.pull {
             Pull::One => return b.iconst(Type::I64, 1),
-            Pull::Window | Pull::Batch(_) => w,
+            Pull::Window | Pull::Batch(_) | Pull::Writes(_) => w,
             Pull::Grow(_) => {
                 let g = b.icmp(IntCond::Sgt, n, env.one);
                 let g = b.select(g, n, env.one);

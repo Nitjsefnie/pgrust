@@ -1,0 +1,158 @@
+Parsed test spec with 2 sessions
+
+starting permutation: fill move look place back look few look
+step fill: INSERT INTO cwa_a SELECT * FROM cwa_s;
+step move: WITH gone AS (DELETE FROM cwa_a WHERE id % 3 < 2 RETURNING *), kept AS (INSERT INTO cwa_b SELECT * FROM gone RETURNING id) SELECT count(*), sum(id) FROM kept;
+count|     sum
+-----+--------
+ 6000|27003000
+(1 row)
+
+step look: SELECT (SELECT count(*) || ' ' || sum(id) FROM cwa_a) AS a, (SELECT count(*) || ' ' || sum(id) FROM cwa_b) AS b, (SELECT count(*) FROM cwa_s) AS s;
+            a|            b|   s
+-------------+-------------+----
+3000 13501500|6000 27003000|9000
+(1 row)
+
+step place: SELECT sum((ctid::text::point)[1] * id) AS b FROM cwa_b;
+         b
+----------
+2499118660
+(1 row)
+
+step back: WITH gone AS (DELETE FROM cwa_b WHERE id > 100 RETURNING *), part AS (INSERT INTO cwa_a SELECT * FROM gone WHERE id % 2 = 0 RETURNING id) SELECT (SELECT count(*) FROM gone), id FROM part ORDER BY id LIMIT 3;
+count| id
+-----+---
+ 5933|102
+ 5933|106
+ 5933|108
+(3 rows)
+
+step look: SELECT (SELECT count(*) || ' ' || sum(id) FROM cwa_a) AS a, (SELECT count(*) || ' ' || sum(id) FROM cwa_b) AS b, (SELECT count(*) FROM cwa_s) AS s;
+            a|      b|   s
+-------------+-------+----
+5967 27005800|67 3400|9000
+(1 row)
+
+step few: WITH gone AS (DELETE FROM cwa_b RETURNING *), part AS (INSERT INTO cwa_s SELECT * FROM gone LIMIT 2 RETURNING id) SELECT count(*) FROM part;
+count
+-----
+    2
+(1 row)
+
+step look: SELECT (SELECT count(*) || ' ' || sum(id) FROM cwa_a) AS a, (SELECT count(*) || ' ' || sum(id) FROM cwa_b) AS b, (SELECT count(*) FROM cwa_s) AS s;
+            a|b|   s
+-------------+-+----
+5967 27005800| |9002
+(1 row)
+
+
+starting permutation: fill look dup look
+step fill: INSERT INTO cwa_a SELECT * FROM cwa_s;
+step look: SELECT (SELECT count(*) || ' ' || sum(id) FROM cwa_a) AS a, (SELECT count(*) || ' ' || sum(id) FROM cwa_b) AS b, (SELECT count(*) FROM cwa_s) AS s;
+            a|b|   s
+-------------+-+----
+9000 40504500| |9000
+(1 row)
+
+step dup: WITH gone AS (DELETE FROM cwa_a RETURNING *), kept AS (INSERT INTO cwa_b SELECT id % 4000, t FROM gone RETURNING id) SELECT count(*) FROM kept;
+ERROR:  duplicate key value violates unique constraint "cwa_b_pkey"
+step look: SELECT (SELECT count(*) || ' ' || sum(id) FROM cwa_a) AS a, (SELECT count(*) || ' ' || sum(id) FROM cwa_b) AS b, (SELECT count(*) FROM cwa_s) AS s;
+            a|b|   s
+-------------+-+----
+9000 40504500| |9000
+(1 row)
+
+
+starting permutation: checks indexes generated triggers calls
+s1: NOTICE:  check 1 1
+s1: NOTICE:  check 2 1
+s1: NOTICE:  check 1 2
+s1: NOTICE:  check 2 2
+step checks: WITH x AS (INSERT INTO cwa_c1 VALUES (1), (2) RETURNING id) INSERT INTO cwa_c2 SELECT id FROM x;
+s1: NOTICE:  index 1 1
+s1: NOTICE:  index 2 1
+s1: NOTICE:  index 1 2
+s1: NOTICE:  index 2 2
+step indexes: WITH x AS (INSERT INTO cwa_i1 VALUES (1), (2) RETURNING id) INSERT INTO cwa_i2 SELECT id FROM x;
+s1: NOTICE:  generated 1 1
+s1: NOTICE:  generated 2 1
+s1: NOTICE:  generated 1 2
+s1: NOTICE:  generated 2 2
+step generated: WITH x AS (INSERT INTO cwa_g1 VALUES (1), (2) RETURNING id) INSERT INTO cwa_g2 SELECT id FROM x;
+s1: NOTICE:  trigger 1 1
+s1: NOTICE:  trigger 2 1
+s1: NOTICE:  trigger 1 2
+s1: NOTICE:  trigger 2 2
+step triggers: WITH x AS (INSERT INTO cwa_t1 VALUES (1), (2) RETURNING id) INSERT INTO cwa_t2 SELECT id FROM x;
+s1: NOTICE:  one 1
+s1: NOTICE:  two 1
+s1: NOTICE:  one 2
+s1: NOTICE:  two 2
+step calls: WITH x AS (INSERT INTO cwa_n1 SELECT cwa_say('one', g), 0 FROM generate_series(1, 2) g RETURNING id) INSERT INTO cwa_n2 SELECT cwa_say('two', id), 0 FROM x;
+
+starting permutation: sequence drawn twice order
+step sequence: WITH x AS (INSERT INTO cwa_n1 SELECT g, nextval('cwa_q') FROM generate_series(11, 13) g RETURNING id), y AS (INSERT INTO cwa_n2 SELECT id, nextval('cwa_q') FROM x RETURNING id) SELECT count(*) FROM y;
+count
+-----
+    3
+(1 row)
+
+step drawn: SELECT id, x.n, y.n FROM cwa_n1 x JOIN cwa_n2 y USING (id) ORDER BY id;
+id|n|n
+--+-+-
+11|1|2
+12|3|4
+13|5|6
+(3 rows)
+
+step twice: WITH x AS (INSERT INTO cwa_n1 VALUES (21, 1), (22, 1), (23, 1) RETURNING id), y AS (INSERT INTO cwa_n1 SELECT id, 2 FROM x RETURNING id) SELECT count(*) FROM y;
+count
+-----
+    3
+(1 row)
+
+step order: SELECT id, n FROM cwa_n1 WHERE id > 20 ORDER BY ctid;
+id|n
+--+-
+21|1
+21|2
+22|1
+22|2
+23|1
+23|2
+(6 rows)
+
+
+starting permutation: fill b2 u2 move c2 seen look place
+step fill: INSERT INTO cwa_a SELECT * FROM cwa_s;
+step b2: BEGIN;
+step u2: UPDATE cwa_a SET t = 'changed', id = -id WHERE id IN (3, 4, 8995, 8996); DELETE FROM cwa_a WHERE id = 7;
+step move: WITH gone AS (DELETE FROM cwa_a WHERE id % 3 < 2 RETURNING *), kept AS (INSERT INTO cwa_b SELECT * FROM gone RETURNING id) SELECT count(*), sum(id) FROM kept; <waiting ...>
+step c2: COMMIT;
+step move: <... completed>
+count|     sum
+-----+--------
+ 5999|26984989
+(1 row)
+
+step seen: SELECT * FROM cwa_b WHERE id IN (3, 7, 8995) OR t = 'changed' ORDER BY id;
+   id|t      
+-----+-------
+-8995|changed
+   -4|changed
+   -3|changed
+(3 rows)
+
+step look: SELECT (SELECT count(*) || ' ' || sum(id) FROM cwa_a) AS a, (SELECT count(*) || ' ' || sum(id) FROM cwa_b) AS b, (SELECT count(*) FROM cwa_s) AS s;
+            a|            b|   s
+-------------+-------------+----
+3000 13483508|5999 26984989|9000
+(1 row)
+
+step place: SELECT sum((ctid::text::point)[1] * id) AS b FROM cwa_b;
+         b
+----------
+2497861970
+(1 row)
+

@@ -23,7 +23,7 @@ use crate::lifetime;
 use crate::ledger::Kind;
 use crate::walk::Builder;
 
-
+pub mod apart;
 /// D3796 (`Walk::domain`): how many domains' CHECK expressions a walk reads inside one another before it fails closed.
 const DOMAIN_DEPTH: usize = 8;
 

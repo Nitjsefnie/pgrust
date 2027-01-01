@@ -643,3 +643,4 @@ test: foreign-writes
 test: fk-empty
 test: kept-form
 test: trigger-before-insert-row
+test: cte-writes-apart

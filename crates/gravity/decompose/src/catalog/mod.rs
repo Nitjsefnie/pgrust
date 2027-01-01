@@ -464,7 +464,7 @@ pub struct InsteadOf {
 }
 
 /// What a written relation carries beyond its shape (the write host's `writable` conditions, lower.md §8; the
-/// ladder's rung 10): row triggers, rules, inheritance children, partition membership. `UNKNOWN` (`known` false)
+/// ladder's rung 10): row triggers, rules, children, partition membership, CHECKs. `UNKNOWN` (`known` false)
 /// when the source has none (the corpus capture); the server's relcache facts answer every relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RelExt {
@@ -475,6 +475,7 @@ pub struct RelExt {
     pub known: bool,
     /// D1035 step 2 (V4R-444): `relpersistence = 't'` (a temporary relation: parallel-restricted, rescan.rs F5).
     pub temp: bool,
+    pub checks: bool,
 }
 
 /// One leaf of a partitioned root as the routed write admits it (`route_leaves.rs`; the host re-reads every flag under
@@ -499,7 +500,7 @@ pub struct LeafFact {
 }
 
 impl RelExt {
-    pub const UNKNOWN: RelExt = RelExt { has_triggers: false, has_rules: false, has_subclass: false, is_partition: false, known: false, temp: false };
+    pub const UNKNOWN: RelExt = RelExt { has_triggers: false, has_rules: false, has_subclass: false, is_partition: false, known: false, temp: false, checks: false };
 }
 
 impl InsteadOf {
@@ -815,7 +816,6 @@ pub trait Facts {
     fn att_generated(&self, _relid: u32, _attno: i16) -> u8 {
         0
     }
-    /// The relation's INSTEAD OF row triggers (a view target, decompose.md §2.12); `UNKNOWN` when the source has none.
     /// The relation's triggers, rules, children and partition membership (`RelExt`); `UNKNOWN` when the source has none.
     fn rel_ext(&self, _relid: u32) -> RelExt {
         RelExt::UNKNOWN

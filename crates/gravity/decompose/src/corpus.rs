@@ -9,10 +9,13 @@ use types_nodes::{Node, NodeTag};
 
 use gravity_program::limits;
 
-use crate::catalog::{expr_fp, nth_index_expr, Am, AttFact, ExprFp, Facts, IndexExt, IndexFact, InsteadOf, LeafFact, RelFact};
+use crate::catalog::{expr_fp, nth_index_expr, Am, AttFact, ExprFp, Facts, IndexExt, IndexFact, InsteadOf, LeafFact, RelExt, RelFact};
 use crate::effects::FuncProps;
 use crate::ledger::Kind;
 use crate::ops::modifytable::trig_facts::{TrigExt, TRIG_DELETE, TRIG_INSERT, TRIG_UPDATE};
+
+mod lines;
+pub use lines::FuncLine;
 
 pub struct Fixture<'m> {
     pub name: String,
@@ -48,6 +51,7 @@ pub struct FixtureFacts {
     pub trigs: Vec<(u32, InsteadOf)>,
     /// Per writable relation (`-- trigext` line, printed also when it has none): its trigger kinds (`Facts::trig_ext`).
     pub trig_exts: Vec<(u32, TrigExt)>,
+    pub rel_exts: Vec<(u32, RelExt)>,
     /// `(parent, child, has_triggers, has_rules)` per `-- part` line: the partition tree under a routing root.
     pub parts: Vec<(u32, u32, bool, bool)>,
     /// `(relid, attno, lo, hi)` per `range=lo:hi` on an att line: the column's zone extrema (`Facts::att_range`).
@@ -69,19 +73,6 @@ pub struct FixtureFacts {
     /// `SET pgrust.gravity_road_off = '+<road>'` does on a server (`Facts::road_on`); empty, every such road reads off,
     /// as off a backend.
     pub roads_on: Vec<&'static str>,
-}
-
-/// A `-- func <oid> vol=<i|s|v> strict=<t|f> leakproof=<t|f> parallel=<s|r|u> retset=<t|f> nargs=<n> lang=<oid>
-/// nodearg=<t|f>` line: a function's pg_proc row (provolatile, proisstrict, proleakproof, proparallel, proretset, pronargs,
-/// prolang) and whether an argument is polymorphic, `any`, `record` or `internal` (its body reads its calling node).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FuncLine {
-    pub oid: u32,
-    pub props: FuncProps,
-    pub retset: bool,
-    pub nargs: i16,
-    pub lang: u32,
-    pub node_arg: bool,
 }
 
 impl FixtureFacts {
@@ -151,6 +142,10 @@ impl Facts for FixtureFacts {
 
     fn instead_of(&self, relid: u32) -> InsteadOf {
         self.trigs.iter().find(|(r, _)| *r == relid).map_or(InsteadOf::UNKNOWN, |(_, t)| *t)
+    }
+
+    fn rel_ext(&self, relid: u32) -> RelExt {
+        self.rel_exts.iter().find(|(r, _)| *r == relid).map_or(RelExt::UNKNOWN, |(_, e)| *e)
     }
 
     /// The relation's `-- trigext` line; `UNKNOWN` without one (a capture older than the line).
@@ -342,6 +337,7 @@ impl FixtureFacts {
                 let t = TrigExt { before_row: bits("before")?, after_row: bits("after")?, instead_row: bits("instead")?, statement: bits("stmt")?, transition: bits("trans")?, internal: bits("internal")?, deferrable: bits("defer")?, user: bits("before")? | bits("after")? | bits("instead")? | bits("stmt")?, known: true }; // a fixture names no trigger's owner: every one a user's
                 self.trig_exts.push((num(w[1], "relid")?, t)); // alloc: Cold
             }
+            Some("relext") => self.rel_exts.push((num(w[1], "relid")?, lines::rel_ext(|key| kv(&w, key))?)), // alloc: Cold
             Some("part") => {
                 // `part <parent> <child> trig=<t|f> rules=<t|f>`: one pg_inherits edge of a partition tree
                 let flag = |key: &str| kv(&w, key).map(|v| v == "t");

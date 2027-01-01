@@ -47,6 +47,8 @@ pub(crate) struct CteRt {
     running: Cell<bool>,
     done: Cell<bool>,
     failed: super::super::Failed,
+    /// The plan writes: its error is never held, its reader may write on.
+    writes: bool,
     /// The plan's error held behind the rows its pull stored (`HELD`): the next pull answers it.
     held: Cell<Option<Box<types_error::PgError>>>,
 }
@@ -155,7 +157,7 @@ fn lay(p: &Proto, program: &gravity_program::Program, words: &mut [u64], nulls: 
         return Err(bad("nest.cte's pulled set does not end in the CTE's pipeline"));
     }
     let rearmed = rearmed(program, k, &members).into_boxed_slice();
-    let rt = Box::new(CteRt { members: members.into_boxed_slice(), rearmed, frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Default::default(), held: Cell::new(None) }); // alloc: Exec
+    let rt = Box::new(CteRt { members: members.into_boxed_slice(), rearmed, frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Default::default(), writes: p.arg & DRAIN != 0, held: Cell::new(None) }); // alloc: Exec
     let mut cell = vec![0u64; WORDS].into_boxed_slice(); // alloc: Exec
     super::raw::lay_head(&mut cell, &rt);
     words[base] = cell.as_ptr() as u64;
@@ -167,7 +169,7 @@ fn lay(p: &Proto, program: &gravity_program::Program, words: &mut [u64], nulls: 
 }
 
 /// `OP_CTE_PULL`: the members run on until the CTE pipeline's end took `n` more rows (0) or the CTE ended (1, sticky); a
-/// plan error under a pull of more than one row is held (`HELD`) and answered by the next pull.
+/// plan error under a pull of more than one row is held unless the plan writes (`HELD`) and answered by the next pull.
 pub(super) fn pull(rt: &CteRt, n: u64) -> PgResult<i64> {
     if let Some(e) = rt.held.take() {
         return Err(e);
@@ -199,7 +201,7 @@ pub(super) fn pull(rt: &CteRt, n: u64) -> PgResult<i64> {
         Err(e) => {
             let plan = matches!(e, gravity_driver::Error::Raised(_) | gravity_driver::Error::Host(_));
             let e = rt.failed.keep(glue::pg_error(e));
-            if n > 1 && plan && holds(&e) {
+            if n > 1 && plan && !rt.writes && holds(&e) {
                 rt.held.set(Some(e));
                 return Ok(HELD);
             }
@@ -240,7 +242,7 @@ mod tests {
     }
 
     fn rt(members: &[u16]) -> CteRt {
-        CteRt { members: members.into(), rearmed: members.into(), frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Default::default(), held: Cell::new(None) } // alloc: Cold
+        CteRt { members: members.into(), rearmed: members.into(), frame: Cell::new(None), running: Cell::new(false), done: Cell::new(false), failed: Default::default(), writes: false, held: Cell::new(None) } // alloc: Cold
     }
 
     fn with_frame<R>(rt: &CteRt, rec: &mut Rec, f: impl FnOnce(&CteRt) -> R) -> R {
@@ -292,6 +294,13 @@ mod tests {
         let r = rt(&[3]);
         let mut rec = Rec { pulls: Vec::new(), answer: vec![Err(gravity_driver::Error::Host("boom".into()))] }; // alloc: Cold
         with_frame(&r, &mut rec, |r| assert!(pull(r, 1).unwrap_err().message().contains("boom")));
+    }
+
+    #[test]
+    fn a_writing_plans_error_is_never_held() {
+        let r = CteRt { writes: true, ..rt(&[3]) };
+        let mut rec = Rec { pulls: Vec::new(), answer: vec![Err(gravity_driver::Error::Host("boom".into()))] }; // alloc: Cold
+        with_frame(&r, &mut rec, |r| assert!(pull(r, 4096).unwrap_err().message().contains("boom")));
     }
 
     /// A run-time refusal is never held (nor a cancel: `plan` takes only Raised and Host): a reader that stops before

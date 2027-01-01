@@ -620,7 +620,7 @@ impl Facts for RelcacheFacts<'_> {
 
     fn rel_ext(&self, relid: u32) -> RelExt {
         let Ok(r) = table::table_open(self.mcx, relid as Oid, NoLock) else { return RelExt::UNKNOWN };
-        let e = RelExt { has_triggers: r.rd_hastriggers, has_rules: r.rd_hasrules, has_subclass: r.rd_rel.relhassubclass, is_partition: r.rd_rel.relispartition, known: true, temp: r.rd_rel.relpersistence as u8 == b't' };
+        let e = RelExt { has_triggers: r.rd_hastriggers, has_rules: r.rd_hasrules, has_subclass: r.rd_rel.relhassubclass, is_partition: r.rd_rel.relispartition, known: true, temp: r.rd_rel.relpersistence == b't', checks: r.rd_att.constr.as_deref().is_some_and(|c| c.num_check > 0 || c.relchecks > 0) };
         let _ = r.close(NoLock);
         e
     }
