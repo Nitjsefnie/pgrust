@@ -1,13 +1,12 @@
-//! M3's sort protocol `runs.sort` (ProtoKind::SortMerge; cards/M3.md L3 `exec/src/v4/m3.rs`, Decision 7, I31): the
-//! leader merges slot `slot`'s sealed worker runs where they lie into the slot's one sealed run, which the emit's
-//! `sort_begin` reads as `SORT_MODE_MEM` (v2 `source/emit_sort.rs`'s sealed mode, past width 1). The producer's section-end
-//! open is kernels v4 m3 `sort_open_res` / `_var`: each worker's last run is sealed in its region unless the slot's stream
-//! holds a run; a worker past its share of the grant puts runs to its BufFile during the section, and then every worker
-//! puts and the stream's k-way merge stays the emit's (the explicit grant ruling: a sort's grant is its need, the BufFile
-//! only past it). The merge is the section's phase 2 (`Merge::partition_plan`): splitter keys sampled from the runs cut
-//! every run into key ranges, and the pool's threads merge disjoint ranges into disjoint slices of the leader's region,
-//! grown to hold them all (a var row's copies packed behind the rows). Under one L2 slice, or with no phase 2, `finish`
-//! merges on the leader. `Proto::new(SortMerge, producer).slot(slot)`, `.arg(spec).peer(nkey)` for a fixed row. M3-HOSTS.
+//! The sort protocol `runs.sort` (ProtoKind::SortMerge): the leader merges slot `slot`'s sealed worker runs where they
+//! lie into the slot's one sealed run, which the emit's `sort_begin` reads as `SORT_MODE_MEM`. The producer's
+//! section-end open is kernels `sort_open_res` / `_var`: each worker's last run is sealed in its region unless the
+//! slot's stream holds a run; a worker past its share of the grant puts runs to its BufFile during the section, and
+//! then every worker puts and the stream's k-way merge stays the emit's. The merge is the section's phase 2
+//! (`Merge::partition_plan`): splitter keys sampled from the runs cut every run into key ranges, and the pool's
+//! threads merge disjoint ranges into disjoint slices of the leader's region, grown to hold them all (a var row's
+//! copies packed behind the rows). Under one L2 slice, or with no phase 2, `finish` merges on the leader.
+//! `Proto::new(SortMerge, producer).slot(slot)`, `.arg(spec).peer(nkey)` for a fixed row.
 use core::sync::atomic::{AtomicUsize, Ordering::AcqRel};
 
 use gravity_abi::breaker::{SORTRUN_HDR, SORTRUN_PIECES, SORTRUN_VAR_WORDS, TABLE_SORT};
@@ -33,7 +32,7 @@ impl Protocol for SortMerge {
     /// Nothing at width 1 (`sort_last` seals the run in the slot) unless an append.arms run is MergeAppend's (`ArmSort`).
     fn prepare(&self, p: &Proto, cx: &mut Prepare<'_>) -> PgResult<Option<Box<dyn Live>>> {
         let fixed = (p.peer != NONE).then_some((p.peer as usize, p.arg));
-        // D508: a walked top's `n` (lowerv4 runs/walk.rs `TopKDesc.walking`), its bound read from the workers' cut runs
+        // a walked top's `n` (lowerv4 runs/walk.rs `TopKDesc.walking`), its bound read from the workers' cut runs
         let walk = cx.program.pipelines.get(p.pipeline as usize).and_then(|x| x.topk).filter(|t| t.walk_attno > 0).map_or(0, |t| t.n as usize);
         if let Some(a) = cx.program.v4.as_deref().and_then(|d| d.protos.iter().find(|a| a.kind == ProtoKind::Arms && a.slot == p.slot && arms_hold(a, p.pipeline))) {
             return Ok(Some(crate::ops::sort::proto::ArmSort::new(Resident::new(a.pipeline as usize..(a.pipeline as u64 + a.arg) as usize, fixed, walk, None), p.slot, cx.program, cx.charged_vec())));
@@ -46,9 +45,9 @@ impl Protocol for SortMerge {
     }
 }
 
-/// D555: whether append.arms run `a` holds producer `pipeline`. A slot number is reused once its life ends, so a full sort
-/// consumed before a MergeAppend's (or a union's) arms run can hold the arms' slot number: its own SortMerge must not take
-/// the arms' run as its merge (the arms' var rows under the sort's fixed spec, "a fixed run holding var copies").
+/// Whether append.arms run `a` holds producer `pipeline`. A slot number is reused once its life ends, so a full sort
+/// consumed before a MergeAppend's (or a union's) arms run can hold the arms' slot number: its own SortMerge must not
+/// take the arms' run as its merge.
 fn arms_hold(a: &Proto, pipeline: u16) -> bool {
     (a.pipeline as u64..a.pipeline as u64 + a.arg).contains(&(pipeline as u64))
 }
@@ -59,24 +58,23 @@ pub(crate) struct Resident {
     pub(crate) arms: core::ops::Range<usize>,
     /// A fixed row's `(nkey, spec)`; `None`: a var row, its shape read from its runs.
     pub(crate) fixed: Option<(usize, u64)>,
-    /// A walked top's `n` (D508), 0 without a walk: `bound` reads the workers' cut runs.
+    /// A walked top's `n`, 0 without a walk: `bound` reads the workers' cut runs.
     pub(crate) walk: usize,
     pub(crate) cut: pgsync::Mutex<Cut>,
     /// Phase 2's parts merged: `finish` seals a cut only when every part ran (a refused phase 2 folds on the leader).
     pub(crate) done: AtomicUsize,
     /// The sealed partials `merge_into` noted, `(region, bytes)`.
     pub(crate) held: pgsync::Mutex<Vec<(usize, usize)>>,
-    /// D3027 (b): the slot whose stream takes the sealed runs when their merged run would pass `cap` (a plain sort's merge;
-    /// `None` under `ArmSort`, which puts on its own: `finish` leaves it the runs). D3259: any sort's sealed runs can pass
-    /// it, kernels `resident` seals whenever no worker put (it no longer bounds `width` shares by a region).
+    /// The slot whose stream takes the sealed runs when their merged run would pass `cap` (a plain sort's merge;
+    /// `None` under `ArmSort`, which puts on its own: `finish` leaves it the runs).
     pub(crate) over: Option<u8>,
     /// The merged run's byte cap: `resident_cap`, a test's smaller.
     pub(crate) cap: u64,
     /// The sealed runs `finish` left past `cap`, `(region, bytes)`: put to `over`'s stream after the pipeline.
     pub(crate) spilled: pgsync::Mutex<Vec<(usize, usize)>>,
-    /// D1236's held inner: the pipeline is `held_sort` (its error deferred to the merge join's first inner call).
+    /// The pipeline is `held_sort` (its error deferred to the merge join's first inner call).
     pub(crate) hold_err: bool,
-    /// D2316: the pipeline is `held_at` too (its run stamped with its rows kept, ops/sort/held.rs `stamp_at`).
+    /// The pipeline is `held_at` too (its run stamped with its rows kept, ops/sort/held.rs `stamp_at`).
     pub(crate) hold_at: bool,
 }
 
@@ -88,7 +86,7 @@ fn refused(r: Refused) -> Error {
     Error::out_of_memory(r.bytes)
 }
 
-/// D3259: `seal_over`'s room for a var run's table copy (a few words a column; the live run counts it with its rows).
+/// `seal_over`'s room for a var run's table copy (a few words a column; the live run counts it with its rows).
 const SEAL_SLACK: u64 = 64 << 10;
 
 /// The bytes `Resident::lay` lays for `rows` rows of `rb` bytes and `var` bytes of copies (a var row's table copy too).
@@ -97,8 +95,8 @@ pub(crate) fn laid_bytes(rows: u64, rb: u32, var: u64) -> u64 {
     SORTRUN_HDR as u64 + ((rows * rb + var).div_ceil(rb) + 1) * rb + SORTRUN_VAR_WORDS as u64
 }
 
-/// D3027 (b): the merged run's cap: `RESIDENT_MAX` (a region's bytes are a u32), lowered by a lever
-/// (knobs diag.rs `resident_cap`) so an e2e reaches the put past it without 4 GiB of copies.
+/// The merged run's cap: `RESIDENT_MAX` (a region's bytes are a u32), lowered by a lever (knobs diag.rs
+/// `resident_cap`) so an e2e reaches the put past it without 4 GiB of copies.
 fn resident_cap() -> u64 {
     static CAP: pgsync::OnceLock<u64> = pgsync::OnceLock::new();
     *CAP.get_or_init(|| crate::inputs::knobs::diag::resident_cap().map_or(RESIDENT_MAX, |c| c.min(RESIDENT_MAX)))
@@ -140,8 +138,8 @@ impl Resident {
         Resident { arms, fixed, walk, cut: pgsync::Mutex::new(Cut::default()), done: AtomicUsize::new(0), held: m(), over, cap: resident_cap(), spilled: m(), hold_err: false, hold_at: false }
     }
 
-    /// D3027 (b): whether `runs` (of shape `s`, `rb` bytes a row) merged would pass `cap` (the run `lay` lays). D3259: for
-    /// every merge, `over` or not (an `ArmSort`'s too: `finish` then leaves it the runs).
+    /// Whether `runs` (of shape `s`, `rb` bytes a row) merged would pass `cap` (the run `lay` lays), for every merge
+    /// (an `ArmSort`'s too: `finish` then leaves it the runs).
     fn past_cap(&self, runs: &[(usize, u32)], rb: u32, var: u64) -> bool {
         let (Some(&(first, _)), true) = (runs.first(), rb > 0) else { return false };
         let rows: u64 = runs.iter().map(|r| r.1 as u64).sum();
@@ -149,9 +147,9 @@ impl Resident {
         laid_bytes(rows, rb, var + copy) > self.cap
     }
 
-    /// D3027 (b): the sealed runs `finish` left past `cap` put to `slot`'s stream in their put form, the leader's region
-    /// armed afresh first (it holds no laid run), so the emit's open finds no sealed run and merges the stream, as a sort
-    /// whose workers put (ArmSort's put past the grant).
+    /// The sealed runs `finish` left past `cap` put to `slot`'s stream in their put form, the leader's region armed
+    /// afresh first (it holds no laid run), so the emit's open finds no sealed run and merges the stream, as a sort
+    /// whose workers put.
     pub(crate) fn put_over(&self, node: &mut dyn crate::ops::sort::proto::ArmNode, slot: u8, spilled: Vec<(usize, usize)>) -> Result<()> {
         let (bases, shape) = self.whole(spilled.into_iter())?;
         let Some(s) = shape else { return Ok(()) };
@@ -200,11 +198,10 @@ impl Resident {
 
     /// The leader laid out as a worker's run of `total` rows of `rb` bytes (grown to hold it): the rows from its base,
     /// `var` bytes of copies and a var row's table copy (`src`'s, `take_table`) below its top; the rows' base and the
-    /// copies' offset from the leader's base.
-    /// D3259: a run past `max` bytes is laid by none (`OutOfMemory`, which `ArmSort` answers by putting the runs).
-    /// C10: nor one past the sort's grant: the leader grows within G only (`State::grow_in`, nothing drawn when it
-    /// refuses), and the caller puts the runs to the slot's stream for the emit's k-way merge, as PostgreSQL's leader
-    /// merges its workers' tapes rather than holding their rows twice.
+    /// copies' offset from the leader's base. A run past `max` bytes is laid by none (`OutOfMemory`, which `ArmSort`
+    /// answers by putting the runs), nor one past the sort's grant: the leader grows within G only (`State::grow_in`,
+    /// nothing drawn when it refuses), and the caller puts the runs to the slot's stream for the emit's k-way merge,
+    /// as PostgreSQL's leader merges its workers' tapes rather than holding their rows twice.
     pub(crate) fn lay(leader: &mut State<'_>, total: u64, rb: u32, var: u64, src: Option<usize>, max: u64) -> Result<(*mut u8, usize)> {
         let copy = src.map_or(0, raw::copy_bytes) as u64;
         if laid_bytes(total, rb, var + copy) > max {
@@ -228,7 +225,6 @@ impl Live for Resident {
         self.arms.contains(&pipeline).then_some(self as &dyn Merge)
     }
 
-    /// D3027 (b): the sealed runs `finish` left past the cap put to the slot's stream (`put_over`).
     fn after_pipeline(&self, pipeline: usize, exec: &mut Exec) -> Option<Result<()>> {
         let slot = self.over.filter(|_| self.arms.contains(&pipeline))?;
         let spilled = core::mem::take(&mut *self.spilled.lock().unwrap_or_else(|e| e.into_inner()));
@@ -241,16 +237,16 @@ impl Merge for Resident {
         run_bound(partial.bytes, self.walk)
     }
 
-    /// D1236's held inner (ops/sort/held.rs): a `held_sort` pipeline's error deferred, the leader's run stamped empty
-    /// (D2316: a `held_at` one's with its rows kept).
+    /// A `held_sort` pipeline's error deferred, the leader's run stamped empty (a `held_at` one's with its rows kept;
+    /// ops/sort/held.rs).
     fn defer_error(&self, leader: &mut State<'_>) -> Result<bool> {
         Ok(self.hold_err && if self.hold_at { super::held::stamp_at(leader.bytes) } else { super::held::stamp(leader.bytes) })
     }
 
-    /// D3259: whether the section's live runs (each worker's run before its section end: its rows and their copies),
-    /// merged, would pass `cap`: then every worker puts its run at the section end (kernels sort `resident`), at
-    /// once, rather than sealing for a leader that puts every run alone (`put_over`).
-    /// `SEAL_SLACK` covers a var run's table copy, which its live run does not count apart.
+    /// Whether the section's live runs (each worker's run before its section end: its rows and their copies), merged,
+    /// would pass `cap`: then every worker puts its run at the section end, rather than sealing for a leader that puts
+    /// every run alone (`put_over`). `SEAL_SLACK` covers a var run's table copy, which its live run does not count
+    /// apart.
     fn seal_over(&self, partials: &[Partial<'_>]) -> bool {
         let (mut rows, mut var, mut rb) = (0u64, 0u64, 0u32);
         for p in partials.iter().filter(|p| p.bytes.len() >= SORTRUN_HDR) {
@@ -269,7 +265,7 @@ impl Merge for Resident {
         over
     }
 
-    /// D4373: the rows of the live runs `seal_over` reads (the same runs, by the same test).
+    /// The rows of the live runs `seal_over` reads (by the same test).
     fn seal_rows(&self, partials: &[Partial<'_>]) -> Option<u64> {
         let mut rows = 0u64;
         for p in partials.iter().filter(|p| p.bytes.len() >= SORTRUN_HDR) {
@@ -294,7 +290,7 @@ impl Merge for Resident {
     /// profile's destination slice, as the hash merge's), never more parts than rows.
     fn partition_plan(&self, partials: &[Partial<'_>]) -> Option<PartitionPlan> {
         let (runs, rb, _, var) = self.runs(partials.iter().map(|p| (p.bytes.as_ptr() as usize, p.bytes.len()))).ok()?;
-        // D3027 (b): a merge past the cap is laid by no phase: the leader's fold notes the runs and `finish` leaves them
+        // a merge past the cap is laid by no phase: the leader's fold notes the runs and `finish` leaves them
         if self.past_cap(&runs, rb, var) {
             return None;
         }
@@ -309,14 +305,14 @@ impl Merge for Resident {
     }
 
     /// The splitters: `parts` rows of every run at even steps, sorted, every run's `parts`-th of them; each run cut at
-    /// each splitter's lower bound, so every row of part p sorts before every row of part p + 1 in every run (D3190:
-    /// the cut module's `sample` and `cut`, held monotone under an order that is not total).
+    /// each splitter's lower bound, so every row of part p sorts before every row of part p + 1 in every run (the cut
+    /// module's `sample` and `cut`, held monotone under an order that is not total).
     fn prepare_partitions_in(&self, leader: &mut State<'_>, plan: PartitionPlan, partials: &[Partial<'_>]) -> Result<()> {
         let (runs, rb, shape, var) = self.runs(partials.iter().map(|p| (p.bytes.as_ptr() as usize, p.bytes.len())))?;
         let (Some(s), parts, rbu) = (shape, 1usize << plan.pbits, rb as usize) else { return Ok(()) };
         let total: u64 = runs.iter().map(|r| r.1 as u64).sum();
         let o = leader.op_owner();
-        // C10: a merged run past the sort's grant declines phase 2 (`Unsupported`: the driver rearms the leader, nothing
+        // a merged run past the sort's grant declines phase 2 (`Unsupported`: the driver rearms the leader, nothing
         // drawn), so the leader's fold notes the runs and `finish` puts them
         let (_, var0) = match Self::lay(leader, total, rb, var, self.fixed.is_none().then_some(runs[0].0), self.cap) {
             Err(Error::OutOfMemory { .. }) => return Err(Error::Unsupported(gravity_abi::status::UNSUPPORTED_SPILL)),
@@ -325,7 +321,7 @@ impl Merge for Resident {
         let cmp = |a: usize, b: usize| raw::cmp_rows(&s, a, b);
         let mut cut_runs: ChargedVec<cut::Run<'_>> = ChargedVec::new(o, Kind::Sort); // alloc: Exec charged o
         cut_runs.with_vec(|v| v.extend(runs.iter().map(|&(base, rows)| cut::Run::Mem { base, rows: rows as u64, rb: rbu }))); // alloc: Exec charged o
-        // CONVERT wave 2: the sample and each run's positions are the sort's working memory, on its slot owner's row
+        // the sample and each run's positions are the sort's working memory, on its slot owner's row
         let a = OpArena::scratch_of(leader.op_owner(), Kind::Sort);
         let splitters = cut::sample_in(&a, &cut_runs, parts, &cmp).map_err(refused)?;
         let splitters = splitters.as_slice(&a);
@@ -351,9 +347,9 @@ impl Merge for Resident {
         self.fixed.is_none()
     }
 
-    /// Phase 2a (var rows): each part's copy bytes in this partial's run.
-    /// CONVERT wave 2: the run's positions and sums pass through the stack, `PREP_BATCH` parts at a time (the cut locked only
-    /// to copy them), so a pool thread allocates nothing here.
+    /// Phase 2a (var rows): each part's copy bytes in this partial's run. The run's positions and sums pass through
+    /// the stack, `PREP_BATCH` parts at a time (the cut locked only to copy them), so a pool thread allocates nothing
+    /// here.
     fn prepare_partial(&self, partial: Region, plan: PartitionPlan) -> Result<()> {
         let (parts, inside) = (1usize << plan.pbits, partial.ptr as usize..partial.ptr as usize + partial.len);
         let mut from = 0; // the partial's run, or each of its pieces
@@ -413,14 +409,14 @@ impl Merge for Resident {
             // a held run is a sealed worker run, idle until the section's detach, after `finish`
             let (mut runs, rb, shape, var) = self.runs(held.iter().copied())?;
             let s = shape.expect("a held run");
-            // D3027 (b): past the cap the runs stay sealed where they lie for `after_pipeline`'s put; the leader lays none.
-            // D3259: under `ArmSort` (no `over`) they go back to `held`, which its `after` merges or puts.
+            // past the cap the runs stay sealed where they lie for `after_pipeline`'s put; the leader lays none. Under
+            // `ArmSort` (no `over`) they go back to `held`, which its `after` merges or puts.
             if self.past_cap(&runs, rb, var) {
                 fires::fire("sort.resident.over");
                 *(if self.over.is_some() { &self.spilled } else { &self.held }).lock().unwrap_or_else(|e| e.into_inner()) = held;
                 return Ok(());
             }
-            // C10: past the sort's grant (`lay`'s grow_in refused, nothing drawn) the runs take the cap's road
+            // past the sort's grant (`lay`'s grow_in refused, nothing drawn) the runs take the cap's road
             let (rows, var0) = match Self::lay(leader, runs.iter().map(|r| r.1 as u64).sum(), rb, var, self.fixed.is_none().then_some(runs[0].0), self.cap) {
                 Err(Error::OutOfMemory { .. }) => {
                     fires::fire("sort.resident.past_grant");
@@ -675,8 +671,8 @@ pub(crate) mod tests {
         vcheck(&leader, &ts);
     }
 
-    /// D3259: the seal answer over the workers' live runs (before their section end: rows, no seal), against the merged
-    /// run's bytes: past the cap the workers put (true), under it they seal; an armed share no row reached counts nothing.
+    /// The seal answer over the workers' live runs (before their section end: rows, no seal), against the merged run's
+    /// bytes: past the cap the workers put (true), under it they seal; an armed share no row reached counts nothing.
     #[test]
     fn the_seal_answer_reads_the_live_runs_against_the_cap() {
         let live = |len: u32| {
