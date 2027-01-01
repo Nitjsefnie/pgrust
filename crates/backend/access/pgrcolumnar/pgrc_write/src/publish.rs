@@ -14,8 +14,8 @@
 //! ## The clog fence (#254)
 //!
 //! A generation is EFFECTIVE iff its epoch-qualified `publisher_fxid` committed ([`TxnProbe`] — a passed
-//! capability over the clog). [`effective_manifest`] tries the `CURRENT` hint, walks `prev_gen` past
-//! non-committed generations, and falls back to a directory scan when the hint chain is unreadable. An aborted
+//! capability over the clog). [`effective_manifest`] starts at the generation `CURRENT` names and walks `prev_gen` past
+//! non-committed generations; a chain it cannot read is an error. An aborted
 //! or crashed-before-commit publish is structurally invisible; end-of-recovery cleanup
 //! ([`crate::cleanup::cleanup_dir`]) reclaims it.
 //!
@@ -32,7 +32,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use pgrc_format::dirlayout::{parse_manifest_file_name, part_file_name, run_file_name, run_tmp_file_name, sidecar_file_name, CURRENT_FILE_NAME};
+use pgrc_format::dirlayout::{part_file_name, run_file_name, run_tmp_file_name, sidecar_file_name, CURRENT_FILE_NAME};
 use pgrc_format::facts::FactsImage;
 use pgrc_format::manifest::{stats_ref, under, with_stats_ref, CommitPointer, Manifest, PartRecord, UnderEntry};
 use pgrc_format::sidecar::{SidecarFileHeader, SidecarKind};
@@ -41,7 +41,9 @@ use pgrc_format::wire::crc32c;
 use pgrc_format::bankstats::PartIdent;
 use pgrc_format::FormatError;
 
-use crate::plan::{apply_planned, read_manifest, PlanBuilder, PublishPlan};
+pub use crate::effective::{effective_base, effective_manifest};
+use crate::effective::{read_manifest, without_current};
+use crate::plan::{apply_planned, PlanBuilder, PublishPlan};
 use crate::seal::{PartSpec, SealedPart};
 use crate::stats::{self, ident_of, FullTest, PartStats, Run, StatsState, LOOSE_MAX, SMALL_RUNS_MAX};
 use crate::walsink::{LoggedVfs, WalSink};
@@ -180,98 +182,6 @@ fn full_path(dir: &str, name: &str) -> String {
     format!("{dir}/{name}")
 }
 
-/// The newest EFFECTIVE (committed-publisher) manifest generation, or None
-/// for an empty table. `CURRENT` is a hint + O(1) entry point; the chain
-/// walk and the scan fallback are the authority (spec §13.2).
-/// `own_fxid`: Some(f) for a publisher — an in-progress generation of its own
-/// transaction tree ([`TxnProbe::is_own`]) is a valid base to chain on (a
-/// second publish in one transaction, or across a savepoint), and a FOREIGN
-/// in-progress head refuses the publish with [`WriteError::PublishBusy`]
-/// (reusing its generation and part numbers would overwrite that
-/// transaction's files); None for readers, which skip every non-committed
-/// generation.
-pub fn effective_manifest(
-    vfs: &mut dyn WriteVfs,
-    dir: &str,
-    probe: &dyn TxnProbe,
-    own_fxid: Option<u64>,
-) -> WriteResult<Option<Manifest>> {
-    Ok(effective_base(vfs, dir, probe, own_fxid)?.map(|(m, _)| m))
-}
-
-/// [`effective_manifest`], with the parts a stacking publisher ([`TxnProbe::stacks`]) chains over: for a foreign
-/// in-progress head, the creator of every part of the run under it it can name ([`stack_run`]). Empty otherwise.
-pub fn effective_base(
-    vfs: &mut dyn WriteVfs,
-    dir: &str,
-    probe: &dyn TxnProbe,
-    own_fxid: Option<u64>,
-) -> WriteResult<Option<(Manifest, Vec<UnderEntry>)>> {
-    // Hint arm: CURRENT → candidate gen → walk prev_gen.
-    let current_path = full_path(dir, CURRENT_FILE_NAME);
-    if vfs.exists_path(&current_path)? {
-        if let Ok(bytes) = vfs.read_full(&current_path) {
-            if let Ok(cp) = CommitPointer::decode(&bytes) {
-                if let Some(m) = walk_chain(vfs, dir, cp.gen, probe, own_fxid)? {
-                    return Ok(Some(m));
-                }
-            }
-        }
-    }
-    // Scan arm: newest decodable committed generation wins (the chain is
-    // linear — serialized publishes — so scan order == chain order).
-    let mut gens: Vec<u64> = vfs
-        .list_dir(dir)?
-        .iter()
-        .filter_map(|n| parse_manifest_file_name(n))
-        .collect();
-    gens.sort_unstable_by(|a, b| b.cmp(a));
-    for g in gens {
-        if let Some(m) = read_manifest(vfs, dir, g) {
-            match probe.verdict(m.header.publisher_fxid) {
-                TxnVerdict::Committed => return Ok(Some((m, Vec::new()))),
-                TxnVerdict::InProgress if own_fxid.is_some_and(|o| probe.is_own(m.header.publisher_fxid, o)) => {
-                    return Ok(Some((m, Vec::new())))
-                }
-                TxnVerdict::InProgress if own_fxid.is_some() => {
-                    return Err(WriteError::PublishBusy { holder_fxid: m.header.publisher_fxid })
-                }
-                _ => continue,
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// Walk prev_gen from `gen` until a committed generation; None when the
-/// chain is unreadable (caller falls back to the scan).
-fn walk_chain(
-    vfs: &mut dyn WriteVfs,
-    dir: &str,
-    mut gen: u64,
-    probe: &dyn TxnProbe,
-    own_fxid: Option<u64>,
-) -> WriteResult<Option<(Manifest, Vec<UnderEntry>)>> {
-    while gen != 0 {
-        let Some(m) = read_manifest(vfs, dir, gen) else { return Ok(None) };
-        match probe.verdict(m.header.publisher_fxid) {
-            TxnVerdict::Committed => return Ok(Some((m, Vec::new()))),
-            TxnVerdict::InProgress if own_fxid.is_some_and(|o| probe.is_own(m.header.publisher_fxid, o)) => {
-                return Ok(Some((m, Vec::new())))
-            }
-            TxnVerdict::InProgress if own_fxid.is_some() => {
-                return match own_fxid.filter(|_| probe.stacks()).map(|o| stack_run(vfs, dir, &m, probe, o)).transpose()?.flatten() {
-                    Some(run) => Ok(Some((m, run))),
-                    None => Err(WriteError::PublishBusy { holder_fxid: m.header.publisher_fxid }),
-                };
-            }
-            _ => {}
-        }
-        gen = m.header.prev_gen;
-    }
-    Ok(None)
-}
-
 /// SEAL-OFFHEAD: the creators a stacking publisher learns when `head`'s publisher is a foreign transaction in
 /// progress, walking `prev_gen` from `head` while the publisher is foreign and in progress or rolled back (a rolled-back
 /// generation sits under an in-progress one only because that one stacked over it while it was in progress): each
@@ -282,18 +192,18 @@ fn walk_chain(
 /// parts or dropped parts of rolled-back creators ([`adds_only`]): a generation of that run that changed anything else
 /// (segments, deletion vectors, the tombstone heaps' state, a retirement) would need its edits undone for a reader that
 /// does not see it, which a tag cannot say.
-fn stack_run(vfs: &mut dyn WriteVfs, dir: &str, head: &Manifest, probe: &dyn TxnProbe, own: u64) -> WriteResult<Option<Vec<UnderEntry>>> {
+pub(crate) fn stack_run(vfs: &mut dyn WriteVfs, dir: &str, head: &Manifest, probe: &dyn TxnProbe, own: u64) -> WriteResult<Option<Vec<UnderEntry>>> {
     stack_run_by(head, &mut |g| read_manifest(vfs, dir, g), probe, own)
 }
 
 /// [`stack_run`] over the manifests `read` returns.
-fn stack_run_by(head: &Manifest, read: &mut dyn FnMut(u64) -> Option<Manifest>, probe: &dyn TxnProbe, own: u64) -> WriteResult<Option<Vec<UnderEntry>>> {
+fn stack_run_by(head: &Manifest, read: &mut dyn FnMut(u64) -> WriteResult<Option<Manifest>>, probe: &dyn TxnProbe, own: u64) -> WriteResult<Option<Vec<UnderEntry>>> {
     let (mut run, mut retired) = (Vec::new(), Vec::new());
     let mut g = head.clone();
     loop {
         let prev = match g.header.prev_gen {
             0 => None,
-            p => match read(p) {
+            p => match read(p)? {
                 Some(m) => Some(m),
                 None => return Ok(None),
             },
@@ -318,7 +228,7 @@ fn stack_run_by(head: &Manifest, read: &mut dyn FnMut(u64) -> Option<Manifest>, 
 }
 
 /// COMPACTP item 2 (b): whether a stacking publisher (`probe.stacks()`) stamping `own` chains on the chain from
-/// generation `head` as [`walk_chain`] walks it, over the manifests `read` returns (the process catalog's: a
+/// generation `head` as [`effective_manifest`] walks it, over the manifests `read` returns (the process catalog's: a
 /// compaction's check before its job decodes anything); false where its publish would be [`WriteError::PublishBusy`].
 /// A generation `read` does not return ends the walk as chainable: the publish's own walk decides.
 pub fn stacks_on(head: u64, read: &mut dyn FnMut(u64) -> Option<Manifest>, probe: &dyn TxnProbe, own: u64) -> WriteResult<bool> {
@@ -329,7 +239,7 @@ pub fn stacks_on(head: u64, read: &mut dyn FnMut(u64) -> Option<Manifest>, probe
         match probe.verdict(p) {
             TxnVerdict::Committed => return Ok(true),
             TxnVerdict::InProgress if probe.is_own(p, own) => return Ok(true),
-            TxnVerdict::InProgress => return Ok(probe.stacks() && stack_run_by(&m, read, probe, own)?.is_some()),
+            TxnVerdict::InProgress => return Ok(probe.stacks() && stack_run_by(&m, &mut |g| Ok(read(g)), probe, own)?.is_some()),
             _ => {}
         }
         gen = m.header.prev_gen;
@@ -996,7 +906,10 @@ pub fn freeze_scan(vfs: &mut dyn WriteVfs, dir: &str, probe: &dyn TxnProbe, cuto
     let unreadable = |why| FreezeScan { floor: Some(0), base: None, due: false, skip: Some(why) };
     let current = full_path(dir, CURRENT_FILE_NAME);
     if !vfs.exists_path(&current)? {
-        return Ok(FreezeScan { floor: None, base: None, due: false, skip: None });
+        return Ok(match without_current(vfs, dir, probe, None) {
+            Err(WriteError::ManifestChain { .. }) => unreadable("CURRENT missing"),
+            r => r.map(|_| FreezeScan { floor: None, base: None, due: false, skip: None })?,
+        });
     }
     let Some(cp) = vfs.read_full(&current).ok().and_then(|b| CommitPointer::decode(&b).ok()) else { return Ok(unreadable("CURRENT unreadable")) };
     let mut floor: Option<u64> = None;
@@ -1010,7 +923,7 @@ pub fn freeze_scan(vfs: &mut dyn WriteVfs, dir: &str, probe: &dyn TxnProbe, cuto
     let mut residue = false;
     let mut g = cp.gen;
     while g != 0 {
-        let Some(m) = read_manifest(vfs, dir, g) else { return Ok(unreadable("chain unreadable")) };
+        let Some(m) = read_manifest(vfs, dir, g)? else { return Ok(unreadable("chain unreadable")) };
         let p = m.header.publisher_fxid;
         note(&mut floor, p);
         match probe.verdict(p) {

@@ -18,6 +18,7 @@
 //! crashed-before-commit publish is structurally invisible. `CURRENT` is a
 //! candidate hint + O(1) entry point, never the effectiveness authority.
 
+pub use crate::pointer::CommitPointer;
 use crate::rowid::{IDS_PER_BLOCK, MAX_GRANULES_PER_PART, ROWID_FIRST, ROWID_LIMIT};
 use crate::wire::{crc32c, put_u32, put_u64, Cur};
 use crate::{FormatError, FormatResult, FORMAT_VERSION};
@@ -1272,78 +1273,6 @@ impl Manifest {
         crate::sortrun::check(&m)?;
         check_row_ids(&m)?;
         Ok(m)
-    }
-}
-
-/// The `CURRENT` commit-pointer record (32 B, spec §13.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(C)]
-pub struct CommitPointer {
-    pub gen: u64,
-    pub manifest_len: u64,
-    pub magic: u32,
-    pub version: u32,
-    pub manifest_crc: u32,
-    pub crc: u32,
-}
-
-impl CommitPointer {
-    pub fn new(gen: u64, manifest_len: u64, manifest_crc: u32) -> CommitPointer {
-        CommitPointer {
-            gen,
-            manifest_len,
-            magic: CURRENT_MAGIC,
-            version: FORMAT_VERSION,
-            manifest_crc,
-            crc: 0,
-        }
-    }
-
-    pub fn encode(&self) -> [u8; COMMIT_POINTER_LEN] {
-        let mut out = Vec::with_capacity(COMMIT_POINTER_LEN);
-        put_u64(&mut out, self.gen);
-        put_u64(&mut out, self.manifest_len);
-        put_u32(&mut out, self.magic);
-        put_u32(&mut out, self.version);
-        put_u32(&mut out, self.manifest_crc);
-        let crc = crc32c(&out);
-        put_u32(&mut out, crc);
-        out.try_into().expect("commit pointer is 32 bytes")
-    }
-
-    pub fn decode(bytes: &[u8]) -> FormatResult<CommitPointer> {
-        if bytes.len() < COMMIT_POINTER_LEN {
-            return Err(FormatError::Truncated {
-                at: "CommitPointer",
-            });
-        }
-        let body = &bytes[..COMMIT_POINTER_LEN - 4];
-        let mut c = Cur::new(bytes);
-        let p = CommitPointer {
-            gen: c.u64("CommitPointer")?,
-            manifest_len: c.u64("CommitPointer")?,
-            magic: c.u32("CommitPointer")?,
-            version: c.u32("CommitPointer")?,
-            manifest_crc: c.u32("CommitPointer")?,
-            crc: c.u32("CommitPointer")?,
-        };
-        if p.magic != CURRENT_MAGIC {
-            return Err(FormatError::BadMagic {
-                at: "CommitPointer",
-            });
-        }
-        if p.version != FORMAT_VERSION {
-            return Err(FormatError::BadVersion {
-                at: "CommitPointer",
-                got: p.version,
-            });
-        }
-        if p.crc != crc32c(body) {
-            return Err(FormatError::CrcMismatch {
-                at: "CommitPointer",
-            });
-        }
-        Ok(p)
     }
 }
 

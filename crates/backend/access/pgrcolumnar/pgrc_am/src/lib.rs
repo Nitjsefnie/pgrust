@@ -71,6 +71,7 @@ pub mod analyze;
 pub mod answers;
 pub mod catalog;
 pub mod compact;
+pub mod damage;
 pub mod dircopy;
 pub mod dirpath;
 pub mod dml;

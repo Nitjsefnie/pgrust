@@ -106,7 +106,7 @@ fn freeze_conflict(data: &[u8]) -> PgResult<()> {
         return Ok(());
     }
     let Some(dir) = existing(r.dir)? else { return Ok(()) };
-    let Some(base) = plan::read_manifest(&mut RealVfs, &dir, r.base_gen) else { return Ok(()) };
+    let Some(base) = plan::read_manifest(&mut RealVfs, &dir, r.base_gen).map_err(|e| failed("PUBLISH", e))? else { return Ok(()) };
     let publisher = base.header.publisher_fxid;
     if !clog_bound(publisher) {
         return Ok(());
@@ -185,6 +185,7 @@ pub fn redo_op(vfs: &mut dyn WriteVfs, info: u8, data: &[u8], dir_of: DirOf<'_>)
             if let (Some(Retire::Deferred(keep_from)), true) = (r.retire_below, catalog::is_live()) {
                 return Ok(Some(Applied::Deferred(r.dir, dir, keep_from, r.xid, r.names)));
             }
+            crate::sync::before_reclaim(&r)?;
             plan::apply_reclaim(vfs, &dir, &r).map_err(|e| failed("RECLAIM", e))?;
             crate::sync::register(r.dir, r.names.iter().cloned())?;
             if let Some(retire) = r.retire_below {

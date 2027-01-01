@@ -154,7 +154,56 @@ pub fn syncfiletag(tag: &FileTag) -> PgResult<FileTagOpResult> {
 }
 
 pub(crate) fn sync_loc(loc: DirLoc, dir: &str) -> FileTagOpResult {
+    let _one = lock(serial(loc));
     let taken = lock(&DIRTY).remove(&loc).unwrap_or_default();
+    sync_taken(loc, dir, taken)
+}
+
+/// A `RECLAIM` that retires generations unlinks files the state before it stood on: see [`sync_kept`].
+pub(crate) fn before_reclaim(rec: &pgrc_format::wal::ReclaimRec) -> PgResult<()> {
+    match rec.retire_below.is_some() && !rec.names.is_empty() {
+        true => sync_kept(rec.dir, &rec.names),
+        false => Ok(()),
+    }
+}
+
+/// A sync takes a directory's names out of [`DIRTY`] first: whoever needs them on disk waits here for the one that did.
+static SERIAL: [Mutex<()>; 16] = [const { Mutex::new(()) }; 16];
+
+fn serial(loc: DirLoc) -> &'static Mutex<()> {
+    &SERIAL[loc.relnumber as usize % SERIAL.len()]
+}
+
+/// Before a `RECLAIM` unlinks `doomed`: redo from the last checkpoint builds the generation it keeps on those files, so
+/// every other name written since is made durable here. A failed fsync is raised as a checkpoint raises it.
+pub fn sync_kept(loc: DirLoc, doomed: &[String]) -> PgResult<()> {
+    let r = sync_kept_in(loc, &tag_dir(loc), doomed);
+    if r.result == 0 {
+        return Ok(());
+    }
+    elog::ereport(file_seams::data_sync_elevel::call(types_error::ERROR))
+        .with_saved_errno(r.errno)
+        .errcode_for_file_access()
+        .errmsg(format!("could not fsync file \"{}\": {}", r.path, elog::PCT_M))
+        .finish(types_error::ErrorLocation::new(file!(), line!() as i32, "sync_kept"))
+}
+
+pub(crate) fn sync_kept_in(loc: DirLoc, dir: &str, doomed: &[String]) -> FileTagOpResult {
+    let _one = lock(serial(loc));
+    let mut taken = lock(&DIRTY).remove(&loc).unwrap_or_default();
+    let (gone, kept) = std::mem::take(&mut taken.names).into_iter().partition(|n| doomed.contains(n));
+    taken.names = kept;
+    let gone: BTreeSet<String> = gone;
+    if !gone.is_empty() {
+        note(loc, gone);
+    }
+    if taken.names.is_empty() && !taken.overflow {
+        return FileTagOpResult { result: 0, path: dir.to_string(), errno: 0 };
+    }
+    sync_taken(loc, dir, taken)
+}
+
+fn sync_taken(loc: DirLoc, dir: &str, taken: Dirty) -> FileTagOpResult {
     let r = sync_dir(dir, &taken);
     if r.result != 0 {
         let mut g = lock(&DIRTY);
@@ -197,5 +246,28 @@ mod d4748 {
         assert_eq!(dirty_names(a), None);
         assert_eq!(dirty_names(b), Some((vec!["p1".to_string()], false)));
         assert_eq!(lock(&DIRTY).get(&b).map(|d| d.bytes), Some(name_bytes("p1".to_string().capacity())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{scratch, seams, touch};
+
+    #[test]
+    fn a_reclaim_syncs_what_it_keeps_and_leaves_the_rest_to_the_checkpoint() {
+        seams();
+        let loc = DirLoc { spc: 1663, db: 5, relnumber: 95 };
+        let dir = scratch("kept");
+        touch(&dir, "part-1.pgrc");
+        std::fs::create_dir(format!("{dir}/part-0.pgrc")).expect("a name whose fsync would fail");
+        let names = ["part-0.pgrc".to_string(), "part-1.pgrc".to_string()];
+        register(loc, names.clone()).expect("register");
+        assert_eq!(sync_kept_in(loc, &dir, &names[..1]).result, 0);
+        assert_eq!(dirty_names(loc), Some((vec![names[0].clone()], false)));
+        register(loc, [names[1].clone()]).expect("register");
+        assert_eq!(sync_kept_in(loc, &dir, &names[1..]).result, -1, "the kept file cannot be made durable");
+        assert_eq!(dirty_names(loc), Some((names.to_vec(), false)), "nothing is forgotten");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

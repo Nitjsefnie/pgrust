@@ -32,6 +32,7 @@ xact = { workspace = true }
 xloginsert = { workspace = true }
 xlogreader_seams = { workspace = true }
 sync_seams = { workspace = true }
+file_seams = { workspace = true }
 twophase_seams = { workspace = true }
 pgrc_spool = { workspace = true }
 injection_point = { workspace = true }

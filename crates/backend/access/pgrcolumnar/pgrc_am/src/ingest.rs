@@ -655,15 +655,7 @@ fn publish_serialized<R, T>(
     record: &mut dyn FnMut(R) -> PgResult<T>,
 ) -> PgResult<T> {
     let l = rel.rd_locator.get();
-    // a relation without storage (relfilenumber 0: a partitioned table, whose relam only names its partitions'
-    // default) has no directory to publish into: refused by name before anything is read (pgrc_write's publishes
-    // refuse it too, `pgrc_write::publish::NO_STORAGE`)
-    if l.relNumber == types_core::InvalidRelFileNumber {
-        return Err(Box::new(
-            PgError::error(format!("pgrc write: refused a publish on relation \"{}\" (relkind '{}'): it has no storage", rel.name(), rel.rd_rel.relkind as char))
-                .with_sqlstate(types_error::ERRCODE_INTERNAL_ERROR),
-        ));
-    }
+    crate::damage::refuse_unwritable(rel)?;
     let slot: crate::catalog::RelSlot = (l.spcOid, l.dbOid, l.relNumber as u64);
     // D2189: a publish of the live schema on a head under a dropped-column stamp no generation describes is
     // refused ("manifest base identity mismatch"), so the stamp's schema generation goes first (not for a schema

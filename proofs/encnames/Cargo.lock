@@ -7410,6 +7410,7 @@ name = "pgrc_wal"
 version = "0.0.0"
 dependencies = [
  "elog",
+ "file_seams",
  "guc_seams",
  "init_small",
  "injection_point",

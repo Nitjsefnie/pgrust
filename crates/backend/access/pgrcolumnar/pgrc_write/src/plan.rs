@@ -5,12 +5,12 @@ use pgrc_format::class::ColSchema;
 use pgrc_format::ident::schema_fingerprint;
 use pgrc_format::manifest::{entries_of, has_tag, schemas, with_schemas, CommitPointer, Manifest, ManifestHeader, PartRecord, SchemaEntry, EXT_SCHEMAS, MANIFESTF_SCHEMAS, MANIFEST_MAGIC};
 use pgrc_format::part::{FooterFixed, PartHeader, FOOTER_FIXED_LEN, PART_HEADER_LEN};
-use pgrc_format::sections::{decode_front, read_front_bytes};
 use pgrc_format::spool::MaskedCrc;
 use pgrc_format::wal::{DirLoc, FileRefRec, InstallRec, PartInstall, PublishKind, PublishRec, ReclaimRec};
 use pgrc_format::wire::crc32c;
 use pgrc_format::{FormatError, FORMAT_VERSION};
 
+pub use crate::effective::read_manifest;
 use crate::seal::{PartSpec, SealedPart};
 use crate::wvfs::WriteVfs;
 use crate::{WriteError, WriteResult};
@@ -26,22 +26,12 @@ pub fn dir_loc(spec: &PartSpec) -> DirLoc {
     DirLoc { spc: spec.spc, db: spec.db, relnumber: spec.relfilenumber as u32 }
 }
 
-fn path(dir: &str, name: &str) -> String {
+pub(crate) fn path(dir: &str, name: &str) -> String {
     format!("{dir}/{name}")
 }
 
-fn is_enoent(e: &WriteError) -> bool {
+pub(crate) fn is_enoent(e: &WriteError) -> bool {
     matches!(e, WriteError::Io { errno, .. } if *errno == libc::ENOENT)
-}
-
-/// Generation `gen`'s manifest, or `None` when its file is missing or does not decode.
-pub fn read_manifest(vfs: &mut dyn WriteVfs, dir: &str, gen: u64) -> Option<Manifest> {
-    let p = path(dir, &manifest_file_name(gen));
-    if !matches!(vfs.exists_path(&p), Ok(true)) {
-        return None;
-    }
-    let (bytes, _) = read_front_bytes(&mut |len| vfs.read_prefix(&p, len)).ok()?;
-    decode_front(&bytes).ok().map(|(m, _)| m)
 }
 
 /// A publish ready to log: the record and the manifest it produces.
@@ -419,15 +409,15 @@ fn write_whole(vfs: &mut dyn WriteVfs, p: &str, bytes: &[u8]) -> WriteResult<()>
     vfs.close_file(fd)
 }
 
-/// Point `CURRENT` at generation `gen` (its manifest image is `mbytes`), through `CURRENT.tmp` and a rename.
-pub fn write_current(vfs: &mut dyn WriteVfs, dir: &str, gen: u64, mbytes: &[u8]) -> WriteResult<()> {
-    write_pointer(vfs, dir, CommitPointer::new(gen, mbytes.len() as u64, crc32c(&mbytes[..mbytes.len() - 4])))
+/// Point `CURRENT` at `header`'s generation (its manifest image is `mbytes`), through `CURRENT.tmp` and a rename.
+pub fn write_current(vfs: &mut dyn WriteVfs, dir: &str, header: &ManifestHeader, mbytes: &[u8]) -> WriteResult<()> {
+    write_pointer(vfs, dir, header, mbytes.len() as u64, crc32c(&mbytes[..mbytes.len() - 4]))
 }
 
-/// Point `CURRENT` at `cp`'s generation, through `CURRENT.tmp` and a rename.
-fn write_pointer(vfs: &mut dyn WriteVfs, dir: &str, cp: CommitPointer) -> WriteResult<()> {
+/// Point `CURRENT` at `header`'s generation, through `CURRENT.tmp` and a rename.
+fn write_pointer(vfs: &mut dyn WriteVfs, dir: &str, header: &ManifestHeader, len: u64, crc: u32) -> WriteResult<()> {
     let tmp = path(dir, CURRENT_TMP_FILE_NAME);
-    write_whole(vfs, &tmp, &cp.encode())?;
+    write_whole(vfs, &tmp, &CommitPointer::new(header.gen, len, crc).encode_by(header.publisher_fxid))?;
     vfs.rename_path(&tmp, &path(dir, CURRENT_FILE_NAME))
 }
 
@@ -538,7 +528,7 @@ fn apply_image(vfs: &mut dyn WriteVfs, dir: &str, rec: &PublishRec, bytes: &[u8]
     write_whole(vfs, &path(dir, &manifest_file_name(rec.header.gen)), bytes)?;
     // the image's trailing crc was checked against the record's: `CURRENT` takes that crc (P-1 L4a: not a second pass
     // over the manifest)
-    write_pointer(vfs, dir, CommitPointer::new(rec.header.gen, bytes.len() as u64, rec.manifest_crc))
+    write_pointer(vfs, dir, &rec.header, bytes.len() as u64, rec.manifest_crc)
 }
 
 /// Redo of `PUBLISH`: the base generation is read back from the directory. `None` when it is gone, which is legal
@@ -548,7 +538,7 @@ fn apply_image(vfs: &mut dyn WriteVfs, dir: &str, rec: &PublishRec, bytes: &[u8]
 pub fn redo_publish(vfs: &mut dyn WriteVfs, dir: &str, rec: &PublishRec) -> WriteResult<Option<Manifest>> {
     let base = match rec.base_gen {
         0 => None,
-        g => match read_manifest(vfs, dir, g) {
+        g => match read_manifest(vfs, dir, g)? {
             Some(m) => Some(m),
             None => {
                 unlink_temps(vfs, dir, rec)?;

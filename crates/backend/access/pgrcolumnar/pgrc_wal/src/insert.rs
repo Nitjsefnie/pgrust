@@ -149,6 +149,7 @@ impl WalSink for XlogSink {
     fn reclaim(&mut self, rec: &ReclaimRec, apply: Apply<'_>) -> WriteResult<()> {
         let mut b = Vec::new();
         rec.encode(&mut b)?;
+        crate::sync::before_reclaim(rec).map_err(stash)?;
         self.logged(XLOG_PGRC_RECLAIM, &b, rec.names.clone(), apply)
     }
 

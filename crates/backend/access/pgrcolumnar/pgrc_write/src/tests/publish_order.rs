@@ -272,10 +272,13 @@ fn a_subtransaction_publish_chains_on_its_trees_generations() {
     assert_eq!(err, crate::WriteError::PublishBusy { holder_fxid: 11 }, "the hint arm names the head's publisher");
     assert_eq!(foreign.sealed_parts().len(), 1, "the refused writer keeps its sealed part for the retry");
     assert!(!vfs.exists_path(&format!("{DIR}/manifest-4.pgrcm")).expect("exists"), "nothing staged");
-    // The scan arm (no CURRENT hint) names the same holder.
-    vfs.unlink_path(&format!("{DIR}/CURRENT")).expect("unlink CURRENT");
-    let err = foreign.publish(&mut vfs, &tree).expect_err("the scan arm refuses too");
-    assert_eq!(err, crate::WriteError::PublishBusy { holder_fxid: 11 }, "the scan arm names the head's publisher");
+    // Without CURRENT the holder is named too, and once it committed the loss is.
+    vfs.rename_path(&format!("{DIR}/CURRENT"), &format!("{DIR}/lost")).expect("lose CURRENT");
+    let err = foreign.publish(&mut vfs, &tree).expect_err("refused without CURRENT too");
+    assert_eq!(err, crate::WriteError::PublishBusy { holder_fxid: 11 }, "the newest manifest's publisher");
+    let err = foreign.publish(&mut vfs, &Probe::new(TxnVerdict::Committed)).expect_err("CURRENT is lost");
+    assert!(matches!(err, crate::WriteError::ManifestChain { .. }), "{err}");
+    vfs.rename_path(&format!("{DIR}/lost"), &format!("{DIR}/CURRENT")).expect("CURRENT back");
     // Once the holder's tree is gone (committed), the retry chains on its head.
     let o = foreign.publish(&mut vfs, &Probe::new(TxnVerdict::Committed)).expect("the retry publishes");
     assert_eq!((o.gen, o.part_nos.clone()), (4, vec![3]));

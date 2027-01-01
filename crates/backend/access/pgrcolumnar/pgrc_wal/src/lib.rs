@@ -29,6 +29,7 @@ pub fn init_seams() {
     pgrc_wal_seams::log_row_delete::set(insert::log_row_delete);
     pgrc_wal_seams::log_row_update::set(insert::log_row_update);
     pgrc_wal_seams::log_bulk_rows::set(insert::log_bulk_rows);
+    pgrc_wal_seams::sync_kept::set(sync::sync_kept);
     pgrc_wal_seams::log_rowid_reserve::set(insert::log_rowid_reserve);
     pgrc_wal_seams::log_rowid_set::set(insert::log_rowid_set);
     pgrc_wal_seams::log_rowid_extents::set(insert::log_rowid_extents);

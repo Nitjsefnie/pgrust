@@ -22,7 +22,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use pgrc_format::dirlayout::{manifest_file_name, part_file_name, sections_file_name, CURRENT_FILE_NAME};
+use pgrc_format::dirlayout::{manifest_file_name, part_file_name, sections_file_name};
 use pgrc_format::facts::FactsImage;
 use pgrc_format::manifest::{flat_ranges, segments, stats_ref, under, CommitPointer, FlatRanges, IdRanges, Manifest, PartRecord, SegmentRecord, UnderEntry};
 use pgrc_format::sections::{self, SectionsFile, SECTION_FACTS};
@@ -1876,13 +1876,19 @@ pub fn note_load_failed(dir: &str, e: &PgError, crc: bool) {
 /// writer missed it), never a reason to walk the directory.
 pub fn not_loaded(rel: &types_rel::Relation<'_>, dir: &str) -> Box<PgError> {
     let name = String::from_utf8_lossy(rel.rd_rel.relname.name_str()); // alloc: Cold
-    if let Some(f) = pgsync::lock(&LOAD_FAILED).get(dir) {
-        if f.crc {
-            crate::report_checksum_failure();
-        }
-        return Box::new(PgError::error(format!("pgrcolumnar: relation \"{name}\" ({dir}) could not be loaded at server start: {}", f.message)).with_sqlstate(f.sqlstate)); // alloc: Cold
+    if let Some(e) = load_failed(&name, dir) {
+        return e;
     }
     Box::new(PgError::error(format!("pgrcolumnar: relation \"{name}\" ({dir}) is not in the columnar catalog loaded at server start and kept by the writers"))) // alloc: Cold
+}
+
+pub(crate) fn load_failed(name: &str, dir: &str) -> Option<Box<PgError>> {
+    let m = pgsync::lock(&LOAD_FAILED);
+    let f = m.get(dir)?;
+    if f.crc {
+        crate::report_checksum_failure();
+    }
+    Some(Box::new(PgError::error(format!("pgrcolumnar: relation \"{name}\" ({dir}) could not be loaded at server start: {}", f.message)).with_sqlstate(f.sqlstate))) // alloc: Cold
 }
 
 /// The facts the plan rig installed for a relation without generations.
@@ -2577,14 +2583,8 @@ pub fn drain_deferred(horizon: u32) {
     for d in due {
         retire_below(d.slot, d.keep_from);
         forget_dead_names(d.slot, &d.names);
-        for n in &d.names {
-            let Ok(p) = CString::new(format!("{}/{n}", d.dir)) else { continue };
-            if vfs::unlink(&p) != 0 {
-                let errno = vfs::get_errno();
-                if errno != libc::ENOENT {
-                    log(true, format!("pgrcolumnar: deferred unlink of {}/{n}: {}", d.dir, std::io::Error::from_raw_os_error(errno)));
-                }
-            }
+        if !crate::damage::unlink_deferred(d.slot, &d.dir, &d.names) {
+            sweep_after(d.slot, d.keep_from);
         }
     }
 }
@@ -2696,11 +2696,7 @@ pub(crate) fn load_dir_with(slot: RelSlot, dir: &str, probe: &dyn TxnProbe, fold
     let plock = crate::inval::publish_lock(slot.2);
     let _guard = pgsync::lock(&plock);
     let mut vfs = RealVfs;
-    let head = match vfs.read_full(&format!("{dir}/{CURRENT_FILE_NAME}")) {
-        Ok(bytes) => CommitPointer::decode(&bytes).map_err(|e| crate::read_error(pgrc_read::ReadError::Format(e)))?.gen,
-        Err(pgrc_write::WriteError::Io { errno: libc::ENOENT, .. }) => 0,
-        Err(e) => return Err(crate::write_error(e)),
-    };
+    let head = crate::damage::head(&mut vfs, dir, probe)?;
     let mut manifests: BTreeMap<u64, (Manifest, u32)> = BTreeMap::new(); // alloc: Cold
     let mut keep = kept_chain(head, probe, &mut |g| {
         let bytes = match vfs.read_full(&format!("{dir}/{}", manifest_file_name(g))) {
@@ -2717,6 +2713,7 @@ pub(crate) fn load_dir_with(slot: RelSlot, dir: &str, probe: &dyn TxnProbe, fold
         Ok(link)
     })?;
     keep.reverse();
+    crate::damage::row_id_files(&mut vfs, dir, keep.iter().filter_map(|g| manifests.get(g)).map(|(m, _)| m))?;
     // GENID: every number the directory shows, a rolled-back generation's too (CURRENT can name one)
     let used = manifests.values().fold((head, 0u32), |u, (m, _)| (u.0.max(m.header.gen), u.1.max(m.header.next_part_no)));
     let mut loaded = Loaded::default();

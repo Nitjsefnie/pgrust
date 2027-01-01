@@ -184,7 +184,7 @@ pub(crate) mod catalog_load {
     use crate::catalog::{self, Lookup};
     use crate::scan::resolve_for_scan;
 
-    struct CommittedProbe;
+    pub(crate) struct CommittedProbe;
     impl TxnProbe for CommittedProbe {
         fn verdict(&self, _fxid: u64) -> TxnVerdict {
             TxnVerdict::Committed
@@ -317,7 +317,7 @@ pub(crate) mod catalog_load {
         (0..a.parts()).map(|i| a.part_record(1, i).map(<[u8]>::to_vec)).collect()
     }
 
-    fn committed_dir(tag: &str, relfilenumber: u64) -> String {
+    pub(crate) fn committed_dir(tag: &str, relfilenumber: u64) -> String {
         let dir = temp_dir(tag);
         for (name, bytes) in gen1_files(relfilenumber) {
             std::fs::write(format!("{dir}/{name}"), bytes).expect("write");

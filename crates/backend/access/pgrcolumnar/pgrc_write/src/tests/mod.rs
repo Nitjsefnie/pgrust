@@ -12,6 +12,7 @@ mod crash_matrix;
 mod compactp;
 mod concload;
 mod cut_estimate;
+mod damaged;
 mod detoast_tests;
 mod determinism;
 mod grain_tests;

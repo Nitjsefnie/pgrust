@@ -36,3 +36,8 @@ seam_core::seam!(
 seam_core::seam!(
     pub fn log_bulk_rows(parent: DirLoc, ntuples: u32, tuples: &[u8]) -> PgResult<XLogRecPtr>
 );
+
+// What a directory's kept generation needs is on disk before `doomed`, the files below it, are unlinked.
+seam_core::seam!(
+    pub fn sync_kept(loc: DirLoc, doomed: &[String]) -> PgResult<()>
+);

@@ -409,7 +409,7 @@ impl Counters {
         if n == 0 || n > ROWID_LIMIT {
             return Err(invalid(format!("pgrc row-ID reservation of {n} IDs is out of range")));
         }
-        let st = self.state(dir, io)?;
+        let st = crate::damage::refuse_dir(name, dir).and_then(|()| self.state(dir, io))?;
         let lo = st.next;
         let hi = lo + align_up(n);
         match budget(hi) {

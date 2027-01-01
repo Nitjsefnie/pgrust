@@ -25,7 +25,7 @@ const LOC: DirLoc = DirLoc { spc: SPC, db: DB, relnumber: RELFILENUMBER as u32 }
 
 const D4711_NO_SYNC: u32 = 4711;
 
-fn seams() {
+pub(crate) fn seams() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         sync_seams::register_sync_request::set(|tag, _, _| match tag.rlocator.relNumber {
@@ -285,14 +285,14 @@ fn logical_records_redo_as_no_ops() {
     assert!(dirty_names(parent).is_none());
 }
 
-fn scratch(tag: &str) -> String {
+pub(crate) fn scratch(tag: &str) -> String {
     let d = std::env::temp_dir().join(format!("pgrc_wal_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("scratch dir");
     d.to_str().expect("utf8").to_string()
 }
 
-fn touch(dir: &str, name: &str) {
+pub(crate) fn touch(dir: &str, name: &str) {
     let mut v = RealVfs;
     let fd = v.create_rw(&format!("{dir}/{name}")).expect("create");
     v.pwrite_at(&fd, 0, b"pgrc").expect("write");

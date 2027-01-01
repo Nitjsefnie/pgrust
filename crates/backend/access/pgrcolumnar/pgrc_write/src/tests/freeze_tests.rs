@@ -38,7 +38,7 @@ fn current(vfs: &mut MemVfs) -> u64 {
 }
 
 fn manifest(vfs: &mut MemVfs, gen: u64) -> Manifest {
-    crate::plan::read_manifest(vfs, DIR, gen).expect("manifest")
+    crate::effective::manifest_at(vfs, DIR, gen).expect("manifest")
 }
 
 /// A reader whose pg_xact holds no normal xid any more (truncated below every publisher).

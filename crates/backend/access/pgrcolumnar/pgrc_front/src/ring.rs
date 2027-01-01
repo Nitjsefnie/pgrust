@@ -29,7 +29,11 @@ pub fn newest(rel: &Relation<'_>) -> PgResult<Option<Arc<Generation>>> {
     check.take_error()?;
     Ok(match found {
         Lookup::Gen(g) => Some(g),
-        Lookup::Empty | Lookup::Unknown => None,
+        Lookup::Empty => None,
+        Lookup::Unknown => {
+            pgrc_am::damage::refuse_unloaded(rel)?;
+            None
+        }
     })
 }
 

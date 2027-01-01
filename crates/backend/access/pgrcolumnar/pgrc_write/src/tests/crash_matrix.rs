@@ -559,7 +559,7 @@ fn sweep_runs(setup: &dyn Fn(&mut MemVfs, &Arc<Mutex<WalLog>>), parts: u64, base
     assert!(completed);
     let window = rehearsal.op_count() - before;
     let eff = effective_manifest(&mut rehearsal, DIR, &committed_probe(&rlog), None).expect("walk").expect("eff");
-    let base_m = crate::plan::read_manifest(&mut rehearsal, DIR, base_gen).expect("base manifest");
+    let base_m = crate::effective::manifest_at(&mut rehearsal, DIR, base_gen).expect("base manifest");
     let (old, new) = (check_stats_at(&mut rehearsal, &base_m, "rehearsal base", false), check_stats(&mut rehearsal, &eff, "rehearsal"));
     expect(&old, &new);
     // the PUBLISH record carries the new root (EXT_STATS), and the run bytes rode FILE_WRITE records

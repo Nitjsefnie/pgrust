@@ -2,7 +2,7 @@
 //! CURRENT's chain whose trailing crc matches its bytes (and CURRENT's length and crc) but that does not decode was
 //! written by a newer format, not torn. Cleanup refuses the directory and changes nothing. Before this rule it fell
 //! back to the newest generation it could decode and deleted everything above it (the committed rows those
-//! generations held were lost). A torn manifest still falls back as before.
+//! generations held were lost). A torn manifest of a generation that did not commit still falls back.
 
 use super::*;
 use crate::cleanup::cleanup_dir;
@@ -101,7 +101,11 @@ fn a_torn_manifest_still_falls_back_to_the_last_generation() {
     let g1 = bulk(&mut vfs, 50, &committed);
     let g2 = bulk(&mut vfs, 51, &committed);
     unknown_flag(&mut vfs, g2, false);
-    let rep = cleanup_dir(&mut vfs, &mut NoWal, DIR, &committed).expect("a torn manifest is crash residue");
+    let before = snapshot(&mut vfs);
+    assert!(matches!(cleanup_dir(&mut vfs, &mut NoWal, DIR, &committed), Err(WriteError::ManifestChain { .. })), "a committed one is lost rows");
+    assert_eq!(snapshot(&mut vfs), before);
+    let rolled_back = Probe::new(TxnVerdict::Committed).set(51, TxnVerdict::Aborted);
+    let rep = cleanup_dir(&mut vfs, &mut NoWal, DIR, &rolled_back).expect("a torn manifest is crash residue");
     assert_eq!((rep.effective_gen, rep.current_repointed), (g1, true));
 }
 
@@ -145,16 +149,15 @@ fn cleanup_refuses_an_intact_manifest_with_longer_records() {
     let r = cleanup_dir(&mut vfs, &mut NoWal, DIR, &committed);
     assert!(matches!(r, Err(WriteError::ManifestChain { .. })), "refused: {r:?}");
     assert_eq!(snapshot(&mut vfs), before, "CURRENT and every file untouched");
-    // the same file torn (its crc stale) is still crash residue
-    let mut vfs = mem_with_dir();
-    let g1 = bulk(&mut vfs, 50, &committed);
-    let g2 = bulk(&mut vfs, 51, &committed);
-    longer_records(&mut vfs, g2);
+    // with a damaged crc: no crash residue either
     let p = format!("{DIR}/{}", manifest_file_name(g2));
     let mut b = vfs.read_full(&p).unwrap();
     let k = b.len() - 1;
     b[k] ^= 0xff;
     put(&mut vfs, &manifest_file_name(g2), &b);
-    let rep = cleanup_dir(&mut vfs, &mut NoWal, DIR, &committed).expect("a torn manifest is crash residue");
-    assert_eq!(rep.effective_gen, g1);
+    assert!(matches!(cleanup_dir(&mut vfs, &mut NoWal, DIR, &committed), Err(WriteError::ManifestChain { .. })));
+    // zeros where its bytes were: the crash took the write
+    let n = b.len();
+    put(&mut vfs, &manifest_file_name(g2), &vec![0; n]);
+    assert_eq!(cleanup_dir(&mut vfs, &mut NoWal, DIR, &committed).expect("crash residue").effective_gen, g2 - 1);
 }

@@ -11,8 +11,9 @@ use pgrc_format::sections::{manifest_crc, read_front_bytes};
 use pgrc_format::sidecar::SidecarKind;
 use pgrc_format::wire::crc32c;
 
-use crate::plan::{read_manifest, write_current};
-use crate::publish::{effective_manifest, TxnProbe, TxnVerdict};
+use crate::effective::{read_manifest, recovered_manifest};
+use crate::plan::write_current;
+use crate::publish::{TxnProbe, TxnVerdict};
 use crate::walsink::WalSink;
 use crate::wvfs::WriteVfs;
 use crate::{WriteError, WriteResult};
@@ -87,7 +88,7 @@ fn pointer_matches_manifest(vfs: &mut dyn WriteVfs, dir: &str, cp: &CommitPointe
 /// Refuse a directory whose `CURRENT` chain holds a manifest that is intact but does not decode: its trailing crc
 /// matches its bytes (and `CURRENT`'s length and crc, for the generation `CURRENT` names), so it is not a torn write,
 /// yet this binary cannot read it; a newer binary wrote it (a format this one predates, e.g. SEAL-OFFHEAD's stacked
-/// generations). Treated as torn, [`effective_manifest`] would fall back to the newest generation this binary can
+/// generations). Treated as torn, [`recovered_manifest`] could fall back to the newest generation this binary can
 /// decode and the removal pass would delete every generation above it with their parts, losing the rows they hold.
 /// The walk follows `prev_gen` from `CURRENT` to the first committed generation, as the reader walk does; a missing or
 /// torn manifest ends it (the existing rules own those).
@@ -179,7 +180,7 @@ fn normalize_current(
                 true
             } else if cp.gen > eff_gen {
                 matches!(
-                    read_manifest(vfs, dir, cp.gen).map(|m| probe.verdict(m.header.publisher_fxid)),
+                    read_manifest(vfs, dir, cp.gen)?.map(|m| probe.verdict(m.header.publisher_fxid)),
                     Some(TxnVerdict::InProgress)
                 )
             } else {
@@ -196,7 +197,7 @@ fn normalize_current(
     if newest != 0 {
         let mpath = full_path(dir, &manifest_file_name(newest));
         let (mbytes, s0) = read_front_bytes(&mut |len| vfs.read_prefix(&mpath, len))?;
-        write_current(vfs, dir, newest, &mbytes[..s0])?;
+        write_current(vfs, dir, &Manifest::decode(&mbytes[..s0])?.header, &mbytes[..s0])?;
     } else if exists {
         vfs.unlink_path(&cur_path)?;
     } else {
@@ -226,23 +227,25 @@ pub fn cleanup_dir_keeping(
     held: &BTreeSet<u32>,
 ) -> WriteResult<CleanupReport> {
     refuse_unreadable_chain(vfs, dir, probe)?;
-    let eff = effective_manifest(vfs, dir, probe, None)?;
+    let eff = recovered_manifest(vfs, dir, probe)?;
     let eff_gen = eff.as_ref().map_or(0, |m| m.header.gen);
 
     let names = vfs.list_dir(dir)?;
     let mut pending = 0;
     for g in names.iter().filter_map(|n| parse_manifest_file_name(n)).filter(|g| *g > eff_gen) {
-        if read_manifest(vfs, dir, g).is_some_and(|m| probe.verdict(m.header.publisher_fxid) == TxnVerdict::InProgress) {
+        if read_manifest(vfs, dir, g)?.is_some_and(|m| probe.verdict(m.header.publisher_fxid) == TxnVerdict::InProgress) {
             pending = g.max(pending);
         }
     }
     let current_repointed = normalize_current(vfs, sink, dir, eff.as_ref(), eff_gen, pending, probe)?;
     let mut report = CleanupReport { effective_gen: eff_gen, current_repointed, ..CleanupReport::default() };
     let manifest_names: BTreeSet<&String> = names.iter().filter(|n| parse_manifest_file_name(n).is_some()).collect();
-    let kept = |vfs: &mut dyn WriteVfs, g: u64| match read_manifest(vfs, dir, g).map(|m| probe.verdict(m.header.publisher_fxid)) {
-        Some(TxnVerdict::InProgress) => true,
-        Some(TxnVerdict::Aborted) => g < pending,
-        _ => false,
+    let kept = |vfs: &mut dyn WriteVfs, g: u64| -> WriteResult<bool> {
+        Ok(match read_manifest(vfs, dir, g)?.map(|m| probe.verdict(m.header.publisher_fxid)) {
+            Some(TxnVerdict::InProgress) => true,
+            Some(TxnVerdict::Aborted) => g < pending,
+            _ => false,
+        })
     };
     let mut live_parts: BTreeSet<u32> = eff.as_ref().map(|m| m.parts.iter().map(|p| p.part_no).collect()).unwrap_or_default();
     live_parts.extend(held.iter().copied());
@@ -252,7 +255,7 @@ pub fn cleanup_dir_keeping(
         live_runs.extend(run_reverses(m)?);
     }
     for g in names.iter().filter_map(|n| parse_manifest_file_name(n)).filter(|g| *g > eff_gen) {
-        if let Some(m) = read_manifest(vfs, dir, g) {
+        if let Some(m) = read_manifest(vfs, dir, g)? {
             match probe.verdict(m.header.publisher_fxid) {
                 TxnVerdict::Aborted if g > pending => {}
                 TxnVerdict::InProgress | TxnVerdict::Aborted => {
@@ -275,12 +278,12 @@ pub fn cleanup_dir_keeping(
             !live_parts.contains(&pn)
         } else if let Some((pn, kind, g)) = dirlayout::parse_sidecar_file_name(name) {
             // a DV is named at its compile's generation: one above the effective one from a dead compile goes
-            !live_parts.contains(&pn) || (kind == SidecarKind::Dv && g > eff_gen && !kept(vfs, g))
+            !live_parts.contains(&pn) || (kind == SidecarKind::Dv && g > eff_gen && !kept(vfs, g)?)
         } else if let Some(g) = parse_manifest_file_name(name) {
             if g <= eff_gen {
                 false
             } else {
-                match read_manifest(vfs, dir, g) {
+                match read_manifest(vfs, dir, g)? {
                     Some(m) => match probe.verdict(m.header.publisher_fxid) {
                         TxnVerdict::InProgress => false,
                         TxnVerdict::Aborted => g > pending,
@@ -292,14 +295,14 @@ pub fn cleanup_dir_keeping(
                 }
             }
         } else if let Some(g) = pgrc_format::bankstats::parse_bankstats_file_name(name) {
-            g != eff_gen && (g < eff_gen || !kept(vfs, g))
+            g != eff_gen && (g < eff_gen || !kept(vfs, g)?)
         } else if let Some((g, _)) = dirlayout::parse_run_file_name(name) {
             // a stats run is named at its writer's generation: one above the effective one from a dead publish goes
-            g > eff_gen && !kept(vfs, g)
+            g > eff_gen && !kept(vfs, g)?
         } else if let Some(run) = dirlayout::parse_runrev_file_name(name) {
             !live_runs.contains(&run)
         } else if let Some(g) = dirlayout::parse_sections_file_name(name) {
-            !manifest_names.contains(&manifest_file_name(g)) || (g > eff_gen && !kept(vfs, g))
+            !manifest_names.contains(&manifest_file_name(g)) || (g > eff_gen && !kept(vfs, g)?)
         } else {
             name.ends_with(".pgrcf") || name.ends_with(".pgrcx.tmp") || name == CURRENT_TMP_FILE_NAME || name.ends_with(".pgrcbs.tmp") || name.ends_with(".pgrcr.tmp")
         };

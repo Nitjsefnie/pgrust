@@ -79,6 +79,7 @@ pub mod ident;
 pub mod manifest;
 pub mod meta;
 pub mod part;
+pub mod pointer;
 pub mod relopt;
 pub mod rowid;
 pub mod rowmap;
