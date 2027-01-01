@@ -1,7 +1,5 @@
-//! The run merge's raw half (ops/sort/runmerge.rs keeps the merge's header and cursor layouts, its sizing and pass
+//! The run merge's raw half (ops/sort/runmerge.rs keeps the header and cursor layouts, the sizing and the pass
 //! planning): the k-way merge's opens, its passes over the slot's runs, the drain to the emit and the tree of losers.
-//! Moved unchanged from runmerge.rs (rule R6: the family's unsafe code lives in raw); runmerge.rs re-exports the
-//! entries under their old paths.
 use gravity_abi::ctx::resume;
 use gravity_abi::limits::MAXORDER;
 use gravity_abi::status::{suspend, unsupported, UNSUPPORTED_SCRATCH};
@@ -14,7 +12,6 @@ use crate::util::flush;
 
 use super::super::runmerge::{fan_in, fixed_bytes, group_len, key_words, min_buf, pass_cut, Cmp, RunCur, RunMerge, HELD, MERGING, RUNMERGE_KIND};
 
-/// The run's buffer at `pos`.
 #[inline(always)]
 pub(super) unsafe fn at(own: *mut u8, c: &RunCur, pos: u32) -> *mut u8 {
     own.offset(c.off as isize + pos as isize)
@@ -32,14 +29,17 @@ pub(super) unsafe fn spill(ctx: *mut Ctx, op: u32, arg: i64) -> i64 {
 pub unsafe fn open(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, key_of: KeyOf) -> Result<bool, i64> {
     open_by(ctx, own, usable, rec, 0, false, 0, Cmp::of(&|a, b| key_of(a).cmp(&key_of(b))))
 }
-/// `open` over the rows' first `nkey` words (unsigned, lexicographic), the caller-owned protocol
-/// flagged in the header. # Safety — as `open`.
+/// `open` over the rows' first `nkey` words (unsigned, lexicographic), the caller-owned protocol flagged in the
+/// header.
+/// # Safety — as `open`.
 pub unsafe fn open_words(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey: u16) -> Result<bool, i64> {
     open_by(ctx, own, usable, rec, nkey, true, 0, Cmp::of(&|a, b| cmp_words(nkey as usize, a, b)))
 }
-/// `open_words` over run stream `stream` (`slot + 1`; 0 the pipeline's own) laid in memory the caller owns (`home`, `usable` bytes): a pipeline that merges one slot's runs while producing another's (lower.md §15.20 — the caller
-/// declares `SPILL_RUN_BASE home` before this and before every `drain_words`, so the fills land in `home`).
-/// # Safety — as `open`, over `home`.
+/// `open_words` over run stream `stream` (`slot + 1`; 0 the pipeline's own) laid in memory the caller owns (`home`,
+/// `usable` bytes), for a pipeline that merges one slot's runs while producing another's. The caller declares
+/// `SPILL_RUN_BASE home` before this and before every `drain_words`, so the fills land in `home`.
+/// # Safety
+/// as `open`, over `home`.
 pub unsafe fn open_words_in(ctx: *mut Ctx, home: *mut u8, usable: usize, rec: usize, nkey: u16, stream: u64) -> Result<bool, i64> {
     open_by(ctx, home, usable, rec, nkey, true, stream, Cmp::of(&|a, b| cmp_words(nkey as usize, a, b)))
 }
@@ -55,13 +55,17 @@ unsafe fn cmp_words(n: usize, a: *const u8, b: *const u8) -> core::cmp::Ordering
 pub unsafe fn open_by(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey: u16, own_protocol: bool, stream: u64, cmp: Cmp<'_>) -> Result<bool, i64> {
     open_impl(ctx, own, usable, rec, nkey, own_protocol, stream, None, cmp)
 }
-/// `open_by` over variable-length records (M4 sort rows carrying their by-reference bytes): `rec` is the fixed head every record has, the record's total length (8-rounded) is the `u32` at `rec_off` inside it; a record longer than a run's buffer grows that run's buffer past the region (D1327 `grow`).
-/// # Safety — as `open`.
+/// `open_by` over variable-length records: `rec` is the fixed head every record has, the record's total length
+/// (8-rounded) is the `u32` at `rec_off` inside it; a record longer than a run's buffer grows that buffer past the
+/// region (`grow`).
+/// # Safety
+/// as `open`.
 pub unsafe fn open_var_by(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, rec_off: u16, cmp: Cmp<'_>) -> Result<bool, i64> {
     open_impl(ctx, own, usable, rec, 0, true, 0, Some(rec_off), cmp)
 }
-/// `open_var_by` over run stream `stream` (`slot + 1`; 0 the pipeline's own), D457's consumed sort.
-/// # Safety — as `open`.
+/// `open_var_by` over run stream `stream` (`slot + 1`; 0 the pipeline's own).
+/// # Safety
+/// as `open`.
 pub unsafe fn open_var_in(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, rec_off: u16, stream: u64, cmp: Cmp<'_>) -> Result<bool, i64> {
     open_impl(ctx, own, usable, rec, 0, true, stream, Some(rec_off), cmp)
 }
@@ -96,10 +100,11 @@ unsafe fn open_impl(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey
     let open = |r: usize| spill(ctx, SPILL_RUN_OPEN, (token(r) as u64 | stream << 32) as i64);
     lay(ctx, own, usable, rec, nkey, own_protocol, var, cmp, ranges[0].1 + ranges[1].1, &open)
 }
-/// D3190: a co-split claim's merge, `open_by` / `open_var_in` over `nruns` runs whose readers `open(r)` opens (each outer
-/// run's slice, `SPILL_RUN_SLICE`) in one merge: no pass (the caller sized `usable` for every run's least buffer, else
+/// A co-split claim's merge over `nruns` runs whose readers `open(r)` opens (each outer run's slice,
+/// `SPILL_RUN_SLICE`) in one merge: no pass (the caller sized `usable` for every run's least buffer, else
 /// `UNSUPPORTED_SCRATCH`); `Ok(false)` without runs.
-/// # Safety — as `open`, over `own`.
+/// # Safety
+/// as `open`, over `own`.
 pub unsafe fn open_slices(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey: u16, var: Option<u16>, nruns: usize, open: &dyn Fn(usize) -> i64, cmp: Cmp<'_>) -> Result<bool, i64> {
     if nruns == 0 {
         return Ok(false);
@@ -109,14 +114,13 @@ pub unsafe fn open_slices(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize
     }
     lay(ctx, own, usable, rec, nkey, true, var, cmp, nruns, open)
 }
-/// D1327: the runs past the region's fan-in merged in passes into longer runs (PG tuplesort `mergeruns`), each pass's
-/// groups of `fan` runs into one merged run of the stream (`SPILL_MERGE_BEGIN`), until the last pass's runs fit one
-/// merge; the put runs are only read. D2572: the last pass merges only the runs the final merge cannot read beside the
-/// rest (groups of at most `fan` over the first runs, until the merged runs and the untouched ones number `last`), not
-/// every run: a run rewritten is its bytes on disk twice until the statement ends (PG reuses a read tape's blocks), so
-/// 4x PG's sort spilled 5.4x PG's temp bytes. Returns the final runs as two token ranges: the last pass's merged runs
-/// (contiguous: a pass writes its runs in order into its own file) and the untouched runs after them (`lay`'s ranges).
-/// The runs are `n` from token `base` on, the first pass `pass` (0 the put runs; apart.rs: its own, pass 0's, from 1 on).
+/// The runs past the region's fan-in merged in passes into longer runs (PostgreSQL tuplesort's `mergeruns`), each
+/// pass's groups of `fan` runs into one merged run of the stream, until the last pass's runs fit one merge; the put
+/// runs are only read. The last pass merges only the runs the final merge cannot read beside the rest, not every run:
+/// a run rewritten is its bytes on disk twice until the statement ends, where PostgreSQL reuses a read tape's blocks.
+/// Returns the final runs as two token ranges: the last pass's merged runs (contiguous: a pass writes its runs in
+/// order into its own file) and the untouched runs after them. The runs are `n` from token `base` on, the first pass
+/// `pass` (0 the put runs; apart.rs: its own, pass 0's, from 1 on).
 #[cold]
 pub(super) unsafe fn merge_passes(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, stream: u64, var: Option<u16>, cmp: Cmp<'_>, (mut base, mut n, mut pass): (u32, usize, u64)) -> Result<[(u32, usize); 2], i64> {
     let min = min_buf(rec, var.is_some());
@@ -145,11 +149,12 @@ pub(super) unsafe fn merge_passes(ctx: *mut Ctx, own: *mut u8, usable: usize, re
     }
     Ok([(base, n), (0, 0)])
 }
-/// D3105 (b): every run of stream `stream` merged into one run (PG tuplesort's final merge onto one tape for a sort read
-/// with random access: a merge join's inner, which restores its mark), in passes of at most the region's fan-in over
-/// `own`'s `usable` bytes (`merge_pass`, D1327), each pass's groups as even as the fan-in leaves them, until one run is
-/// left: its token (`SPILL_RUN_OPEN`'s), `None` without runs. A lone put run is read as put (token 0: no pass).
-/// # Safety — as `open`.
+/// Every run of stream `stream` merged into one (PostgreSQL's final merge onto one tape for a sort read with random
+/// access: a merge join's inner, which restores its mark), in passes of at most the region's fan-in over `own`'s
+/// `usable` bytes, each pass's groups as even as the fan-in leaves them: the run's token (`SPILL_RUN_OPEN`'s), `None`
+/// without runs. A lone put run is read as put (token 0: no pass).
+/// # Safety
+/// as `open`.
 #[cold]
 pub(crate) unsafe fn merge_to_one(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, stream: u64, var: Option<u16>, cmp: Cmp<'_>) -> Result<Option<u32>, i64> {
     let nruns = spill(ctx, SPILL_RUNS, stream as i64);
@@ -182,11 +187,10 @@ pub(crate) unsafe fn merge_to_one(ctx: *mut Ctx, own: *mut u8, usable: usize, re
     }
     Ok(Some(base))
 }
-/// Lay the merge of `nruns` runs, run `r`'s reader `open(r)` (D2572: `merge_passes`' final runs, the first token range's
-/// then the second's; D3190: a co-split claim's slices), over `own`'s `usable` bytes and fill the buffers.
+/// Lay the merge of `nruns` runs, run `r`'s reader `open(r)`, over `own`'s `usable` bytes and fill the buffers.
 pub(super) unsafe fn lay(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, nkey: u16, own_protocol: bool, var: Option<u16>, cmp: Cmp<'_>, nruns: usize, open: &dyn Fn(usize) -> i64) -> Result<bool, i64> {
     if var.is_some() {
-        // D1327: the region's big buffers of the merge laid before (a pass's, a rescan's) free for this one
+        // the region's big buffers of the merge laid before (a pass's, a rescan's) free for this one
         let w = [own as u64, 0u64];
         if spill(ctx, SPILL_MERGE_BIG, w.as_ptr() as i64) < 0 {
             return Err(ERROR);
@@ -222,9 +226,9 @@ pub(super) unsafe fn lay(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize,
     }
     Ok(true)
 }
-/// D1327: one pass's merge of runs `base .. base + k` into a new merged run of the stream in `at` (the stream, its pass in
-/// the high 32 bits), laid over `own`'s `usable` bytes (the runs' buffers and an output buffer of the same width); returns
-/// the merged run's token.
+/// One pass's merge of runs `base .. base + k` into a new merged run of the stream in `at` (the stream, its pass in
+/// the high 32 bits), laid over `own`'s `usable` bytes (the runs' buffers and an output buffer of the same width);
+/// returns the merged run's token.
 #[cold]
 unsafe fn merge_pass(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, at_pass: u64, var: Option<u16>, cmp: Cmp<'_>, base: u32, k: usize) -> Result<u32, i64> {
     let stream = at_pass & 0xffff_ffff; // the pass and `MERGE_FRESH` ride the high bits
@@ -259,16 +263,16 @@ unsafe fn merge_pass(ctx: *mut Ctx, own: *mut u8, usable: usize, rec: usize, at_
         let c = &mut *curs.add(r);
         let row = at(own, c, c.pos);
         let n = rec_len(m, row);
-        // D2217: a variable record of length 0 never advances its run (a corrupt run read past its end): the merge ends
-        // as `fill` ends a truncated run, never a spin
+        // a variable record of length 0 never advances its run (a corrupt run read past its end): the merge ends as
+        // `fill` ends a truncated run, never a spin
         if n == 0 && var_off(m).is_some() {
             return Err(unsupported(UNSUPPORTED_SCRATCH));
         }
         if olen + n > buf {
             write(out, olen)?;
             olen = 0;
-            // D2217: a cancel, a terminate or the postmaster's quit (the abort byte) ends the pass at each output buffer,
-            // not only between groups: a pass over a large spill runs for tens of seconds
+            // a cancel ends the pass at each output buffer, not only between groups: a pass over a large spill runs
+            // for tens of seconds
             if crate::util::interrupted(ctx) {
                 return Err(CANCELLED);
             }
@@ -297,8 +301,9 @@ pub unsafe fn drain(ctx: *mut Ctx, own: *mut u8, key_of: KeyOf, emit_row: EmitRo
     }
     DONE
 }
-/// `drain_rows` over an `open_words` merge: no flush, the resume word untouched; `DONE` when every
-/// run is spent, `HOST_STOP` when `emit_row` said stop (the row consumed). # Safety — as `drain`.
+/// `drain_rows` over an `open_words` merge: no flush, the resume word untouched; `DONE` when every run is spent,
+/// `HOST_STOP` when `emit_row` said stop (the row consumed).
+/// # Safety — as `drain`.
 pub unsafe fn drain_words(ctx: *mut Ctx, own: *mut u8, emit_row: EmitRow) -> i64 {
     let nkey = key_words(&*(own as *const RunMerge));
     drain_rows(ctx, own, Cmp::of(&|a, b| cmp_words(nkey, a, b)), emit_row)
@@ -313,8 +318,7 @@ unsafe fn drain_rows(ctx: *mut Ctx, own: *mut u8, cmp: Cmp<'_>, emit_row: EmitRo
     let curs = own.add(hdr) as *mut RunCur;
     let tree = own.add(hdr + nruns * core::mem::size_of::<RunCur>()) as *mut u32;
     while m.heap_len > 0 {
-        // D2217: the abort byte every 1024 rows (a cancel, a terminate or the postmaster's quit ends the drain); a consumer
-        // that never checks (a count) otherwise reads a large spill to its end first
+        // a consumer that never checks for a cancel (a count) otherwise reads a large spill to its end first
         if m.emitted & 1023 == 1023 && crate::util::interrupted(ctx) {
             return CANCELLED;
         }
@@ -340,9 +344,9 @@ unsafe fn drain_rows(ctx: *mut Ctx, own: *mut u8, cmp: Cmp<'_>, emit_row: EmitRo
     }
     DONE
 }
-/// The next row of an emit's merge where it lies in its run's buffer (null past the last): the row handed out before is
-/// passed first, so a row stays in place until the next call. With `RunMerge::total` known the last row's run is read to
-/// its end at once, which moves nothing (no row lies behind it) and closes it.
+/// The next row of an emit's merge where it lies in its run's buffer (null past the last): the row handed out before
+/// is passed first, so a row stays in place until the next call. With `RunMerge::total` known the last row's run is
+/// read to its end at once, which moves nothing (no row lies behind it) and closes it.
 /// # Safety
 /// `own` holds a merge `open_by` / `open_var_in` / `open_slices` laid.
 pub(crate) unsafe fn next(ctx: *mut Ctx, own: *mut u8, cmp: Cmp<'_>) -> Result<*mut u8, i64> {
@@ -358,7 +362,7 @@ pub(crate) unsafe fn next(ctx: *mut Ctx, own: *mut u8, cmp: Cmp<'_>) -> Result<*
         m.active = 0;
         return Ok(core::ptr::null_mut());
     }
-    // D2217, as `drain_rows`
+    // as `drain_rows`
     if m.emitted & 1023 == 1023 && crate::util::interrupted(ctx) {
         return Err(CANCELLED);
     }
@@ -375,7 +379,6 @@ pub(crate) unsafe fn next(ctx: *mut Ctx, own: *mut u8, cmp: Cmp<'_>) -> Result<*
     }
     Ok(row)
 }
-/// The merge's cursors and its tree.
 unsafe fn parts(own: *mut u8, m: &RunMerge) -> (*mut RunCur, *mut u32) {
     let curs = own.add(core::mem::size_of::<RunMerge>()) as *mut RunCur;
     (curs, curs.add(m.nruns as usize) as *mut u32)
@@ -411,8 +414,8 @@ pub(super) unsafe fn head_ready(m: &RunMerge, own: *mut u8, c: &RunCur) -> bool 
     let avail = (c.len - c.pos) as usize;
     avail >= m.rec as usize && avail >= rec_len(m, at(own, c, c.pos))
 }
-/// Refill a run's buffer (the unread tail first); false when the run is over. D1327: a record longer than the buffer
-/// grows the run's buffer past the region (`grow`), never `UNSUPPORTED_SCRATCH`.
+/// Refill a run's buffer (the unread tail first); false when the run is over. A record longer than the buffer grows it
+/// past the region.
 pub(super) unsafe fn fill(ctx: *mut Ctx, own: *mut u8, m: &mut RunMerge, c: &mut RunCur) -> Result<bool, i64> {
     let rec = m.rec as usize;
     let tail = (c.len - c.pos) as usize;
@@ -452,8 +455,8 @@ pub(super) unsafe fn fill(ctx: *mut Ctx, own: *mut u8, m: &mut RunMerge, c: &mut
     }
     Ok(true)
 }
-/// D1327: a run's buffer grown to hold a record of `need` bytes (PG lets one tuple pass work_mem): a buffer drawn past
-/// the region (`SPILL_MERGE_BIG`, held until the statement's end), the unread bytes moved into it.
+/// A run's buffer grown to hold a record of `need` bytes, as PostgreSQL lets one tuple pass work_mem: drawn past the
+/// region (`SPILL_MERGE_BIG`, held until the statement's end), the unread bytes moved into it.
 #[cold]
 unsafe fn grow(ctx: *mut Ctx, own: *mut u8, c: &mut RunCur, need: usize) -> Result<(), i64> {
     let cap = need.next_power_of_two().max(2 * c.cap as usize);
@@ -469,7 +472,7 @@ unsafe fn grow(ctx: *mut Ctx, own: *mut u8, c: &mut RunCur, need: usize) -> Resu
     (c.big, c.off, c.cap) = (p as u64, p as i64 - own as i64, cap as u32);
     Ok(())
 }
-/// D1327: a fill into a big buffer: the fills based at it for the one read, then at the region again.
+/// A fill into a big buffer: the fills based at it for the one read, then at the region again.
 #[cold]
 unsafe fn fill_big(ctx: *mut Ctx, own: *mut u8, c: &RunCur, cap: i64) -> i64 {
     if spill(ctx, SPILL_RUN_BASE, c.big as i64) < 0 {
@@ -482,8 +485,8 @@ unsafe fn fill_big(ctx: *mut Ctx, own: *mut u8, c: &RunCur, cap: i64) -> i64 {
     n
 }
 const NONE: u32 = u32::MAX;
-/// Run `a`'s play beats run `b`'s: by the heads' keys, an exhausted run past every key, the run
-/// index last (a stable merge).
+/// Run `a`'s play beats run `b`'s: by the heads' keys, an exhausted run past every key, the run index last (a stable
+/// merge).
 #[inline(always)]
 unsafe fn less(own: *mut u8, curs: *mut RunCur, a: u32, b: u32, cmp: Cmp<'_>) -> bool {
     let (ca, cb) = (&*curs.add(a as usize), &*curs.add(b as usize));
@@ -504,7 +507,9 @@ unsafe fn less(own: *mut u8, curs: *mut RunCur, a: u32, b: u32, cmp: Cmp<'_>) ->
         },
     }
 }
-/// The tree of losers over `nruns` leaves (`tree[0]` the winner, `tree[1..]` the internal nodes, leaf `r` under node `(r + nruns) / 2`): run `r`'s play walks up from its leaf, the loser of every match staying at the node and the winner going on; the first arrival at an empty node waits.
+/// The tree of losers over `nruns` leaves (`tree[0]` the winner, `tree[1..]` the internal nodes, leaf `r` under node
+/// `(r + nruns) / 2`): run `r`'s play walks up from its leaf, the loser of every match staying at the node and the
+/// winner going on; the first arrival at an empty node waits.
 unsafe fn tree_insert(own: *mut u8, curs: *mut RunCur, tree: *mut u32, nruns: usize, r: u32, cmp: Cmp<'_>) {
     let mut cur = r;
     let mut node = (r as usize + nruns) / 2;
