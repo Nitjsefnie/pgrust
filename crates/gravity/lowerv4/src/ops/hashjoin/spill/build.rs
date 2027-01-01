@@ -551,7 +551,7 @@ pub(crate) const ROW_STACK: usize = 1024;
 
 #[cfg(test)]
 #[allow(unsafe_code)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ops::hashjoin::build::{D_VARLENA, END, FLAGS, HDR, LIMIT, N, PHASE, REC, TOP, WORDS};
     use crate::ops::hashjoin::rt::{rd, wr, Rt};
@@ -579,7 +579,7 @@ mod tests {
 
     /// A region of one-word keys `keys`, each with a text payload `"v<key>"` repeated `key % 7 + 1` times (a varlena
     /// image kept by distance from `END`); `len` bytes.
-    fn region(keys: &[i64], len: usize) -> Vec<u64> {
+    pub(crate) fn region(keys: &[i64], len: usize) -> Vec<u64> {
         let mut r = vec![0u64; len / 8];
         let d = r.as_mut_ptr() as *mut u8;
         // SAFETY: every offset below is inside `r`'s `len` bytes.
@@ -602,7 +602,7 @@ mod tests {
     }
 
     /// Each record's key and text (read through its distance from `END`).
-    unsafe fn records(d: *mut u8) -> Vec<(i64, String)> {
+    pub(crate) unsafe fn records(d: *mut u8) -> Vec<(i64, String)> {
         let t = Rt::of(d, usize::MAX);
         (0..t.n).map(|i| {
             let (off, len) = image(&t, i, 0).expect("a text image");

@@ -15,7 +15,7 @@ use crate::ops::hashjoin::layout::{self, desc_at};
 use crate::ops::hashjoin::rt::{append, head, headed, rd, tail, varlena_len, wr, Rt};
 use crate::ops::hashjoin::spill::build::{route, wider, PBITS, ROW_STACK, SPILL, SPILLED};
 use gravity_driver::SPILL_STAGE;
-use crate::ops::hashjoin::spill::raw;
+use crate::ops::hashjoin::{share, spill::raw};
 use crate::ops::hashjoin::strategies::dedup;
 
 /// Record `i`'s partition: its image words hashed, then routed.
@@ -51,8 +51,8 @@ pub(crate) unsafe fn serialized_len(d: *const u8, one: *const u8) -> usize {
 }
 
 /// Moves the records of region `d` (`n` of them) that fall in partitions `mask` out: each is handed to `put` (partition,
-/// bytes) and removed. The rest are packed in their order, and their images slide up to `END`, compacted in address order
-/// so none is overwritten before it moves. `TOP` and `N` are set. Returns the records kept.
+/// bytes) and removed. The rest are packed in order, and their images slide up to `END`, compacted in address order so
+/// none is overwritten before it moves. `TOP` and `N` are set. Returns the records kept.
 /// CONVERT1: its working memory (one serialized record, then the kept images' list) is carved from `a`, the hash build
 /// operator's arena (`OpArena::scratch_of` its slot's owner: the allocator's chunks, charged to that operator's ledger
 /// row and kind); a carve the allocator refuses is the statement's out of memory (53200), not the process's abort.
@@ -88,13 +88,9 @@ pub(crate) unsafe fn scatter(a: &OpArena, d: *mut u8, len: usize, n: usize, mask
     }
     imgs.as_mut_slice(a).sort_unstable_by(|x, y| y.0.cmp(&x.0));
     let end = rd::<u64>(d, END) as usize;
-    let mut top = end;
-    for &(off, l8, i, c) in imgs.as_slice(a) {
-        top -= l8;
-        core::ptr::copy(d.add(off), d.add(top), l8);
-        wr::<u64>(t.rec(i), 8 * (t.words + 1 + c), (end - top) as u64);
-    }
+    let top = share::pack(&t, end, imgs.as_slice(a));
     (wr::<u64>(d, TOP, top as u64), wr::<u64>(d, N, keep as u64));
+    share::stop(d);
     // the newest carve first: the arena's bump rewinds, so the caller's next scatter reuses the same chunk
     (imgs.release(a), buf.release(a));
     Ok(keep)

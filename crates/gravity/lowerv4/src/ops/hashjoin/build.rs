@@ -43,10 +43,8 @@ use crate::frame::stop::Exits;
 use crate::admit::refusal::{Reason, ShapeWhy};
 use crate::rep::{self, CellRef, KeepSpace, Lx, RetainHome};
 
-use crate::ops::hashjoin::build_class::{defers, outer};
-use crate::ops::hashjoin::build_side::{shape, Shape};
-use crate::ops::hashjoin::keys::{any_null, check_keys, image, key_cells, Keys};
-use crate::ops::hashjoin::raw::build_rows as rows;
+use crate::ops::hashjoin::{build_class::{defers, outer}, build_side::{shape, Shape}};
+use crate::ops::hashjoin::{keys::{any_null, check_keys, image, key_cells, Keys}, raw::build_rows as rows, share};
 
 pub(crate) const ROWS: crate::ops::Table = crate::ops::Table { kinds: &[(KindId::JoinInner, &EndMaker(make))], ..crate::ops::NONE };
 
@@ -474,6 +472,7 @@ impl EndMech for BuildEnd<'_> {
             b.store(r, GUARD as i32, t);
             st8(b, r, GUARD_BUCKETS, first);
         }
+        share::init(b, r);
         crate::ops::hashjoin::spill::build::init(b, r, self.spill);
         if self.keep {
             b.store(r, KEPT as i32, env.zero);
@@ -750,6 +749,7 @@ impl EndMech for BuildEnd<'_> {
                 lx.b.store(p, self.sh.link_off(), nulls)
             }
         }
+        share::emit(lx.b, r, n, top0, self.sh.side.get() == 0 && rel.iter().zip(&quiet).any(|(r, q)| r & !q != 0));
         let add = spill.then(|| crate::ops::hashjoin::spill::build::route_row(lx.b, env, r, n, top0));
         let (mut lo2, mut hi2) = match img[..] {
             [w] => (lx.b.int_bin(IntBinOp::Smin, lo, w), lx.b.int_bin(IntBinOp::Smax, hi, w)),

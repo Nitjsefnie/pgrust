@@ -286,7 +286,7 @@ pub(crate) unsafe fn rf_need(t: &Rt) -> usize {
 pub(crate) unsafe fn head(d: *mut u8, s: *const u8, len: usize) {
     core::ptr::copy_nonoverlapping(s, d, layout::base(layout::pay_of(s)));
     (wr::<u64>(d, N, 0), wr::<u64>(d, TOP, len as u64), wr::<u64>(d, END, len as u64), wr::<i64>(d, LO, i64::MAX), wr::<i64>(d, HI, i64::MIN));
-    wr::<u32>(d, LIMIT, len.min(u32::MAX as usize) as u32);
+    wr::<u32>(d, LIMIT, len.min(u32::MAX as usize) as u32); super::share::stop(d);
 }
 
 /// The partials holding records (a worker whose pipeline never opened has no region at all).

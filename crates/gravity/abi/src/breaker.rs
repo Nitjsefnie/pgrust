@@ -2766,14 +2766,14 @@ pub const T1_DEDUPE_ARM: u64 = 512;
 pub const T1_SHARE_MIN: u64 = 8192;
 /// The copies after which a table's cache goes (`DEDUPE_OFF`) if fewer than one in nine was found.
 pub const T1_SHARE_TRIAL: u64 = 8192;
-/// The pool bytes from which a table folds its records by key before it doubles (kernels `folded_in_memory`); a smaller
-/// pool is not worth reading once more.
+/// The pool bytes from which a table folds its records by key before it doubles (kernels `folded_in_memory`).
 pub const T1_FOLD_FIRST: u64 = 3 << 20;
 /// The dedupe word of a table whose texts do not repeat (odd, as a count is; no address has the top bit).
 const DEDUPE_OFF: u64 = 1 << 63 | 1;
 /// The words behind a dedupe cache's pairs: the images found, the images copied.
-const DEDUPE_FOUND: usize = 2 * T1_DEDUPE_ENTRIES;
-const DEDUPE_COPIED: usize = DEDUPE_FOUND + 1;
+const DEDUPE_FOUND: usize = T1_DEDUPE_WORDS - 2;
+const DEDUPE_COPIED: usize = T1_DEDUPE_WORDS - 1;
+pub const T1_DEDUPE_WORDS: usize = 2 * T1_DEDUPE_ENTRIES + 2;
 /// D3312: a phase-1 table's side words before its pool: its copy-slot word (`T1::img_slots`), the image bytes its last
 /// reclaim kept (`T1::img_kept`), then the dedupe word (`T1_DEDUPE_WORD`, the last).
 pub const T1_SIDE_BYTES: usize = 16 + T1_DEDUPE_WORD;
@@ -3588,12 +3588,12 @@ impl T1 {
         if v >= DEDUPE_OFF || v >> 1 < T1_DEDUPE_ARM && !full {
             return core::ptr::null_mut();
         }
-        let p = pin(8 * (DEDUPE_COPIED + 1) as u64) as *mut u64;
+        let p = pin(8 * T1_DEDUPE_WORDS as u64) as *mut u64;
         if p.is_null() {
             *w = if full { DEDUPE_OFF } else { 0 };
             return core::ptr::null_mut();
         }
-        core::ptr::write_bytes(p, 0, DEDUPE_COPIED + 1);
+        core::ptr::write_bytes(p, 0, T1_DEDUPE_WORDS);
         *w = p as u64;
         p
     }
