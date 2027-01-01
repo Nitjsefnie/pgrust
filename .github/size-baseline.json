@@ -159,7 +159,7 @@
     "crates/backend/access/nbtree/nbtree/src/preprocess.rs": 1635,
     "crates/backend/access/nbtree/nbtree/src/search.rs": 2002,
     "crates/backend/access/nbtree/nbtree/src/splitloc.rs": 530,
-    "crates/backend/access/nbtree/nbtree/src/tests.rs": 3829,
+    "crates/backend/access/nbtree/nbtree/src/tests.rs": 3771,
     "crates/backend/access/nbtree/nbtree/src/utils.rs": 2510,
     "crates/backend/access/nbtree/nbtree/src/vacuum.rs": 895,
     "crates/backend/access/nbtree/nbtree/tests/wal_roundtrip.rs": 679,
