@@ -1796,8 +1796,8 @@
     4650
   ],
   "crates/backend/access/common/heaptuple/src/form.rs": [
-    2320,
-    15351
+    2290,
+    15165
   ],
   "crates/backend/access/common/heaptuple/src/plan.rs": [
     531,
@@ -2288,8 +2288,8 @@
     5392
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/catalog.rs": [
-    58837,
-    184313
+    58663,
+    184002
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/compact.rs": [
     6398,
@@ -4176,8 +4176,8 @@
     1195
   ],
   "crates/backend/commands/tablecmds/src/lib.rs": [
-    7485,
-    40451
+    7415,
+    40409
   ],
   "crates/backend/commands/tablecmds/src/truncate.rs": [
     2759,
@@ -4248,8 +4248,8 @@
     8491
   ],
   "crates/backend/executor/execexpr/src/interp.rs": [
-    26021,
-    122136
+    26000,
+    122210
   ],
   "crates/backend/executor/execexpr/src/jsonbsubs.rs": [
     722,
@@ -6552,8 +6552,8 @@
     10371
   ],
   "crates/backend/utils/adt/expandedrecord/src/lib.rs": [
-    4982,
-    30403
+    4915,
+    30373
   ],
   "crates/backend/utils/adt/expandedrecord_seams/src/lib.rs": [
     283,
@@ -11584,8 +11584,8 @@
     7597
   ],
   "crates/gravity/exec/src/admit/mod.rs": [
-    58812,
-    151787
+    58246,
+    151229
   ],
   "crates/gravity/exec/src/admit/plan.rs": [
     596,
@@ -11796,8 +11796,8 @@
     7955
   ],
   "crates/gravity/exec/src/ops/material/raw.rs": [
-    9125,
-    25056
+    9088,
+    25105
   ],
   "crates/gravity/exec/src/ops/memoize/mod.rs": [
     72,
@@ -12572,8 +12572,8 @@
     3270
   ],
   "crates/gravity/expr/src/nodes/tuple.rs": [
-    5568,
-    24574
+    5541,
+    24517
   ],
   "crates/gravity/expr/src/nodes/var.rs": [
     2469,
