@@ -9,6 +9,7 @@ on:
     # a pull request's image is ci-gate.yml's
     branches: [main, 'audit/**']
     tags: ['v*']
+    paths-ignore: [.github/*.json, pyright-baseline.json]
   workflow_dispatch:
     inputs:
       cargo_profile:
