@@ -7,6 +7,7 @@
                                              clippy runs here, over the crates with added lines
     rust_changed.py scans                    sites without row or tag
     rust_changed.py sizes BASE               no changed file has more lines than its record, or than 500
+    rust_changed.py locks                    each Cargo.lock outside the workspace is in step with its manifests
     rust_changed.py pre-push                 all of them, for what a push adds to main: .githooks/pre-push hands over git's lines
 
 Vendored sources are left out.
@@ -30,6 +31,7 @@ SCANS = (["bash", LINTS + "lint-determinism.sh"], ["bash", LINTS + "lint-alloc.s
           *(f"--test={t}" for t in ("no_raw_dontneed", "pinned_spawn_lint", "fp_strength", "emit", "runtime_binding")),
           "--", "no_raw_madv", "every_production_spawn", "every_fp128_producer", "nullable_byval", "rtpool_only"])
 RECORDS = ".github/size-baseline.json"
+MANIFESTS = ("*Cargo.toml", "*Cargo.lock")
 SOURCES = ("*.rs", ":!third_party", ":!crates/postgres-*-reference/*")
 
 
@@ -184,18 +186,45 @@ def sizes(base):
     return int(bool(over))
 
 
+def locks(files=None, cargo="cargo"):
+    """What audit.yml asks of each lock file but the workspace's own: proofs/ depends on its crates.
+
+    >>> locks(["a/Cargo.lock"], "false")
+    a/Cargo.lock: `cargo update --workspace --manifest-path a/Cargo.toml` mends it
+    1
+    """
+    files = files or git("ls-files", "*/Cargo.lock").splitlines()
+    update = ["update", "--workspace", "--manifest-path"]
+    manifests = [f.removesuffix("lock") + "toml" for f in files]
+    with ThreadPoolExecutor(8) as pool:
+        done = list(pool.map(lambda m: subprocess.run([cargo, *update, m, "--locked"], cwd=ROOT, stdout=subprocess.PIPE,
+                                                      stderr=subprocess.STDOUT, text=True, check=False), manifests))
+    bad = 0
+    for file, manifest, process in zip(files, manifests, done):
+        if process.returncode:
+            print(f"{process.stdout}{file}: `cargo {' '.join(update)} {manifest}` mends it")
+            bad = 1
+    return bad
+
+
 def pre_push():
     """Each of git's lines is `<local ref> <local commit> <remote ref> <remote commit>`."""
     bad = 0
     for _, commit, ref, base in map(str.split, sys.stdin):
-        if ref != "refs/heads/main" or not git("diff", "--name-only", base, commit, "--", *SOURCES):
+        if ref != "refs/heads/main":
+            continue
+        sources, manifests = (git("diff", "--name-only", base, commit, "--", *paths) for paths in (SOURCES, MANIFESTS))
+        if not sources and not manifests:
             continue
         if commit != git("rev-parse", "HEAD").strip() or git("status", "--porcelain", "--untracked-files=no"):
             print("these checks read the work tree: push to main from one that has the pushed commit checked out, unchanged")
             return 1
-        bad |= fmt(base) | sizes(base) | clippy(base) | scans()
+        if manifests:
+            bad |= locks()
+        if sources:
+            bad |= fmt(base) | sizes(base) | clippy(base) | scans()
     return bad
 
 
 if __name__ == "__main__":
-    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "sizes": sizes, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "sizes": sizes, "locks": locks, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
