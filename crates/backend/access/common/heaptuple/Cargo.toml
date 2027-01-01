@@ -11,3 +11,7 @@ types_core = { workspace = true }
 types_error = { workspace = true }
 types_tuple = { workspace = true }
 detoast_seams = { workspace = true }
+elog_seams = { workspace = true }
+guc_tables = { workspace = true }
+init_small = { workspace = true }
+pgsync = { workspace = true }

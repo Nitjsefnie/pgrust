@@ -11,6 +11,10 @@ pub const DEFAULT_PGSOCKET_DIR: &str = match option_env!("PGRUST_DEFAULT_PGSOCKE
 pub const BYTEA_OUTPUT_ESCAPE: i32 = 0;
 pub const BYTEA_OUTPUT_HEX: i32 = 1;
 pub const COMPUTE_QUERY_ID_AUTO: i32 = 2;
+/// `composite_type_mismatch`
+pub const MISMATCH_ERROR: i32 = 0;
+pub const MISMATCH_WARN: i32 = 1;
+pub const MISMATCH_DISABLED: i32 = 2;
 pub const COMPUTE_QUERY_ID_OFF: i32 = 0;
 pub const COMPUTE_QUERY_ID_ON: i32 = 1;
 pub const COMPUTE_QUERY_ID_REGRESS: i32 = 3;

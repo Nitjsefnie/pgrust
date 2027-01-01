@@ -354,6 +354,12 @@ pub static backslash_quote_options: &[config_enum_entry] = &[
     config_enum_entry { name: "0", val: BACKSLASH_QUOTE_OFF, hidden: true },
 ];
 
+pub static composite_type_mismatch_options: &[config_enum_entry] = &[
+    config_enum_entry { name: "error", val: MISMATCH_ERROR, hidden: false },
+    config_enum_entry { name: "warn", val: MISMATCH_WARN, hidden: false },
+    config_enum_entry { name: "disabled", val: MISMATCH_DISABLED, hidden: false },
+];
+
 pub static compute_query_id_options: &[config_enum_entry] = &[
     config_enum_entry { name: "auto", val: COMPUTE_QUERY_ID_AUTO, hidden: false },
     config_enum_entry { name: "regress", val: COMPUTE_QUERY_ID_REGRESS, hidden: false },
@@ -627,11 +633,10 @@ pub static shared_memory_options: &[config_enum_entry] = &[
     config_enum_entry { name: "mmap", val: SHMEM_TYPE_MMAP, hidden: false },
 ];
 
-// USE_LZ4 is defined (lz4_block / lz4_flex), so default_toast_compression and
-// wal_compression carry C's #ifdef USE_LZ4 entries. USE_ZSTD is defined except
-// on wasm (zstd-sys links C), where wal_compression follows C's #else branch.
-// USE_SSL / USE_OPENSSL are DEFINED here (be_secure_openssl): ssl_library,
-// ssl_ciphers, ssl_groups carry the OpenSSL boot values.
+// USE_LZ4 is defined (lz4_block / lz4_flex), so default_toast_compression and wal_compression carry C's #ifdef USE_LZ4
+// entries. USE_ZSTD is defined except on wasm (zstd-sys links C), where wal_compression follows C's #else branch.
+// USE_SSL / USE_OPENSSL are DEFINED here (be_secure_openssl): ssl_library, ssl_ciphers, ssl_groups carry the OpenSSL
+// boot values.
 pub static default_toast_compression_options: &[config_enum_entry] = &[
     config_enum_entry { name: "pglz", val: TOAST_PGLZ_COMPRESSION, hidden: false },
     config_enum_entry { name: "lz4", val: TOAST_LZ4_COMPRESSION, hidden: false },
@@ -652,17 +657,13 @@ pub static wal_compression_options: &[config_enum_entry] = &[
     config_enum_entry { name: "0", val: WAL_COMPRESSION_NONE, hidden: true },
 ];
 
-// C compile-gates "clone" on platform support (guc_tables.c:489). Both product
-// targets have clone_file's syscall (macOS copyfile, Linux copy_file_range),
-// so product builds carry the entry. Sim builds gate it out — sim fds are
-// foreign to those kernel calls — presenting the same surface as a C build
-// without HAVE_COPYFILE/HAVE_COPY_FILE_RANGE: SET file_copy_method=clone is a
-// clean invalid-value ERROR there, and clone_file's pg_unreachable() arm
-// stays unreachable.
+// C compile-gates "clone" on platform support (guc_tables.c:489). Both product targets have clone_file's syscall (macOS
+// copyfile, Linux copy_file_range), so product builds carry the entry. Sim builds gate it out — sim fds are foreign to
+// those kernel calls — presenting the same surface as a C build without HAVE_COPYFILE/HAVE_COPY_FILE_RANGE: SET
+// file_copy_method=clone is a clean invalid-value ERROR there, and clone_file's pg_unreachable() arm stays unreachable.
 pub static file_copy_method_options: &[config_enum_entry] = &[
     config_enum_entry { name: "copy", val: FILE_COPY_METHOD_COPY, hidden: false },
-    // wasm32-wasip1 has neither copyfile nor copy_file_range: no entry, as C
-    // without either syscall.
+    // wasm32-wasip1 has neither copyfile nor copy_file_range: no entry, as C without either syscall.
     #[cfg(not(any(pgrust_sim, target_family = "wasm")))]
     config_enum_entry { name: "clone", val: FILE_COPY_METHOD_CLONE, hidden: false },
 ];
@@ -801,12 +802,10 @@ pub static ConfigureNamesBool: &[GucBoolSetting] = &[
     GucBoolSetting { name: "pgrust.point_write", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Serves a point DELETE or UPDATE by a unique key without the Gravity program."), long_desc: Some("On by default. On (with pgrust.point_path not off), a DELETE or UPDATE whose plan is one index scan over a unique btree, equality on every key column against a constant, runs the Gravity write and index hosts directly (an UPDATE only from a plan memo entry that keeps its pieces, pgrust.point_keep); anything else, and every table with triggers, rules, row security, inheritance or partitions, is served as before."), flags: 0, variable: &vars::pgrust_point_write, boot_val: GucDefaultValue::Bool(true), check_hook: None, assign_hook: None, show_hook: None },
     GucBoolSetting { name: "pgrust.point_keep", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Keeps a point statement's executor pieces in its plan memo entry across statements."), long_desc: Some("On by default. On (with pgrust.point_noplan and pgrust.point_path not off), a point SELECT, DELETE or UPDATE served from a plan memo entry keeps its index scan, write host and compiled SET values in that entry, under the entry's reads, settings and role, and reuses them at its next statement; a point UPDATE is served only from such an entry (pgrust.point_write on too)."), flags: 0, variable: &vars::pgrust_point_keep, boot_val: GucDefaultValue::Bool(true), check_hook: None, assign_hook: None, show_hook: None },
     GucBoolSetting { name: "pgrust.point_portal_keep", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Keeps a prepared point SELECT's bound index probe across the portals of its generic plan."), long_desc: Some("On by default. On (with pgrust.point_path not off), the extended protocol's unnamed portal over a point SELECT's generic plan keeps its index scan, scan keys, relation handles, out columns and result descriptor for the plan's next portal, under the plan's identity and what the build read; each Bind still runs the permission checks, takes the snapshot and the locks, checks the parameters and re-arms the scan. At most 32 a session, dropped at the idle release."), flags: 0, variable: &vars::pgrust_point_portal_keep, boot_val: GucDefaultValue::Bool(true), check_hook: None, assign_hook: None, show_hook: None },
-    // pgrust.runtime (pgrust-only, env-to-guc train): the M0 master switch for
-    // the morsel runtime worker pool, replacing the PGRUST_RUNTIME env var as
-    // the product surface. PGC_POSTMASTER (the pool spawns once at boot),
-    // default ON. PGRUST_RUNTIME=0 seeds this off at boot; postgresql.conf may
-    // also set it. Off => the pool is never spawned, so the whole runtime
-    // engine stays inert (every arm falls back to the serial/Gather plan).
+    // pgrust.runtime (pgrust-only, env-to-guc train): the M0 master switch for the morsel runtime worker pool,
+    // replacing the PGRUST_RUNTIME env var as the product surface. PGC_POSTMASTER (the pool spawns once at boot),
+    // default ON. PGRUST_RUNTIME=0 seeds this off at boot; postgresql.conf may also set it. Off => the pool is never
+    // spawned, so the whole runtime engine stays inert (every arm falls back to the serial/Gather plan).
     GucBoolSetting { name: "pgrust.runtime", context: PGC_POSTMASTER, group: CUSTOM_OPTIONS, short_desc: Some("Enables the pgrust morsel runtime worker pool (the parallel analytics engine)."), long_desc: Some("Off restores the pool-less process exactly. The PGRUST_RUNTIME environment variable seeds the startup default."), flags: 0, variable: &vars::pgrust_runtime, boot_val: GucDefaultValue::Bool(true), check_hook: None, assign_hook: None, show_hook: None },
     // pgrust.runtime_vacuum_pool (pgrust-only, regression flip): parallel
     // VACUUM's driver on the morsel-pool workers (M4.1 ⊕ Q2). PGC_POSTMASTER
@@ -1342,6 +1341,7 @@ pub static ConfigureNamesEnum: &[GucEnumSetting] = &[
     GucEnumSetting { name: "backslash_quote", context: PGC_USERSET, group: COMPAT_OPTIONS_PREVIOUS, short_desc: Some("Sets whether \"\\'\" is allowed in string literals."), long_desc: None, flags: 0, variable: &vars::backslash_quote, boot_val: GucDefaultValue::Enum(BACKSLASH_QUOTE_SAFE_ENCODING), options: GucEnumOptions::Inline(backslash_quote_options), check_hook: None, assign_hook: None, show_hook: None },
     GucEnumSetting { name: "bytea_output", context: PGC_USERSET, group: CLIENT_CONN_STATEMENT, short_desc: Some("Sets the output format for bytea."), long_desc: None, flags: 0, variable: &vars::bytea_output, boot_val: GucDefaultValue::Enum(BYTEA_OUTPUT_HEX), options: GucEnumOptions::Inline(bytea_output_options), check_hook: None, assign_hook: None, show_hook: None },
     GucEnumSetting { name: "client_min_messages", context: PGC_USERSET, group: CLIENT_CONN_STATEMENT, short_desc: Some("Sets the message levels that are sent to the client."), long_desc: Some("Each level includes all the levels that follow it. The later the level, the fewer messages are sent."), flags: 0, variable: &vars::client_min_messages, boot_val: GucDefaultValue::Enum(NOTICE), options: GucEnumOptions::Inline(client_message_level_options), check_hook: None, assign_hook: None, show_hook: None },
+    GucEnumSetting { name: "composite_type_mismatch", context: PGC_SUSET, group: DEVELOPER_OPTIONS, short_desc: Some("Sets how version mismatches of composite values are handled."), long_desc: Some("Reading a composite value whose row type was altered incompatibly after the value was created normally causes PostgreSQL to report an error. This parameter controls that behavior. Anything other than \"error\", i.e. \"warn\" or \"disabled\", is not safe."), flags: GUC_NOT_IN_SAMPLE, variable: &vars::composite_type_mismatch, boot_val: GucDefaultValue::Enum(MISMATCH_ERROR), options: GucEnumOptions::Inline(composite_type_mismatch_options), check_hook: None, assign_hook: None, show_hook: None },
     GucEnumSetting { name: "compute_query_id", context: PGC_SUSET, group: STATS_MONITORING, short_desc: Some("Enables in-core computation of query identifiers."), long_desc: None, flags: 0, variable: &vars::compute_query_id, boot_val: GucDefaultValue::Enum(COMPUTE_QUERY_ID_AUTO), options: GucEnumOptions::Inline(compute_query_id_options), check_hook: None, assign_hook: None, show_hook: None },
     GucEnumSetting { name: "pgrust.gravity_admit", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Sets whether the Gravity executor admits statements from the plan's graph."), long_desc: Some("graph (the default) decomposes the plan and keys the program by the graph's content. shape turns the graph admission off: a statement then runs row by row, as one the Gravity executor cannot run always does."), flags: 0, variable: &vars::pgrust_gravity_admit, boot_val: GucDefaultValue::Enum(GRAVITY_ADMIT_GRAPH), options: GucEnumOptions::Inline(pgrust_gravity_admit_options), check_hook: None, assign_hook: None, show_hook: None },
     GucEnumSetting { name: "pgrust.point_path", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Serves eligible statements without the planner or the Gravity executor."), long_desc: Some("on (the default) serves a SELECT without FROM and a unique-key point SELECT directly; off plans and serves every statement through Gravity; strict (tests) also raises an error where an eligible statement would fall back."), flags: 0, variable: &vars::pgrust_point_path, boot_val: GucDefaultValue::Enum(POINT_PATH_ON), options: GucEnumOptions::Inline(pgrust_point_path_options), check_hook: None, assign_hook: None, show_hook: None },

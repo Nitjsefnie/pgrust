@@ -5,6 +5,7 @@ mod attrs;
 mod domain;
 mod index;
 mod triggers;
+mod versions;
 mod pg_class;
 mod policies;
 mod rules;

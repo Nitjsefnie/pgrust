@@ -7,7 +7,7 @@ fn find(name: &str) -> GucSetting {
         .unwrap_or_else(|| panic!("no built-in GUC named {name}"))
 }
 
-/// PostgreSQL's side of each table: PG 18.6's own GUCs (less its debug-build ones) and the extension GUCs this build
+/// PostgreSQL's side of each table: PG 18.7's own GUCs (less its debug-build ones) and the extension GUCs this build
 /// defines statically (pg_cron's cron.*, pgvector's, the oauth test module's). auto_explain, pg_stat_statements,
 /// pg_prewarm, PL/pgSQL, pg_trgm and pgcrypto register theirs when their library loads, as PostgreSQL does, so they are
 /// not in the tables. Only a change to that side edits these.
@@ -15,7 +15,7 @@ const PG_BOOL: usize = 121;
 const PG_INT: usize = 150;
 const PG_REAL: usize = 27;
 const PG_STRING: usize = 79;
-const PG_ENUM: usize = 43;
+const PG_ENUM: usize = 44;
 
 /// pgrust-only GUCs outside the `pgrust.` and `jwt_validator.` namespaces.
 const PGRUST_UNPREFIXED: &[&str] = &[

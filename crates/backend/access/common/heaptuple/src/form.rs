@@ -64,7 +64,7 @@ pub fn heap_form_tuple<'mcx>(
     isnull: &[bool],
 ) -> PgResult<HeapTuple<'mcx>> {
     let mut tuple = heap_form_row(mcx, tupleDescriptor, values, isnull)?;
-    crate::stamp_row_shape(tuple.as_tuple_mut().t_data_mut(), tupleDescriptor);
+    crate::label_row(tuple.as_tuple_mut().t_data_mut(), tupleDescriptor);
     Ok(tuple)
 }
 
@@ -216,7 +216,7 @@ pub fn heap_form_minimal_tuple<'mcx>(
     Ok(tuple)
 }
 
-/// Whole-tuple copy; C's NULL-input check dissolves into the reference type.
+/// Whole-tuple copy; C's NULL-input check is the reference type.
 pub fn heap_copytuple<'mcx>(
     mcx: Mcx<'mcx>,
     tuple: &HeapTupleData<'_>,
@@ -236,7 +236,7 @@ pub fn heap_copytuple<'mcx>(
     }
 }
 
-/// Copy as a composite-type Datum; the image is context-owned (C's palloc'd return).
+/// Copy as a composite-type Datum; the image is context-owned.
 pub fn heap_copy_tuple_as_datum<'mcx>(
     mcx: Mcx<'mcx>,
     tuple: &HeapTupleData<'_>,
@@ -254,9 +254,7 @@ pub fn heap_copy_tuple_as_datum<'mcx>(
         core::ptr::copy_nonoverlapping(tuple.header_ptr(), image.as_ptr(), len);
         let td = &mut *image.as_ptr().cast::<HeapTupleHeaderData>();
         td.set_datum_length(tuple.t_len);
-        td.set_type_id(tupleDesc.tdtypeid);
-        td.set_typmod(tupleDesc.tdtypmod);
-        crate::stamp_row_shape(td, tupleDesc);
+        crate::label_row(td, tupleDesc);
     }
     Ok(Datum::from_usize(image.as_ptr() as usize))
 }
@@ -554,10 +552,8 @@ pub fn heap_expand_tuple<'mcx>(
         td.t_hoff = hoff as u8;
         td.set_natts(tupleDesc.natts as u16);
         td.set_datum_length(len as u32);
-        td.set_type_id(tupleDesc.tdtypeid);
-        td.set_typmod(tupleDesc.tdtypmod);
         ItemPointerSetInvalid(&mut td.t_ctid);
-        crate::stamp_row_shape(td, tupleDesc);
+        crate::label_row(td, tupleDesc);
 
         expand_fill_tail(
             &plan,

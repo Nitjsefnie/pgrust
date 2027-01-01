@@ -4245,7 +4245,7 @@ fn eval_whole_row(
         }
     }
     let f = &mut frames[frame as usize];
-    // SAFETY: the argless frame's fcinfo image is live; armed per eval.
+    // SAFETY: the argless frame's fcinfo image is live.
     let mcx = unsafe { fcinfo_mut(f.fcinfo, 0) }.result_mcx();
     let mut tuple = ::heaptoast::toast_build_flattened_tuple(
         mcx,
@@ -4254,11 +4254,10 @@ fn eval_whole_row(
         &base.tts_isnull,
     )?;
     let img = tuple.image_mut();
-    // SAFETY: the header is at the image start (heap_form_tuple contract).
+    // SAFETY: the header is at the image start (heap_form_tuple).
     unsafe {
         let td = &mut *(img.as_mut_ptr() as *mut ::types_tuple::HeapTupleHeaderData);
-        td.set_type_id(var_desc.tdtypeid);
-        td.set_typmod(var_desc.tdtypmod);
+        ::heaptuple::label_row(td, var_desc);
     }
     let d = Datum::from_usize(tuple.image().as_ptr() as usize);
     core::mem::forget(tuple);

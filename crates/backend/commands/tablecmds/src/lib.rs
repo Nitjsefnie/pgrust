@@ -1,8 +1,8 @@
-// DefineRelation plain-table lane; BuildDescForRelation rides here as in 18.3.
 #![allow(non_snake_case, non_upper_case_globals)]
 
 mod alter;
 mod attach;
+mod attver;
 mod constraints;
 mod drop;
 mod fk;

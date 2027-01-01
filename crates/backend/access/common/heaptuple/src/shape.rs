@@ -1,7 +1,7 @@
 //! Row shapes: which layout a composite datum was formed with (CVE-2026-6460). DDL can change a
 //! named rowtype while a variable, a cursor or an array still holds a datum of it; read with the
 //! new descriptor such a datum gives a number as a pointer. PostgreSQL 18.7 stamps each datum with
-//! an attribute version kept in pg_attribute. Every backend is a thread of this process and a stored
+//! an attribute version kept in pg_attribute (`version.rs`). Every backend is a thread of this process and a stored
 //! column of the type forbids the ALTER, so here no catalog changes: the stamp is a hash of the
 //! columns' types, the process remembers the shapes behind the stamps, and a reader compares columns.
 extern crate std;
@@ -14,7 +14,7 @@ use std::sync::RwLock;
 
 use ::types_core::catalog::RECORDOID;
 use ::types_core::Oid;
-use ::types_error::{PgError, PgResult, SqlState};
+use ::types_error::{PgError, PgResult, SqlState, ERROR, WARNING};
 use ::types_tuple::itemptr::{
     ItemPointerGetBlockNumberNoCheck, ItemPointerGetOffsetNumberNoCheck, ItemPointerSet,
     ItemPointerSetInvalid,
@@ -22,6 +22,8 @@ use ::types_tuple::itemptr::{
 use ::types_tuple::{
     heap_attisnull, FormData_pg_attribute, HeapTupleData, HeapTupleHeaderData, TupleDescData,
 };
+
+use crate::version::{clear_version, set_version, version, version_of, versioned_shape};
 
 pub const ERRCODE_DATUM_VERSION_MISMATCH: SqlState = ::types_error::make_sqlstate(*b"22P07");
 
@@ -129,6 +131,14 @@ fn columns<'a>(desc: &'a TupleDescData<'_>, n: usize) -> impl Iterator<Item = Co
     desc.attrs.iter().take(n).map(Col::of)
 }
 
+/// The stamp of the first column, of the first two, and so on.
+pub(crate) fn prefixes<'a>(attrs: &'a [FormData_pg_attribute]) -> impl Iterator<Item = u64> + 'a {
+    attrs.iter().scan(0, |h, a| {
+        *h = step(*h, Col::of(a));
+        Some(finish(*h))
+    })
+}
+
 fn named(desc: &TupleDescData<'_>) -> bool {
     desc.tdtypeid != RECORDOID && desc.tdtypeid != 0
 }
@@ -140,16 +150,34 @@ fn stamp_of(td: &HeapTupleHeaderData) -> Option<u64> {
     })
 }
 
-/// Marks `td`, whose columns were laid out by `desc`, with its shape; a stamp it has already stays.
-pub fn stamp_row_shape(td: &mut HeapTupleHeaderData, desc: &TupleDescData<'_>) {
-    if stamp_of(td).is_some() {
-        return;
+fn shape_of(td: &HeapTupleHeaderData) -> Option<u64> {
+    stamp_of(td).or_else(|| versioned_shape(td))
+}
+
+/// Makes `td`, laid out by `desc`, a datum of its rowtype: type, typmod and the stamp of its shape, which one that has
+/// a stamp keeps.
+pub fn label_row(td: &mut HeapTupleHeaderData, desc: &TupleDescData<'_>) {
+    let had = shape_of(td);
+    if had.is_none() && version(td).is_some() && td.type_id() == desc.tdtypeid {
+        return; // a version of the type that is no more: every reader refuses it
     }
+    clear_version(td);
+    td.set_type_id(desc.tdtypeid);
+    td.set_typmod(desc.tdtypmod);
     let n = (td.natts() as usize).min(desc.natts as usize);
-    if n == 0 || !named(desc) {
-        ItemPointerSetInvalid(&mut td.t_ctid);
-        return;
+    let s = match had {
+        Some(s) => s,
+        None if n > 0 && named(desc) => keep_shape(desc, n),
+        None => return ItemPointerSetInvalid(&mut td.t_ctid),
+    };
+    match version_of(desc.tdtypeid, s) {
+        Some(v) => set_version(td, v),
+        None => ItemPointerSet(&mut td.t_ctid, s as u32, OFFSETS.start + (s >> 32) as u16),
     }
+}
+
+/// The stamp of `desc`'s first `n` columns, which `FORMED` holds from here on.
+fn keep_shape(desc: &TupleDescData<'_>, n: usize) -> u64 {
     let s = stamp(columns(desc, n));
     if !SEEN.with(|c| c.borrow().contains(&s)) {
         let cols: Box<[Col]> = columns(desc, n).collect();
@@ -170,7 +198,7 @@ pub fn stamp_row_shape(td: &mut HeapTupleHeaderData, desc: &TupleDescData<'_>) {
         drop(formed);
         SEEN.with(|c| c.borrow_mut().insert(s));
     }
-    ItemPointerSet(&mut td.t_ctid, s as u32, OFFSETS.start + (s >> 32) as u16);
+    s
 }
 
 /// 18.7's `heap_datum_check`: an error unless the composite datum `tup` can be read by `desc`.
@@ -181,20 +209,27 @@ pub fn check_row_shape(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>) -> PgR
     if n == 0 || !named(desc) {
         return Ok(());
     }
-    let (got, want) = (stamp_of(td), stamp(columns(desc, n)));
-    if natts == n && got == Some(want) {
-        return Ok(());
+    let want = stamp(columns(desc, n));
+    if natts == n {
+        let same = match stamp_of(td) {
+            Some(got) => got == want,
+            None => version(td).is_some_and(|v| td.type_id() == desc.tdtypeid && version_of(desc.tdtypeid, want) == Some(v)),
+        };
+        if same {
+            return Ok(());
+        }
     }
-    check_slow(tup, desc, n, got, want)
+    check_slow(tup, desc, n, want)
 }
 
 #[cold]
 #[inline(never)]
-fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, got: Option<u64>, want: u64) -> PgResult<()> {
+fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, want: u64) -> PgResult<()> {
+    let (td, got) = (tup.t_data(), shape_of(tup.t_data()));
     let formed = FORMED.read().unwrap_or_else(|e| e.into_inner());
     let readable = match got.and_then(|s| formed.shapes.get(&s)) {
         Some(shapes) if shapes.is_empty() => {
-            tup.t_data().type_id() == desc.tdtypeid
+            td.type_id() == desc.tdtypeid
                 && HISTORY.read().unwrap_or_else(|e| e.into_inner()).get(&desc.tdtypeid).is_none_or(|h| h.readable(tup, desc, n))
         }
         Some(shapes) => shapes.iter().all(|cols| {
@@ -203,19 +238,24 @@ fn check_slow(tup: &HeapTupleData<'_>, desc: &TupleDescData<'_>, n: usize, got: 
                     || (now.same_storage(then) && (now.dropped || then.dropped && heap_attisnull(tup, i as i32 + 1, None)))
             })
         }),
+        // a version its rowtype had before this process, or never
+        None if version(td).is_some() && td.type_id() == desc.tdtypeid && version_of(desc.tdtypeid, want).is_some() => {
+            false
+        }
         // from a table (stored before this process, or by another server) or never stamped
         None => {
             let key = (desc.tdtypeid, stamp(columns(desc, desc.natts as usize)));
             ALTERED.read().unwrap_or_else(|e| e.into_inner()).get(&key).is_none_or(|&first| n <= first as usize)
         }
     };
-    if readable {
+    let setting = guc_tables::backing::composite_type_mismatch();
+    if readable || setting == guc_tables::consts::MISMATCH_DISABLED {
         return Ok(());
     }
-    Err(Box::new(
-        PgError::error("row type of datum tuple was altered after the datum's creation")
-            .with_sqlstate(ERRCODE_DATUM_VERSION_MISMATCH),
-    ))
+    let level = if setting == guc_tables::consts::MISMATCH_WARN { WARNING } else { ERROR };
+    let e = PgError::new(level, "row type of datum tuple was altered after the datum's creation")
+        .with_sqlstate(ERRCODE_DATUM_VERSION_MISMATCH);
+    if level == WARNING { elog_seams::ereport::call(e) } else { Err(Box::new(e)) }
 }
 
 /// ALTER TABLE or ALTER TYPE turned a rowtype's descriptor `old` into `new`: marks what a changed

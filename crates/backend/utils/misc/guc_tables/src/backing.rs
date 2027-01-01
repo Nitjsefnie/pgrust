@@ -1,9 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::RwLock;
 
-// Session-settable vars (PGC_USERSET/SUSET/BACKEND + per-session INTERNAL
-// like is_superuser) use per-session backings; postmaster/sighup-scope and
-// compile-time-constant vars keep plain process-global cells.
+// Session-settable vars (PGC_USERSET/SUSET/BACKEND + per-session INTERNAL like is_superuser) use per-session backings;
+// postmaster/sighup-scope and compile-time-constant vars keep plain process-global cells.
 #[allow(unused_imports)]
 use crate::session_guc_string as session_string_var;
 
@@ -116,6 +115,7 @@ crate::session_guc_cluster!(BackingSessionGucs, BACKING_SESSION_GUCS:
     (log_min_duration_sample_cell, i32, log_min_duration_sample, set_log_min_duration_sample, -1),
     (log_min_duration_statement_cell, i32, log_min_duration_statement, set_log_min_duration_statement, -1),
     (log_statement_cell, i32, log_statement, set_log_statement, 0),
+    (composite_type_mismatch_cell, i32, composite_type_mismatch, set_composite_type_mismatch, crate::consts::MISMATCH_ERROR),
     (compute_query_id_cell, i32, compute_query_id, set_compute_query_id, 2),
     // C: int default_toast_compression (toast_compression.c). PGC_USERSET
     // enum; the heaptoast invalid-attcompression fallback reads this slot

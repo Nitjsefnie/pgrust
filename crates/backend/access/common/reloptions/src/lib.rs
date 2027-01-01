@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod tests;
 
+mod attver;
+pub use attver::{attribute_version, with_attribute_version};
 mod local;
 pub use local::{build_local_reloptions, LocalOptDef, LocalRelopts};
 
@@ -402,10 +404,8 @@ pub fn parseRelOptions<'mcx>(
     Ok(parse_rel_options_raw(mcx, options, validate, kind, &[])?.0)
 }
 
-// parseRelOptions plus a side channel for AM-owned STRING options that have
-// no parse-table row (C would add_string_reloption them; the closed table
-// here carries no string type): each name in `raw_names` is captured as its
-// raw value text (`None` = not given) instead of failing as unrecognized.
+// parseRelOptions plus a side channel for AM-owned STRING options that have no parse-table row: each name in
+// `raw_names` is captured as its raw value text (`None` = not given) instead of failing as unrecognized.
 fn parse_rel_options_raw<'mcx>(
     mcx: Mcx<'mcx>,
     options: Option<&[u8]>,
@@ -825,9 +825,8 @@ pub fn attribute_reloptions<'mcx>(
     options: Option<&[u8]>,
     validate: bool,
 ) -> PgResult<Option<AttributeOpts>> {
-    // 18.7 keeps the attribute's version among them; never empty: the kind has options
-    let (kind, version) = (RELOPT_KIND_ATTRIBUTE, &["pg_attver"]);
-    let values = parse_rel_options_raw(mcx, options, validate, kind, version)?.0;
+    // never empty: the kind has options
+    let values = parse_rel_options_raw(mcx, options, validate, RELOPT_KIND_ATTRIBUTE, &[attver::NAME])?.0;
     let mut out = AttributeOpts { n_distinct: 0.0, n_distinct_inherited: 0.0 };
     for v in values.iter() {
         match v.def.name {

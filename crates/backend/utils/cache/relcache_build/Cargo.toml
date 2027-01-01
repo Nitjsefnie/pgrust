@@ -9,6 +9,7 @@ name = "relcache_build"
 path = "src/lib.rs"
 
 [dependencies]
+heaptuple = { workspace = true }
 amapi = { workspace = true }
 types_relscan = { workspace = true }
 reloptions = { workspace = true }
@@ -39,4 +40,3 @@ init_small = { workspace = true }
 elog = { workspace = true }
 
 [dev-dependencies]
-heaptuple = { workspace = true }

@@ -1,9 +1,8 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
-// Port of PostgreSQL guc_tables.c static GUC definitions. GUCs compiled out
-// of the proven build (LOCK_DEBUG, BTREE_BUILD_STATS, WAL_DEBUG,
-// TRACE_SYNCSCAN, DEBUG_NODE_TESTS_ENABLED) are excluded.
+// Port of PostgreSQL guc_tables.c static GUC definitions. GUCs compiled out of the proven build (LOCK_DEBUG,
+// BTREE_BUILD_STATS, WAL_DEBUG, TRACE_SYNCSCAN, DEBUG_NODE_TESTS_ENABLED) are excluded.
 
 pub mod backing;
 pub mod consts;
@@ -154,8 +153,6 @@ pub fn show_pgrust_condition_cache_size() -> String {
     (pgrust_condition_cache_bytes() >> 10).to_string()
 }
 
-// wal_level_options[] (xlogdesc.c); archive/hot_standby are hidden aliases of
-// replica.
 const WAL_LEVEL_OPTIONS: &[types_guc::config_enum_entry] = &[
     types_guc::config_enum_entry { name: "minimal", val: 0, hidden: false },
     types_guc::config_enum_entry { name: "replica", val: consts::WAL_LEVEL_REPLICA, hidden: false },
@@ -880,13 +877,16 @@ fn install_guc_tables_owned_vars() {
         get: backing::shared_memory_type,
         set: backing::set_shared_memory_type,
     });
+    vars::composite_type_mismatch.install(GucVarAccessors {
+        get: backing::composite_type_mismatch,
+        set: backing::set_composite_type_mismatch,
+    });
     vars::compute_query_id.install(GucVarAccessors {
         get: backing::compute_query_id,
         set: backing::set_compute_query_id,
     });
-    // if_absent: heaptoast's unit tests pre-install a test-controlled
-    // accessor for this slot (tests.rs install_default_toast_compression_guc)
-    // and then boot through test_boot, which runs this installer too.
+    // if_absent: heaptoast's unit tests pre-install a test-controlled accessor for this slot (tests.rs
+    // install_default_toast_compression_guc) and then boot through test_boot, which runs this installer too.
     vars::default_toast_compression.install_if_absent(GucVarAccessors {
         get: backing::default_toast_compression,
         set: backing::set_default_toast_compression,

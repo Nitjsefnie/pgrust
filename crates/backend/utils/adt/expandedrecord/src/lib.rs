@@ -59,10 +59,8 @@ impl FlatValue {
 }
 
 // hdr must sit at offset 0 (the EOH protocol casts it to the full struct).
-// C divergences: er_tupdesc is always an owned copy (no refcounted-tupdesc
-// pin in this typcache — tdrefcount branch + ER_mc_callback collapse into
-// TUPDESC_ALLOCED); er_domaininfo absent (the check engine memoizes
-// per-domain); the dummy header owns its tupdesc copy.
+// C divergences: er_tupdesc is always an owned copy (tdrefcount branch + ER_mc_callback collapse into TUPDESC_ALLOCED);
+// er_domaininfo absent (the check engine memoizes per-domain); the dummy header owns its tupdesc copy.
 #[repr(C)]
 pub struct ExpandedRecordHeader {
     pub hdr: ExpandedObjectHeader,
@@ -168,9 +166,8 @@ impl ExpandedRecordHeader {
 }
 
 /// # Safety
-/// `erh` is a live installed expanded record. Datum consumers re-enter the
-/// header with &mut through the image, so mint images only from the root
-/// pointer, never from a shared borrow.
+/// `erh` is a live installed expanded record. Datum consumers re-enter the header with &mut through the image, so mint
+/// images only from the root pointer, never from a shared borrow.
 pub unsafe fn expanded_record_rw_datum(erh: *mut ExpandedRecordHeader) -> Datum {
     eohp_get_rw_datum(&raw const (*erh).hdr)
 }
@@ -241,8 +238,7 @@ unsafe fn free_header(p: *mut ExpandedRecordHeader) {
 }
 
 /// # Safety
-/// Sole release of `dp`; its `ctx` aliases the owner's short-term context and
-/// is not freed here.
+/// Sole release of `dp`; its `ctx` aliases the owner's short-term context.
 unsafe fn free_dummy(dp: *mut ExpandedRecordHeader) {
     let d = Box::from_raw(dp);
     let short = d.er_short_term_cxt;
@@ -612,8 +608,13 @@ unsafe fn er_flatten_into_method(
         let tuphdr = &mut *(result as *mut HeapTupleHeaderData);
         // The original flat value might not have datum header fields.
         tuphdr.set_datum_length(allocated_size as u32);
-        tuphdr.set_type_id(erh.er_typeid);
-        tuphdr.set_typmod(erh.er_typmod);
+        match &erh.er_tupdesc {
+            Some(td) => heaptuple::label_row(tuphdr, td),
+            None => {
+                tuphdr.set_type_id(erh.er_typeid);
+                tuphdr.set_typmod(erh.er_typmod);
+            }
+        }
         return;
     }
 
@@ -626,10 +627,9 @@ unsafe fn er_flatten_into_method(
     core::ptr::write_bytes(result, 0, allocated_size);
     let tuphdr = &mut *(result as *mut HeapTupleHeaderData);
     tuphdr.set_datum_length(allocated_size as u32);
-    tuphdr.set_type_id(erh.er_typeid);
-    tuphdr.set_typmod(erh.er_typmod);
     ItemPointerSetInvalid(&mut tuphdr.t_ctid);
     tuphdr.set_natts(td.natts as u16);
+    heaptuple::label_row(tuphdr, td);
     tuphdr.t_hoff = erh.hoff as u8;
     let mut infomask = tuphdr.t_infomask;
 

@@ -48,6 +48,7 @@ backend/access/brin/brin_pageops/src/tests.rs	NBLOCKS	non-session
 backend/access/brin/brin_pageops/src/tests.rs	PAGES	non-session
 backend/access/brin/brin_pageops/src/tests.rs	XLOG_CRIT	non-session
 backend/access/brin/brin_pageops/src/tests.rs	XLOG_FAIL	non-session
+backend/access/common/heaptuple/src/version.rs	LAST	non-session
 backend/access/common/printtup/src/lib.rs	CTX	non-session
 backend/access/common/printtup/src/lib.rs	WIRE_BUF	non-session
 backend/access/common/printtup/src/tests.rs	CONVERT	non-session

@@ -48,6 +48,7 @@ elog_seams = { workspace = true }
 superuser = { workspace = true }
 init_small = { workspace = true }
 xloginsert = { workspace = true }
+transam_xlog = { workspace = true }
 rel_vocab = { workspace = true }
 tablecmds_seams = { workspace = true }
 sequence_seams = { workspace = true }

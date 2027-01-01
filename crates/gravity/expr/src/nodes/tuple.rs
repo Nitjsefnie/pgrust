@@ -558,10 +558,9 @@ pub fn eval_convert_rowtype(p: &Prog<'_, '_>, st: &mut St<'_>, n: &ConvertRowtyp
 pub(crate) fn convert_image(img: *const u8, ind: Option<&TupleDescData<'static>>, outd: &TupleDescData<'static>, map: impl Fn(usize) -> usize, region: &mut Region) -> PgResult<NullableDatum> {
     let Some(ind) = ind else {
         let d = copy_into(region, datum_of(img), -1)?;
-        // SAFETY: the copy is a plain composite image; its header carries the rowtype.
+        // SAFETY: the copy is a plain composite image.
         let hdr = unsafe { &mut *(d.as_usize() as *mut HeapTupleHeaderData) };
-        hdr.set_type_id(outd.tdtypeid);
-        hdr.set_typmod(outd.tdtypmod);
+        heaptuple::label_row(hdr, outd);
         return Ok(NullableDatum::value(d));
     };
     let (invals, innls) = row_cells(region, ind.natts as usize)?;

@@ -131,6 +131,7 @@ pub static client_encoding_string: GucStringVar = GucSlot::new("client_encoding_
 pub static client_min_messages: GucEnumVar = GucSlot::new("client_min_messages");
 pub static cluster_name: GucStringVar = GucSlot::new("cluster_name");
 pub static commit_timestamp_buffers: GucIntVar = GucSlot::new("commit_timestamp_buffers");
+pub static composite_type_mismatch: GucEnumVar = GucSlot::new("composite_type_mismatch");
 pub static compute_query_id: GucEnumVar = GucSlot::new("compute_query_id");
 pub static constraint_exclusion: GucEnumVar = GucSlot::new("constraint_exclusion");
 pub static cpu_index_tuple_cost: GucRealVar = GucSlot::new("cpu_index_tuple_cost");
@@ -261,9 +262,8 @@ pub static max_active_queries: GucIntVar = GucSlot::new("max_active_queries");
 // pgrust-only (docs/design/connection-scaling.md D6): connection admission queue.
 pub static connection_queue_size: GucIntVar = GucSlot::new("connection_queue_size");
 pub static connection_queue_timeout: GucIntVar = GucSlot::new("connection_queue_timeout");
-// pgrust-only (connection-scaling.md §D6 admission bypass, no C symbol):
-// the startup-packet claim flag and the interactive-client application_name
-// prefix list that implies it.
+// pgrust-only (connection-scaling.md §D6 admission bypass, no C symbol): the startup-packet claim flag and the
+// interactive-client application_name prefix list that implies it.
 pub static pgrust_admission_bypass: GucBoolVar = GucSlot::new("pgrust_admission_bypass");
 pub static pgrust_admission_bypass_applications: GucStringVar = GucSlot::new("pgrust_admission_bypass_applications");
 // pgrust-only (docs/design/connection-scaling.md D3.4): idle passivation.

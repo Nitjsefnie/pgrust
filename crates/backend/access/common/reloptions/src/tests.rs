@@ -2,7 +2,7 @@ use super::*;
 use ::mcx::MemoryContext;
 use ::types_nodes::{Node, NodeList};
 
-fn def<'mcx>(
+pub(crate) fn def<'mcx>(
     mcx: Mcx<'mcx>,
     ns: Option<&'mcx str>,
     name: &'mcx str,
@@ -22,7 +22,7 @@ fn def<'mcx>(
     .unwrap()
 }
 
-fn texts_of(image: &[u8]) -> Vec<String> {
+pub(crate) fn texts_of(image: &[u8]) -> Vec<String> {
     let cx = MemoryContext::new("t");
     let out: Vec<String> =
         option_text_strs(cx.mcx(), image).unwrap().iter().map(|s| s.to_string()).collect();

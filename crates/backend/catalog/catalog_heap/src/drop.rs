@@ -383,11 +383,24 @@ pub fn RemoveAttributeById<'mcx>(mcx: Mcx<'mcx>, relid: Oid, attnum: AttrNumber)
         Anum_pg_attribute_attmissingval,
         Anum_pg_attribute_attstattarget,
         Anum_pg_attribute_attacl,
-        Anum_pg_attribute_attoptions,
         Anum_pg_attribute_attfdwoptions,
     ] {
         isnull[anum - 1] = true;
         replace[anum - 1] = true;
+    }
+    // the options go, the version stays: an older datum still holds the column
+    let mut none = false;
+    // SAFETY: a pg_attribute row under its relation's descriptor.
+    let old = unsafe {
+        types_tuple::heap_getattr(tup, Anum_pg_attribute_attoptions as i32, attr_rel.descr(), &mut none)
+    };
+    let old = if none { None } else { Some(reloptions::text_array_image(mcx, old)?) };
+    let version = reloptions::attribute_version(mcx, old.as_deref())?;
+    let kept = if version == 0 { None } else { reloptions::with_attribute_version(mcx, None, version)? };
+    isnull[Anum_pg_attribute_attoptions - 1] = kept.is_none();
+    replace[Anum_pg_attribute_attoptions - 1] = true;
+    if let Some(image) = &kept {
+        values[Anum_pg_attribute_attoptions - 1] = Datum::from_usize(image.as_ptr() as usize);
     }
 
     let mut newtup =

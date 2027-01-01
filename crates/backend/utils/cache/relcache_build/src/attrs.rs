@@ -70,6 +70,7 @@ pub(crate) fn relation_build_tuple_desc(
         &keys,
     )?;
     let mut rows: PgVec<'_, FormData_pg_attribute> = PgVec::new_in(smcx);
+    let mut versions = crate::versions::Versions::of(form.reltype);
     let mut missing_pairs: Vec<(i16, Datum, Option<PgVec<'_, u8>>)> = Vec::new();
     while let Some(tup) = genam::systable_getnext(smcx, &mut scan)? {
         let mut a = decode(rel.descr(), tup, relid)?;
@@ -88,6 +89,7 @@ pub(crate) fn relation_build_tuple_desc(
         if let Some((v, image)) = missing {
             missing_pairs.push((a.attnum, v, image));
         }
+        versions.read(smcx, rel.descr(), tup, a.attnum)?;
         rows.push(a);
         if rows.len() >= relnatts.max(0) as usize {
             break;
@@ -125,6 +127,7 @@ pub(crate) fn relation_build_tuple_desc(
     td.tdtypeid = if form.reltype != InvalidOid { form.reltype } else { RECORDOID };
     td.tdtypmod = -1;
     td.tdrefcount = 1;
+    versions.note(smcx, &td.attrs)?;
     if natts > 0 {
         td.compact_attrs[0].attcacheoff.set(0);
     }
@@ -210,8 +213,7 @@ pub(crate) fn text_str<'mcx>(mcx: Mcx<'mcx>, scratch: Mcx<'_>, d: Datum) -> PgRe
     PgString::from_str_in(s, mcx)
 }
 
-// AttrDefaultFetch (relcache.c:4496-4558): an extra row, a null adbin and a
-// short count are each C's elog(WARNING); what was found is built.
+// AttrDefaultFetch (relcache.c:4496-4558): an extra row, a null adbin and a short count are each C's elog(WARNING).
 fn attr_default_fetch(
     mcx: Mcx<'static>,
     smcx: Mcx<'_>,
@@ -351,8 +353,7 @@ fn check_nn_constraint_fetch(
     Ok(check)
 }
 
-// RelationGetFKeyList's scan half (relcache.c): contype='f' rows on conrelid,
-// arrays decoded per DeconstructFkConstraintRow (pg_constraint.c), scan order.
+// RelationGetFKeyList's scan half (relcache.c): contype='f' rows on conrelid, in scan order.
 pub(crate) fn scan_pg_constraint_fkeys<'mcx>(
     mcx: Mcx<'mcx>,
     conrelid: Oid,
@@ -429,8 +430,7 @@ pub(crate) fn scan_pg_constraint_fkeys<'mcx>(
 const INT2OID: Oid = 21;
 const OIDOID: Oid = 26;
 
-// DatumGetArrayTypeP over a not-null pg_constraint array column: the
-// detoasted 4B-header image (the disk image may be packed).
+// DatumGetArrayTypeP over a not-null pg_constraint array column: the detoasted 4B-header image.
 fn fk_array_image<'s>(smcx: Mcx<'s>, d: Datum) -> PgResult<PgVec<'s, u8>> {
     let p = d.as_usize() as *const u8;
     // SAFETY: not-null array column: live varlena image through its extent.

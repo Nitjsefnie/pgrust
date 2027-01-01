@@ -64,7 +64,7 @@ const Anum_pg_attribute_attidentity: usize = 15;
 const Anum_pg_attribute_attgenerated: usize = 16;
 const Anum_pg_attribute_attcollation: usize = 20;
 
-const AttributeRelidNumIndexId: Oid = 2659;
+pub(crate) const AttributeRelidNumIndexId: Oid = 2659;
 const Anum_pg_class_relnatts: usize = 19;
 const CollationRelationId: Oid = 3456;
 pub(crate) const NamespaceRelationId: Oid = 2615;
@@ -3010,10 +3010,10 @@ fn ATExecAddColumn<'mcx>(
     pgclass.close(RowExclusiveLock)?;
 
     xact::CommandCounterIncrement()?;
+    crate::attver::raise_versions(mcx, rel, newattnum as AttrNumber)?;
 
     if let Some(raw_default) = col_def.raw_default {
-        // AddRelationNewConstraints over the one RawColumnDefault; the rel
-        // must be re-opened to see the new attribute (C rebuilds in place).
+        // AddRelationNewConstraints over the one RawColumnDefault; the rel must be re-opened to see the new attribute.
         // relation_open, not table_open: C's rel may be a composite type.
         let rel2 = relation_seams::relation_open::call(mcx, myrelid, NoLock)?;
         crate::constraints::add_relation_new_constraints(
@@ -6518,10 +6518,10 @@ fn ATExecAlterColumnType<'mcx>(
             ),
         ],
     )?;
+    crate::attver::raise_versions(mcx, rel, attnum)?;
 
-    // C repacks attmissingval in the same tuple write; two writes with a CCI
-    // between reach the identical row image (array metadata swaps to the new
-    // type, the element datum is untouched — no rewrite means binary reuse).
+    // C repacks attmissingval in the same tuple write; two writes with a CCI between reach the identical row image
+    // (array metadata swaps to the new type, the element datum is untouched — no rewrite means binary reuse).
     if let Some(elem) = missing_elem {
         xact::CommandCounterIncrement()?;
         catalog_heap::StoreAttrMissingVal(mcx, rel, attnum, elem)?;
@@ -7512,7 +7512,7 @@ fn update_pg_attribute_nullable<'mcx>(
     attrel.close(RowExclusiveLock)
 }
 
-fn int2_key(attno: usize, v: i16) -> ScanKeyData {
+pub(crate) fn int2_key(attno: usize, v: i16) -> ScanKeyData {
     let mut key = ScanKeyData::empty();
     key.sk_attno = attno as AttrNumber;
     key.sk_strategy = BTEqualStrategyNumber;

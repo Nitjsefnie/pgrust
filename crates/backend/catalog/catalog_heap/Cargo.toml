@@ -19,6 +19,7 @@ catalog = { workspace = true }
 catalog_indexing = { workspace = true }
 catalog_storage = { workspace = true }
 heaptuple = { workspace = true }
+reloptions = { workspace = true }
 table = { workspace = true }
 relation = { workspace = true }
 tableam = { workspace = true }
