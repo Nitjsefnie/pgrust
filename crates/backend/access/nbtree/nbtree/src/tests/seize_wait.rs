@@ -1,4 +1,5 @@
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
+use std::thread::ThreadId;
 
 use mcx::MemoryContext;
 
@@ -15,21 +16,21 @@ fn parallel_seize_park_reports_btree_page_wait_event() {
     use crate::parallel::{bt_parallel_seize, WAIT_EVENT_BTREE_PAGE};
 
     // Tests beside this one park too: only its own thread counts.
-    thread_local!(static COUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-    COUNTED.set(true);
+    static COUNTED: OnceLock<ThreadId> = OnceLock::new();
+    COUNTED.set(std::thread::current().id()).unwrap();
     static STARTS: AtomicU32 = AtomicU32::new(0);
     static LAST: AtomicU32 = AtomicU32::new(0);
     static ENDS: AtomicU32 = AtomicU32::new(0);
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
         waitevent_seams::pgstat_report_wait_start::set(|info| {
-            if COUNTED.get() {
+            if COUNTED.get() == Some(&std::thread::current().id()) {
                 LAST.store(info, Ordering::SeqCst);
                 STARTS.fetch_add(1, Ordering::SeqCst);
             }
         });
         waitevent_seams::pgstat_report_wait_end::set(|| {
-            if COUNTED.get() {
+            if COUNTED.get() == Some(&std::thread::current().id()) {
                 ENDS.fetch_add(1, Ordering::SeqCst);
             }
         });
