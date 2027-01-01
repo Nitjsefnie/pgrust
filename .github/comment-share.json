@@ -2324,8 +2324,8 @@
     4857
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/ingest.rs": [
-    39862,
-    103216
+    39641,
+    102975
   ],
   "crates/backend/access/pgrcolumnar/pgrc_am/src/inval.rs": [
     6866,
@@ -3240,8 +3240,8 @@
     24603
   ],
   "crates/backend/access/pgrcolumnar/pgrc_write/src/publish.rs": [
-    22457,
-    62854
+    21457,
+    60329
   ],
   "crates/backend/access/pgrcolumnar/pgrc_write/src/runs.rs": [
     653,
@@ -12120,8 +12120,8 @@
     1765
   ],
   "crates/gravity/exec/src/runner/execute.rs": [
-    11012,
-    35010
+    10990,
+    35035
   ],
   "crates/gravity/exec/src/runner/held.rs": [
     4650,
@@ -13528,8 +13528,8 @@
     1512
   ],
   "crates/gravity/hosts/src/worker_arm.rs": [
-    8215,
-    34785
+    7890,
+    33999
   ],
   "crates/gravity/hosts/tests/agg_d580_bracket.rs": [
     624,
@@ -18196,8 +18196,8 @@
     13391
   ],
   "crates/gravity/pool/src/lib.rs": [
-    16702,
-    42623
+    16648,
+    42653
   ],
   "crates/gravity/pool/src/pgstat_merge.rs": [
     1319,
