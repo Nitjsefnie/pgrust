@@ -33,7 +33,7 @@ on their own.
 | rust | a `.rs` file that is new or was formatted before is not formatted; a finding of clippy on a line you add | after a commit `python3 scripts/ci/rust_changed.py fmt origin/main` and `python3 scripts/ci/rust_changed.py clippy origin/main` |
 | python | pycodestyle, pylint, an example in a script | `pip install -r requirements-lint.txt`, then the commands of `python-checks.yml` |
 | types | more pyright errors than `pyright-baseline.json` records | `pyright` |
-| audit | a crate with a published advisory, or a `Cargo.lock` out of step with its manifest | `cargo update --workspace --locked` beside each `Cargo.toml` that changed |
+| audit | a crate with a published advisory, or a `Cargo.lock` out of step with its manifest | `python3 scripts/ci/rust_changed.py locks`, over every `Cargo.lock` but the workspace's |
 | actionlint | a workflow that is malformed or unsafe | `actionlint` and `zizmor .github/workflows/` |
 | size | a file over 500 lines that is new or grew | |
 | comments | a file over 15 % comments that is new or whose share rose | |
@@ -48,6 +48,7 @@ such a push, and refuse it on a finding; pushes to other branches go through unc
 
 - rustfmt and clippy on the crates it changes
 - the size record of each Rust file it changes
+- when a `Cargo.toml` or `Cargo.lock` changes: every other `Cargo.lock`, those of `proofs/` included, for being in step
 - the tests that read every source for a site without its row or tag: `lint-determinism.sh` and `lint-alloc.sh` of `seams_init`,
   `gravity_lint`, the thread-local census of `session` (`python3 scripts/ci/rust_changed.py scans` runs these alone)
 
