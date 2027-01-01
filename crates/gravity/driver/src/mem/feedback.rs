@@ -27,9 +27,8 @@ pub const HELD_BACK: u8 = 4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Key {
     /// The program's shape (`Program::front_key`: layout, sites, output, write plan and pipelines with their estimates),
-    /// never its content key: a compiled or interpreted code's identity holds host addresses, which move with every
-    /// process (ASLR), and the history outlives the process (3b). Two programs of one shape that differ only in code share
-    /// a history (as one literal-free program already serves every literal).
+    /// never its content key: a code's identity holds host addresses, and the history outlives the process (3b). Programs
+    /// of one shape share a history.
     pub program: u128,
     pub db: u32,
     pub slot: u16,
@@ -137,18 +136,28 @@ impl History {
     /// The start for the key's next run; `None` with no sample in the window: the estimate's path. A squeezed run (spilled,
     /// refused or held back) raises the start to at least what it needed and never lowers it.
     pub fn start(&self, now: u32) -> Option<Start> {
-        let latest = self.window(now).last()?.0;
+        let latest = self.window(now).next_back()?.0;
         if self.frozen(now) {
             return Some(Start { kib: self.window(now).map(|(s, _)| s.given).max().unwrap_or(0), source: Source::Frozen });
         }
-        let mut v = [0u32; HISTORY_RUNS];
-        let base = match self.clean(now, &mut v) {
+        // only peaks that differ are ranked
+        let (mut v, mut n, mut low, mut high, mut squeezed) = ([0u32; HISTORY_RUNS], 0, u32::MAX, 0, 0);
+        for (s, &f) in self.ring.iter().zip(&self.flags).filter(|(s, _)| Self::fresh(s.at, now)) {
+            if f != 0 {
+                squeezed = squeezed.max(s.need);
+                continue;
+            }
+            v[n] = s.peak;
+            n += 1;
+            (low, high) = (low.min(s.peak), high.max(s.peak));
+        }
+        let base = match n {
             0 => None,
-            n if n < P90_FROM => Some(Start { kib: v[..n].iter().copied().max().unwrap_or(0), source: Source::Max }),
+            n if n < P90_FROM => Some(Start { kib: high, source: Source::Max }),
+            _ if low == high => Some(Start { kib: high, source: Source::P90 }),
             n => Some(Start { kib: rank(&mut v[..n], 9, 10), source: Source::P90 }),
         };
         let base = base.map(|b| if b.kib >= latest.given || self.fell(now) { b } else { Start { kib: latest.given, source: self.last } });
-        let squeezed = self.window(now).filter(|&(_, f)| f != 0).map(|(s, _)| s.need).max().unwrap_or(0);
         match (base, self.raised.max(squeezed)) {
             (b, 0) => b,
             (Some(b), r) if b.kib >= r => Some(b),
@@ -178,7 +187,7 @@ impl History {
     /// the key's kind charges what it touched (`measured`), so a later clean run can bring a raise back down; otherwise a
     /// raise is permanent while the key runs (its clean peaks only repeat its start) and it raises to the need alone.
     pub fn record(&mut self, s: Sample, flags: u8, source: Source, now: u32, measured: bool) {
-        let prev = self.window(now).last().map(|(p, _)| p.given);
+        let prev = self.window(now).next_back().map(|(p, _)| p.given);
         for i in 0..HISTORY_RUNS {
             if self.ring[i].at != 0 && !Self::fresh(self.ring[i].at, now) {
                 (self.ring[i], self.flags[i]) = (Sample::default(), 0);
@@ -766,43 +775,16 @@ pub fn spreads(l: &Live, slot: u8) -> [Spread; 2] {
 }
 
 #[cfg(test)]
+mod start_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const T0: u32 = 1_000_000;
+    pub(super) const T0: u32 = 1_000_000;
 
-    fn run(h: &mut History, peak: u32, given: u32, flags: u8, at: u32) {
+    pub(super) fn run(h: &mut History, peak: u32, given: u32, flags: u8, at: u32) {
         let src = h.start(at).map_or(Source::Est, |s| s.source);
         h.record(Sample { peak, need: peak, given, at }, flags, src, at, true);
-    }
-
-    #[test]
-    fn under_five_clean_runs_the_start_is_their_max_and_from_five_their_p90() {
-        let mut h = History::EMPTY;
-        assert_eq!(h.start(T0), None, "no history: the estimate's path");
-        for (i, p) in [100, 300, 200].into_iter().enumerate() {
-            run(&mut h, p, 100, 0, T0 + i as u32);
-        }
-        assert_eq!(h.start(T0 + 9), Some(Start { kib: 300, source: Source::Max }));
-        let mut h = History::EMPTY;
-        for (i, p) in (1..=10).map(|k| k * 100).enumerate() {
-            run(&mut h, p, 100, 0, T0 + i as u32);
-        }
-        assert_eq!(h.start(T0 + 99), Some(Start { kib: 900, source: Source::P90 }), "the 9th of 10");
-        let mut h = History::EMPTY;
-        for (i, p) in (1..=32).map(|k| k * 10).enumerate() {
-            run(&mut h, p, 10, 0, T0 + i as u32);
-        }
-        assert_eq!(h.start(T0 + 99), Some(Start { kib: 290, source: Source::P90 }), "ceil(0.9 x 32) = 29th");
-    }
-
-    #[test]
-    fn p90_at_five_is_the_largest() {
-        let mut h = History::EMPTY;
-        for (i, p) in [10, 50, 20, 40, 30].into_iter().enumerate() {
-            run(&mut h, p, 10, 0, T0 + i as u32);
-        }
-        assert_eq!(h.start(T0 + 9), Some(Start { kib: 50, source: Source::P90 }), "ceil(4.5) = 5th of 5");
     }
 
     #[test]
