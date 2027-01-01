@@ -1,26 +1,21 @@
-//! The Grace spill of a join.inner build past its limit (M7-SPILL SPILL-1, V4R-359; M7-plan §3.10, decision 5 (a)). The
-//! build end grows only within its owner's limit (W; the leader's G too: driver `region_grow_in`). Refused, it writes the
-//! records of the upper half of its resident partitions (at last of 0 too: `wider`) to its owner's file of the build
-//! slot's stream (S5, driver `hostimpl::spill::v4`) and keeps the rest; each later row of a spilled partition goes after
-//! them. The merge unions the
-//! owners' spilled partitions and writes the leader's records of each the same way (`merge_into`, `finish_room`). The
-//! lay-out takes only the resident records. The probe keeps the rows of spilled partitions, and the pair pipeline joins
-//! each spilled partition with its kept rows (join/spill_pair.rs). There is one partition level: a partition that still
+//! The Grace spill of a join.inner build past its limit. The build end grows only within its owner's limit (W; the
+//! leader's G too: driver `region_grow_in`). Refused, it writes the records of the upper half of its resident
+//! partitions (at last of 0 too: `wider`) to its owner's file of the build slot's stream (driver
+//! `hostimpl::spill::v4`) and keeps the rest; each later row of a spilled partition goes after them. The merge unions
+//! the owners' spilled partitions and writes the leader's records of each the same way (`merge_into`, `finish_room`).
+//! The lay-out takes only the resident records. The probe keeps the rows of spilled partitions, and the pair pipeline
+//! joins each spilled partition with its kept rows (pair.rs). There is one partition level: a partition that still
 //! does not fit grows by name. A partition is `route`'s bits of the KeyHash, remixed, so a partition's records still
 //! spread over the whole directory. The face decides whether a build may spill (`SpillMech::build_bits`, kind
-//! spill.breakers: keyed/spill.rs delegates to this file's row). Owner M7-SPILL (M1 scope).
-//! Budget 620 lines.
-//!
-//! Header bytes (agreed with M7-DRAIN): `SPILL` holds the partition bits once the build spilled (0: never).
-//! `PBITS` holds the bits a build that may spill uses (0: it never spills). Bit p of `SPILLED` is set when partition p
-//! is in the files. A spilled record in a file is the record's bytes, with each image word (a by-distance payload,
-//! `DESC`) replaced by the image's length, then the images, each padded to 8 bytes.
-//!
-//! SAFETY (parallel builds, W >= 2; memory.md S5): a worker's grow, route and flush write only
-//! its own index of the slot's stream (the driver's `spill_index`: its own stage and its own file), never another
-//! owner's; the leader's merge writes index 0 after the section, when no worker writes; the pair pipeline reads every
-//! owner's parts only after the build's and the probe's sections flushed and ended. The W16 pass of e2e m7_spill_inner
-//! runs it.
+//! spill.breakers).
+//! Header bytes: `SPILL` holds the partition bits once the build spilled (0: never). `PBITS` holds the bits a build
+//! that may spill uses (0: it never spills). Bit p of `SPILLED` is set when partition p is in the files. A spilled
+//! record in a file is the record's bytes, with each image word (a by-distance payload, `DESC`) replaced by the
+//! image's length, then the images, each padded to 8 bytes.
+//! SAFETY (parallel builds, W >= 2): a worker's grow, route and flush write only its own index of the slot's stream
+//! (the driver's `spill_index`: its own stage and its own file), never another owner's; the leader's merge writes
+//! index 0 after the section, when no worker writes; the pair pipeline reads every owner's parts only after the
+//! build's and the probe's sections flushed and ended.
 use gravity_abi::status::raise;
 use gravity_ir::builder::FunctionBuilder;
 use gravity_ir::{HostFlags, IntBinOp, IntCond, Type, Value};
@@ -42,15 +37,15 @@ pub(crate) const ROWS: crate::ops::Table = crate::ops::Table { kinds: &[(KindId:
 pub(crate) const SPILL: usize = 112; // u8
 pub(crate) const PBITS: usize = 113; // u8
 pub(crate) const SPILLED: usize = 120; // u64
-/// D4904 (strategies/dedup.rs `compact`): u8, 1 once a keys-only build's pass kept most of its records (no further pass
-/// this open: the driver zeroes it at every open, as the spill words).
+/// u8, 1 once a keys-only build's pass kept most of its records (strategies/dedup.rs `compact`): no further pass this
+/// open.
 pub(crate) const KEYS_DONE: usize = 115;
-// A build that never spills stores none of its spill words (`init`): the driver zeroes them at every open (V4R-359).
+// A build that never spills stores none of its spill words (`init`): the driver zeroes them at every open.
 const _: () = assert!(SPILL < SPILLED && PBITS < SPILLED && KEYS_DONE < SPILLED && SPILLED + 8 <= gravity_driver::node::ZERO_PREFIX);
 /// A spilling build routes at the finest partition count its `SPILLED` mask holds (64), and a spill sends out only the
-/// share of them its grant needs (`wider`), so the share written follows the build's bytes over its grant (JOIN-12). One
-/// level, no recursive repartition: measured, 64 partitions cost nothing at W0 against 2 and spread the pair pass better at
-/// W8; a partition past its region cap sub-splits (D2715), and one past the grant grows by name.
+/// share of them its grant needs (`wider`). One level, no recursive repartition: 64 partitions cost nothing at W0
+/// against 2 and spread the pair pass better at W8; a partition past its region cap sub-splits, and one past the grant
+/// grows by name.
 pub(crate) const BITS: u8 = 6;
 
 /// The partition of KeyHash `h` among `2^bits` (`bits` 1..=6): the top bits of the hash remixed by splitmix64's
@@ -59,7 +54,8 @@ pub(crate) fn route(h: u64, bits: u8) -> u32 {
     (remix(h) >> (64 - bits as u32)) as u32
 }
 
-/// splitmix64's finalizer of KeyHash `h`: `route` reads its top bits, D2715's split (spill/load.rs `fine`) the next ones.
+/// splitmix64's finalizer of KeyHash `h`: `route` reads its top bits, the sub-split (spill/load.rs `fine`) the next
+/// ones.
 pub(crate) fn remix(h: u64) -> u64 {
     let mut z = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -85,11 +81,11 @@ pub(crate) fn emit_route(b: &mut FunctionBuilder<'_>, h: Value, bits: Value) -> 
     b.int_bin(IntBinOp::Ushr, z, sh)
 }
 
-/// The mask a spill widens `m` to at `bits` (JOIN-12): the upper half of the partitions still resident goes out, so the
-/// resident ones stay a prefix `0 .. r` (an owners' union of such masks is one too) and each spill halves `r`. The share
-/// spilled then follows the build's bytes over its grant at run time: half of a build that passes it once, three quarters
-/// of one that passes it twice, as PostgreSQL's ExecHashIncreaseNumBatches doubles nbatch, where a fixed share sent
-/// every partition but 0 out of a build just past its grant. Partition 0 goes last; when all are out, `m`.
+/// The mask a spill widens `m` to at `bits`: the upper half of the partitions still resident goes out, so the resident
+/// ones stay a prefix `0 .. r` (an owners' union of such masks is one too) and each spill halves `r`. The share
+/// spilled follows the build's bytes over its grant at run time: half of a build that passes it once, three quarters
+/// of one that passes it twice, as PostgreSQL's ExecHashIncreaseNumBatches doubles nbatch. Partition 0 goes last; when
+/// all are out, `m`.
 pub(crate) fn wider(m: u64, bits: u8) -> u64 {
     let all = if bits >= 6 { u64::MAX } else { (1u64 << (1u32 << bits)) - 1 };
     match (m & all).trailing_zeros().min(all.count_ones()) {
@@ -111,11 +107,11 @@ impl SpillMech for Build {
         crate::refuse!(env.node, Reason::Bug { payload: "a kind-7 build reloads in its pair pipeline, not reload" })
     }
 
-    /// B3: the build may spill when all of these hold. Its probe is op `j` of `q`, an INNER, LEFT, SEMI or ANTI
-    /// probe that is not lazy, deferred, catalog or swapped. Only filters, projections and joins the pair makes again
-    /// (`replays`) follow the probe, into a sink or (B4b-1) a plain fold / full sort end (`end_takes_pair`); of a pipeline's
-    /// probes the one over the largest build spills (`alone`). No rerun set holds either pipeline or the slot. The
-    /// program locks no row and writes none but by an INSERT in another pipeline.
+    /// The build may spill when all of these hold. Its probe is op `j` of `q`, an INNER, LEFT, SEMI or ANTI probe that
+    /// is not lazy, deferred, catalog or swapped. Only filters, projections and joins the pair makes again (`replays`)
+    /// follow the probe, into a sink or a plain fold / full sort end (`end_takes_pair`); of a pipeline's probes the
+    /// one over the largest build spills (`alone`). No rerun set holds either pipeline or the slot. The program locks
+    /// no row and writes none but by an INSERT in another pipeline.
     fn build_bits(&self, px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Option<u8> {
         eligible(px, k, q, j).then_some(BITS)
     }
@@ -131,20 +127,20 @@ pub(crate) fn build_bits(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Optio
     SpillForm::Build.need::<SpillImpl>(&node).0.build_bits(px, k, q, j)
 }
 
-/// C10: why build `k` probed at op `j` of `q` keeps growing past its grant when `build_bits` gives it no bits: the probe's
+/// Why build `k` probed at op `j` of `q` keeps growing past its grant when `build_bits` gives it no bits: the probe's
 /// shape (`eligible`'s reason), else the face (off, or a spill form with no build road).
 pub(crate) fn no_bits(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> NoSpill {
     eligible_why(px, k, q, j).err().unwrap_or(NoSpill::BuildFaceOff)
 }
 
-/// D2084: a probe under a union's arm spills when every arm of its one union (`arm_run`: consecutive pipelines, no inner
-/// union) probes build `k` and may spill on its own: each arm keeps its rows into the one stream, and the pair follows the
-/// run's last arm (pair.rs `pair`). A drained end's arms (V4R-533) keep named growth.
+/// A probe under a union's arm spills when every arm of its one union (`arm_run`: consecutive pipelines, no inner
+/// union) probes build `k` and may spill on its own: each arm keeps its rows into the one stream, and the pair follows
+/// the run's last arm (pair.rs `pair`). A drained end's arms keep named growth.
 fn eligible(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> bool {
     eligible_why(px, k, q, j).is_ok()
 }
 
-/// `eligible`, with the reason it is not (C10: `spill::NoSpill`, one lint/SPILL-DEBT row each).
+/// `eligible`, with the reason it is not (`spill::NoSpill`).
 fn eligible_why(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Result<(), NoSpill> {
     use gravity_decompose::join::JoinDesc;
     use gravity_decompose::Op;
@@ -167,18 +163,18 @@ fn eligible_why(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Result<(), NoS
     Ok(())
 }
 
-/// D4275: whether probe `j` of `q` sits under a union's arm, read from the graph (an `Arm` marker before it), never from
-/// the unions lowering has registered so far (`Px::union_of`). The build is made before its probe's pipelines, so it saw
-/// no union and spilled on its first arm's `alone` while each arm's `pair` saw the union and kept nothing when a later arm
-/// failed (a constant, VALUES, SRF or aggregated arm): the spilled partitions had no reader (the runner's D133 error). A
-/// join's Drain op registers a union too, but it is none here: its tail's probe answers `alone` at the build and at `pair`.
+/// Whether probe `j` of `q` sits under a union's arm, read from the graph (an `Arm` marker before it), never from the
+/// unions lowering has registered so far (`Px::union_of`): the build is made before its probe's pipelines, so it would
+/// see no union and spill on its first arm's `alone` while a later arm's `pair` kept nothing, and the spilled
+/// partitions had no reader. A join's Drain op registers a union too, but it is none here: its tail's probe answers
+/// `alone` at the build and at `pair`.
 fn under_arm(gx: &crate::graph::Gx<'_, '_>, q: usize, j: usize) -> bool {
     gx.pipelines().get(q).is_some_and(|p| p.ops.iter().take(j).any(|o| crate::graph::arm_at(o).is_some()))
 }
 
-/// D2084: the run of the streamed union pipeline `q` is an arm of (`Gx::run_arms`, the arms writing its slot; a sink end's:
-/// `Gx::stream_arms`), as `(first, len)`, when the arms are consecutive pipelines, arm `i` the run's `i`-th, every arm of
-/// the union present, and each holds exactly one `Arm` marker (no inner union); `None` otherwise.
+/// The run of the streamed union pipeline `q` is an arm of (`Gx::run_arms`; a sink end's: `Gx::stream_arms`), as
+/// `(first, len)`, when the arms are consecutive pipelines, arm `i` the run's `i`-th, every arm of the union present,
+/// and each holds exactly one `Arm` marker (no inner union); `None` otherwise.
 pub(crate) fn arm_run(gx: &crate::graph::Gx<'_, '_>, q: usize) -> Option<(usize, usize)> {
     let run = gx.run_arms(q);
     let run = if run.is_empty() { gx.stream_arms(q) } else { run };
@@ -199,10 +195,10 @@ pub(crate) fn arm_run(gx: &crate::graph::Gx<'_, '_>, q: usize) -> Option<(usize,
     (arms.windows(2).all(|w| w[1] == w[0] + 1) && arms.iter().enumerate().all(|(x, &p)| marker(p) == Some((x as u16, n as u16)))).then_some((arms[0], n))
 }
 
-/// The B3 rule (`build_bits`) for probe `j` of `q` alone, with the reason it does not hold (C10): it fits (`fits`), and no
-/// other probe of `q` that fits has a build of a larger size class, or of the same one further on (one estimated small never
-/// needs its spill).
-/// shortcut: one build of a pipeline spills, two that both pass their grant need `P'` to keep rows for the later one.
+/// `build_bits`' rule for probe `j` of `q` alone, with the reason it does not hold: it fits (`fits`), and no other
+/// probe of `q` that fits has a build of a larger size class, or of the same one further on (one estimated small never
+/// needs its spill). shortcut: one build of a pipeline spills, two that both pass their grant need `P'` to keep rows
+/// for the later one.
 fn alone(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Result<(), NoSpill> {
     use gravity_decompose::join::JoinDesc;
     use gravity_decompose::Op;
@@ -228,9 +224,9 @@ fn size_class(rows: u64, a: &[u64; 4]) -> u64 {
     (rows.saturating_mul(a[0]) >> 20).checked_ilog2().map_or(0, |l| 1 + l as u64 / 4)
 }
 
-/// Whether op `i` of `q`, after a spilling probe, is a join the pair pipeline makes again over the kept rows: a nest over a
-/// scan of a table or an index (its Memoize too), or an INNER, LEFT, SEMI or ANTI probe whose build ran before `q`. A build
-/// or a spool that waits for the first row (D824, D2157) is not: `q` may keep every row, and that row then never comes.
+/// Whether op `i` of `q`, after a spilling probe, is a join the pair pipeline makes again over the kept rows: a nest
+/// over a scan of a table or an index (its Memoize too), or an INNER, LEFT, SEMI or ANTI probe whose build ran before
+/// `q`. A build or a spool that waits for the first row is not: `q` may keep every row, and that row then never comes.
 fn replays(gx: &crate::graph::Gx<'_, '_>, q: usize, i: usize) -> bool {
     use crate::ops::hashjoin::build_class::{endless, fed, nonbuiltin_build, side, Side};
     use gravity_decompose::join::JoinDesc;
@@ -263,13 +259,13 @@ fn fits(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Result<(), NoSpill> {
     }
     let Some(br) = crate::frame::iface::breaker_of(&b.desc) else { return Err(NoSpill::ProbeShape) };
     let Some(Op::Join(JoinDesc::Probe { slot, jointype, catalog: false, keys, .. })) = p.ops.get(j) else { return Err(NoSpill::ProbeShape) };
-    // D1899: a key whose domain CHECK calls VOLATILE runs once per row (PG keeps a batch's outer hash values), where the
-    // pair pipeline would run a kept row's key again
+    // a key whose domain CHECK calls VOLATILE runs once per row (PostgreSQL keeps a batch's outer hash values), where
+    // the pair pipeline would run a kept row's key again
     if keys.iter().any(|n| crate::effects::volatile_check(gx, n)) {
         return Err(NoSpill::VolatileDomainKey);
     }
-    // B4a: LEFT, SEMI and ANTI keep as INNER does; B4c: FULL and the RIGHT forms spill, their drain sending
-    // each partition's drain part (spill_load.rs, drain_src.rs phase 2)
+    // LEFT, SEMI and ANTI keep as INNER does; FULL and the RIGHT forms spill, their drain sending each partition's
+    // drain part (spill_load.rs, drain_src.rs phase 2)
     if !matches!(jointype, JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI | JoinType::JOIN_ANTI | JoinType::JOIN_RIGHT | JoinType::JOIN_FULL | JoinType::JOIN_RIGHT_SEMI | JoinType::JOIN_RIGHT_ANTI) {
         return Err(NoSpill::JoinTypeOutside);
     }
@@ -277,20 +273,18 @@ fn fits(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Result<(), NoSpill> {
         return Err(NoSpill::ProbeSlotApart);
     }
     pair_end(gx, q, false)?;
-    // D2717: PG's outer-first path over a build that may raise or call spills too. A lazy build (D824) runs whole at the
+    // PostgreSQL's outer-first path over a build that may raise or call spills too. A lazy build runs whole at the
     // probe's first row (the driver's width-1 out-of-order arm), then spills and is probed as an eager one is; op 14's
     // deferred build spills as it runs and holds its error, which the probe's first row raises before any row is kept
-    // (rt.rs `defer_error` clears the spill words of the FAILED region, so the pair pass reads no partition of it)
-    // the pair pipeline's copy of the consumed table (join/spill_pair.rs `MORE`); its nominal driving site is the probe's
+    // (rt.rs `defer_error` clears the spill words of the FAILED region, so the pair pass reads no partition of it) the
+    // pair pipeline's copy of the consumed table (`MORE`); its nominal driving site is the probe's
     let tail = drain_after(gx, q).map_or(0, |x| gx.pipelines()[x].desc.consumes.len()); // a fused drain's joins read theirs in `P'` too
     if p.desc.consumes.len() + tail > crate::ops::hashjoin::spill::pair::MORE || p.desc.driving_site < 0 {
         return Err(NoSpill::ConsumesMore);
     }
-    // D3918: under a full sort end the pipeline's last op is the sort's own step, a pass-through (ops/sort/lower.rs
-    // `Pass`: the end takes the row as it is). This rule kept every probe under a plan Sort from B4b-1's end
-    // (`end_takes_pair`), its build growing by name. `P'` makes that step again with the end. A form-G sort
-    // (`run_holds_rows`: it orders a drained group's records) and a presorted run are other kinds' steps. A row top's step
-    // is the same pass-through, its end's terms `pair_end`'s.
+    // under a full sort end the pipeline's last op is the sort's own step, a pass-through (ops/sort/lower.rs `Pass`),
+    // which `P'` makes again with the end. A form-G sort (`run_holds_rows`: it orders a drained group's records) and a
+    // presorted run are other kinds' steps. A row top's step is the same pass-through, its end's terms `pair_end`'s.
     let sort = |i: usize| i + 1 == p.ops.len() && gx.step_need(q, i) == gx.end_maker(q) && matches!(gx.end_maker(q), KindId::RunsSort | KindId::RunsTopkRows) && crate::frame::iface::run_holds_rows(gx, q);
     // a later join is made again for one probe's rows into one end: under no union's arm, before no drain
     let joins = matches!(jointype, JoinType::JOIN_INNER | JoinType::JOIN_LEFT | JoinType::JOIN_SEMI | JoinType::JOIN_ANTI) && gx.end_maker(q) != KindId::JoinDrain && !under_arm(gx, q, j);
@@ -320,11 +314,11 @@ fn fits(px: &Px<'_, '_>, k: usize, q: usize, j: usize) -> Result<(), NoSpill> {
     }
 }
 
-/// Whether an op the pair pipeline makes again (pair.rs `pair`: from the SubPlan steps right before probe `j` of `q` to the
-/// end) embeds, at any depth, an inner whose re-open runs a rerun set (rerun/sets.rs `owner_set`: a correlated SubPlan over a
-/// plain aggregate, a sort run, a hash build of its set). `P'` would run that set under its own virtual id, and the set's
-/// record is not proven to be `P'`'s region: a SubPlan over avg() in an inner join's qual read no row of a spilled build's
-/// kept partitions right (gen sp-0111 / 0114, witness subplan_spill_pass_region). The build keeps named growth instead.
+/// Whether an op the pair pipeline makes again (pair.rs `pair`: from the SubPlan steps right before probe `j` of `q`
+/// to the end) embeds, at any depth, an inner whose re-open runs a rerun set (rerun/sets.rs `owner_set`: a correlated
+/// SubPlan over a plain aggregate, a sort run, a hash build of its set). `P'` would run that set under its own virtual
+/// id, and the set's record is not proven to be `P'`'s region: rows were read wrong. The build keeps named growth
+/// instead.
 fn remade_set(gx: &crate::graph::Gx<'_, '_>, q: usize, j: usize) -> bool {
     let ps = gx.pipelines();
     let j0 = (0..j).rev().take_while(|&i| matches!(ps[q].ops[i], gravity_decompose::Op::SubPlan(_))).last().unwrap_or(j);
@@ -338,11 +332,12 @@ fn remade_set(gx: &crate::graph::Gx<'_, '_>, q: usize, j: usize) -> bool {
     inners.iter().enumerate().any(|(x, i)| under(i.0) && crate::rerun::sets::owner_set(gx, ps.len() + x).is_some())
 }
 
-/// B4b-1 (V4R-404; the B4b split, PlainAgg + Sort first): the probe pipeline `q`'s end takes the pair pipeline's rows: a sink, or a plain fold / full sort end
-/// whose arms continue one slot (source/append.rs `continues`, the Arms road on), `P'` its second arm (spill_pair.rs
-/// `pair`). `P'`'s cells are datums: a fold with a scan-form register (`scan_register`) keeps named growth. A full sort
-/// keys each cell by its own rep (none `P'` hands on in another form: ops/shared/sort.rs `unlike_pair`). D3057: a keyed group's end (owner phase, partitioned spill, registers as `regs_take_pair` allows)
-/// takes the pair too; PS1-16's ops/hashjoin/outer_kept.rs reads this, so a key past such a probe keeps its value.
+/// The probe pipeline `q`'s end takes the pair pipeline's rows: a sink, or a plain fold / full sort end whose arms
+/// continue one slot (source/append.rs `continues`, the Arms road on), `P'` its second arm. `P'`'s cells are datums: a
+/// fold with a scan-form register keeps named growth. A full sort keys each cell by its own rep (none `P'` hands on in
+/// another form: ops/shared/sort.rs `unlike_pair`). A keyed group's end (owner phase, partitioned spill, registers as
+/// `regs_take_pair` allows) takes the pair too; ops/hashjoin/outer_kept.rs reads this, so a key past such a probe
+/// keeps its value.
 pub(crate) fn end_takes_pair(gx: &crate::graph::Gx<'_, '_>, q: usize) -> bool {
     pair_end(gx, q, false).is_ok()
 }
@@ -359,8 +354,8 @@ fn drain_after(gx: &crate::graph::Gx<'_, '_>, q: usize) -> Option<usize> {
     (q + 1..gx.pipelines().len()).find(|&x| drain(&gx.pipelines()[x]) && gx.life_of(x, m.slot) == Some(gravity_program::LifeId(q as u16)))
 }
 
-/// `end_takes_pair`, with the reason the end takes no pair (C10), of `q` reached through a seeded drain when `via_drain` (`q`
-/// is a drain pipeline whose end the probe's rows reach, D4053's G1).
+/// `end_takes_pair`, with the reason the end takes no pair, of `q` reached through a seeded drain when `via_drain`
+/// (`q` is a drain pipeline whose end the probe's rows reach).
 fn pair_end(gx: &crate::graph::Gx<'_, '_>, q: usize, via_drain: bool) -> Result<(), NoSpill> {
     crate::stack_check();
     use gravity_decompose::join::JoinDesc;
@@ -368,10 +363,10 @@ fn pair_end(gx: &crate::graph::Gx<'_, '_>, q: usize, via_drain: bool) -> Result<
     use gravity_abi::breaker::BreakerKind;
     use crate::frame::iface::breaker_of;
     let d = gx.pipelines()[q].desc;
-    // B4c-2: a RIGHT / FULL probe's end is the drain's spool `m`; the end the rows reach is the drain pipeline's (join/drain.rs
-    // fuses a sink onto the probe or seeds a fold / full sort), and P' takes it the same way. A drain end another pipeline
-    // also feeds (an Append's arms: a partitionwise join's seeded drain per partition, D1187) keeps named growth: the pair
-    // would splice into that run of arms (partition_join-007 / -079)
+    // a RIGHT / FULL probe's end is the drain's spool `m`; the end the rows reach is the drain pipeline's
+    // (join/drain.rs fuses a sink onto the probe or seeds a fold / full sort), and P' takes it the same way. A drain
+    // end another pipeline also feeds (a partitionwise join's seeded drain per partition) keeps named growth: the pair
+    // would splice into that run of arms
     if gx.end_maker(q) == KindId::JoinDrain {
         let Some(x) = drain_after(gx, q) else { return Err(NoSpill::DrainShape) };
         let shared = breaker_of(&gx.pipelines()[x].desc)
@@ -387,9 +382,10 @@ fn pair_end(gx: &crate::graph::Gx<'_, '_>, q: usize, via_drain: bool) -> Result<
             BreakerKind::PlainAgg => {
                 ok(gx.end_maker(q) == KindId::FoldPlain && gx.group_at(q).is_some_and(|g| regs_take_pair(gx, q, g, via_drain)), NoSpill::PlainScanRegister)
             }
-            // D3057 (JOIN-12b) S1: a keyed group's end takes `P'` as the group's next arm, as a seeded drain's arm continues
-            // it (drain/lower.rs `continues`: an owner phase, a partitioned spill). A key past the probe keeps its value
-            // (outer_kept declines whenever this answers yes), so `q` and `P'` key alike; a scan-form register keeps named growth
+            // a keyed group's end takes `P'` as the group's next arm, as a seeded drain's arm continues it
+            // (drain/lower.rs `continues`: an owner phase, a partitioned spill). A key past the probe keeps its value
+            // (outer_kept declines whenever this answers yes), so `q` and `P'` key alike; a scan-form register keeps
+            // named growth
             BreakerKind::HashAgg => {
                 use gravity_abi::breaker::Spill;
                 let pair = matches!(gx.end_maker(q), KindId::KeyedHashagg | KindId::KeyedEmitGroup)
@@ -398,11 +394,11 @@ fn pair_end(gx: &crate::graph::Gx<'_, '_>, q: usize, via_drain: bool) -> Result<
                     && gx.group_at(q).is_some_and(|g| regs_take_pair(gx, q, g, via_drain));
                 ok(pair, NoSpill::HashAggNotPair)
             }
-            // D3057: another hash build's end keeps named growth. `P'` would be another arm of that build's records, and its
-            // datum cells would settle against the probe arm's code words (D2854's one form per column, ops/hashjoin/build.rs)
+            // another hash build's end keeps named growth: `P'` would be another arm of that build's records, and its
+            // datum cells would settle against the probe arm's code words (one form per column, ops/hashjoin/build.rs)
             BreakerKind::HashBuild => Err(NoSpill::EndHashBuild),
-            // A row top is a full sort's run cut to its bound (ops/sort/topk_rows.rs, described to the driver as that sort's): `q`
-            // and `P'` each keep their own first rows and the merge takes the first of both
+            // A row top is a full sort's run cut to its bound: `q` and `P'` each keep their own first rows and the
+            // merge takes the first of both
             BreakerKind::TopK => ok(gx.end_maker(q) == KindId::RunsTopkRows && crate::ops::shared::sort::top_takes_pair(gx, q), NoSpill::EndOther),
             _ => Err(NoSpill::EndOther),
         },
@@ -410,12 +406,12 @@ fn pair_end(gx: &crate::graph::Gx<'_, '_>, q: usize, via_drain: bool) -> Result<
     }
 }
 
-/// Whether the fold of group `g` (pipeline `q`'s end) takes `P'`. A code register (MinCode / MaxCode) never does: its cells
-/// are a scan lane's codes, which `P'` does not carry. D4053 (D3119-L): a numeric register (SumNum / AvgNum / MinNum / MaxNum)
-/// does, its kept rows' datums folded through their mantissa at the register's scale (pair.rs, num_word.rs `word`), unless
-/// G1 the end is reached through a seeded drain (`via_drain`) in a statement of several sets (`g1_sets`), G2 the probe consumes a rerun set's slot (rnd-1062)
-/// or G3 an Fp128 group key past the probe reaches a scan column (PS1-16's outer_kept keys it by its code; without G3 such
-/// a fold measured 11 % more instructions at W8).
+/// Whether the fold of group `g` (pipeline `q`'s end) takes `P'`. A code register (MinCode / MaxCode) never does: its
+/// cells are a scan lane's codes, which `P'` does not carry. A numeric register (SumNum / AvgNum / MinNum / MaxNum)
+/// does, its kept rows' datums folded through their mantissa at the register's scale (pair.rs, num_word.rs `word`),
+/// unless G1 the end is reached through a seeded drain in a statement of several sets (`g1_sets`), G2 the probe
+/// consumes a rerun set's slot, or G3 an Fp128 group key past the probe reaches a scan column (outer_kept keys it by
+/// its code; without G3 such a fold cost 11 % more instructions at W8).
 fn regs_take_pair(gx: &crate::graph::Gx<'_, '_>, q: usize, g: &gravity_decompose::ops::shared::agg::GroupDecl<'_>, via_drain: bool) -> bool {
     use gravity_decompose::ops::shared::agg::Register;
     if g.aggs.iter().any(|a| matches!(a.reg, Register::MinCode | Register::MaxCode)) {
@@ -424,22 +420,21 @@ fn regs_take_pair(gx: &crate::graph::Gx<'_, '_>, q: usize, g: &gravity_decompose
     !g.aggs.iter().any(|a| scan_register(a.reg)) || (!(via_drain && g1_sets(gx)) && !g2_rerun_slot(gx, q) && !g3_fp_key(gx, q, g))
 }
 
-/// G1 (D4053): a statement with grouping sets, a streamed union or a rerun set, where the pair would ask a seeded drain for
-/// a form lowerv4 refuses (dsx-0065: a ROLLUP over a UNION ALL of left joins). A lone keyed group behind the drain takes
-/// `P'` as its next arm like any other.
+/// G1: a statement with grouping sets, a streamed union or a rerun set, where the pair would ask a seeded drain for a
+/// form lowerv4 refuses (a ROLLUP over a UNION ALL of left joins). A lone keyed group behind the drain takes `P'` as
+/// its next arm like any other.
 fn g1_sets(gx: &crate::graph::Gx<'_, '_>) -> bool {
     !gx.graph.unions.is_empty() || !gx.graph.reruns.is_empty() || gx.graph.groups.iter().any(|g| g.set.is_some())
 }
 
-/// G2 (D4053): probe pipeline `q` consumes a slot a rerun set holds (rnd-1062: `P'` copies `q`'s consumed slots and would open
-/// over the set's slot, which only its owner may: driver node/mod.rs RT-2e).
+/// G2: probe pipeline `q` consumes a slot a rerun set holds: `P'` copies `q`'s consumed slots and would open over the
+/// set's slot, which only its owner may.
 fn g2_rerun_slot(gx: &crate::graph::Gx<'_, '_>, q: usize) -> bool {
     gx.pipelines()[q].desc.consumes.iter().any(|&s| gx.graph.reruns.iter().any(|r| gravity_decompose::graph::slot_has(&r.slots, s)))
 }
 
-/// G3 (D4053): an Fp128 group key of `g` that walks back through `q`'s projections, filters and probes to a scan column
-/// (emit_group.rs `past_var` with every probe taken as outer_kept): the key PS1-16 keys by its code when the end takes no
-/// pair (outer_kept declines whenever `end_takes_pair` answers yes).
+/// G3: an Fp128 group key of `g` that walks back through `q`'s projections, filters and probes to a scan column
+/// (emit_group.rs `past_var` with every probe taken as outer_kept).
 fn g3_fp_key(gx: &crate::graph::Gx<'_, '_>, q: usize, g: &gravity_decompose::ops::shared::agg::GroupDecl<'_>) -> bool {
     use gravity_abi::breaker::KeyKind;
     use gravity_decompose::Op;
@@ -468,9 +463,8 @@ fn g3_fp_key(gx: &crate::graph::Gx<'_, '_>, q: usize, g: &gravity_decompose::ops
     g.keys.iter().filter(|k| k.kind == KeyKind::Fp128 && k.resno > 0).filter_map(|k| k.expr.node().as_var()).filter(|v| v.varno == OUTER_VAR && v.varlevelsup == 0).any(|v| reaches(i0, v.varattno))
 }
 
-/// An aggregate register decompose chose from a scan lane's code or packed-numeric form (MinCode / MaxCode, SumNum / AvgNum /
-/// MinNum / MaxNum). D3119 excluded them all from `P'` after dsx-0065 and rnd-1062 went SERVED to REFUSED; D4053 lets the
-/// numeric ones take it again behind those two statements' guards (`regs_take_pair`: G1, G2, plus G3).
+/// An aggregate register decompose chose from a scan lane's code or packed-numeric form (MinCode / MaxCode, SumNum /
+/// AvgNum / MinNum / MaxNum).
 fn scan_register(r: gravity_decompose::ops::shared::agg::Register) -> bool {
     use gravity_decompose::ops::shared::agg::Register;
     matches!(r, Register::MinCode | Register::MaxCode | Register::SumNum | Register::AvgNum | Register::MinNum | Register::MaxNum)
@@ -491,9 +485,9 @@ pub(crate) fn raise_neg(b: &mut FunctionBuilder<'_>, env: &Env, st: Value) {
     b.switch_to(l_ok);
 }
 
-/// The spill words of a fresh region (`open`): never spilled, spilling at `bits`. A build that never spills (`bits` 0) stores
-/// nothing: every open zeroes the region's first `ZERO_PREFIX` bytes (driver node.rs `open_slot`; a worker's partial and an
-/// owner's cut the same, section.rs), so its words read 0 (the assertion above keeps them inside that prefix).
+/// The spill words of a fresh region (`open`): never spilled, spilling at `bits`. A build that never spills (`bits` 0)
+/// stores nothing: every open zeroes the region's first `ZERO_PREFIX` bytes, so its words read 0 (the assertion above
+/// keeps them inside that prefix).
 pub(crate) fn init(b: &mut FunctionBuilder<'_>, r: Value, bits: u8) {
     if bits == 0 {
         return;
@@ -651,9 +645,9 @@ mod tests {
         }
     }
 
-    /// B4c: a keeping, marking build (RIGHT / FULL / RIGHT ANTI) scatters its NULL-key records with the rest: each keeps its
-    /// NULLKEY link through the file, and the resident region and a reloaded partition each split them past their keyed
-    /// records at the lay-out, with one zeroed mark per record; together they hold every record once.
+    /// A keeping, marking build (RIGHT / FULL / RIGHT ANTI) scatters its NULL-key records with the rest: each keeps
+    /// its NULLKEY link through the file, and the resident region and a reloaded partition each split them past their
+    /// keyed records at the lay-out, with one zeroed mark per record; together they hold every record once.
     #[test]
     fn a_keeping_build_scatters_its_null_key_records_and_both_sides_split_them() {
         use crate::ops::hashjoin::build::{ALLOW, A_KEEP, A_MARKS, A_TAGS, F_RANGE, KEPT, LOW, NULLKEY};
@@ -695,7 +689,7 @@ mod tests {
         }
     }
 
-    /// JOIN-12: each spill sends the upper half of the resident partitions out, partition 0 last; then the mask stays.
+    /// Each spill sends the upper half of the resident partitions out, partition 0 last; then the mask stays.
     #[test]
     fn a_spill_halves_the_resident_partitions_then_takes_partition_0() {
         let mut m = 0;
@@ -709,11 +703,11 @@ mod tests {
         assert_eq!(wider(0xFFFF_FFFF_FFFF_0000 | 0xFFFF_FFFF_FFFF_FF00, 6), u64::MAX << 4);
     }
 
-    /// D4275: build B0 (p0) probed through a UNION ALL's two arms, a scan (p1) and a constant (p2, no driving site), each
-    /// into a sink; p3 a scan probe of B0 under no arm. The build is made before its probe's arms register their unions,
-    /// so the arm is read from the graph: the build and each arm's `pair` answer alike, and the constant arm's reason keeps
-    /// B0 resident, though the scan arm alone may spill. A registered union with no `Arm` marker (a join's Drain op) is no
-    /// union here.
+    /// Build B0 (p0) probed through a UNION ALL's two arms, a scan (p1) and a constant (p2, no driving site), each
+    /// into a sink; p3 a scan probe of B0 under no arm. The build is made before its probe's arms register their
+    /// unions, so the arm is read from the graph: the build and each arm's `pair` answer alike, and the constant arm's
+    /// reason keeps B0 resident, though the scan arm alone may spill. A registered union with no `Arm` marker (a
+    /// join's Drain op) is no union here.
     #[test]
     fn a_union_probed_build_decides_from_every_arm_before_the_arms_are_made() {
         let rig = mcx::MemoryContext::new("GravityPlanRig");
@@ -751,8 +745,8 @@ mod tests {
         // the build's question (no union registered yet), then each arm's after its marker registered the union
         let at_build = [super::eligible_why(&px, 0, 1, 1), super::eligible_why(&px, 0, 2, 1)];
         assert_eq!(at_build, [Err(NoSpill::ConsumesMore), Err(NoSpill::ConsumesMore)], "every arm answers at the build");
-        // the resident build's declared debt (build.rs `make`: no bits, so `holds` answers Grows(no_bits)) is the failing
-        // arm's own reason, ConsumesMore, the row its closing (a driving site for the arm) retires
+        // the resident build's declared reason (build.rs `make`: no bits, so `holds` answers Grows(no_bits)) is the
+        // failing arm's own, ConsumesMore
         assert_eq!((super::build_bits(&px, 0, 1, 1), super::no_bits(&px, 0, 1, 1)), (None, NoSpill::ConsumesMore));
         (px.set_union(1, 1, 0), px.set_union(2, 1, 0));
         assert_eq!([super::eligible_why(&px, 0, 1, 1), super::eligible_why(&px, 0, 2, 1)], at_build, "pair answers as the build did");
