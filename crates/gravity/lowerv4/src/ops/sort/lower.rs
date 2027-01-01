@@ -1,10 +1,9 @@
-//! Kind `runs.sort` (cards/M3.md L4, M3-plan §3): the full sort. The producer (`RunEnd`, pipeline A's end) writes each
-//! row into its run: the key pairs (keylane.rs), the child projection's datum words and null bytes, the fixed images and
-//! the varlena copies (resident.rs). A full run is put; the section end (a serial producer's `finish`) seals the last run
-//! in its region when nothing was put, so a sort within its grant is read in place. The emit (`RunEmit`, pipeline B's
-//! source) opens with `sort_begin` (the sealed run, or the merge of the runs put) and reads row `j` through `sort_next`,
-//! each column a cell valid until the next row. Form G (props `group_sort`, V4R-119): a full sort over a keyed group's
-//! drain orders the group's records through topk_groups' mechanisms (the registry's). Budget 400 lines. Owner M3-SORT.
+//! Kind `runs.sort`: the full sort. The producer (`RunEnd`, pipeline A's end) writes each row into its run: the key
+//! pairs (keylane.rs), the child projection's datum words and null bytes, the fixed images and the varlena copies
+//! (resident.rs). A full run is put; the section end (a serial producer's `finish`) seals the last run in its region
+//! when nothing was put, so a sort within its grant is read in place. The emit (`RunEmit`, pipeline B's source) opens
+//! with `sort_begin` and reads row `j` through `sort_next`, each column a cell valid until the next row. Form G (props
+//! `group_sort`): a full sort over a keyed group's drain orders the group's records through topk_groups' mechanisms.
 use core::cell::Cell as Once;
 
 use gravity_abi::breaker::SORTRUN_HDR;
@@ -54,13 +53,13 @@ const WINDOW: i64 = 4096;
 fn bug(node: i32, payload: &'static str) -> ! { crate::refuse!(node, Reason::Bug { payload }) }
 fn shape(node: i32, why: &'static str) -> ! { crate::refuse!(node, Reason::Shape { why: ShapeWhy(why) }) }
 
-/// Pipeline `k`'s sort op and the projection before it (the run row's columns by resno), whatever its form (a top, an
-/// incremental sort reuse the run: M3-TOPS, M3-MERGE); admission decides which form reaches which maker.
+/// Pipeline `k`'s sort op and the projection before it (the run row's columns by resno), whatever its form; admission
+/// decides which form reaches which maker.
 pub(crate) fn sort_of<'g, 'p>(px: &Px<'g, 'p>, k: usize) -> (&'g SortDesc<'p>, &'g NodeList<'p>) {
     let p = &px.gx.pipelines()[k];
     let Some(j) = p.ops.iter().position(|op| matches!(op, Op::Sort(_))) else { bug(p.node_id, "a full sort's pipeline without its sort") };
     let Op::Sort(sd) = &p.ops[j] else { unreachable!() };
-    // D1486 (errorhold): right over a settled union that projects nothing, the row is the union record's
+    // right over a settled union that projects nothing, the row is the union record's
     let own = p.ops[..j].iter().rev().find_map(|op| if let Op::Project(l) = op { Some(*l) } else { None });
     let Some(l) = own.or_else(|| crate::rerun::union_arms::record_cols(px.gx, k)) else {
         shape(p.node_id, "a full sort over a row with no projection")
@@ -87,7 +86,7 @@ fn make_step<'g, 'p>(px: &mut Px<'g, 'p>, k: usize, j: usize) -> PgBox<'g, dyn S
     mcx::pg_box_dyn!(px.mcx(), Pass => dyn StepMech + 'g)
 }
 
-/// A producer's run roads as given (`make_end` ANDs in the roads) and `finish`: finishing though `p.desc` says not (M3-TOPS).
+/// A producer's run roads as given (`make_end` ANDs in the roads) and `finish`: finishing though `p.desc` says not.
 #[derive(Clone, Copy)]
 pub(crate) struct Arm {
     pub(crate) keylane: bool,
@@ -109,15 +108,13 @@ pub(crate) struct RunEnd {
     w_run: i32,
     /// The columns kept by address where a build holds them (held_text.rs).
     held: Vec<super::held_text::Held>,
-    /// What a collated key's order word is for (`Lx::key_word`): `Plain` for a top over a presorted prefix (topk_rows.rs
-    /// `plain_ok`), `Sort` otherwise.
+    /// `Plain` for a top over a presorted prefix (topk_rows.rs `plain_ok`), `Sort` otherwise.
     pub(crate) key_word: KeyWord,
 }
 
 fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g> {
     let (p, node) = crate::ops::sort::sort_raise::checked(px.gx, k); // D1292: a raising Sort outside the served scope refuses
-    // USEROP: a SQL / PL comparator over a hash join PostgreSQL may run in batches (any form: a sorted group's, an
-    // incremental sort's, a full sort's), unless PostgreSQL certainly holds it in one (ops/shared/one_batch.rs)
+    // a SQL / PL comparator over a hash join PostgreSQL may run in batches, unless it certainly holds it in one
     if crate::effects::visible::rep::user_batches(px.gx, k) && !crate::ops::shared::one_batch::served(px, k) {
         shape(node, crate::rep::keylane::USER_BATCHES);
     }
@@ -130,23 +127,21 @@ fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g
         crate::mechs_used::declined(crate::admit::refusal::Variant::Kind(KindId::RunsSort)); // MECHCORPUS: the node is another kind's form
         return (kind_impl::<EndMaker>(&node, KindId::RunsIncremental).0)(px, k); // I-C (D479): runs/incremental.rs
     }
-    // USEROP (K10.y1 .h0): a CompareFn key over another breaker's rows (decompose's full-sort lift) under a SQL / PL
-    // comparator: the rows arrive in that breaker's order, not PostgreSQL's (a hashed group's, ties of a sort's)
-    // unless they arrive from a feeding sort that keeps PostgreSQL's order (exact_feed.rs)
-    // D3374 (e): and a per-row record key, whose record_cmp raises on the pairs of two layouts it meets
+    // a CompareFn key over another breaker's rows under a SQL / PL comparator: the rows arrive in that breaker's
+    // order, not PostgreSQL's (a hashed group's, ties of a sort's), unless they arrive from a feeding sort that keeps
+    // PostgreSQL's order (exact_feed.rs) and a per-row record key, whose record_cmp raises on the pairs of two layouts
+    // it meets
     if matches!(p.source, Source::Breaker { .. }) && sd.keys.iter().any(|key| key.per_row || key.compare_fn() && !crate::rep::keylane::c_level_cmp(px.gx, key.opno)) && !crate::ops::sort::exact_feed::fed_exact(px.gx, k) {
         shape(node, crate::rep::keylane::USER_ARRIVAL);
     }
     let union_arm = union_arm(p);
-    // D3374 (e) (record keys E2): a per-row record key over a union's arms is served. Each arm sorts its run apart and the
-    // reader merges the runs, where PostgreSQL's Sort over the Append runs one qsort over the rows in arrival order: the two
-    // compare other pairs, but record_cmp raises only on two rows of other layouts equal up to their first column of other
-    // types, and a complete sort (every row out, no bound) must compare such a pair or it cannot order them: both raise
-    // 42804 on the same rows, only the operands it names may differ (the both-raise rule). A bound (a top's per-arm cut) is
-    // another kind's end; a Merge Append over such arms keeps its refusal (ops/append/merge.rs PER_ROW_MERGE).
-    // D3024 (b): a wide group emit's claims fill one run per claim thread, sealed at the thread's section end, as a
-    // claim-driven source's (`wide_row_end`)
-    // D3336: so does a reader of a window by claims (face/partruns.rs `reads_wide`)
+    // a per-row record key over a union's arms is served. Each arm sorts its run apart and the reader merges them,
+    // where PostgreSQL runs one qsort over the rows in arrival order: the two compare other pairs, but record_cmp
+    // raises only on two rows of other layouts equal up to their first column of other types, and a complete sort must
+    // compare such a pair to order them: both raise 42804 on the same rows, only the operands named may differ. A
+    // bound (a top's per-arm cut) is another kind's end; a Merge Append over such arms is refused (ops/append/merge.rs
+    // PER_ROW_MERGE). a wide group emit's claims, and a reader of a window by claims (face/partruns.rs `reads_wide`),
+    // fill one run per claim thread, sealed at its section end
     let wide = px.wide.contains(&k) || crate::face::partruns::reads_wide(px, k);
     let (keylane, resident) = (crate::ops::sort::shapes::lane_key(sd, None), p.desc.finish || wide);
     let arm = Arm { keylane: keylane && res::on(px, SORT_KEYLANE), natural: res::on(px, SORT_NATURAL), resident: union_arm.is_some() || resident && res::on(px, SORT_RESIDENT), finish: wide };
@@ -154,8 +149,8 @@ fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g
     if union_arm.is_none() && matches!(sd.form, gravity_decompose::ops::shared::sort::SortForm::Runs) {
         end.held = super::held_text::columns(px, k, &end.shape);
     }
-    // ... but a wide emit the leader keeps (table/emit_group.rs `kept_on_leader`, read now that this end's expressions are
-    // made, as the emit's descriptor reads it) runs site-less in one call: this end seals the run, as a serial producer's
+    // ... but a wide emit the leader keeps (read now that this end's expressions are made, as the emit's descriptor
+    // reads it) runs site-less in one call: this end seals the run
     if wide && crate::table::emit_group::kept_on_leader(px, k) {
         end.kept_serial(px, k, union_arm.is_some());
     }
@@ -165,11 +160,10 @@ fn make_end<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn EndMech + 'g
     crate::ops::sort::sort_raise::wrap(px.gx, k, mcx::pg_box_dyn!(px.mcx(), end => dyn EndMech + 'g)) // D1292: PG's 42P22 at the Sort's start
 }
 
-/// D3024 (b): whether pipeline `k` ends in a row sort or a row top that takes section ends when its source is a wide keyed
-/// group emit (table/emit_group.rs, which records the pipeline in `Px::wide` before this end is made): a full sort's run
-/// (`runs.sort`, form G excluded: that sort is the emit's own) or a top's (`runs.topk_rows`), over no presorted prefix (an
-/// incremental sort reads its descriptor's sections alone) and not a union's arm. Each claim thread fills its own run, sealed
-/// at its section end, and the reader merges the runs, as for a claim-driven scan's sort.
+/// Whether pipeline `k` ends in a row sort or a row top that takes section ends when its source is a wide keyed group
+/// emit (table/emit_group.rs, which records the pipeline in `Px::wide` before this end is made): a full sort's run
+/// (form G excluded: that sort is the emit's own) or a top's, over no presorted prefix (an incremental sort reads its
+/// descriptor's sections alone) and not a union's arm. The reader merges the claim threads' runs.
 pub(crate) fn wide_row_end(gx: &crate::graph::Gx<'_, '_>, k: usize) -> bool {
     let p = &gx.pipelines()[k];
     let Some(d) = p.ops.iter().find_map(|op| if let Op::Sort(d) = op { Some(d) } else { None }) else { return false };
@@ -177,25 +171,24 @@ pub(crate) fn wide_row_end(gx: &crate::graph::Gx<'_, '_>, k: usize) -> bool {
 }
 
 /// The arm a sort's pipeline is of a union of two arms or more (each arm's run is resident: append.arms' `ArmSort`
-/// merges the arms' runs, a var run's shape read from its table copy).
+/// merges them, a var run's shape read from its table copy).
 pub(crate) fn union_arm(p: &gravity_decompose::PipelineNode<'_>) -> Option<u16> {
     p.ops.iter().filter_map(|o| match o { Op::Append(AppendDesc::Arm { i, n, .. }) if *n > 1 => Some(*i), _ => None }).max()
 }
 
-/// `make_end` over explicit keys (M3-MERGE's arms): the caller declares any protocol (`resident::declare`).
+/// `make_end` over explicit keys: the caller declares any protocol (`resident::declare`).
 pub(crate) fn make_end_over<'g>(px: &mut Px<'g, '_>, k: usize, keys: &[SortKey], cols: &NodeList<'_>, arm: Arm) -> PgBox<'g, dyn EndMech + 'g> {
     mcx::pg_box_dyn!(px.mcx(), RunEnd::over(px, k, keys, None, cols, arm) => dyn EndMech + 'g)
 }
 
-/// D3024 (b): a run left to its section end (a wide emit's) on a pipeline that runs none: its wide emit was kept on the leader
-/// by an expression made after the end chose (`RunEnd::kept_serial`), so the run would never be sealed and its reader would
-/// read no row. Refused by name, never an empty answer.
+/// A run left to its section end on a pipeline that runs none: its wide emit was kept on the leader by an expression
+/// made after the end chose, so the run would never be sealed and its reader would read no row. Refused, never an
+/// empty answer.
 pub(crate) const WIDE_KEPT_LATE: &str = "a wide group emit kept on the leader after its row sort or top chose to take section ends (D3024 (b): a pool-unsafe call made past the end)";
 
 impl RunEnd {
-    /// D3024 (b): the run of a wide emit the leader keeps (table/emit_group.rs `kept_on_leader`): its pipeline runs site-less in
-    /// one call with no section end, so this end puts and seals the last run itself (`finish`), as a serial producer's, and
-    /// its residence is the descriptor's.
+    /// The run of a wide emit the leader keeps: its pipeline runs site-less in one call with no section end, so this
+    /// end puts and seals the last run itself (`finish`), and its residence is the descriptor's.
     pub(crate) fn kept_serial(&mut self, px: &Px<'_, '_>, k: usize, union_arm: bool) {
         let fin = px.gx.pipelines()[k].desc.finish;
         self.finishing = fin;
@@ -223,8 +216,8 @@ impl RunEnd {
         b.conv(ConvOp::IntToPtr, Type::Ptr, r)
     }
 
-    /// Whether the full run grew in place (`sort_grow`: its region started small and had room to double); a status below
-    /// zero leaves through `l_exit`.
+    /// Whether the full run grew in place (its region started small and had room to double); a status below zero
+    /// leaves through `l_exit`.
     fn grow(&self, b: &mut FunctionBuilder<'_>, env: &Env) -> Value {
         let run = self.run(b, env);
         let tbl = if self.shape.var() { self.shape.table(b) } else { b.conv(ConvOp::IntToPtr, Type::Ptr, env.zero) };
@@ -254,16 +247,15 @@ impl RunEnd {
         self.next_run(b, env, last, r);
     }
 
-    /// D1330: a var put's status `r` above zero is the run the next row goes to (`res::next_run`; a serial producer's last
-    /// put names none).
+    /// A var put's status `r` above zero is the run the next row goes to.
     pub(crate) fn next_run(&self, b: &mut FunctionBuilder<'_>, env: &Env, last: bool, r: Value) {
         if self.shape.var() && !last {
             res::next_run(b, env, self.w_run, r)
         }
     }
 
-    /// `open`; `top` (D3027 (b), a resident top's: its bound `n` and cut flags) opens through `res::open_top`, whose section
-    /// end cuts the run to `n` rows before it seals or puts.
+    /// `open`; `top` (a resident top's bound `n` and cut flags) opens through `res::open_top`, whose section end cuts
+    /// the run to `n` rows before it seals or puts.
     pub(crate) fn open_bounded(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, top: Option<(Value, i64)>) {
         let top = top.filter(|_| self.resident).map(|(n, flags)| (n, b.iconst(Type::I64, flags)));
         let h = match top {
@@ -313,23 +305,23 @@ impl EndMech for RunEnd {
         self.append(b, env, row, &mut |b, env, _| self.put(b, env, false))
     }
 
-    /// D3990: the append copies the row (its datums, var copies, key pairs) into the run.
+    /// The append copies the row (its datums, var copies, key pairs) into the run.
     fn copies_row(&self) -> bool {
         true
     }
 
-    /// A serial producer's last run (sealed in its region when nothing was put); a finishing pipeline's is its section end's.
+    /// A finishing pipeline's last run is its section end's.
     fn finish(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, _x: &Exits) {
         if !self.finishing {
             self.put(b, env, true);
         }
     }
 
-    /// RUNS-26: the run's row as the lowering laid it out (`Shape::row_bytes`: words, null bytes, key pairs; a var row's
-    /// fixed part), which the breaker cost reads for a Sort (program cost::breaker `record`, the planner's width its floor).
+    /// The run's row as the lowering laid it out, which the breaker cost reads for a Sort (program cost::breaker
+    /// `record`, the planner's width its floor).
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize, d: Pipeline) -> Pipeline {
-        // D3024 (b): a run finishing though the decomposer's descriptor is serial (a wide emit's) keeps its section end, which
-        // its emit's driving site runs; a wide emit kept on the leader after this end chose would run none (`WIDE_KEPT_LATE`)
+        // a run finishing though the decomposer's descriptor is serial (a wide emit's) keeps its section end, which
+        // its emit's driving site runs; a wide emit kept on the leader after this end chose would run none
         if self.finishing && !d.finish && d.driving_site < 0 && px.wide.contains(&k) {
             crate::refuse!(self.node, Reason::Shape { why: crate::admit::refusal::ShapeWhy(WIDE_KEPT_LATE) });
         }
@@ -338,9 +330,9 @@ impl EndMech for RunEnd {
 }
 
 impl RunEnd {
-    /// The row appended to the run: its datums, null bytes, images, var copies and key pairs, the `pad[2]` marks, `len`
-    /// bumped. `on_full` runs when the run has no room (a put; M3-TOPS: its cut), then the row is written again; it sees the
-    /// row's key pairs (D2432: whether the row continues the run's last prefix group).
+    /// The row appended to the run: its datums, null bytes, images, var copies and key pairs, the `pad[2]` marks,
+    /// `len` bumped. `on_full` runs when the run has no room (a put, a top's cut), then the row is written again; it
+    /// sees the row's key pairs.
     pub(crate) fn append<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, row: &RowVals, on_full: &mut dyn FnMut(&mut FunctionBuilder<'_>, &Env, &[[Value; 2]])) -> Carry<'e> {
         let s = &self.shape;
         let mcx = env.mcx;
@@ -379,11 +371,11 @@ impl RunEnd {
         } else {
             b.cond_br(full, (l_full, &[]), (l_store, &[]));
         }
-        // every retry passes the cancel check (D1028: an `on_full` that frees no room would spin); the row path takes none
+        // every retry passes the cancel check (an `on_full` that frees no room would spin); the row path takes none
         b.switch_to(l_full);
         crate::frame::cancel::check(b, env.ctx, env.l_cancel);
-        // a run whose region started small grows in place first (`sort_grow`) and the row is written again into it; any
-        // other run, or a refusal, runs `on_full` (a put, a cut) as before
+        // a run whose region started small grows in place first and the row is written again into it; any other run,
+        // or a refusal, runs `on_full`
         let l_on = b.create_block(&[]);
         let grew = self.grow(b, env);
         b.cond_br(grew, (l_try, &[]), (l_on, &[]));
@@ -432,43 +424,43 @@ struct Reader {
 /// The emit: `sort_begin` at the fresh call (its mode filed), then row `j` of the sorted rows per `sort_next`.
 pub(crate) struct RunEmit {
     shape: Shape,
-    /// D457: a reader whose pipeline ends in a breaker reads the run at its consumed index `k` (and the sort's slot's stream) through
-    /// the `_at` hosts, else its own region is the run; D1339 row B: an embedded inner, among its owner's regions (`Pipes::consumed_at`), `.2`.
+    /// A reader whose pipeline ends in a breaker reads the run at its consumed index `k` (and the sort's slot's
+    /// stream) through the `_at` hosts, else its own region is the run; an embedded inner, among its owner's regions
+    /// (`Pipes::consumed_at`), `.2`.
     at: Option<(u64, u64, bool)>,
     w_mode: i32,
     w_cursor: i32,
-    /// D463: the rows the emit sends (`sort_total`), so a window is exactly its rows (an end may take one whole)
+    /// The rows the emit sends (`sort_total`), so a window is exactly its rows (an end may take one whole)
     w_total: i32,
     reader: Once<Option<Reader>>,
-    /// D2004: the open's emit table slot, its address the reader's identity (`SortFinish` past the last window).
+    /// The open's emit table slot, its address the reader's identity (`SortFinish` past the last window).
     open_tbl: Once<Option<StackSlot>>,
-    /// D2004: the run is read by more than this pipeline (a grouping set's arms over one sort), so a merge this reader
-    /// left in flight is given up past its last window; a run read once makes no call.
+    /// The run is read by more than this pipeline (a grouping set's arms over one sort), so a merge this reader left
+    /// in flight is given up past its last window.
     shared: bool,
-    /// D3190: the outer of a co-split merge join (face/cosplit.rs): each claim reads its range of the run.
+    /// The outer of a co-split merge join (face/cosplit.rs): each claim reads its range of the run.
     cosplit: Option<crate::face::cosplit::At>,
-    /// D3336 (A1a, face/partfill.rs `rows_form`): a parted window's fill over the run's K-cut parts (its `cosplit` the
-    /// cut's range table): the frame word of the claim's window object, which its open files, and the window's object
-    /// table word.
+    /// A parted window's fill over the run's K-cut parts (its `cosplit` the cut's range table; face/partfill.rs
+    /// `rows_form`): the frame word of the claim's window object, which its open files, and the window's object table
+    /// word.
     cut: Option<(i32, u16)>,
-    /// D2316: the reader of an Incremental Sort held at its rows (inc_held.rs): its rows end at those PostgreSQL's batches
+    /// The reader of an Incremental Sort held at its rows (inc_held.rs): its rows end at those PostgreSQL's batches
     /// handed on, the held error raised past them.
     held: Option<crate::ops::sort::inc_held::Read>,
-    /// The run row's columns that are never NULL (`Gx::never_null`): their null bytes are not read.
+    /// The run row's columns that are never NULL: their null bytes are not read.
     never: u64,
     once: bool, // each row is read once, in order (once.rs)
 }
 
-/// D3190: the co-split's range table (its handle word's address), as the kernels' `sort_cosplit_*` read it.
+/// The co-split's range table (its handle word's address), as the kernels' `sort_cosplit_*` read it.
 fn cosplit_table(b: &mut FunctionBuilder<'_>, env: &Env, c: crate::face::cosplit::At) -> Value {
     b.load(Type::Ptr, env.params, c.h as i32 * 8)
 }
 
-/// D3336 (A1a, face/partfill.rs `rows_form`): the window object a K-cut fill's claim stores into, filed in frame word `obj`
-/// (the window's end reads it, ops/window/rows.rs `WinEnd`): a claim of one object `i` (the window's fill claims) over a
-/// cut run (the range table's mode not `COSPLIT_MODE_WHOLE`) takes object `i`'s handle (word `WINDOW_PARTS_AT + i` of the
-/// object table in param word `table`); any other claim 0, the window dealing the partitions in turn (uncut, claim 0 reads
-/// every row; the others read none).
+/// The window object a K-cut fill's claim stores into, filed in frame word `obj` (ops/window/rows.rs `WinEnd` reads
+/// it): a claim of one object `i` over a cut run (the range table's mode not `COSPLIT_MODE_WHOLE`) takes object `i`'s
+/// handle (word `WINDOW_PARTS_AT + i` of the object table in param word `table`); any other claim 0, the window
+/// dealing the partitions in turn (uncut, claim 0 reads every row).
 fn cut_object(b: &mut FunctionBuilder<'_>, env: &mut Env, c: crate::face::cosplit::At, obj: i32, table: u16) {
     use gravity_program::protos::{COSPLIT_MODE, COSPLIT_MODE_WHOLE, WINDOW_PARTS_AT, WINDOW_PARTS_COUNT};
     let lo = b.load(Type::I64, env.ctx, hdr::CLAIM_LO as i32);
@@ -503,16 +495,17 @@ fn make_emit<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech 
     }
     let (sd, cols) = sort_of(px, producer);
     let (shape, _) = crate::ops::sort::exact_feed::shape(px, producer, &sd.keys, Some(sd.tlist), cols); // its producer's shape
-    // INCSTREAM: an unbounded incremental sort under a LockRows a LIMIT stops, or a cursor's root, is read as it fills (inc_stream.rs)
+    // an unbounded incremental sort under a LockRows a LIMIT stops, or a cursor's root, is read as it fills
+    // (inc_stream.rs)
     let pre = if sd.presorted > 0 && shape.keys.len() == sd.keys.len() { (sd.presorted as usize).min(sd.keys.len()) } else { 0 };
     let shape = match crate::ops::sort::inc_stream::reader(px, k, producer, shape, pre) {
         Ok(src) => return crate::ops::sort::sort_raise::wrap_emit(px.gx, k, src),
         Err(shape) => shape,
     };
-    // D2316: a held Incremental Sort's reader reads on the leader, never co-split
+    // a held Incremental Sort's reader reads on the leader, never co-split
     let held = crate::ops::sort::inc_held::reader(px.gx, producer) == Some(k);
     let cosplit = if held { None } else { crate::face::cosplit::declare(px, k, producer, &shape) }; // D3190: a co-split merge join's outer
-    // D3336 (A1a): a parted window's fill reads its claim's K-cut part of the run as a co-split outer reads its range
+    // a parted window's fill reads its claim's K-cut part of the run as a co-split outer reads its range
     let rows = if held || cosplit.is_some() { None } else { crate::face::partfill::rows_form(px, k, producer, &shape) };
     let cut = rows.map(|(_, table)| (crate::face::partfill::object_word(px, k), table));
     let mut emit = RunEmit { cosplit: cosplit.or(rows.map(|(at, _)| at)), cut, never: px.gx.never_null(producer, cols), ..RunEmit::over(px, k, shape) };
@@ -523,7 +516,7 @@ fn make_emit<'g, 'p>(px: &mut Px<'g, 'p>, k: usize) -> PgBox<'g, dyn SourceMech 
     crate::ops::sort::sort_raise::wrap_emit(px.gx, k, mcx::pg_box_dyn!(px.mcx(), emit => dyn SourceMech + 'g)) // D1292: an empty producer's raise
 }
 
-/// `make_emit` over explicit keys (M3-MERGE): pipeline `k` reads the run of `keys` over `cols`.
+/// `make_emit` over explicit keys: pipeline `k` reads the run of `keys` over `cols`.
 pub(crate) fn make_emit_over<'g>(px: &mut Px<'g, '_>, k: usize, keys: &[SortKey], cols: &NodeList<'_>) -> PgBox<'g, dyn SourceMech + 'g> {
     let node = px.gx.pipelines()[k].node_id;
     let shape = Shape::plan(px, node, keys, None, cols);
@@ -531,13 +524,13 @@ pub(crate) fn make_emit_over<'g>(px: &mut Px<'g, '_>, k: usize, keys: &[SortKey]
 }
 
 impl RunEmit {
-    /// Pipeline `k`'s reader of a run of `shape` (M3-TOPS wraps it with its window).
+    /// Pipeline `k`'s reader of a run of `shape`.
     pub(crate) fn over(px: &mut Px<'_, '_>, k: usize, shape: Shape) -> RunEmit {
         let word = |px: &mut Px<'_, '_>, i: u8| px.frame_word(WordKey::Open { face: Face::Runs, k, j: u64::MAX, i }) as i32 * 8;
         let (w_mode, w_cursor, w_total) = (word(px, runs_word::READER_MODE), word(px, runs_word::READER_CURSOR), word(px, runs_word::READER_TOTAL));
         let p = &px.gx.pipelines()[k];
-        // a breaker end makes the pipeline's own region its slot's (driver open_pipeline): read the run where it is consumed;
-        // an embedded inner where its running call declares it (D2331: a join drain's own list, rerun/sets.rs `run_region`)
+        // a breaker end makes the pipeline's own region its slot's (driver open_pipeline): read the run where it is
+        // consumed; an embedded inner where its running call declares it (rerun/sets.rs `run_region`)
         let inner = k >= px.gx.pipelines().len();
         let at = match (breaker_of(&p.desc), &p.source) {
             (e, &Source::Breaker { slot }) if inner || e.is_some() => match if inner { crate::rerun::sets::run_region(px, k, slot) } else { px.gx.pipelines().consumed_at(k, slot) } {
@@ -556,16 +549,14 @@ impl RunEmit {
         RunEmit { shape, at, w_mode, w_cursor, w_total, reader: Once::new(None), open_tbl: Once::new(None), shared, cosplit: None, cut: None, held: None, never: 0, once: false }
     }
 
-    /// A pull-form merge's Sort arm (ops/append/merge_pull.rs through frame/iface/sort.rs `sort_cursor`): the run full sort
-    /// `producer` leaves in `slot`, read by another pipeline's code (the merge reader's) at that pipeline's consumed index
-    /// `i`; its mode, cursor and total words keyed by `words_k` (the arm the reader pulls, a graph pipeline), the shape
-    /// the producer's own emit reads (`make_emit`). It is `make_emit`'s Runs form only: a run that holds rows (form G's
-    /// emit is another kind) and no presorted prefix (no INCSTREAM reader), both checked here. No 42P22 wrap
-    /// (`sort_raise::wrap_emit`): that wrap answers an empty producer whose sort raised, and a Sort whose rows can raise
-    /// refuses at its producer's end where the root does not read its slot, so this run never reaches the reader unraised.
-    /// `shared: false` (no D2004 `SortFinish` past the last window): the merge reader is the run's one reader, and no
-    /// rerun set re-opens that reader over a run its producer did not remake (merge_admit.rs `merge_pull` refuses a reader
-    /// in an owner set, `rerun::sets::in_owner_set`); lifting that bar must revisit D2004's finish.
+    /// A pull-form merge's Sort arm (ops/append/merge_pull.rs): the run full sort `producer` leaves in `slot`, read by
+    /// the merge reader's code at that pipeline's consumed index `i`; its mode, cursor and total words keyed by
+    /// `words_k` (the arm the reader pulls), the shape the producer's own emit reads. Only a run that holds rows and
+    /// no presorted prefix, both checked here. No 42P22 wrap (`sort_raise::wrap_emit`), which answers an empty
+    /// producer whose sort raised: a Sort whose rows can raise refuses at its producer's end where the root does not
+    /// read its slot. `shared: false`: the merge reader is the run's one reader, and no rerun set re-opens it over a
+    /// run its producer did not remake (merge_admit.rs `merge_pull` refuses a reader in an owner set); lifting that
+    /// bar needs the `SortFinish` past the last window.
     pub(crate) fn over_at(px: &mut Px<'_, '_>, words_k: usize, producer: usize, slot: u8, i: usize) -> RunEmit {
         let node = px.gx.pipelines()[producer].node_id;
         if words_k >= px.gx.pipelines().len() {
@@ -584,19 +575,19 @@ impl RunEmit {
         RunEmit { shape, at: Some((i as u64, slot as u64, false)), w_mode, w_cursor, w_total, reader: Once::new(None), open_tbl: Once::new(None), shared: false, cosplit: None, cut: None, held: None, never: px.gx.never_null(producer, cols), once: false }
     }
 
-    /// INCSTREAM (inc_stream.rs): the reader's mode, cursor and total words.
+    /// The reader's mode, cursor and total words.
     pub(crate) fn words(&self) -> (i32, i32, i32) {
         (self.w_mode, self.w_cursor, self.w_total)
     }
 
-    /// `open`'s `sort_begin` (the mode and the total filed; a status below zero, else 0); `keep`: the call's resume word kept
-    /// around it (NEW-43: INCSTREAM's reader opens the merge mid-read, after its producer fell back to the breaker form).
+    /// `open`'s `sort_begin` (the mode and the total filed; a status below zero, else 0); `keep`: the call's resume
+    /// word kept around it (the incremental stream's reader opens the merge mid-read).
     fn begin(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, keep: bool) -> Value {
         let (tbl, slot) = self.shape.table_slot(b);
         self.open_tbl.set(Some(slot));
         let (h, at) = match (self.at, self.cosplit) {
             (None, _) => (res::host(b, "sort_begin", &[Type::Ptr, Type::Ptr], Type::I64, gravity_abi::host_words!(k::sort_begin(ctx, tbl))), mcx::pg_vec![in env.mcx]),
-            // D3190: a co-split claim's open (its part's merge of the put runs' slices, or `sort_begin_at`'s)
+            // a co-split claim's open (its part's merge of the put runs' slices, or `sort_begin_at`'s)
             (Some((i, ..)), Some(c)) => (res::host(b, "sort_cosplit_begin", &[Type::Ptr, Type::Ptr, Type::I64, Type::Ptr], Type::I64, gravity_abi::host_words!(se::sort_cosplit_begin(ctx, tbl, k, ctab))), mcx::pg_vec![in env.mcx; b.iconst(Type::I64, i as i64), cosplit_table(b, env, c)]),
             (Some((i, s, _)), None) => (res::host(b, "sort_begin_at", &[Type::Ptr, Type::Ptr, Type::I64, Type::I64], Type::I64, gravity_abi::host_words!(k::sort_begin_at(ctx, tbl, k, slot))), mcx::pg_vec![in env.mcx; b.iconst(Type::I64, i as i64), b.iconst(Type::I64, s as i64)]),
         };
@@ -621,8 +612,8 @@ impl RunEmit {
         b.select(bad, mode, st)
     }
 
-    /// NEW-43: the merge opened mid-read (`begin` with the call's resume word kept), then its first `n` rows read past
-    /// (`l_eof(status)` on a status below zero, or on a merge shorter than `n`: UNSUPPORTED).
+    /// The merge opened mid-read, then its first `n` rows read past (`l_eof(status)` on a status below zero, or on a
+    /// merge shorter than `n`: UNSUPPORTED).
     pub(crate) fn begin_past(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, n: Value, l_eof: Block) {
         let st = self.begin(b, env, true);
         let (l_bad, l_go) = (b.create_block(&[]), b.create_block(&[]));
@@ -666,8 +657,8 @@ impl RunEmit {
         b.switch_to(l_done);
     }
 
-    /// NEW-43: INCSTREAM's reader past the merge of its fallen-back stream's runs, the stream not ended: the merge given up,
-    /// the runs dropped and the region armed again as an empty run (kernels `SortStreamRearm`); `l_eof(status)` below zero.
+    /// The incremental stream's reader past the merge of its fallen-back stream's runs, the stream not ended: the
+    /// merge given up, the runs dropped and the region armed again as an empty run; `l_eof(status)` below zero.
     pub(crate) fn rearm(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, l_eof: Block) {
         let tbl = self.shape.table(b);
         let h = res::host(b, "sort_stream_rearm", &[Type::Ptr, Type::I64, Type::Ptr], Type::I64, gravity_kernels::contract::entry2::<gravity_kernels::ops::sort::entries::SortStreamRearm> as *const () as usize);
@@ -678,9 +669,9 @@ impl RunEmit {
         b.switch_to(l_ok);
     }
 
-    /// C1 part 2: an INCSTREAM cursor reader that handed on every closed row (`closed` of them) before it pulls again: the
-    /// run emptied when it holds no other row (kernels sort raw.rs `SortStreamRecycle`); twice the run's room in rows, plus
-    /// one when emptied (`l_eof(status)` below zero).
+    /// A stream's cursor reader that handed on every closed row (`closed` of them) before it pulls again: the run
+    /// emptied when it holds no other row; twice the run's room in rows, plus one when emptied (`l_eof(status)` below
+    /// zero).
     pub(crate) fn recycle(&self, b: &mut FunctionBuilder<'_>, env: &mut Env, closed: Value, l_eof: Block) -> Value {
         let tbl = self.shape.table(b);
         let h = res::host(b, "sort_stream_recycle", &[Type::Ptr, Type::I64, Type::Ptr, Type::I64], Type::I64, gravity_kernels::contract::entry3::<gravity_kernels::ops::sort::entries::SortStreamRecycle> as *const () as usize);
@@ -744,9 +735,9 @@ impl SourceMech for RunEmit {
         w.declare(OpenWord::open("sort total", Base::Words, self.w_total, Type::I64, 0));
     }
 
-    /// The fresh call: `sort_begin` (it reads `RESUME_NONE` as the fresh call, so the open mark is undone around it) files
-    /// the mode (0: nothing to send); a status below zero leaves. D3190: a co-split claim's cursor and total are its range
-    /// of the run (a whole-run claim's, all of it).
+    /// The fresh call: `sort_begin` (it reads `RESUME_NONE` as the fresh call, so the open mark is undone around it)
+    /// files the mode (0: nothing to send); a status below zero leaves. A co-split claim's cursor and total are its
+    /// range of the run.
     fn open(&self, b: &mut FunctionBuilder<'_>, env: &mut Env) -> Value {
         let st = self.begin(b, env, false);
         if let Some(h) = &self.held {
@@ -766,8 +757,8 @@ impl SourceMech for RunEmit {
         st
     }
 
-    /// D3190: a co-split outer's pipeline is wide, its driving site the outer producer's, nominal (no row is read through
-    /// it: the claims are the co-split's ranges).
+    /// A co-split outer's pipeline is wide, its driving site the outer producer's (no row is read through it: the
+    /// claims are the co-split's ranges).
     fn nominal_site(&self, _px: &Px<'_, '_>) -> Option<usize> {
         self.cosplit.map(|c| c.site)
     }
@@ -775,8 +766,8 @@ impl SourceMech for RunEmit {
     fn pipeline_desc(&self, px: &Px<'_, '_>, k: usize) -> Pipeline {
         let d = px.gx.pipelines()[k].desc;
         match self.cosplit {
-            // a call a pool thread cannot run keeps it on the leader, its one claim reading every part (D3336 (A1a): a K-cut
-            // fill's claims are the window's objects, exec answers them, its rows dealt)
+            // a call a pool thread cannot run keeps it on the leader, its one claim reading every part (a K-cut fill's
+            // claims are the window's objects, exec answers them, its rows dealt)
             Some(c) => {
                 let parallel = match crate::hir::hosted_serial(px, k) {
                     Some(reason) => gravity_program::Parallel::Ineligible { site: c.site as i16, reason },
@@ -795,7 +786,7 @@ impl SourceMech for RunEmit {
         if !self.shared {
             match &self.held {
                 None => b.cond_br(go, (l_win, &[]), (l_eof, &[env.zero])),
-                // D2316: past the rows PostgreSQL's batches handed on, a held fill's error (its next load's raising row)
+                // past the rows PostgreSQL's batches handed on, a held fill's error (its next load's raising row)
                 Some(h) => {
                     let l_end = b.create_block(&[]);
                     b.cond_br(go, (l_win, &[]), (l_end, &[]));
@@ -806,8 +797,8 @@ impl SourceMech for RunEmit {
             }
             return self.window(b, mode, cursor, total, l_win);
         }
-        // D2004: past the last window a merge this reader laid and left in flight is given up (`SortFinish`): an end that
-        // takes each window whole (a count-only fold) never pulls a row, and the run's next reader met the merge in flight
+        // past the last window a merge this reader left in flight is given up: an end that takes each window whole (a
+        // count-only fold) never pulls a row, and the run's next reader would meet the merge in flight
         let (l_out, l_fin) = (b.create_block(&[]), b.create_block(&[]));
         b.cond_br(go, (l_win, &[]), (l_out, &[]));
         b.switch_to(l_out);
@@ -830,7 +821,7 @@ impl SourceMech for RunEmit {
     /// Row `j`: `sort_next`'s row (null at the end, below zero a status), each column's datum word and null byte.
     fn row<'e>(&self, b: &mut FunctionBuilder<'_>, env: &mut Env<'e, '_>, _win: &Win, j: Value, carry: Carry<'e>, next: Value) -> RowVals<'e> {
         let p = crate::face::runs::RunReader::fetch(self, b, env, j);
-        // D463: the end leaves through the carry exits (the end's accumulators stored), never `l_eof` (past the window's end)
+        // the end leaves through the carry exits (the end's accumulators stored), never `l_eof`
         let pi = b.conv(ConvOp::PtrToInt, Type::I64, p);
         let [l_row, l_end, l_bad, l_eod] = [(); 4].map(|_| b.create_block(&[]));
         let (has, bad) = (b.icmp(IntCond::Sgt, pi, env.zero), b.icmp(IntCond::Slt, pi, env.zero));
