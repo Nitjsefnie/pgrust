@@ -654,7 +654,11 @@ version = "0.1.0"
 dependencies = [
  "datum",
  "detoast_seams",
+ "elog_seams",
+ "guc_tables",
+ "init_small",
  "mcx",
+ "pgsync",
  "types_core",
  "types_error",
  "types_tuple",
