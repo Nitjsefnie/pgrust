@@ -1389,6 +1389,7 @@ gravity/exec/src/inputs/knobs/grant.rs	RUNNING	non-session
 gravity/exec/src/inputs/knobs/grant.rs	SLOTS	non-session
 gravity/exec/src/inputs/knobs/lowerer.rs	EXPLAIN	non-session
 gravity/exec/src/inputs/knobs/lowerer.rs	INSTRUMENT	non-session
+gravity/exec/src/inputs/knobs/lowerer.rs	LOWERINGS	non-session
 gravity/exec/src/inputs/knobs/lowerer.rs	NESTED	non-session
 gravity/exec/src/inputs/knobs/lowerer.rs	PUBLISH	non-session
 gravity/exec/src/inputs/knobs/lowerer.rs	RELSET	non-session

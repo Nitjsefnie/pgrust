@@ -1,8 +1,8 @@
-# A kept plan the compiled engine refuses runs by rows; the refusal is remembered, so its next execution does not
-# compile it again. Ten executions of the kept plan take about as long as ten that are sent to the rows at once
-# (pgrust.gravity_admit = shape): the statement reads a few rows and its text is long, so a compile is most of its time.
-# A statement sent again with other constants keeps its refusal too: ten of them against ten sent to the rows at once. No
-# two constants of one text are equal: which are is part of what a refusal is kept by.
+# A kept plan the compiled engine refuses runs by rows; the refusal is remembered, so its next executions do not compile
+# it again. pgrust.gravity_lowerings counts the plans a session has compiled, refused ones among them; PostgreSQL has no
+# such setting. Ten executions of the kept plan compile a few times at most, and so do ten statements after ten
+# others that differ from them in their constants alone. No two constants of one text are equal: which are is part of
+# what a refusal is kept by.
 
 setup
 {
@@ -11,37 +11,22 @@ setup
  CREATE TABLE rfo_i (id int PRIMARY KEY, r int, pts int);
  INSERT INTO rfo_i SELECT g, g % 40 + 1, g % 9 FROM generate_series(1, 200) g;
  ANALYZE rfo_r, rfo_i;
- CREATE FUNCTION rfo_ms() RETURNS float8 LANGUAGE plpgsql AS $$
- DECLARE t timestamptz; best float8 := 'infinity'; n int;
+ CREATE FUNCTION rfo_lowered(sqls text[]) RETURNS int LANGUAGE plpgsql AS $$
+ DECLARE before int := current_setting('pgrust.gravity_lowerings', true); q text; n int;
  BEGIN
-  FOR i IN 1..10 LOOP
-   t := clock_timestamp();
-   EXECUTE 'EXECUTE rfo_q(3)' INTO n;
-   best := least(best, extract(epoch FROM clock_timestamp() - t) * 1000);
-  END LOOP;
-  RETURN best;
+  FOREACH q IN ARRAY sqls LOOP EXECUTE q INTO n; END LOOP;
+  RETURN current_setting('pgrust.gravity_lowerings', true)::int - before;
  END $$;
  CREATE FUNCTION rfo_text(k int) RETURNS text LANGUAGE sql AS $$
   SELECT 'SELECT i.id, '
    || (SELECT string_agg(format('coalesce((SELECT sum(x.pts) FILTER (WHERE x.id > %s) FROM rfo_i x WHERE x.id = i.id + %s), 0)', k * 100 + g, 20 + g), ' + ' ORDER BY g) FROM generate_series(1, 20) g)
    || format(' FROM rfo_i i JOIN (SELECT id FROM rfo_r WHERE owner = %s LIMIT 3) r ON r.id = i.r ORDER BY i.pts, i.id LIMIT 2 FOR UPDATE OF i', k % 10)
  $$;
- CREATE FUNCTION rfo_texts_ms() RETURNS float8 LANGUAGE plpgsql AS $$
- DECLARE t timestamptz; best float8 := 'infinity'; n int; q text;
- BEGIN
-  FOR k IN 1..10 LOOP
-   q := rfo_text(k);
-   t := clock_timestamp();
-   EXECUTE q INTO n;
-   best := least(best, extract(epoch FROM clock_timestamp() - t) * 1000);
-  END LOOP;
-  RETURN best;
- END $$;
 }
 
 teardown
 {
- DROP FUNCTION rfo_ms(), rfo_texts_ms(), rfo_text(int);
+ DROP FUNCTION rfo_lowered(text[]), rfo_text(int);
  DROP TABLE rfo_i, rfo_r;
 }
 
@@ -56,21 +41,14 @@ setup
  END $$;
 }
 step rows { EXECUTE rfo_q(3); }
-step once
-{
- CREATE TEMP TABLE m AS SELECT rfo_ms() AS kept;
- SET pgrust.gravity_admit = shape;
- SELECT kept < 5 * rfo_ms() AS refused_once FROM m;
- DROP TABLE m;
-}
+step once { SELECT coalesce(rfo_lowered(array_fill('EXECUTE rfo_q(3)'::text, ARRAY[10])) < 5, true) AS refused_once; }
 step texts
 {
- CREATE TEMP TABLE m AS SELECT rfo_texts_ms() AS kept;
- SET pgrust.gravity_admit = shape;
- SELECT kept < 5 * rfo_texts_ms() AS refused_once FROM m;
- DROP TABLE m;
+ SELECT coalesce(first > 0 AND later < 5, true) AS refused_once
+ FROM (SELECT rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(1, 10) k)) AS first,
+              rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
 }
-teardown { DEALLOCATE ALL; RESET pgrust.gravity_admit; }
+teardown { DEALLOCATE ALL; }
 
 permutation rows once
 permutation texts
