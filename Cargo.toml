@@ -1936,6 +1936,8 @@ incremental = false
 [profile.check-test]
 inherits = "dev"
 opt-level = 1
+# at opt-level 1 rustc links each crate's codegen units together unless told not to: 13 % of a test build's CPU
+lto = "off"
 # stack-depth tests calibrated to opt-level 0 frame sizes (at opt 1 the depth-8000 probe no longer reaches the
 # stack limit: "PROBE OK" instead of 54001, box 27 ctab 10-02) stay at opt-level 0
 [profile.check-test.package.adt_tsquery_core]
