@@ -3660,8 +3660,8 @@
     11819
   ],
   "crates/backend/access/transam/transam_xlog/src/flushpipe.rs": [
-    5658,
-    22358
+    5597,
+    22343
   ],
   "crates/backend/access/transam/transam_xlog/src/guc_vars.rs": [
     775,
@@ -5312,8 +5312,8 @@
     19139
   ],
   "crates/backend/postmaster/postmaster/src/supervisor.rs": [
-    8014,
-    30251
+    7924,
+    30307
   ],
   "crates/backend/postmaster/postmaster/src/tests.rs": [
     7218,
@@ -10756,8 +10756,8 @@
     27866
   ],
   "crates/gravity/driver/src/mem/grant.rs": [
-    81026,
-    178660
+    80702,
+    178134
   ],
   "crates/gravity/driver/src/mem/grant/one_sort.rs": [
     271,
@@ -11652,8 +11652,8 @@
     7018
   ],
   "crates/gravity/exec/src/inputs/knobs/grant.rs": [
-    29384,
-    77237
+    29379,
+    77558
   ],
   "crates/gravity/exec/src/inputs/knobs/lowerer.rs": [
     1774,
@@ -12311,13 +12311,9 @@
     812,
     2285
   ],
-  "crates/gravity/exec/tests/entry_routes_every_handle_seam.rs": [
-    668,
-    2119
-  ],
   "crates/gravity/exec/tests/gravity_exec_suite.rs": [
-    1183,
-    2696
+    1164,
+    2657
   ],
   "crates/gravity/exec/tests/hashjoin_d262_spill_steps.rs": [
     621,
@@ -14508,8 +14504,8 @@
     5997
   ],
   "crates/gravity/lint/rules/a1_keyhash.py": [
-    951,
-    3951
+    948,
+    3948
   ],
   "crates/gravity/lint/rules/attrs.py": [
     1060,
@@ -17858,10 +17854,6 @@
   "crates/gravity/lowerv4/tests/lower_insns_guard.rs": [
     6930,
     10183
-  ],
-  "crates/gravity/lowerv4/tests/m0_keyhash_only.rs": [
-    2463,
-    9184
   ],
   "crates/gravity/lowerv4/tests/material_d1108_quiet.rs": [
     1043,
