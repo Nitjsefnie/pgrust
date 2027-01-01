@@ -293,6 +293,29 @@ fn is_pref(i: u32, pref: Pref) -> bool {
     }
 }
 
+/// The first superpage of `i..end` that is as `pref` asks; `end` for none.
+fn next_pref(i: u32, end: u32, pref: Pref) -> u32 {
+    let maps = match pref {
+        Pref::Warm => 1..3,
+        Pref::Cold => 0..1,
+        Pref::Any => 0..3,
+    };
+    next_bit(i, end, |wi| maps.clone().fold(0, |w, b| w | bitmap(b)[wi].load(Relaxed)))
+}
+
+/// The first bit of `i..end` set in a map of 64-bit words; `end` for none.
+fn next_bit(i: u32, end: u32, word: impl Fn(usize) -> u64) -> u32 {
+    let mut mask = u64::MAX << (i % 64);
+    for wi in i as usize / 64..(end as usize).div_ceil(64) {
+        let w = word(wi) & mask;
+        if w != 0 {
+            return (wi as u32 * 64 + w.trailing_zeros()).min(end);
+        }
+        mask = u64::MAX;
+    }
+    end
+}
+
 /// Take `n` contiguous free superpages in chunk `chunk` (pool spans); the chunk's spin bit is held meanwhile.
 pub(crate) fn free_contig(chunk: u32, n: u32, pref: Pref) -> Option<Taken> {
     let per = per_chunk();
@@ -305,6 +328,10 @@ pub(crate) fn free_contig(chunk: u32, n: u32, pref: Pref) -> Option<Taken> {
     let mut got = None;
     let mut i = 0;
     'scan: while i + n <= per {
+        i = next_pref(base + i, base + per, pref) - base;
+        if i + n > per {
+            break;
+        }
         let mut j = 0;
         while j < n {
             if !is_pref(base + i + j, pref) {
@@ -372,4 +399,20 @@ pub(crate) fn take_after(first: u32, have: u32, n: u32) -> Option<u32> {
 
 pub(crate) fn chunks() -> u32 {
     zones().chunks
+}
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use super::next_bit;
+
+    #[test]
+    fn the_next_bit_is_the_first_one_of_the_range() {
+        let map = [1 << 5 | 1 << 63, 0, 1 | 1 << 40, 0];
+        let on = |i: u32| map[i as usize / 64] >> (i % 64) & 1 != 0;
+        for end in 0..=256 {
+            for i in 0..=end {
+                assert_eq!(next_bit(i, end, |w| map[w]), (i..end).find(|&i| on(i)).unwrap_or(end), "{i}..{end}");
+            }
+        }
+    }
 }
