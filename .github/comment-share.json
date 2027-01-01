@@ -4196,8 +4196,8 @@
     1424
   ],
   "crates/backend/commands/trigger/src/exec.rs": [
-    5396,
-    23700
+    5115,
+    22907
   ],
   "crates/backend/commands/trigger/src/instr.rs": [
     3351,
@@ -11796,8 +11796,8 @@
     7955
   ],
   "crates/gravity/exec/src/ops/material/raw.rs": [
-    9088,
-    25105
+    6070,
+    17115
   ],
   "crates/gravity/exec/src/ops/memoize/mod.rs": [
     72,
