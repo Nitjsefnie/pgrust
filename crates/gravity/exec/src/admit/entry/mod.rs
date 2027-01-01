@@ -4,6 +4,7 @@ mod getters;
 use getters::*;
 pub mod complete;
 pub mod current_of;
+mod cursor;
 mod explain;
 pub mod instrument;
 pub mod keyed;
@@ -106,7 +107,7 @@ pub fn init_seams() {
     es::cursor_capture_current::set(instrument::cursor_capture_current);
     es::with_hook_qd::set(with_hook_qd);
     es::cursor_plan_rereads::set(|p| gravity_lowerv4::effects::rereads::rereads(p, &gravity_expr::PgCatalog, &|rel| lsyscache::get_rel_relam(rel).is_ok_and(|am| am == current_of::HEAP_TABLE_AM_OID)));
-    let _ = PREV.set(Prev { exec_current_of: es::exec_current_of::wrap(exec_current_of), cursor_plan_rewind_replays: es::cursor_plan_rewind_replays::wrap(cursor_plan_rewind_replays) });
+    let _ = PREV.set(Prev { exec_current_of: es::exec_current_of::wrap(cursor::exec_current_of), cursor_plan_rewind_replays: es::cursor_plan_rewind_replays::wrap(cursor_plan_rewind_replays) });
 }
 
 /// The entry's handles have a zero low word (execmain's registry carried `idx + 1` there): `(gen << 52) | ((idx + 1) << 32)`.
@@ -1105,6 +1106,16 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                 taken = memo?;
             }
         }
+        // a refusal kept for the plan is found before the plan is copied
+        let held = |b: &mut crate::Backend, qd: &QueryDesc| match counting || zoning || plan_order {
+            true => None,
+            false => crate::admit::refused::kept(b, crate::runner::entry_key_as(cplan, orig, identity), orig, params).filter(|_| rows::may(qd, eflags)),
+        };
+        if identity && ident.is_none() && taken.is_none() {
+            if let Ok(Some(Some(why))) = crate::admit::reentry::enter(Some(crate::admit::reentry::built), None, false, |b, _| held(b, qd)) {
+                return Err(crate::runner::refused(&why));
+            }
+        }
         // D3865 L5: a kept-road identity start's copy: the memo's admission's own (`keyed::take` checked it holds one), else
         // made now
         if identity && ident.is_none() {
@@ -1124,6 +1135,14 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
         let (t_admit, mut memo) = (analyze.then(gravity_driver::entry::record::now_ns), false);
         // an EXPLAIN ANALYZE admits the instrumented program; one its lowering refuses runs the plain
         // program, its nodes below the root not counted
+        let keep = |b: &mut crate::Backend, r: &PgResult<Option<crate::Admitted>>| {
+            let key = crate::runner::entry_key_as(cplan, orig, identity);
+            match r {
+                Ok(Some(_)) => {}
+                Ok(None) => crate::admit::refused::keep(b, key, orig, &crate::runner::last_refusal_line()),
+                Err(e) => crate::runner::refusal_of(e).into_iter().for_each(|why| crate::admit::refused::keep(b, key, orig, why)),
+            }
+        };
         let mut admit = |inst: bool| {
             let _mark = Instrumenting::mark(inst);
             crate::admit::reentry::enter(Some(crate::admit::reentry::built), None, false, |b, depth| -> PgResult<Result<(Box<crate::Admitted>, Option<gravity_program::PlanKey>), String>> {
@@ -1138,6 +1157,9 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                 // the identity copy is never filed or taken under the statement's plan key, nor is the plan-order program;
                 // D3865 L5, D4451: an identity admission is filed under the plan's identity key
                 if ident.is_some() || plan_order {
+                    if let Some(why) = held(b, qd) {
+                        return Ok(Err(why));
+                    }
                     let key = match identity && ident_memo && !inst {
                         true => crate::runner::entry_key_as(cplan, orig, true),
                         false => None,
@@ -1148,6 +1170,9 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                         false => crate::admit::unfiled(|| crate::runner::admit_unkeyed(b, pstmt, params, completion, false)),
                     };
                     stack_met(stack0, got.as_ref().is_ok_and(|a| a.is_some()))?;
+                    if !inst && !plan_order {
+                        keep(b, &got);
+                    }
                     return Ok(got?.map(|a| (Box::new(a), key)).ok_or_else(crate::runner::last_refusal_line)); // alloc: Program
                 }
                 // the plan memo holds the plain program: the instrumented admission neither takes nor files it
@@ -1156,6 +1181,9 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                         memo = true;
                         return Ok(Ok((a, Some(key))));
                     }
+                }
+                if let Some(why) = held(b, qd) {
+                    return Ok(Err(why));
                 }
                 // D2908: the refusal this plan met at an earlier execution is the statement's error again, without a second
                 // lowering
@@ -1171,6 +1199,9 @@ fn start_once(h: QueryDescHandle, eflags: i32) -> PgResult<()> {
                     crate::admit::unfiled(|| crate::runner::admit_unkeyed(b, pstmt, params, completion, false))
                 };
                 stack_met(stack0, admitted.as_ref().is_ok_and(|a| a.is_some()))?;
+                if !counting && !zoning && !inst {
+                    keep(b, &admitted);
+                }
                 if let Err(e) = &admitted {
                     // the memo's refusals are the plain program's: an instrumented lowering's refusal is not remembered
                     if let Some(why) = crate::runner::refusal_of(e).filter(|_| !counting && !zoning && !inst) {
@@ -1775,57 +1806,6 @@ fn free_ours(h: QueryDescHandle) {
     }
     snapmgr::UnregisterSnapshot(qd.snapshot.take().as_ref());
     snapmgr::UnregisterSnapshot(qd.crosscheck.take().as_ref());
-}
-
-/// `WHERE CURRENT OF`: execCurrentOf resolves the cursor's portal; a portal the entry serves answers here (its identity
-/// copy's row, its lock host's row), one with no desc keeps execCurrentOf's own errors (a cursor held from a previous
-/// transaction, not positioned on a row).
-fn exec_current_of(cursor_name: Option<&str>, cursor_param: i32, table_oid: types_core::Oid, table_name: &str) -> PgResult<Option<types_tuple::ItemPointerData>> {
-    let Some(portal) = cursor_name.and_then(|n| portalmem::GetPortalByName(Some(n))) else {
-        return (prev().exec_current_of)(cursor_name, cursor_param, table_oid, table_name);
-    };
-    let h = portal.borrow().queryDesc;
-    if h.is_null() {
-        // D3580: a named protocol portal the runner serves has no desc; its run answers (runner `portal_current_of`)
-        let token = portal.borrow().gravity;
-        if token != 0 {
-            return crate::runner::portal_current_of(&portal, token, cursor_name.unwrap_or(""), table_oid, table_name);
-        }
-        return (prev().exec_current_of)(cursor_name, cursor_param, table_oid, table_name);
-    }
-    if !is_ours(h) {
-        return Err(foreign_error(h));
-    }
-    // D2798: the cursor's own run evaluates the code that asks (the run holds the desc): a served run answers from the row
-    // it published before that row's quals and projection (an identity copy), or its lock host's last lock (row marks)
-    let name = cursor_name.unwrap_or("");
-    let now = running(h, |qd| match (&qd.state, qd.serve.as_ref()) {
-        (State::Serving, Some(sv)) if !qd.plannedstmt().rowMarks.is_nil() => current_of::current_rowmark(&portal, qd.plannedstmt(), qd.unpruned.as_deref(), sv.run.locked(table_oid), name, table_oid, table_name),
-        (_, Some(sv)) if qd.ident.is_some() => current_of::current_running(&portal, qd.plannedstmt(), sv.published(), name, table_oid, table_name),
-        _ if current_of::no_scan_of(qd.plannedstmt(), table_oid) || materialized(&portal, qd.plannedstmt()) => Err(current_of::not_simply_updatable(name, table_name)),
-        _ => Err(current_of::unsupported(name)),
-    });
-    if let Some(r) = now {
-        return r;
-    }
-    // C5b: a served portal with row marks: execCurrentOf's es_rowmarks arm over its lock host's curCtid
-    let marked = with_desc(h, |qd| match (&qd.state, qd.serve.as_ref()) {
-        (State::Serving, Some(sv)) if !qd.plannedstmt().rowMarks.is_nil() => Some(current_of::current_rowmark(&portal, qd.plannedstmt(), qd.unpruned.as_deref(), sv.run.locked(table_oid), cursor_name.unwrap_or(""), table_oid, table_name)),
-        _ => rows::current(&portal, qd, name, table_oid, table_name),
-    });
-    if let Some(r) = marked {
-        return r;
-    }
-    let ident = with_desc(h, |qd| qd.ident.is_some().then(|| (qd.plannedstmt(), qd.serve.as_ref().and_then(|s| s.last_tid))));
-    if let Some((pstmt, last)) = ident {
-        return current_of::current(&portal, pstmt, last, cursor_name.unwrap_or(""), table_oid, table_name);
-    }
-    // execCurrentOf's no-FOR UPDATE arm: a plan with no reachable scan of the table is PG's error, and so is a scroll
-    // cursor's plan PG tops with Material (D3719)
-    if with_desc(h, |qd| current_of::no_scan_of(qd.plannedstmt(), table_oid) || materialized(&portal, qd.plannedstmt())) {
-        return Err(current_of::not_simply_updatable(cursor_name.unwrap_or(""), table_name));
-    }
-    Err(current_of::unsupported(cursor_name.unwrap_or("")))
 }
 
 /// The getters' routing: every query desc is the entry's (`foreign` for any other handle).

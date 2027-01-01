@@ -13,7 +13,7 @@ pub(super) fn falls(qd: &QueryDesc, eflags: i32, e: &types_error::PgError) -> bo
     crate::runner::refusal_of(e).is_some() && may(qd, eflags)
 }
 
-fn may(qd: &QueryDesc, eflags: i32) -> bool {
+pub(super) fn may(qd: &QueryDesc, eflags: i32) -> bool {
     refusal(
         qd.plannedstmt().commandType,
         eflags,
@@ -125,14 +125,6 @@ pub(super) fn instead(
     }
     start(qd, eflags)?;
     run(qd, direction, count, dest)
-}
-
-/// An admission's answer, a refusal read as none where `rows`.
-pub fn admitted<T>(rows: bool, r: PgResult<Option<T>>) -> PgResult<Option<T>> {
-    match r {
-        Err(e) if rows && crate::runner::refusal_of(&e).is_some() => Ok(None),
-        r => r,
-    }
 }
 
 /// The served run's error `e`: a refusal met before a row went out runs the statement by rows, from its start, if

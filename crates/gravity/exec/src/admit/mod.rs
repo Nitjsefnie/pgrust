@@ -141,6 +141,7 @@ mod raw;
 pub mod reentry;
 mod site_tpl;
 pub use site_tpl::{GranuleTpl, SiteTpl};
+pub mod refused;
 pub mod regen;
 pub mod removed;
 pub mod row_types;
@@ -2526,7 +2527,7 @@ pub fn graph(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'st
     let mut pins = gravity_expr::catalog::DomainPins::default();
     // D2834: the slots a PL list leaves to evaluation time are fetched where the program evaluates them (the key's salt
     // reads them: such a program is filed apart)
-    let deferred = if bare { Vec::new() } else { deferred_ids(params) }; // alloc: Program
+    let deferred = if bare { Vec::new() } else { refused::deferred_ids(params) }; // alloc: Program
     // D3585: an Append's runs of twin heap scans read as relation sets (`pgrust.gravity_relset`); an instrumented or a
     // publishing lowering keeps every arm (each arm's node counts its own rows)
     let relsets = crate::inputs::knobs::lowerer::relset_on() && !is_instrumented() && !is_publishing();
@@ -2578,6 +2579,9 @@ pub fn graph(b: &mut Backend, mcx: Mcx<'static>, pstmt: &'static PlannedStmt<'st
         if !folded.contains(&f) {
             folded.push(f); // alloc: Program
         }
+    }
+    if matches!(r, Ok(Err(_))) {
+        b.refused_read = Some(refused::Read { folded: folded.as_slice().into(), octaves: gp.octaves.clone(), deferred: deferred.as_slice().into() }); // alloc: Cold
     }
     let r = r.map(|r| {
         r.map(|t| {
@@ -2635,21 +2639,6 @@ pub fn stack_met(before: u64, served: bool) -> PgResult<()> {
     Ok(())
 }
 
-/// D2834: the extern parameters `params` leaves to evaluation time, 1-based ids: a PL list's referenced slots that are no
-/// plan constant (`PARAM_FLAG_CONST` clear: a slot the list was built without, or one whose type is no longer the plan's;
-/// types_portal `defers_to_evaluation`). None for any other list.
-pub fn deferred_ids(params: ParamListHandle) -> Vec<i32> {
-    if params.is_null() || !types_portal::params::defers_to_evaluation(params) {
-        return Vec::new(); // alloc: Program
-    }
-    types_portal::params::with(params, |ps| ps.iter().enumerate().filter(|(_, p)| p.pflags & types_portal::params::PARAM_FLAG_CONST == 0).map(|(i, _)| i as i32 + 1).collect()) // alloc: Program
-}
-
-/// `deferred_ids(params)` all in `held`, without collecting them (a revival asks it per nested call).
-fn deferred_held(params: ParamListHandle, held: &[i32]) -> bool {
-    types_portal::params::with(params, |ps| ps.iter().enumerate().filter(|(_, p)| p.pflags & types_portal::params::PARAM_FLAG_CONST == 0).all(|(i, _)| held.contains(&(i as i32 + 1))))
-}
-
 /// D3005: this execution's non-NULL int2 / int4 / int8 extern parameters, `(paramid, value)` (1-based ids, as `Param`
 /// reads them); D3019: and each text / varchar / bpchar one's LIKE-pattern fact (`gravity_decompose::admit::QUIET_FACT`,
 /// + 1 when quiet; a NULL one is not). None without a list or under a list whose slots wait for evaluation (the
@@ -2690,7 +2679,7 @@ pub fn extern_ints(params: ParamListHandle) -> Vec<(i32, i64)> {
 pub fn folded_hold(a: &Admitted, params: ParamListHandle) -> bool {
     let Some(g) = a.graph.as_ref() else { return !types_portal::params::defers_to_evaluation(params) };
     // D2834: every slot this execution leaves to evaluation time is one the program fetches where it evaluates it
-    if types_portal::params::defers_to_evaluation(params) && !deferred_held(params, &g.deferred) {
+    if types_portal::params::defers_to_evaluation(params) && !refused::deferred_held(params, &g.deferred) {
         return false;
     }
     if !g.folded.is_empty() {
