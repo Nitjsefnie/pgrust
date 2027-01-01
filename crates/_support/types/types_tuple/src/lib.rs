@@ -8,6 +8,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod columns;
+mod datum_typmod;
 pub mod getattr;
 pub mod htup;
 pub mod itemptr;

@@ -71,7 +71,7 @@ fn versioned_rows() {
         );
         (
             at,
-            td.typmod() as u32,
+            td.raw_typmod() as u32,
             td.t_infomask & (HEAP_XMAX_COMMITTED | HEAP_XMAX_INVALID),
         )
     };
@@ -86,6 +86,8 @@ fn versioned_rows() {
     assert_eq!(row_version(&two), v1);
     let t = form(&two);
     assert_eq!(stamp(&t), ((3, 0xfffc), 0xffff_fff0, versioned));
+    // readers compare it with a descriptor's: a worker of a parallel plan cannot look the type up again
+    assert_eq!(t.as_tuple().t_data().typmod(), two.tdtypmod);
     assert!(ok(&t, &two) && ok(&unversioned, &two));
 
     // a column added has a version of its own; what was formed before it is read

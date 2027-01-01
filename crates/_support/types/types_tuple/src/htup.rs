@@ -280,16 +280,6 @@ impl HeapTupleHeaderData {
     }
 
     #[inline]
-    pub fn typmod(&self) -> i32 {
-        unsafe { self.t_choice.t_datum.datum_typmod }
-    }
-
-    #[inline]
-    pub fn set_typmod(&mut self, typmod: i32) {
-        self.t_choice.t_datum.datum_typmod = typmod;
-    }
-
-    #[inline]
     pub fn is_hot_updated(&self) -> bool {
         (self.t_infomask2 & HEAP_HOT_UPDATED) != 0
             && (self.t_infomask & HEAP_XMAX_INVALID) == 0

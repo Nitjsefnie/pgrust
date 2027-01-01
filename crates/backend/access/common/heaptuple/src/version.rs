@@ -93,7 +93,8 @@ pub(crate) fn version(td: &HeapTupleHeaderData) -> Option<u64> {
     (ItemPointerGetOffsetNumberNoCheck(&td.t_ctid) == VERSIONED
         && td.t_infomask & IS_DATUM == IS_DATUM)
         .then(|| {
-            (ItemPointerGetBlockNumberNoCheck(&td.t_ctid) as u64) << 32 | td.typmod() as u32 as u64
+            (ItemPointerGetBlockNumberNoCheck(&td.t_ctid) as u64) << 32
+                | td.raw_typmod() as u32 as u64
         })
 }
 
