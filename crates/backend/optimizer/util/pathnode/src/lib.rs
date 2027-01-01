@@ -3969,7 +3969,7 @@ pub fn create_nestloop_path<'mcx>(
     required_outer: &Relids<'mcx>,
     semifactors: Option<SemiAntiJoinFactors>,
 ) -> PgResult<PathId> {
-    use types_pathnodes::relids::{relids_copy, relids_is_empty, relids_is_member, relids_overlap};
+    use types_pathnodes::relids::{relids_is_empty, relids_is_member, relids_overlap};
     let mcx = run.mcx;
 
     // Clauses already enforced inside the parameterized inner path (matched by
@@ -3977,16 +3977,10 @@ pub fn create_nestloop_path<'mcx>(
     // list feeds this path's size and cost estimates.
     let mut restrict_vec: PgVec<'mcx, RinfoId> = PgVec::new_in(mcx);
     restrict_vec.extend(restrict_clauses.iter().copied());
-    let inner_req_outer = relids_copy(mcx, path_req_outer(run.root.path(inner_path).base()));
-    let outerrelids = {
-        let r = run.root.path(outer_path).base().parent;
-        if relids_is_empty(&run.root.rel(r).top_parent_relids) {
-            relids_copy(mcx, &run.root.rel(r).relids)
-        } else {
-            relids_copy(mcx, &run.root.rel(r).top_parent_relids)
-        }
-    };
-    if relids_overlap(&inner_req_outer, &outerrelids) {
+    let outer_rel = run.root.rel(run.root.path(outer_path).base().parent);
+    let outerrelids =
+        if relids_is_empty(&outer_rel.top_parent_relids) { &outer_rel.relids } else { &outer_rel.top_parent_relids };
+    if relids_overlap(path_req_outer(run.root.path(inner_path).base()), outerrelids) {
         let enforced_serials = get_param_path_clause_serials(run, inner_path);
         let mut jclauses: PgVec<'mcx, RinfoId> = PgVec::new_in(mcx);
         for &rid in restrict_vec.iter() {

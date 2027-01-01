@@ -167,23 +167,17 @@ fn compute_semi_anti_join_factors<'mcx>(
 ) -> PgResult<SemiAntiJoinFactors> {
     use types_pathnodes::{JOIN_ANTI, JOIN_SEMI};
     let mcx = run.mcx;
-    let joinquals: PgVec<'mcx, RinfoId> = if is_outer_join(jointype) {
-        let joinrelids = crate::relnode::relids_copy(mcx, &run.root.rel(joinrel).relids);
-        let mut v = PgVec::new_in(mcx);
-        for &rid in restrictlist {
-            if !crate::joinrels::rinfo_is_pushed_down(run, rid, &joinrelids) {
-                v.push(rid);
-            }
-        }
-        v
+    let mut own: PgVec<'mcx, RinfoId> = PgVec::new_in(mcx);
+    let joinquals: &[RinfoId] = if is_outer_join(jointype) {
+        let joinrelids = &run.root.rel(joinrel).relids;
+        own.extend(restrictlist.iter().copied().filter(|&rid| !crate::joinrels::rinfo_is_pushed_down(run, rid, joinrelids)));
+        &own
     } else {
-        let mut v = PgVec::new_in(mcx);
-        v.extend(restrictlist.iter().copied());
-        v
+        restrictlist
     };
     let jselec = crate::clausesel::clauselist_selectivity(
         run,
-        &joinquals,
+        joinquals,
         0,
         if jointype == JOIN_ANTI { JOIN_ANTI } else { JOIN_SEMI },
         Some(sjinfo),
@@ -195,7 +189,7 @@ fn compute_semi_anti_join_factors<'mcx>(
     );
     let nselec = crate::clausesel::clauselist_selectivity(
         run,
-        &joinquals,
+        joinquals,
         0,
         JOIN_INNER,
         Some(&norm_sjinfo),

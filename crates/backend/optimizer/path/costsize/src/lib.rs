@@ -3511,12 +3511,12 @@ pub struct JoinCostWorkspace {
 
 // cost_memoize_rescan (costsize.c); writes back mpath->est_entries.
 fn cost_memoize_rescan(run: &mut PlannerRun<'_>, path: PathId) -> PgResult<(f64, f64)> {
-    let (subpath, calls, param_exprs) = match run.root.path(path) {
-        types_pathnodes::PathNode::MemoizePath(mp) => (
-            mp.subpath.expect("Memoize subpath"),
-            mp.calls,
-            types_pathnodes::relids::pgvec_clone_shallow(run.mcx, &mp.param_exprs),
-        ),
+    let mut group_exprs: PgVec<'_, (NodeId, Node<'_>)> = PgVec::new_in(run.mcx);
+    let (subpath, calls) = match run.root.path(path) {
+        types_pathnodes::PathNode::MemoizePath(mp) => {
+            group_exprs.extend(mp.param_exprs.iter().map(|&e| (e, *run.root.expr_node(e))));
+            (mp.subpath.expect("Memoize subpath"), mp.calls)
+        }
         other => panic!("cost_memoize_rescan: pathtype {}", other.base().pathtype),
     };
     let (input_startup_cost, input_total_cost, tuples) = {
@@ -3533,15 +3533,11 @@ fn cost_memoize_rescan(run: &mut PlannerRun<'_>, path: PathId) -> PgResult<(f64,
         (maxalign(width.max(0) as usize) + maxalign(SIZEOF_HEAP_TUPLE_HEADER)) as f64,
         crate::exec_sizing::exec_estimate_cache_entry_overhead_bytes(tuples),
     );
-    for &e in param_exprs.iter() {
+    for &(e, _) in group_exprs.iter() {
         est_entry_bytes += get_expr_width(run, e)? as f64;
     }
     let est_cache_entries = (hash_mem_bytes / est_entry_bytes).floor();
 
-    let mut group_exprs: PgVec<'_, (NodeId, Node<'_>)> = PgVec::new_in(run.mcx);
-    for &e in param_exprs.iter() {
-        group_exprs.push((e, *run.root.expr_node(e)));
-    }
     let (mut ndistinct, used_default) =
         planner_seams::estimate_num_groups_estinfo::call(run, &group_exprs, calls)?;
     // A default ndistinct makes memoization too risky: assume every call has
@@ -3715,8 +3711,7 @@ pub fn final_cost_nestloop(
         ntuples = outer_path_rows * inner_path_rows;
     }
 
-    let quals = types_pathnodes::relids::pgvec_clone_shallow(run.mcx, &path.jpath.joinrestrictinfo);
-    let restrict_qual_cost = crate::cost_qual_eval(run, &quals)?;
+    let restrict_qual_cost = crate::cost_qual_eval(run, &path.jpath.joinrestrictinfo)?;
     startup_cost += restrict_qual_cost.startup;
     let cpu_per_tuple = gucs::cpu_tuple_cost() + restrict_qual_cost.per_tuple;
     let target = run.root.pathtarget(path.jpath.path.pathtarget_id.unwrap());
@@ -3911,10 +3906,9 @@ pub fn final_cost_hashjoin(
     let mut innerbucketsize = 1.0f64;
     let mut innermcvfreq = 1.0f64;
     let inner_relids = run.root.rel(inner_parent).relids.clone();
-    let hcls = types_pathnodes::relids::pgvec_clone_shallow(run.mcx, &path.path_hashclauses);
     // Ours: so is a CTE whose own GROUP BY or DISTINCT made its hash keys unique.
     let otherclauses = if inner_is_unique_path
-        || planner_seams::hash_keys_are_distinct::call(run, inner_parent, &hcls)?
+        || planner_seams::hash_keys_are_distinct::call(run, inner_parent, &path.path_hashclauses)?
     {
         innerbucketsize = 1.0 / virtualbuckets;
         innermcvfreq = 0.0;
@@ -3923,7 +3917,7 @@ pub fn final_cost_hashjoin(
         let (other, bs) = planner_seams::estimate_multivariate_bucketsize::call(
             run,
             inner_parent,
-            &hcls,
+            &path.path_hashclauses,
         )?;
         innerbucketsize = bs;
         other
@@ -3978,10 +3972,8 @@ pub fn final_cost_hashjoin(
         startup_cost += DISABLE_COST;
     }
 
-    let hash_qual_cost = crate::cost_qual_eval(run, &hcls)?;
-    let joinrestrict =
-        types_pathnodes::relids::pgvec_clone_shallow(run.mcx, &path.jpath.joinrestrictinfo);
-    let qp_qual_cost = crate::cost_qual_eval(run, &joinrestrict)?;
+    let hash_qual_cost = crate::cost_qual_eval(run, &path.path_hashclauses)?;
+    let qp_qual_cost = crate::cost_qual_eval(run, &path.jpath.joinrestrictinfo)?;
     let qp_startup = qp_qual_cost.startup - hash_qual_cost.startup;
     let qp_per_tuple = qp_qual_cost.per_tuple - hash_qual_cost.per_tuple;
 
@@ -4027,7 +4019,7 @@ pub fn final_cost_hashjoin(
         // against C (round-9 RB-12: C picks (t0⋈t2)⟕t1 at 90.05 while the
         // shortcut priced (t0⟕t1)⋈t2 with a CASE Join Filter at 88.45
         // instead of C's 95.73 for the identical shape).
-        hashjointuples = approx_tuple_count(run, outer_path, inner_path, &hcls)?;
+        hashjointuples = approx_tuple_count(run, outer_path, inner_path, &path.path_hashclauses)?;
     }
 
     startup_cost += qp_startup;
@@ -4386,12 +4378,8 @@ pub fn final_cost_mergejoin(
         path.jpath.path.rows = clamp_row_est(path.jpath.path.rows / parallel_divisor);
     }
 
-    let mergeclauses =
-        types_pathnodes::relids::pgvec_clone_shallow(run.mcx, &path.path_mergeclauses);
-    let restrictinfos =
-        types_pathnodes::relids::pgvec_clone_shallow(run.mcx, &path.jpath.joinrestrictinfo);
-    let merge_qual_cost = crate::cost_qual_eval(run, &mergeclauses)?;
-    let mut qp_qual_cost = crate::cost_qual_eval(run, &restrictinfos)?;
+    let merge_qual_cost = crate::cost_qual_eval(run, &path.path_mergeclauses)?;
+    let mut qp_qual_cost = crate::cost_qual_eval(run, &path.jpath.joinrestrictinfo)?;
     qp_qual_cost.startup -= merge_qual_cost.startup;
     qp_qual_cost.per_tuple -= merge_qual_cost.per_tuple;
 
@@ -4402,7 +4390,7 @@ pub fn final_cost_mergejoin(
     path.skip_mark_restore =
         early_stop && path.jpath.joinrestrictinfo.len() == path.path_mergeclauses.len();
 
-    let mergejointuples = approx_tuple_count(run, outer_path, inner_path, &mergeclauses)?;
+    let mergejointuples = approx_tuple_count(run, outer_path, inner_path, &path.path_mergeclauses)?;
 
     let outer_is_unique_path = matches!(
         run.root.path(outer_path),
