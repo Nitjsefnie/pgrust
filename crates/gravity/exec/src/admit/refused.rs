@@ -175,13 +175,52 @@ pub struct Shape {
 const SPAN: u16 = 32;
 const LONGEST_SPAN: u16 = 4096;
 
+impl Shape {
+    /// Kept for a run of `front` that is the bounded one or not.
+    fn answers(&self, front: u128, bounded: bool) -> bool {
+        self.front == front && self.bounded.is_none_or(|b| b == bounded)
+    }
+
+    /// The answer a refusal kept for `span` uses gave, given again: it holds twice as long.
+    fn again(&mut self, span: u16) {
+        self.span = self.span.max((span * 2).min(LONGEST_SPAN));
+        self.left = self.span;
+    }
+
+    /// For another thread, whose views its reads are checked against anew.
+    fn copied(&self) -> Shape {
+        Shape {
+            left: self.span,
+            why: self.why.clone(),
+            reads: gravity_deps::Held::of(self.reads.deps().clone()),
+            ..*self
+        } // alloc: Cold
+    }
+}
+
+/// `new` in the place of its elder, the oldest past `most` given up.
+fn file(v: &mut Vec<Shape>, new: Shape, most: usize) {
+    v.retain(|s| s.front != new.front || s.bounded != new.bounded);
+    if v.len() >= most {
+        v.remove(0);
+    }
+    v.push(new); // alloc: Cold
+}
+
+/// What any session saw refused, for one that has not met the shape yet: a service that connects for each request would
+/// lower its refused statements every time. Each session it answers is one use of the span.
+static SERVER: pgsync::Mutex<Option<memledger::ChargedVec<Shape>>> = pgsync::Mutex::new(None);
+const SERVER_MOST: usize = 256;
+
+fn server() -> pgsync::MutexGuard<'static, Option<memledger::ChargedVec<Shape>>> {
+    SERVER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Backend {
     pub(super) fn shape_refused(&mut self, front: u128) -> Option<super::Refused> {
         let bounded = self.refused.bounded;
         self.refused.shapes.with_vec(|v| {
-            let i = v
-                .iter()
-                .position(|s| s.front == front && s.bounded.is_none_or(|b| b == bounded))?;
+            let i = v.iter().position(|s| s.answers(front, bounded))?;
             if !v[i].reads.stands() {
                 v.remove(i);
                 return None;
@@ -192,30 +231,65 @@ impl Backend {
         })
     }
 
+    /// `shape_refused` from another session's refusal, which is this one's from now. Not for a shape this session keeps: its
+    /// own span says when it is asked again.
+    pub(super) fn shape_refused_elsewhere(&mut self, front: u128) -> Option<super::Refused> {
+        let bounded = self.refused.bounded;
+        if self
+            .refused
+            .shapes
+            .iter()
+            .any(|s| s.answers(front, bounded))
+        {
+            return None;
+        }
+        let met = server().as_mut()?.with_vec(|v| {
+            let s = v.iter_mut().find(|s| s.answers(front, bounded))?;
+            s.left = s.left.checked_sub(1)?;
+            Some(s.copied())
+        })?;
+        if !met.reads.holds() {
+            return None;
+        }
+        let why = met.why.clone(); // alloc: Cold
+        self.refused.shapes.with_vec(|v| file(v, met, MOST));
+        Some(why)
+    }
+
     /// The refusal of the whole admission: `refused_front`'s plan did not fit in plan order either.
     pub(crate) fn keep_shape(&mut self, why: super::Refused) -> super::Refused {
         let Some((front, reads)) = self.refused.front.take().filter(|f| !f.1.lagged()) else {
             return why;
         };
         let bounded = self.refused.twice.then_some(self.refused.bounded);
-        self.refused.shapes.with_vec(|v| {
-            let old = v
+        let shared = reads.committed_stamp().is_some();
+        let mut new = Shape {
+            front,
+            bounded,
+            left: SPAN,
+            span: SPAN,
+            why: why.clone(),
+            reads: gravity_deps::Held::of(reads),
+        }; // alloc: Cold
+        let same = |s: &&Shape| s.front == front && s.bounded == bounded;
+        if let Some(old) = self.refused.shapes.iter().find(same) {
+            new.again(old.span);
+        }
+        if shared {
+            let mut server = server();
+            let server = server.get_or_insert_with(|| {
+                memledger::ChargedVec::new(Some(super::PROGRAM_CACHES), memledger::Kind::Region)
+            });
+            if let Some(old) = server
                 .iter()
-                .position(|s| s.front == front && s.bounded == bounded)
-                .map(|i| v.remove(i));
-            if v.len() >= MOST {
-                v.remove(0);
+                .find(same)
+                .filter(|s| s.reads.deps().current())
+            {
+                new.again(old.span);
             }
-            let span = old.map_or(SPAN, |s| (s.span * 2).min(LONGEST_SPAN));
-            v.push(Shape {
-                front,
-                bounded,
-                left: span,
-                span,
-                why: why.clone(),
-                reads: gravity_deps::Held::of(reads),
-            }); // alloc: Cold
-        });
+            server.with_vec(|v| file(v, new.copied(), SERVER_MOST));
+        }
+        self.refused.shapes.with_vec(|v| file(v, new, MOST));
         why
     }
 
@@ -306,119 +380,4 @@ pub(super) fn deferred_held(params: ParamListHandle, held: &[i32]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gravity_program::Generation;
-
-    fn key(handle: u64) -> PlanKey {
-        PlanKey {
-            handle: Handle(handle),
-            generation: Generation(7),
-        }
-    }
-
-    #[test]
-    fn a_shape_is_asked_again_after_its_span_and_when_its_reads_move() {
-        let why = |what: &str| crate::admit::Refused {
-            stage: "lower",
-            what: what.to_string(), // alloc: Cold
-        };
-        let r: u32 = 0xFFFF_E3C6;
-        let _ = gravity_deps::recording(|| gravity_deps::note_rel(r)); // this thread's view is there
-        let mut b = Backend::new_for_test();
-        let keep = |b: &mut Backend, front| {
-            b.refused.front = Some((
-                front,
-                gravity_deps::recording(|| gravity_deps::note_rel(r)).1,
-            ));
-            b.keep_shape(why("a"));
-        };
-        let uses = |b: &mut Backend, front| {
-            (0..1000)
-                .take_while(|_| b.shape_refused(front).is_some())
-                .count()
-        };
-        assert_eq!(uses(&mut b, 1), 0);
-        b.keep_shape(why("a"));
-        assert_eq!(uses(&mut b, 1), 0, "a refusal without a front key");
-        keep(&mut b, 1);
-        assert_eq!(
-            b.shape_refused(1).map(|w| w.to_string()).as_deref(), // alloc: Cold
-            Some("graph: lower: a")
-        );
-        assert_eq!(uses(&mut b, 2), 0, "another shape");
-        assert_eq!(uses(&mut b, 1), 31);
-        keep(&mut b, 1);
-        assert_eq!(uses(&mut b, 1), 64, "the same answer holds twice as long");
-        for front in 10..=10 + MOST as u128 {
-            keep(&mut b, front);
-        }
-        assert_eq!(
-            (uses(&mut b, 10), uses(&mut b, 11)),
-            (0, 32),
-            "the oldest is given up"
-        );
-        let (_, replayed) = gravity_deps::recording(|| b.shape_refused(12));
-        assert!(
-            !replayed.is_empty(),
-            "the asker reads what the refusal read"
-        );
-        l2cache::invalidate_key(l2cache::Domain::Rel(r), l2cache::rel_key(r, 0));
-        assert_eq!(uses(&mut b, 12), 0, "the relation changed");
-    }
-
-    #[test]
-    fn a_shape_refused_twice_is_kept_for_the_runs_that_refused_it() {
-        let (r, again): (u32, u32) = (0xFFFF_E3C7, 0xFFFF_E3C8);
-        let read = |r: u32| gravity_deps::recording(|| gravity_deps::note_rel(r)).1;
-        let _ = (read(r), read(again)); // this thread's view is there
-        let mut b = Backend::new_for_test();
-        b.begin_admission(true);
-        b.refused.refused_front(Some(1), read(r));
-        b.refused.refused_front(None, read(again));
-        b.keep_shape(crate::admit::Refused {
-            stage: "lower",
-            what: String::new(), // alloc: Cold
-        });
-        assert!(b.shape_refused(1).is_some());
-        b.begin_admission(false);
-        assert!(b.shape_refused(1).is_none(), "the whole run may fit");
-        b.begin_admission(true);
-        assert!(b.shape_refused(1).is_some());
-        l2cache::invalidate_key(l2cache::Domain::Rel(again), l2cache::rel_key(again, 0));
-        assert!(
-            b.shape_refused(1).is_none(),
-            "what the second run read changed"
-        );
-    }
-
-    /// Another session's commit this thread has not taken in: a refusal read behind it holds until the thread's views move.
-    #[test]
-    fn a_refusal_read_behind_another_sessions_commit_holds_until_it_is_taken_in() {
-        let r: u32 = 0xFFFF_E3C5;
-        let read = || gravity_deps::recording(|| gravity_deps::note_rel(r)).1;
-        let _ = read(); // this thread's view is there before the commit
-        std::thread::spawn(move || {
-            l2cache::invalidate_key(l2cache::Domain::Rel(r), l2cache::rel_key(r, 0))
-        })
-        .join()
-        .unwrap();
-        assert!(read().lagged());
-        let mut b = Backend::new_for_test();
-        let mut refused = |began: u64| {
-            b.remember_refusal(key(5));
-            b.note_refused_reads(&read(), began);
-            b.follow_refusals();
-            b.lookup(key(5))
-        };
-        assert_eq!(
-            refused(l2cache::view_moves().wrapping_sub(1)),
-            None,
-            "the views moved while it was made"
-        );
-        assert_eq!(refused(l2cache::view_moves()), Some(Verdict::Refused));
-        assert!(l2cache::sync_view(l2cache::Domain::Rel(r)));
-        b.follow_refusals();
-        assert_eq!(b.lookup(key(5)), None, "the commit is taken in");
-    }
-}
+mod tests;

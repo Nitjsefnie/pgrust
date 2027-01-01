@@ -1433,7 +1433,7 @@ fn admit_in(b: &mut Backend, pcx: &plan::PlanScope<'_>, arena: ArenaRef, mcx: Mc
     if lean::on() {
         removed::check(pstmt)?;
     }
-    if let Some(why) = front.as_ref().filter(|_| b.refused.by_rows).and_then(|f| b.shape_refused(f.main)) {
+    if let Some(why) = front.as_ref().filter(|_| b.refused.by_rows).and_then(|f| b.shape_refused(f.main).or_else(|| b.shape_refused_elsewhere(f.main))) {
         return Ok(Err(why));
     }
     // C3 S4d: what the admission reads from the walk to the fill (the walk again, decompose, the key walk, the program

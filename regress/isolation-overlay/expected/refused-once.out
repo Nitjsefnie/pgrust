@@ -1,4 +1,4 @@
-Parsed test spec with 1 sessions
+Parsed test spec with 2 sessions
 
 starting permutation: rows once
 step rows: EXECUTE rfo_q(3);
@@ -36,5 +36,36 @@ step both:
 refused_once
 ------------
 t           
+(1 row)
+
+
+starting permutation: texts both next
+step texts: 
+ SELECT coalesce(first > 0 AND later < 5, true) AS refused_once
+ FROM (SELECT rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(1, 10) k)) AS first,
+              rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
+
+refused_once
+------------
+t           
+(1 row)
+
+step both: 
+ SELECT coalesce(first > 0 AND later < 5, true) AS refused_once
+ FROM (SELECT rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(1, 10) k)) AS first,
+              rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(11, 20) k)) AS later OFFSET 0) n;
+
+refused_once
+------------
+t           
+(1 row)
+
+step next: 
+ SELECT coalesce(rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(21, 30) k))
+   + rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(21, 30) k)) < 5, true) AS refused_before;
+
+refused_before
+--------------
+t             
 (1 row)
 

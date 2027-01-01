@@ -2,7 +2,7 @@
 # it again. pgrust.gravity_lowerings counts the plans a session has compiled, refused ones among them; PostgreSQL has no
 # such setting. Ten executions of the kept plan compile a few times at most, and so do ten statements after ten
 # others that differ from them in their constants alone. No two constants of one text are equal: which are is part of
-# what a refusal is kept by.
+# what a refusal is kept by. Another session compiles them no more than that: what one saw refused is refused for all.
 
 setup
 {
@@ -69,6 +69,14 @@ step both
 }
 teardown { DEALLOCATE ALL; }
 
+session n
+step next
+{
+ SELECT coalesce(rfo_lowered((SELECT array_agg(rfo_text(k)) FROM generate_series(21, 30) k))
+   + rfo_lowered((SELECT array_agg(rfo_both(k)) FROM generate_series(21, 30) k)) < 5, true) AS refused_before;
+}
+
 permutation rows once
 permutation texts
 permutation both
+permutation texts both next
