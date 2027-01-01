@@ -15,6 +15,11 @@ fn given(written: usize, end: bool) -> usize {
         if end {
             at.add(64 * MIB - 4096).write_bytes(0xab, 4096);
         }
+        let all = core::slice::from_raw_parts(at, 64 * MIB);
+        assert!(
+            all.iter().any(|&x| x != 0) == (written > 0 || end),
+            "a read of all of it"
+        );
         give_span(s);
     }
     at as usize
