@@ -1455,6 +1455,7 @@ gravity/fn/tests/window_alloc.rs	ALLOCS	non-session
 gravity/hosts/src/facts.rs	FUNCS	non-session
 gravity/hosts/src/facts.rs	LEAD	non-session
 gravity/hosts/src/facts.rs	WLEAD	non-session
+gravity/hosts/src/late.rs	LATE	non-session
 gravity/hosts/src/lib.rs	PENDING	non-session
 gravity/hosts/src/ops/modifytable/trigger_stmt.rs	AM_WRITTEN	non-session
 gravity/hosts/src/ops/modifytable/trigger_stmt.rs	CROSSCHECK	non-session

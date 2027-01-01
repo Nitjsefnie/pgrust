@@ -439,11 +439,11 @@ impl AmRowsSource {
             exectuples::exec_clear_tuple(slot, self.scratch.mcx());
         }
         // the scan lives in the exec context the unbind resets
-        self.scan.take().map(tableam::table_endscan).transpose()?;
+        let ended = self.scan.take().map_or(Ok(()), tableam::table_endscan);
         (self.parked, self.snapshot) = (park(self.heap.take())?, None);
         self.images.reset();
         self.scratch.reset_exec();
-        Ok(())
+        ended
     }
 
     fn start(&mut self) -> PgResult<()> {
@@ -663,7 +663,7 @@ impl Source for AmRowsSource {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: rows road source unbind");
+        crate::unbound(self.unbind_pg());
     }
 
     fn kept_bytes(&self) -> usize {

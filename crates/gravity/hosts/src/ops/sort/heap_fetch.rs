@@ -260,7 +260,7 @@ impl Source for HeapFetchSource {
     fn substitute(&mut self, _pos: ScanPos) {}
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: heap fetch source unbind")
+        crate::unbound(self.unbind_pg())
     }
 
     /// D4464: the slot depot's hook: the source's scratch to `to` (the depot's holder at a worker set's park, the taking

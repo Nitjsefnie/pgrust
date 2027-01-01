@@ -4,6 +4,7 @@
 pub mod cost_host;
 pub mod facts;
 pub mod inputs;
+mod late;
 pub mod memory_budget;
 mod part_yield;
 pub mod membroker;
@@ -26,6 +27,8 @@ pub use crate::ops::lockrows::lock::{LockHost, LockRecipe};
 pub use crate::ops::{HostRegistry, Recipe};
 pub use scratch::NodeScratch;
 pub use crate::ops::modifytable::trigger::TriggerHost;
+pub use late::take_late;
+pub(crate) use late::unbound;
 pub use worker_arm::{arm_database_encoding, arm_once, arm_worker, first_arm_micros, is_armed, no_arm, ArmFn, Carried, SessionCarry, StatementArm};
 pub use crate::ops::modifytable::write::{WriteHost, WriteRecipe};
 
@@ -124,18 +127,20 @@ pub fn take_any_error() -> Option<Box<PgError>> {
 #[must_use = "the stashes are the extent's only while the guard lives"]
 pub struct StashScope {
     host: Option<Box<PgError>>,
+    late: Option<Box<PgError>>,
     shim: Option<Box<PgError>>,
 }
 
 impl StashScope {
     pub fn enter() -> StashScope {
-        StashScope { host: take_error(), shim: gravity_fn::take_error() }
+        StashScope { host: take_error(), late: take_late(), shim: gravity_fn::take_error() }
     }
 }
 
 impl Drop for StashScope {
     fn drop(&mut self) {
         PENDING.with(|p| p.set(self.host.take()));
+        late::put_back(self.late.take());
         drop(gravity_fn::take_error());
         if let Some(e) = self.shim.take() {
             gravity_fn::stash_error(e);

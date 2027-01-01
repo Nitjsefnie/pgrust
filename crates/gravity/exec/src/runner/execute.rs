@@ -467,15 +467,15 @@ pub(super) fn resumes(exec: &Exec) -> bool {
     super::raw::resume(exec.node().ctx()) != gravity_abi::ctx::RESUME_NONE
 }
 
-/// CHECK_FOR_INTERRUPTS after a run's teardown, wherever the caller can return an error: the teardown drops the spill
-/// sets with interrupts held, and a cancel or timeout that lands there is raised here, as PostgreSQL raises it from
-/// fd.c's directory walk.
+/// CHECK_FOR_INTERRUPTS after a run's teardown, then the error a host met in it, wherever the caller can return one: a
+/// cancel or timeout that lands while the teardown drops the spill sets is raised here, as fd.c's directory walk does.
 pub fn check_after_teardown() -> PgResult<()> {
     // a statement_timeout whose deadline passed in the run fires here even if the timer thread has not run yet
     if timeout_seams::fire_due::is_installed() {
         timeout_seams::fire_due::call();
     }
-    cancelpoll::interrupts::check()
+    cancelpoll::interrupts::check()?;
+    gravity_hosts::take_late().map_or(Ok(()), Err)
 }
 
 /// End a slot's execution and zero its run's counters. `home` false: the run ends at another level than its slot's

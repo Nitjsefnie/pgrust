@@ -1520,8 +1520,7 @@ impl<S: SampleFilter> HeapRangeSource<S> {
         if self.recent > 0 {
             pgstat::io::pgstat_count_io_op(pgstat::io::IOObject::Relation, types_storage::buf::IOContext::IOCONTEXT_NORMAL, pgstat::io::IOOp::Hit, self.recent as u32, 0);
         }
-        self.unpin()?;
-        self.prune_deferred()?;
+        let ended = self.unpin().and_then(|()| self.prune_deferred());
         self.rel = None;
         self.hints = None;
         self.ahead = None;
@@ -1533,7 +1532,7 @@ impl<S: SampleFilter> HeapRangeSource<S> {
             l.bind(false, self.leader);
         }
         self.scratch.reset_exec();
-        Ok(())
+        ended
     }
 }
 
@@ -1676,7 +1675,7 @@ impl<S: SampleFilter> Source for HeapRangeSource<S> {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: heap range source unbind");
+        crate::unbound(self.unbind_pg());
         self.held.park(self.kept_bytes() as u64);
     }
 

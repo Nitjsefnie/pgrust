@@ -677,20 +677,19 @@ impl WriteHost {
         self.generated.reset(self.oc_scratch.exec_mcx());
         let closed = self.oc.take().map_or(Ok(()), execindexing::ExecCloseIndices);
         self.oc_scratch.reset_exec();
-        closed?;
         self.bulk = None;
-        self.maint.unbind()?;
+        let mut ended = closed.and(self.maint.unbind());
         self.parked = park(self.heap.take())?;
         self.moved = false;
         if self.mover_owned {
             // the move host's destinations and router go before the root it routes through
             if let Some(m) = self.mover.as_ref() {
-                m.borrow_mut().unbind()?;
+                ended = ended.and(m.borrow_mut().unbind());
             }
         }
-        self.close_root()?;
+        ended = ended.and(self.close_root());
         self.scratch.reset_exec();
-        Ok(())
+        ended
     }
 
     /// ExecUpdate / ExecDelete's outcome mapping. TM_Updated under read
@@ -1718,7 +1717,7 @@ impl Writer for WriteHost {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: write host unbind");
+        crate::unbound(self.unbind_pg());
     }
 }
 

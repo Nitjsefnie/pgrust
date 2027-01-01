@@ -985,19 +985,19 @@ impl IndexSource {
         if let Some(w) = self.am.as_mut() {
             w.rewind();
         }
-        if self.recipe.index_am != BTREE_AM_OID {
-            if let Some(scan) = self.scan.take() {
-                indexam::index_endscan(scan)?;
-            }
-        } else if let Some(scan) = self.scan.as_mut() {
-            indexam::index_parkscan(scan)?;
+        let ended = match self.recipe.index_am {
+            BTREE_AM_OID => self.scan.as_mut().map_or(Ok(()), indexam::index_parkscan),
+            _ => self.scan.take().map_or(Ok(()), indexam::index_endscan),
+        };
+        if ended.is_err() {
+            self.scan = None;
         }
         self.parked_index = park(self.index.take())?;
         self.parked_heap = park(self.heap.take())?;
         self.snapshot = None;
         self.index_info = None;
         self.scratch.reset_exec();
-        Ok(())
+        ended
     }
 
     /// The EPQ test: the newest version at `pos` (any visibility), against
@@ -1370,7 +1370,7 @@ impl Source for IndexSource {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: index source unbind");
+        crate::unbound(self.unbind_pg());
     }
 
     /// The slot depot's hook (the depot's holder at a worker set's park, the taking statement at its take): the source's

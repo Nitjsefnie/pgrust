@@ -258,7 +258,7 @@ impl Locker for LockHost {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: lock host unbind");
+        crate::unbound(self.unbind_pg());
     }
 }
 

@@ -277,21 +277,15 @@ impl BitmapSource {
         if let Some(slot) = self.slot.as_mut() {
             exectuples::exec_clear_tuple(slot, self.scratch.mcx());
         }
-        if let Some(h) = self.hscan.take() {
-            tableam::table_endscan(h)?;
-        }
-        if let Some(scan) = self.scan.take() {
-            indexam::index_endscan(scan)?;
-        }
-        if let Some(t) = self.tree.as_mut() {
-            t.unbind()?;
-        }
+        let mut ended = self.hscan.take().map_or(Ok(()), tableam::table_endscan);
+        ended = ended.and(self.scan.take().map_or(Ok(()), indexam::index_endscan));
+        ended = ended.and(self.tree.as_mut().map_or(Ok(()), |t| t.unbind()));
         self.parked_index = park(self.index.take())?;
         self.parked_heap = park(self.heap.take())?;
         self.snapshot = None;
         self.scratch.reset_exec();
         self.scratch.reset_bind();
-        Ok(())
+        ended
     }
 
     /// The bitmap of the bound keys: `amgetbitmap` into a fresh `TIDBitmap` (work_mem-sized, PostgreSQL's), its
@@ -617,7 +611,7 @@ impl Source for BitmapSource {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: bitmap source unbind");
+        crate::unbound(self.unbind_pg());
         // the qual was compiled in the execution's context, which ends with the statement (a parked Node keeps none)
         self.drop_entry_recheck();
         self.held.park(self.kept() as u64);

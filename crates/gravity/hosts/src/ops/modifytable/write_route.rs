@@ -645,7 +645,7 @@ impl Writer for RouteHost {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: route host unbind");
+        crate::unbound(self.unbind_pg());
     }
 }
 
@@ -1131,7 +1131,7 @@ impl Writer for MultiTargetHost {
     }
 
     fn unbind(&mut self) {
-        self.unbind_pg().expect("gravity: multi-target host unbind");
+        crate::unbound(self.unbind_pg());
     }
 }
 

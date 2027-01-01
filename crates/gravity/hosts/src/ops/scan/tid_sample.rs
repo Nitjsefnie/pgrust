@@ -139,13 +139,13 @@ impl TidSource {
         if let Some(slot) = self.slot.as_mut() {
             exectuples::exec_clear_tuple(slot, self.scratch.mcx());
         }
-        self.scan.take().map(tableam::table_endscan).transpose()?;
+        let ended = self.scan.take().map_or(Ok(()), tableam::table_endscan);
         if let Some(f) = self.fetch.take() {
             tableam::table_index_fetch_end(f);
         }
         (self.parked, self.snapshot) = (park(self.heap.take())?, None);
         self.scratch.reset_exec();
-        Ok(())
+        ended
     }
     /// TidRangeEval: the bounds tightened over the clauses; false = no rows (a NULL bound).
     fn eval_range(&mut self, keys: &[Word], keys_null: &[u8]) -> PgResult<bool> {
@@ -311,7 +311,7 @@ impl Source for TidSource {
         crate::ops::shared::heap_fetch::fetch_by_tid(self.scratch.exec_mcx(), heap, &tid_of(self.pos), snapshot, slot, &self.recipe.attnos, values, isnull).map_err(crate::stash)
     }
     fn substitute(&mut self, pos: ScanPos) { self.substituted = Some(pos) }
-    fn unbind(&mut self) { self.unbind_pg().expect("gravity: tid source unbind") }
+    fn unbind(&mut self) { crate::unbound(self.unbind_pg()) }
 
     /// D4464: the slot depot's hook: the source's scratch to `to` (the depot's holder at a worker set's park, the taking
     /// statement at its take).
