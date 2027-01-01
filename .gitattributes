@@ -1,0 +1,2 @@
+# two branches that each add a spec at the end keep both lines
+regress/isolation-overlay/schedule.extra merge=union
