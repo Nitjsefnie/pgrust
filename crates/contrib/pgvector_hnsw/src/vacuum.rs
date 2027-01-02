@@ -62,14 +62,7 @@ fn remove_heap_tids(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
 
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
-        check_block(vs.index, blkno)?;
-        let buf = bufmgr::ReadBufferExtended(
-            vs.index,
-            ForkNumber::MAIN_FORKNUM,
-            blkno,
-            types_storage::storage::ReadBufferMode::Normal,
-            bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-        )?;
+        let buf = read_bulk(vs, blkno)?;
         LockBuffer(buf, BUFFER_LOCK_EXCLUSIVE)?;
         let mut state = GenericXLogStart(vs.op_mcx, vs.index)?;
         let page: &mut [u8; BLCKSZ] = state.register_buffer(buf, 0)?;
@@ -156,20 +149,25 @@ fn remove_heap_tids(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
     Ok(())
 }
 
+/// Block `blkno` of the index, a number that comes from a page.
+fn read_bulk(vs: &VacState<'_, '_, '_>, blkno: BlockNumber) -> PgResult<types_core::Buffer> {
+    check_block(vs.index, blkno)?;
+    bufmgr::ReadBufferExtended(
+        vs.index,
+        ForkNumber::MAIN_FORKNUM,
+        blkno,
+        types_storage::storage::ReadBufferMode::Normal,
+        bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
+    )
+}
+
 // NeedsUpdated.
 fn needs_updated(
     vs: &VacState<'_, '_, '_>,
     neighbor_page: BlockNumber,
     neighbor_offno: u16,
 ) -> PgResult<bool> {
-    check_block(vs.index, neighbor_page)?;
-    let buf = bufmgr::ReadBufferExtended(
-        vs.index,
-        ForkNumber::MAIN_FORKNUM,
-        neighbor_page,
-        types_storage::storage::ReadBufferMode::Normal,
-        bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-    )?;
+    let buf = read_bulk(vs, neighbor_page)?;
     LockBuffer(buf, BUFFER_LOCK_SHARE)?;
     let page = buf_page_bytes(buf);
     // SAFETY: share lock held.
@@ -241,14 +239,7 @@ fn repair_graph_element(
         let e = pool.get(e_id);
         (e.neighbor_page, e.neighbor_offno)
     };
-    check_block(vs.index, npage_blk)?;
-    let buf = bufmgr::ReadBufferExtended(
-        vs.index,
-        ForkNumber::MAIN_FORKNUM,
-        npage_blk,
-        types_storage::storage::ReadBufferMode::Normal,
-        bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-    )?;
+    let buf = read_bulk(vs, npage_blk)?;
     LockBuffer(buf, BUFFER_LOCK_EXCLUSIVE)?;
     let mut state = GenericXLogStart(vs.op_mcx, vs.index)?;
     let page = state.register_buffer(buf, 0)?;
@@ -357,14 +348,7 @@ fn repair_graph(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
         vacuum_delay()?;
 
         let mut elements: Vec<(BlockNumber, u16, u8, BlockNumber, u16)> = Vec::new();
-        check_block(vs.index, blkno)?;
-        let buf = bufmgr::ReadBufferExtended(
-            vs.index,
-            ForkNumber::MAIN_FORKNUM,
-            blkno,
-            types_storage::storage::ReadBufferMode::Normal,
-            bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-        )?;
+        let buf = read_bulk(vs, blkno)?;
         LockBuffer(buf, BUFFER_LOCK_SHARE)?;
         let page = buf_page_bytes(buf);
         // SAFETY: share lock held.
@@ -437,14 +421,7 @@ fn confirm_repaired(vs: &VacState<'_, '_, '_>) -> PgResult<()> {
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
-        check_block(vs.index, blkno)?;
-        let buf = bufmgr::ReadBufferExtended(
-            vs.index,
-            ForkNumber::MAIN_FORKNUM,
-            blkno,
-            types_storage::storage::ReadBufferMode::Normal,
-            bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-        )?;
+        let buf = read_bulk(vs, blkno)?;
         LockBuffer(buf, BUFFER_LOCK_SHARE)?;
         let page = buf_page_bytes(buf);
         // SAFETY: share lock held.
@@ -467,14 +444,7 @@ fn confirm_repaired(vs: &VacState<'_, '_, '_>) -> PgResult<()> {
                 nbuf = buf;
                 npr = pr;
             } else {
-                check_block(vs.index, np)?;
-                nbuf = bufmgr::ReadBufferExtended(
-                    vs.index,
-                    ForkNumber::MAIN_FORKNUM,
-                    np,
-                    types_storage::storage::ReadBufferMode::Normal,
-                    bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-                )?;
+                nbuf = read_bulk(vs, np)?;
                 LockBuffer(nbuf, BUFFER_LOCK_SHARE)?;
                 let npage = buf_page_bytes(nbuf);
                 // SAFETY: share lock held.
@@ -522,14 +492,7 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
-        check_block(vs.index, blkno)?;
-        let buf = bufmgr::ReadBufferExtended(
-            vs.index,
-            ForkNumber::MAIN_FORKNUM,
-            blkno,
-            types_storage::storage::ReadBufferMode::Normal,
-            bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-        )?;
+        let buf = read_bulk(vs, blkno)?;
         LockBufferForCleanup(buf)?;
 
         let mut state = GenericXLogStart(vs.op_mcx, vs.index)?;
@@ -585,14 +548,7 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
             let (nbuf, same_page) = if np == blkno {
                 (buf, true)
             } else {
-                check_block(vs.index, np)?;
-                let nb = bufmgr::ReadBufferExtended(
-                    vs.index,
-                    ForkNumber::MAIN_FORKNUM,
-                    np,
-                    types_storage::storage::ReadBufferMode::Normal,
-                    bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
-                )?;
+                let nb = read_bulk(vs, np)?;
                 LockBuffer(nb, BUFFER_LOCK_EXCLUSIVE)?;
                 let _ = state.register_buffer(nb, 0)?;
                 (nb, false)
