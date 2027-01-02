@@ -1379,7 +1379,8 @@
       ],
       "crates/backend/parser/gram_core/Cargo.toml": [
         4.38,
-        2.86
+        2.86,
+        2.48
       ],
       "crates/backend/parser/parse_agg/Cargo.toml": [
         0.66
@@ -2110,7 +2111,8 @@
       "crates/backend/utils/adt/numeric/Cargo.toml": [
         18.33,
         12.61,
-        10.28
+        10.28,
+        18.27
       ],
       "crates/backend/utils/adt/numutils/Cargo.toml": [
         0.21
@@ -2155,7 +2157,8 @@
         19.74,
         26.45,
         13.42,
-        39.21
+        39.21,
+        39.35
       ],
       "crates/backend/utils/adt/rangetypes_gist/Cargo.toml": [
         0.32
@@ -2523,7 +2526,8 @@
       "crates/bin/fuzzgen/Cargo.toml": [
         31.97,
         49.68,
-        29.87
+        29.87,
+        41.54
       ],
       "crates/bin/initdb/Cargo.toml": [
         0.38
@@ -2643,6 +2647,9 @@
       "crates/contrib/amcheck/Cargo.toml": [
         0.46
       ],
+      "crates/contrib/auth_delay/Cargo.toml": [
+        0.09
+      ],
       "crates/contrib/auto_explain/Cargo.toml": [
         0.11
       ],
@@ -2713,7 +2720,8 @@
         3.99,
         7.05,
         2.57,
-        6.54
+        6.54,
+        2.69
       ],
       "crates/contrib/moddatetime/Cargo.toml": [
         0.15
@@ -2919,7 +2927,8 @@
       ],
       "crates/gravity/lint/Cargo.toml": [
         5.95,
-        8.56
+        8.56,
+        9.28
       ],
       "crates/gravity/lower/Cargo.toml": [
         4.65,
