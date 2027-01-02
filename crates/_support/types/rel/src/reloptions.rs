@@ -370,6 +370,7 @@ fn read_canonical_key(item: &str) -> Option<SortedByKey> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // Copy
 pub enum RdOptions {
     Std(StdRdOptions),
     Pgrcolumnar(PgrcolumnarOptions),

@@ -216,7 +216,7 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
                             scratch.mcx(),
                             at,
                         )?;
-                        if !(norm.as_f64() > 0.0) {
+                        if norm.as_f64().is_nan() || norm.as_f64() <= 0.0 {
                             return Ok(());
                         }
                     }

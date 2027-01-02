@@ -5,7 +5,7 @@ use types_error::{PgError, PgResult, ERRCODE_DATA_EXCEPTION};
 use types_fmgr::{FmgrInfo, FunctionCallInfoBaseData as Fcinfo};
 
 /// The bits of two values of one length. Payload of a bit value: i32 length in bits, then the bytes.
-fn two_bits<'a>(fcinfo: &'a Fcinfo) -> PgResult<(&'a [u8], &'a [u8])> {
+fn two_bits(fcinfo: &Fcinfo) -> PgResult<(&[u8], &[u8])> {
     // SAFETY: strict fns — args 0 and 1 are bit values.
     let (a, b) = unsafe {
         (

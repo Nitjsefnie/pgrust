@@ -13,7 +13,10 @@ pub(super) fn am_markpos(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
         IndexScanOpaque::Bloom(_) => unreachable!("has_ammarkpos gate"),
         IndexScanOpaque::Brin(_) => unreachable!("has_ammarkpos gate"),
         #[cfg(any(test, feature = "mock"))]
-        IndexScanOpaque::Mock(_) => Ok(mock::markpos(scan)),
+        IndexScanOpaque::Mock(_) => {
+            mock::markpos(scan);
+            Ok(())
+        }
         #[allow(unreachable_patterns)]
         _ => mock_outside_tests(),
     }

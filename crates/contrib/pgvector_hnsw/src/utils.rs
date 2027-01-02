@@ -544,11 +544,13 @@ impl<'t> DiscardedHeap<'t> {
 
 /// C's pairing heap C of HnswSearchLayer over (distance, candidate), nearest first. Equal distances leave it in C's order:
 /// which of many equal vectors a search keeps decides whether the next one finds an element with room.
+#[allow(clippy::type_complexity)]
 pub fn nearest_first() -> PairingHeap<(f64, u32), impl Fn(&(f64, u32), &(f64, u32)) -> i32> {
     PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| (a.0 < b.0) as i32 - (a.0 > b.0) as i32)
 }
 
 /// C's pairing heap W, furthest first.
+#[allow(clippy::type_complexity)]
 pub fn furthest_first() -> PairingHeap<(f64, u32), impl Fn(&(f64, u32), &(f64, u32)) -> i32> {
     PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| (a.0 > b.0) as i32 - (a.0 < b.0) as i32)
 }
