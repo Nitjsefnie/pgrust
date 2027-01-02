@@ -652,3 +652,4 @@ test: grouping-over-index-only
 test: prepared-memory
 test: grouping-over-partitions
 test: index-am-missing
+test: pgvector-walks
