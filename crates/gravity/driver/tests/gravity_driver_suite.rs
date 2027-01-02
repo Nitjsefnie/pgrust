@@ -89,6 +89,8 @@ mod t_recheck;
 mod t_registered;
 #[path = "revoke_poll_unbound.rs"]
 mod t_revoke_poll_unbound;
+#[path = "section_end.rs"]
+mod t_section_end;
 #[path = "site_rows_fold.rs"]
 mod t_site_rows_fold;
 #[path = "slot_life_over.rs"]

@@ -259,7 +259,7 @@ impl Node {
             (*ctx).flags = arm | later | if resume { FLAG_RESUME } else { 0 };
             (*ctx).claim = claim;
             let drive = n.program.pipelines[pipeline].driving_site;
-            n.inner.spent = (claim.is_section_end() && drive >= 0 && !n.inner.descs[drive as usize].is_range()).then_some(drive as u32);
+            n.inner.spent = (claim.is_section_end() && drive >= 0).then_some(drive as u32);
             if !resume {
                 (*ctx).resume = RESUME_NONE;
                 (*ctx).arena_cur = gravity_abi::word(n.inner.scratch);

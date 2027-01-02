@@ -107,6 +107,7 @@ impl Open<'_> {
         // SAFETY: the claim's own `Inner` (`env`), this thread's; no borrow of it is live
         let _cut = unsafe {
             (*env).claim_cut = (entered.on() && drive >= 0).then_some(drive as u32);
+            (*env).spent = (claim.is_section_end() && drive >= 0).then_some(drive as u32);
             CutOff(env)
         };
         let _run = crate::node::OwnerRun::enter(owner); // D2355
@@ -121,15 +122,13 @@ impl Open<'_> {
             // SAFETY: as above; no other borrow of the slot is live, and this one ends before the call
             bind_pending(unsafe { &mut *raw })?;
         }
-        // D4030: the claim's host code gets the statement's abort byte, as a Node's call does (node/raw.rs `lent`, D3887)
-        // and an owner phase (`lend_cancel`, D3902). Without it every long host loop's poll (`cancelpoll::canceled`) on a
-        // pool worker read no byte and the poll-gap probe never saw a worker, so a W >= 2 statement's cancel waited out its
-        // workers' host calls (a cold part's text dictionary builds: seconds; a memory-watchdog cancel that never
-        // answered before the kernel's kill).
+        // the claim's host code gets the statement's abort byte, as a Node's call does (node/raw.rs `lent`) and an owner
+        // phase (`lend_cancel`): without it no long host loop's poll (`cancelpoll::canceled`) on a pool worker saw a cancel
         let (v, stopped) = lend_cancel_seen(ctx, || unsafe { program.code_of(self.pipeline).call(ctx) });
         // SAFETY: as above; no borrow of the slot or its `Inner` is live
         let ret = unsafe { crate::node::Inner::settle_call(env, v, stopped) };
         let slot = unsafe { &mut *raw };
+        slot.inner.spent = None;
         // R3 on every exit: a claim drops its pins here, on the thread that took them (the ordinal's next claim may run on
         // another runtime thread, and the leader detaches the slot); a DONE one too, ended early by a LIMIT (D227)
         slot.inner.for_each_host(&mut |h| h.release());

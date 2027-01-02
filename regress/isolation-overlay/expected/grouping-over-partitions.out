@@ -1,0 +1,27 @@
+Parsed test spec with 1 sessions
+
+starting permutation: keys few children join
+step keys: SELECT * FROM counts('SELECT (count(*), sum(c), max(c))::text FROM (SELECT v, count(*) AS c FROM gp GROUP BY v) s');
+answer         |always
+---------------+------
+(30000,30000,1)|t     
+(1 row)
+
+step few: SELECT * FROM counts('SELECT (count(*), sum(c), max(c))::text FROM (SELECT w, count(*) AS c FROM gp GROUP BY w) s');
+answer        |always
+--------------+------
+(900,30000,34)|t     
+(1 row)
+
+step children: SELECT * FROM counts('SELECT (count(*), sum(c), max(c))::text FROM (SELECT w, count(*) AS c FROM gi GROUP BY w) s');
+answer        |always
+--------------+------
+(900,30000,34)|t     
+(1 row)
+
+step join: SELECT * FROM counts('SELECT (count(*), sum(c), max(c))::text FROM (SELECT gi.w, count(*) AS c FROM gi JOIN gp USING (v) GROUP BY gi.w) s');
+answer        |always
+--------------+------
+(900,30000,34)|t     
+(1 row)
+

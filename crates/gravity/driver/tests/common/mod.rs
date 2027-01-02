@@ -389,6 +389,7 @@ pub struct RangeTable {
     pub pins: AtomicI64,
     pub fail_block: AtomicU64,
     pub leak: AtomicBool,
+    pub whole: AtomicBool, // a seek reads every block, whatever range it names
     pub binds: AtomicU64,
     /// D3196: the sources bound now (a bind adds one, the unbind of a bound source takes it back), and the binds of a source
     /// still bound (a bind with no unbind between: what a warm slot's open must never do).
@@ -448,7 +449,7 @@ pub const PROBE_WAIT: std::time::Duration = std::time::Duration::from_millis(500
 
 impl RangeTable {
     pub fn new(blocks: u64, per_block: u64) -> Arc<RangeTable> {
-        Arc::new(RangeTable { blocks, per_block, pins: AtomicI64::new(0), fail_block: AtomicU64::new(u64::MAX), leak: AtomicBool::new(false), binds: AtomicU64::new(0), bound_now: AtomicI64::new(0), rebinds: AtomicU64::new(0), rearms: AtomicU64::new(0), leader_image: AtomicU64::new(0), worker_images: AtomicU64::new(0), foreign_unpins: AtomicU64::new(0), keep: AtomicBool::new(false), token: Arc::new(()), drop_probe: AtomicBool::new(false), drops_free: AtomicU64::new(0), drops_locked: AtomicU64::new(0), kept_bytes: AtomicUsize::new(0), record_owners: AtomicBool::new(false), owners: Mutex::new(Vec::new()), held_heap: AtomicUsize::new(0), shed_on_park: AtomicBool::new(false), parks: AtomicU64::new(0), heaps: AtomicU64::new(0), at_claim: AtomicBool::new(false), bind_threads: Mutex::new(Vec::new()) })
+        Arc::new(RangeTable { blocks, per_block, pins: AtomicI64::new(0), fail_block: AtomicU64::new(u64::MAX), leak: AtomicBool::new(false), whole: AtomicBool::new(false), binds: AtomicU64::new(0), bound_now: AtomicI64::new(0), rebinds: AtomicU64::new(0), rearms: AtomicU64::new(0), leader_image: AtomicU64::new(0), worker_images: AtomicU64::new(0), foreign_unpins: AtomicU64::new(0), keep: AtomicBool::new(false), token: Arc::new(()), drop_probe: AtomicBool::new(false), drops_free: AtomicU64::new(0), drops_locked: AtomicU64::new(0), kept_bytes: AtomicUsize::new(0), record_owners: AtomicBool::new(false), owners: Mutex::new(Vec::new()), held_heap: AtomicUsize::new(0), shed_on_park: AtomicBool::new(false), parks: AtomicU64::new(0), heaps: AtomicU64::new(0), at_claim: AtomicBool::new(false), bind_threads: Mutex::new(Vec::new()) })
     }
 
     pub fn rows(&self) -> u64 {
@@ -569,8 +570,7 @@ impl Source for FakeRangeSource {
         assert!(self.bound, "seek on an unbound range source");
         self.unpin();
         self.cur.clear();
-        self.lo = keys[0];
-        self.hi = keys[1].min(self.table.blocks);
+        (self.lo, self.hi) = if self.table.whole.load(Ordering::Relaxed) { (0, self.table.blocks) } else { (keys[0], keys[1].min(self.table.blocks)) };
         self.block = self.lo;
         if self.block < self.hi {
             self.table.pins.fetch_add(1, Ordering::Relaxed);
