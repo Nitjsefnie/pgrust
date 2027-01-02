@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="Postgres 18.7" src="https://img.shields.io/badge/Postgres-18.7-336791">
-  <img alt="Version: v0.4-beta-fork.54" src="https://img.shields.io/badge/version-v0.4--beta--fork.54-blue">
+  <img alt="Version: v0.4-beta-fork.55" src="https://img.shields.io/badge/version-v0.4--beta--fork.55-blue">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
 </p>
 
@@ -93,144 +93,144 @@ a row of its own.
 <details>
 <summary>Every figure</summary>
 
-| | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.54 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.54 (this repository), peak MiB |
+| | PostgreSQL 18.7, 10⁹ instructions | pgrust v0.4-beta (upstream), 10⁹ instructions | pgrust v0.4-beta-fork.55 (this repository), 10⁹ instructions | PostgreSQL 18.7, peak MiB | pgrust v0.4-beta (upstream), peak MiB | pgrust v0.4-beta-fork.55 (this repository), peak MiB |
 |---|---:|---:|---:|---:|---:|---:|
 | Idle, freshly started |  |  |  | 20 | 113 | 16 |
-| COPY lineitem | 131.97 | 121.30 | 117.54 | 113 | 212 | 113 |
-| build 6 indexes | 71.45 | 64.13 | 60.15 | 208 | 309 | 199 |
-| VACUUM ANALYZE | 24.66 | 26.31 | 11.76 | 138 | 281 | 144 |
-| every query | 2,112.76 | 1,533.87 | 801.49 | 706 | 1,606 | 365 |
-| Reports over joins: query 1 | 47.63 | 7.65 | 5.40 | 163 | 261 | 139 |
-| Reports over joins: query 9 | 22.83 | 23.94 | 15.59 | 187 | 552 | 164 |
-| Reports over joins: query 10 | 9.32 | 4.32 | 2.38 | 250 | 509 | 237 |
+| COPY lineitem | 131.97 | 121.30 | 123.55 | 113 | 212 | 113 |
+| build 6 indexes | 71.45 | 64.13 | 61.59 | 208 | 309 | 196 |
+| VACUUM ANALYZE | 24.66 | 26.31 | 11.96 | 138 | 281 | 145 |
+| every query | 2,112.76 | 1,533.87 | 802.33 | 706 | 1,606 | 364 |
+| Reports over joins: query 1 | 47.63 | 7.65 | 5.37 | 163 | 261 | 139 |
+| Reports over joins: query 9 | 22.83 | 23.94 | 15.58 | 187 | 552 | 161 |
+| Reports over joins: query 10 | 9.32 | 4.32 | 2.37 | 250 | 509 | 236 |
 | Reports over joins: query 12 | 10.90 | 8.36 | 6.21 | 184 | 517 | 159 |
-| Reports over joins: query 13 | 5.93 | 3.55 | 3.14 | 167 | 356 | 202 |
-| Reports against a total: query 2 | 1.55 | 1.24 | 1.22 | 185 | 351 | 183 |
+| Reports over joins: query 13 | 5.93 | 3.55 | 3.17 | 167 | 356 | 193 |
+| Reports against a total: query 2 | 1.55 | 1.24 | 1.20 | 185 | 351 | 183 |
 | Reports against a total: query 11 | 0.40 | 0.38 | 0.41 | 161 | 336 | 166 |
-| Reports against a total: query 15 | 6.37 | 2.46 | 1.38 | 192 | 320 | 172 |
-| Reports against a total: query 17 | 6.33 | 3.20 | 1.69 | 177 | 320 | 160 |
-| Reports against a total: query 18 | 89.83 | 4.60 | 3.27 | 571 | 510 | 283 |
-| Reports with conditions: query 16 | 5.40 | 5.71 | 0.94 | 168 | 419 | 199 |
-| Reports with conditions: query 19 | 0.50 | 0.38 | 0.28 | 154 | 416 | 161 |
+| Reports against a total: query 15 | 6.37 | 2.46 | 1.40 | 192 | 320 | 174 |
+| Reports against a total: query 17 | 6.33 | 3.20 | 1.70 | 177 | 320 | 161 |
+| Reports against a total: query 18 | 89.83 | 4.60 | 3.28 | 571 | 510 | 284 |
+| Reports with conditions: query 16 | 5.40 | 5.71 | 0.91 | 168 | 419 | 197 |
+| Reports with conditions: query 19 | 0.50 | 0.38 | 0.27 | 154 | 416 | 162 |
 | Reports with conditions: query 20 | 1.51 | 1.48 | 0.84 | 150 | 408 | 162 |
-| Reports with conditions: query 21 | 10.32 | 6.54 | 4.96 | 181 | 397 | 165 |
+| Reports with conditions: query 21 | 10.32 | 6.54 | 4.96 | 181 | 397 | 166 |
 | Reports with conditions: query 22 | 1.25 | 0.50 | 0.46 | 155 | 368 | 162 |
-| Scans: a range and a list | 10.41 | 6.19 | 4.35 | 178 | 275 | 161 |
-| Scans: a pattern in the middle | 3.08 | 2.56 | 2.26 | 153 | 274 | 162 |
-| Scans: many alternatives | 11.61 | 9.94 | 7.33 | 178 | 275 | 161 |
-| Scans: arithmetic on every row | 39.65 | 43.03 | 27.00 | 178 | 274 | 161 |
-| Scans: whole rows of a slice | 1.24 | 0.42 | 0.24 | 154 | 273 | 161 |
-| Grouping: few groups, many aggregates | 20.21 | 7.13 | 5.08 | 180 | 274 | 161 |
-| Grouping: a group for every order | 30.48 | 5.37 | 4.11 | 282 | 503 | 283 |
-| Grouping: text keys | 4.45 | 2.26 | 2.28 | 156 | 646 | 177 |
-| Grouping: distinct values in each group | 41.83 | 21.82 | 4.36 | 241 | 1,136 | 226 |
-| Grouping: a pivot with FILTER | 4.23 | 1.38 | 0.94 | 155 | 743 | 161 |
-| Joins: a large table with a large one | 15.03 | 4.08 | 2.93 | 286 | 559 | 244 |
+| Scans: a range and a list | 10.41 | 6.19 | 4.34 | 178 | 275 | 161 |
+| Scans: a pattern in the middle | 3.08 | 2.56 | 2.25 | 153 | 274 | 162 |
+| Scans: many alternatives | 11.61 | 9.94 | 7.33 | 178 | 275 | 162 |
+| Scans: arithmetic on every row | 39.65 | 43.03 | 27.06 | 178 | 274 | 162 |
+| Scans: whole rows of a slice | 1.24 | 0.42 | 0.24 | 154 | 273 | 162 |
+| Grouping: few groups, many aggregates | 20.21 | 7.13 | 5.07 | 180 | 274 | 162 |
+| Grouping: a group for every order | 30.48 | 5.37 | 4.14 | 282 | 503 | 283 |
+| Grouping: text keys | 4.45 | 2.26 | 2.31 | 156 | 646 | 176 |
+| Grouping: distinct values in each group | 41.83 | 21.82 | 4.64 | 241 | 1,136 | 211 |
+| Grouping: a pivot with FILTER | 4.23 | 1.38 | 0.93 | 155 | 743 | 162 |
+| Joins: a large table with a large one | 15.03 | 4.08 | 2.91 | 286 | 559 | 238 |
 | Joins: LEFT JOIN, unmatched rows kept | 2.60 | 0.96 | 0.64 | 167 | 504 | 172 |
 | Joins: FULL JOIN | 3.31 | 1.05 | 0.62 | 166 | 429 | 179 |
 | Joins: what exists, less what does not | 2.67 | 1.80 | 1.22 | 157 | 399 | 173 |
-| Joins: a range as the condition | 124.19 | 109.11 | 86.21 | 175 | 381 | 162 |
+| Joins: a range as the condition | 124.19 | 109.11 | 86.06 | 175 | 381 | 162 |
 | Sorting: the top of two keys | 2.69 | 0.34 | 0.23 | 154 | 388 | 162 |
-| Sorting: every row by a number | 36.37 | 26.15 | 7.98 | 241 | 832 | 221 |
-| Sorting: every row by a text | 79.86 | 77.86 | 19.47 | 229 | 825 | 206 |
-| Sorting: DISTINCT ON | 17.15 | 17.85 | 1.97 | 159 | 486 | 187 |
-| Sorting: three keys in mixed directions | 4.62 | 1.53 | 1.15 | 209 | 708 | 181 |
-| Window functions: a rank in each partition | 17.88 | 18.62 | 3.60 | 159 | 556 | 185 |
-| Window functions: a running sum | 62.21 | 73.16 | 19.11 | 223 | 811 | 200 |
-| Window functions: the row before and after | 21.06 | 18.03 | 3.83 | 159 | 537 | 186 |
-| Window functions: a moving average | 23.68 | 25.78 | 10.70 | 159 | 452 | 185 |
-| Window functions: a share of the whole | 10.19 | 5.90 | 5.02 | 200 | 517 | 201 |
-| Set operations: UNION | 9.65 | 4.85 | 3.50 | 210 | 405 | 208 |
+| Sorting: every row by a number | 36.37 | 26.15 | 8.01 | 241 | 832 | 220 |
+| Sorting: every row by a text | 79.86 | 77.86 | 19.45 | 229 | 825 | 204 |
+| Sorting: DISTINCT ON | 17.15 | 17.85 | 1.99 | 159 | 486 | 188 |
+| Sorting: three keys in mixed directions | 4.62 | 1.53 | 1.16 | 209 | 708 | 179 |
+| Window functions: a rank in each partition | 17.88 | 18.62 | 3.60 | 159 | 556 | 184 |
+| Window functions: a running sum | 62.21 | 73.16 | 19.10 | 223 | 811 | 196 |
+| Window functions: the row before and after | 21.06 | 18.03 | 3.86 | 159 | 537 | 186 |
+| Window functions: a moving average | 23.68 | 25.78 | 10.58 | 159 | 452 | 186 |
+| Window functions: a share of the whole | 10.19 | 5.90 | 4.99 | 200 | 517 | 201 |
+| Set operations: UNION | 9.65 | 4.85 | 3.59 | 210 | 405 | 210 |
 | Set operations: UNION ALL under an aggregate | 14.00 | 4.35 | 2.74 | 180 | 378 | 164 |
 | Set operations: INTERSECT | 2.64 | 0.87 | 0.56 | 158 | 308 | 177 |
-| Set operations: EXCEPT | 2.41 | 1.05 | 0.81 | 167 | 355 | 186 |
-| Set operations: EXCEPT ALL and INTERSECT ALL | 6.00 | 3.78 | 2.50 | 182 | 367 | 211 |
-| WITH: read twice | 3.53 | 1.36 | 1.19 | 198 | 395 | 199 |
-| WITH: MATERIALIZED, joined with itself | 14.51 | 6.30 | 3.30 | 335 | 726 | 350 |
-| WITH: three steps in a row | 51.67 | 10.52 | 6.33 | 407 | 805 | 370 |
-| WITH: RECURSIVE, a counter | 2.14 | 3.47 | 1.21 | 164 | 468 | 169 |
+| Set operations: EXCEPT | 2.41 | 1.05 | 0.81 | 167 | 355 | 184 |
+| Set operations: EXCEPT ALL and INTERSECT ALL | 6.00 | 3.78 | 2.48 | 182 | 367 | 206 |
+| WITH: read twice | 3.53 | 1.36 | 1.20 | 198 | 395 | 192 |
+| WITH: MATERIALIZED, joined with itself | 14.51 | 6.30 | 3.34 | 335 | 726 | 345 |
+| WITH: three steps in a row | 51.67 | 10.52 | 6.40 | 407 | 805 | 362 |
+| WITH: RECURSIVE, a counter | 2.14 | 3.47 | 1.22 | 164 | 468 | 170 |
 | WITH: RECURSIVE, a tree | 1.39 | 1.37 | 1.28 | 173 | 494 | 175 |
-| Subqueries: a scalar for each row | 13.70 | 1.19 | 1.08 | 175 | 492 | 198 |
-| Subqueries: LATERAL, the last three | 14.10 | 7.57 | 4.46 | 175 | 421 | 164 |
-| Subqueries: EXISTS with an inequality | 5.97 | 2.55 | 1.73 | 262 | 464 | 221 |
-| Subqueries: NOT IN and ALL | 6.81 | 3.13 | 1.84 | 183 | 468 | 168 |
-| Subqueries: ARRAY of a subquery | 17.04 | 11.32 | 7.52 | 175 | 464 | 164 |
-| Grouping sets: ROLLUP | 45.34 | 31.52 | 24.13 | 160 | 469 | 171 |
-| Grouping sets: CUBE | 20.99 | 12.00 | 9.49 | 162 | 353 | 169 |
-| Grouping sets: GROUPING SETS with DISTINCT | 18.81 | 10.73 | 8.54 | 353 | 668 | 220 |
-| Grouping sets: a ROLLUP over a join | 10.40 | 3.22 | 2.14 | 161 | 569 | 188 |
-| Grouping sets: many groups in two sets | 8.50 | 4.29 | 3.64 | 275 | 479 | 279 |
-| Statistics: a median in each group | 9.21 | 9.57 | 1.06 | 223 | 797 | 193 |
+| Subqueries: a scalar for each row | 13.70 | 1.19 | 1.10 | 175 | 492 | 192 |
+| Subqueries: LATERAL, the last three | 14.10 | 7.57 | 4.47 | 175 | 421 | 164 |
+| Subqueries: EXISTS with an inequality | 5.97 | 2.55 | 1.73 | 262 | 464 | 222 |
+| Subqueries: NOT IN and ALL | 6.81 | 3.13 | 1.86 | 183 | 468 | 168 |
+| Subqueries: ARRAY of a subquery | 17.04 | 11.32 | 7.56 | 175 | 464 | 164 |
+| Grouping sets: ROLLUP | 45.34 | 31.52 | 23.99 | 160 | 469 | 166 |
+| Grouping sets: CUBE | 20.99 | 12.00 | 9.44 | 162 | 353 | 168 |
+| Grouping sets: GROUPING SETS with DISTINCT | 18.81 | 10.73 | 8.75 | 353 | 668 | 214 |
+| Grouping sets: a ROLLUP over a join | 10.40 | 3.22 | 2.08 | 161 | 569 | 186 |
+| Grouping sets: many groups in two sets | 8.50 | 4.29 | 3.73 | 275 | 479 | 263 |
+| Statistics: a median in each group | 9.21 | 9.57 | 1.05 | 223 | 797 | 197 |
 | Statistics: medians of many small groups | 14.24 | 16.25 | 4.19 | 159 | 481 | 184 |
-| Statistics: several percentiles at once | 13.34 | 13.01 | 8.58 | 223 | 786 | 211 |
-| Statistics: the most frequent value | 1.23 | 1.35 | 1.03 | 163 | 649 | 189 |
-| Statistics: deviation and correlation | 51.44 | 28.48 | 25.33 | 180 | 476 | 166 |
-| JSON: fields of a document | 1.92 | 2.10 | 1.91 | 170 | 334 | 166 |
+| Statistics: several percentiles at once | 13.34 | 13.01 | 8.59 | 223 | 786 | 212 |
+| Statistics: the most frequent value | 1.23 | 1.35 | 1.02 | 163 | 649 | 189 |
+| Statistics: deviation and correlation | 51.44 | 28.48 | 25.52 | 180 | 476 | 168 |
+| JSON: fields of a document | 1.92 | 2.10 | 1.90 | 170 | 334 | 166 |
 | JSON: containment by an index | 1.23 | 0.38 | 0.37 | 177 | 349 | 166 |
-| JSON: documents built and gathered | 9.23 | 8.39 | 8.30 | 173 | 444 | 180 |
-| JSON: elements taken apart | 7.05 | 6.97 | 6.47 | 180 | 454 | 166 |
+| JSON: documents built and gathered | 9.23 | 8.39 | 8.23 | 173 | 444 | 179 |
+| JSON: elements taken apart | 7.05 | 6.97 | 6.46 | 180 | 454 | 167 |
 | JSON: JSON_TABLE | 5.40 | 5.96 | 2.80 | 186 | 436 | 197 |
-| Text: a key by a regular expression | 56.59 | 7.56 | 6.36 | 155 | 400 | 164 |
-| Text: words split and counted | 8.03 | 5.66 | 5.08 | 226 | 425 | 165 |
-| Text: functions of a string | 25.80 | 18.05 | 15.54 | 154 | 424 | 163 |
-| Text: full-text search | 0.86 | 0.96 | 0.90 | 153 | 424 | 166 |
+| Text: a key by a regular expression | 56.59 | 7.56 | 6.36 | 155 | 400 | 165 |
+| Text: words split and counted | 8.03 | 5.66 | 5.11 | 226 | 425 | 166 |
+| Text: functions of a string | 25.80 | 18.05 | 15.58 | 154 | 424 | 165 |
+| Text: full-text search | 0.86 | 0.96 | 0.90 | 153 | 424 | 165 |
 | Text: a pattern by trigrams | 0.29 | 0.27 | 0.26 | 153 | 426 | 165 |
-| Arrays and series: UNNEST and count | 5.43 | 2.80 | 2.67 | 207 | 477 | 184 |
-| Arrays and series: arrays gathered | 14.64 | 6.90 | 6.09 | 242 | 1,129 | 192 |
-| Arrays and series: overlap by an index | 0.71 | 0.88 | 0.73 | 154 | 664 | 166 |
-| Arrays and series: a member of a long list | 1.80 | 1.60 | 1.16 | 160 | 581 | 165 |
-| Arrays and series: a series | 5.31 | 0.38 | 0.29 | 215 | 535 | 164 |
-| Dates: by month | 5.18 | 1.76 | 1.26 | 155 | 527 | 167 |
-| Dates: a calendar with its gaps | 1.62 | 0.75 | 0.42 | 156 | 514 | 166 |
-| Dates: parts of a date | 26.35 | 3.97 | 2.49 | 179 | 514 | 165 |
-| Dates: formatted | 7.28 | 7.04 | 5.56 | 155 | 492 | 171 |
-| Dates: intervals and ranges | 11.36 | 9.65 | 8.54 | 179 | 321 | 164 |
-| Partitioned tables: one partition is enough | 0.32 | 0.07 | 0.06 | 154 | 334 | 165 |
-| Partitioned tables: a group over all of them | 5.93 | 2.85 | 2.13 | 156 | 323 | 166 |
-| Partitioned tables: in the order of an index | 0.63 | 0.54 | 0.48 | 151 | 320 | 165 |
-| Partitioned tables: a join | 8.34 | 3.56 | 2.10 | 193 | 337 | 181 |
-| Partitioned tables: a key without the partition's | 2.57 | 0.65 | 0.65 | 248 | 552 | 246 |
-| Indexes: the index alone | 0.53 | 0.41 | 0.38 | 154 | 287 | 165 |
-| Indexes: many single rows | 2.65 | 0.67 | 0.67 | 251 | 495 | 243 |
-| Indexes: two bitmaps | 2.01 | 1.72 | 0.95 | 160 | 497 | 168 |
-| Indexes: BRIN | 2.12 | 1.72 | 1.62 | 176 | 494 | 166 |
+| Arrays and series: UNNEST and count | 5.43 | 2.80 | 2.64 | 207 | 477 | 182 |
+| Arrays and series: arrays gathered | 14.64 | 6.90 | 6.11 | 242 | 1,129 | 194 |
+| Arrays and series: overlap by an index | 0.71 | 0.88 | 0.73 | 154 | 664 | 167 |
+| Arrays and series: a member of a long list | 1.80 | 1.60 | 1.17 | 160 | 581 | 165 |
+| Arrays and series: a series | 5.31 | 0.38 | 0.29 | 215 | 535 | 165 |
+| Dates: by month | 5.18 | 1.76 | 1.26 | 155 | 527 | 166 |
+| Dates: a calendar with its gaps | 1.62 | 0.75 | 0.43 | 156 | 514 | 167 |
+| Dates: parts of a date | 26.35 | 3.97 | 2.50 | 179 | 514 | 166 |
+| Dates: formatted | 7.28 | 7.04 | 5.50 | 155 | 492 | 172 |
+| Dates: intervals and ranges | 11.36 | 9.65 | 8.54 | 179 | 321 | 165 |
+| Partitioned tables: one partition is enough | 0.32 | 0.07 | 0.05 | 154 | 334 | 166 |
+| Partitioned tables: a group over all of them | 5.93 | 2.85 | 2.12 | 156 | 323 | 167 |
+| Partitioned tables: in the order of an index | 0.63 | 0.54 | 0.47 | 151 | 320 | 166 |
+| Partitioned tables: a join | 8.34 | 3.56 | 2.11 | 193 | 337 | 182 |
+| Partitioned tables: a key without the partition's | 2.57 | 0.65 | 0.66 | 248 | 552 | 252 |
+| Indexes: the index alone | 0.53 | 0.41 | 0.38 | 154 | 287 | 166 |
+| Indexes: many single rows | 2.65 | 0.67 | 0.66 | 251 | 495 | 237 |
+| Indexes: two bitmaps | 2.01 | 1.72 | 0.97 | 160 | 497 | 168 |
+| Indexes: BRIN | 2.12 | 1.72 | 1.61 | 176 | 494 | 167 |
 | Indexes: GiST, in a box and nearest | 0.79 | 1.09 | 0.78 | 152 | 495 | 167 |
-| Writing: INSERT .. SELECT with two indexes | 7.05 | 7.11 | 2.80 | 151 | 495 | 177 |
-| Writing: UPDATE from a join | 4.46 | 3.85 | 3.36 | 162 | 630 | 185 |
-| Writing: DELETE with USING | 1.01 | 0.79 | 0.67 | 154 | 763 | 171 |
-| Writing: ON CONFLICT DO UPDATE | 6.97 | 5.20 | 4.58 | 193 | 463 | 178 |
-| Writing: MERGE | 10.07 | 7.92 | 7.24 | 174 | 459 | 197 |
-| Constraints and triggers: a foreign key checked | 9.25 | 10.04 | 7.91 | 154 | 425 | 170 |
-| Constraints and triggers: a cascade | 0.92 | 1.10 | 0.96 | 151 | 442 | 168 |
-| Constraints and triggers: a trigger for each row | 2.66 | 6.43 | 3.13 | 152 | 428 | 167 |
-| Constraints and triggers: checks and a generated column | 12.74 | 13.76 | 12.51 | 161 | 427 | 167 |
-| Constraints and triggers: rows moved by a WITH query | 2.35 | 2.88 | 2.68 | 178 | 628 | 173 |
-| Functions: SQL, for each row | 15.66 | 3.91 | 2.63 | 159 | 542 | 167 |
-| Functions: PL/pgSQL, for each row | 12.67 | 16.10 | 10.48 | 178 | 451 | 175 |
-| Functions: loops | 4.75 | 11.76 | 5.06 | 151 | 394 | 167 |
-| Functions: a query in a loop | 14.66 | 11.08 | 7.00 | 151 | 395 | 167 |
-| Functions: a cursor and caught errors | 4.28 | 10.50 | 3.79 | 151 | 426 | 167 |
-| Column store: two columns of sixteen | 9.44 | 0.29 | 0.33 | 179 | 1,202 | 194 |
-| Column store: a slice by date | 5.64 | 0.02 | 0.02 | 180 | 504 | 189 |
-| Column store: text and distinct values | 153.07 | 3.31 | 2.46 | 241 | 914 | 245 |
-| Column store: a join with a row table | 10.56 | 1.48 | 1.14 | 287 | 949 | 268 |
-| Column store: the top rows | 8.52 | 0.89 | 1.11 | 176 | 1,129 | 211 |
-| Little memory: a join that spills | 22.23 | 10.97 | 8.44 | 163 | 1,341 | 185 |
-| Little memory: a sort that spills | 57.24 | 78.36 | 17.63 | 161 | 979 | 182 |
-| Little memory: groups that spill | 8.36 | 6.68 | 5.48 | 159 | 855 | 183 |
-| Little memory: distinct values that spill | 91.30 | 93.84 | 35.70 | 164 | 872 | 189 |
-| Little memory: a window that spills | 9.00 | 10.22 | 7.21 | 164 | 924 | 183 |
-| Definitions: an index on text | 74.20 | 92.27 | 36.77 | 230 | 917 | 253 |
-| Definitions: a partial index on an expression | 81.06 | 82.61 | 77.69 | 217 | 942 | 249 |
-| Definitions: a table from a query | 48.91 | 110.15 | 7.64 | 712 | 1,051 | 315 |
-| Definitions: a column of another type | 12.73 | 12.67 | 12.21 | 215 | 1,007 | 246 |
-| Definitions: a materialized view refreshed | 13.85 | 15.91 | 11.94 | 206 | 920 | 213 |
-| INSERT .. SELECT all orders | 128.49 | 135.13 | 56.65 | 152 | 919 | 179 |
-| UPDATE all orders | 229.73 | 228.17 | 134.57 | 151 | 814 | 170 |
-| DELETE half the orders | 5.80 | 5.29 | 4.53 | 151 | 813 | 170 |
-| point reads | 2.87 | 2.17 | 1.81 | 152 | 830 | 171 |
-| read-write | 4.73 | 5.76 | 4.28 | 151 | 830 | 171 |
-| point reads, 50 connections | 8.60 | 5.42 | 4.72 | 223 | 922 | 224 |
+| Writing: INSERT .. SELECT with two indexes | 7.05 | 7.11 | 2.78 | 151 | 495 | 178 |
+| Writing: UPDATE from a join | 4.46 | 3.85 | 3.39 | 162 | 630 | 185 |
+| Writing: DELETE with USING | 1.01 | 0.79 | 0.67 | 154 | 763 | 172 |
+| Writing: ON CONFLICT DO UPDATE | 6.97 | 5.20 | 4.61 | 193 | 463 | 180 |
+| Writing: MERGE | 10.07 | 7.92 | 7.27 | 174 | 459 | 199 |
+| Constraints and triggers: a foreign key checked | 9.25 | 10.04 | 7.98 | 154 | 425 | 172 |
+| Constraints and triggers: a cascade | 0.92 | 1.10 | 0.96 | 151 | 442 | 169 |
+| Constraints and triggers: a trigger for each row | 2.66 | 6.43 | 2.82 | 152 | 428 | 169 |
+| Constraints and triggers: checks and a generated column | 12.74 | 13.76 | 12.46 | 161 | 427 | 169 |
+| Constraints and triggers: rows moved by a WITH query | 2.35 | 2.88 | 1.91 | 178 | 628 | 175 |
+| Functions: SQL, for each row | 15.66 | 3.91 | 2.64 | 159 | 542 | 169 |
+| Functions: PL/pgSQL, for each row | 12.67 | 16.10 | 10.49 | 178 | 451 | 177 |
+| Functions: loops | 4.75 | 11.76 | 5.05 | 151 | 394 | 169 |
+| Functions: a query in a loop | 14.66 | 11.08 | 7.04 | 151 | 395 | 169 |
+| Functions: a cursor and caught errors | 4.28 | 10.50 | 3.83 | 151 | 426 | 169 |
+| Column store: two columns of sixteen | 9.44 | 0.29 | 0.32 | 179 | 1,202 | 195 |
+| Column store: a slice by date | 5.64 | 0.02 | 0.02 | 180 | 504 | 193 |
+| Column store: text and distinct values | 153.07 | 3.31 | 2.48 | 241 | 914 | 246 |
+| Column store: a join with a row table | 10.56 | 1.48 | 1.13 | 287 | 949 | 267 |
+| Column store: the top rows | 8.52 | 0.89 | 1.01 | 176 | 1,129 | 212 |
+| Little memory: a join that spills | 22.23 | 10.97 | 8.39 | 163 | 1,341 | 186 |
+| Little memory: a sort that spills | 57.24 | 78.36 | 17.56 | 161 | 979 | 183 |
+| Little memory: groups that spill | 8.36 | 6.68 | 5.50 | 159 | 855 | 184 |
+| Little memory: distinct values that spill | 91.30 | 93.84 | 35.67 | 164 | 872 | 191 |
+| Little memory: a window that spills | 9.00 | 10.22 | 7.10 | 164 | 924 | 184 |
+| Definitions: an index on text | 74.20 | 92.27 | 36.72 | 230 | 917 | 249 |
+| Definitions: a partial index on an expression | 81.06 | 82.61 | 77.91 | 217 | 942 | 251 |
+| Definitions: a table from a query | 48.91 | 110.15 | 7.82 | 712 | 1,051 | 315 |
+| Definitions: a column of another type | 12.73 | 12.67 | 11.60 | 215 | 1,007 | 248 |
+| Definitions: a materialized view refreshed | 13.85 | 15.91 | 11.91 | 206 | 920 | 214 |
+| INSERT .. SELECT all orders | 128.49 | 135.13 | 57.10 | 152 | 919 | 181 |
+| UPDATE all orders | 229.73 | 228.17 | 135.97 | 151 | 814 | 175 |
+| DELETE half the orders | 5.80 | 5.29 | 4.45 | 151 | 813 | 171 |
+| point reads | 2.87 | 2.17 | 1.83 | 152 | 830 | 172 |
+| read-write | 4.73 | 5.76 | 4.24 | 151 | 830 | 172 |
+| point reads, 50 connections | 8.60 | 5.42 | 4.70 | 223 | 922 | 225 |
 
 </details>
 
@@ -295,7 +295,7 @@ measured again here.
 
 - Extension binaries compiled for PostgreSQL cannot be loaded, and PL/Python, PL/Perl and PL/Tcl do not exist.
 - UTF8 is the only server encoding.
-- Foreign tables (postgres_fdw, file_fdw) can be created but not read or written.
+- pgvector has the type `vector` and `hnsw` indexes. `halfvec`, `sparsevec`, the functions over `bit` and `ivfflat` indexes are missing.
 - Data of a PostgreSQL older than 18 has to be dumped and restored. Columnar tables written by upstream's v0.3 have to be dumped with v0.3.
 
 ## Building from source
