@@ -1,4 +1,4 @@
-//! A sort of a few columns by the first.
+//! A sort of columns by the first.
 
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
