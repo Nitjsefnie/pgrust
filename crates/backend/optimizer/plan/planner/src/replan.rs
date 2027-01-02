@@ -10,9 +10,10 @@ use gravity_entry_seams::Fit;
 use mcx::Mcx;
 use types_error::PgResult;
 use types_nodes::parsenodes::{Query, RTEKind};
-use types_nodes::plannodes::PlannedStmt;
+use types_nodes::plannodes::{Plan, PlannedStmt};
 use types_nodes::{Node, NodeTag};
 use types_portal::ParamListHandle;
+use types_relscan::IndexAmKind;
 
 /// The settings the other plans are made under: `(defaults, settings)`, `defaults` first turning every plan-method switch
 /// back on (`METHODS`). Each steers the planner away from a node family whose shapes the lowering may refuse. `RIGHT_SEMI`
@@ -95,8 +96,41 @@ pub(crate) fn plan<'mcx>(mcx: Mcx<'mcx>, parse: &'mcx mut Query<'mcx>, query_str
     let Some(q) = spare else { return Ok(first) };
     match gravity_entry_seams::plan_fit::call(&first, bound_params)? {
         Fit::Served => Ok(first),
+        _ if approximate(&first)? => Ok(first),
         fit => again(mcx, &q, first, fit, query_string, cursor_options, bound_params),
     }
+}
+
+/// The children of `n` but its inner side.
+fn below<'a>(n: Node<'a>, p: &'a Plan<'a>) -> impl Iterator<Item = Node<'a>> {
+    let arms = n.as_append().map(|a| &a.appendplans).or_else(|| n.as_merge_append().map(|a| &a.mergeplans));
+    p.lefttree.into_iter().chain(n.as_subquery_scan().and_then(|s| s.subplan)).chain(arms.into_iter().flat_map(|l| l.iter()))
+}
+
+/// Whether `p` walks a pgvector index by distance. Such a walk finds near rows, not the nearest, and no NULL: another
+/// plan's rows are others, so the one the settings chose stands.
+fn approximate(p: &PlannedStmt<'_>) -> PgResult<bool> {
+    fn walks(n: Node<'_>) -> PgResult<bool> {
+        let Some(p) = n.as_plan() else { return Ok(false) };
+        if let Some(s) = n.as_index_scan().filter(|s| !s.indexorderby.is_nil()) {
+            let am = IndexAmKind::from_relam(lsyscache::get_rel_relam(s.indexid)?);
+            if matches!(am, IndexAmKind::Hnsw | IndexAmKind::Ivfflat) {
+                return Ok(true);
+            }
+        }
+        for c in below(n, p).chain(p.righttree) {
+            if walks(c)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    for t in p.planTree.into_iter().chain(p.subplans.iter().flatten()) {
+        if walks(t)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a nested loop in `n` runs a volatile call again for each outer row (`inner`: `n` is below one's inner side). How
@@ -114,9 +148,7 @@ fn repeats_volatile(n: Node<'_>, inner: bool) -> PgResult<bool> {
             }
         }
     }
-    let arms = n.as_append().map(|a| &a.appendplans).or_else(|| n.as_merge_append().map(|a| &a.mergeplans));
-    let below = p.lefttree.into_iter().chain(n.as_subquery_scan().and_then(|s| s.subplan)).chain(arms.into_iter().flat_map(|l| l.iter()));
-    for (c, inner) in below.map(|c| (c, inner)).chain(p.righttree.map(|c| (c, inner || n.node_tag() == NodeTag::T_NestLoop))) {
+    for (c, inner) in below(n, p).map(|c| (c, inner)).chain(p.righttree.map(|c| (c, inner || n.node_tag() == NodeTag::T_NestLoop))) {
         if repeats_volatile(c, inner)? {
             return Ok(true);
         }
