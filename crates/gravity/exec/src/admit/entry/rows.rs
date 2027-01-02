@@ -155,7 +155,8 @@ pub(super) fn again(
     if !falls(qd, eflags, &e) {
         return Err(e);
     }
-    let untouched = !s.run.is_open() && !s.keys_done && !s.started;
+    // `done`: a run to completion failed, which opens no run
+    let untouched = !s.run.is_open() && !s.keys_done && !s.started && !s.done;
     let unsent = !s.completion || matches!(dest, DestReceiver::CopyOut(st) if st.processed == 0);
     // under an enclosing query's bracket (an RI action's) what the run filed is not told from that query's
     let own = s.cmd == gravity_program::Cmd::Select || eflags & EXEC_FLAG_SKIP_TRIGGERS == 0;

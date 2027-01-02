@@ -1,0 +1,39 @@
+Parsed test spec with 1 sessions
+
+starting permutation: update merge insert sql explain delete
+step update: SELECT wpo_run('UPDATE wpo_t t SET v = s.v + 1, pad = s.pad FROM wpo_s s WHERE s.id = t.id');
+wpo_run     
+------------
+at most once
+(1 row)
+
+step merge: SELECT wpo_run('MERGE INTO wpo_t t USING wpo_s s ON s.id = t.id WHEN MATCHED THEN UPDATE SET v = s.v + 1, pad = s.pad');
+wpo_run     
+------------
+at most once
+(1 row)
+
+step insert: SELECT wpo_run('INSERT INTO wpo_t SELECT s.id + 100000, s.v, s.pad || t.pad FROM wpo_t t JOIN wpo_s s ON s.id = t.id');
+wpo_run     
+------------
+at most once
+(1 row)
+
+step sql: SELECT wpo_run('SELECT wpo_sql()');
+wpo_run     
+------------
+at most once
+(1 row)
+
+step explain: SELECT wpo_run('EXPLAIN (ANALYZE) UPDATE wpo_t t SET v = s.v + 1, pad = s.pad FROM wpo_s s WHERE s.id = t.id');
+wpo_run     
+------------
+at most once
+(1 row)
+
+step delete: SELECT wpo_run('DELETE FROM wpo_t t USING wpo_s s WHERE s.id = t.id AND s.pad > ''a''');
+wpo_run     
+------------
+at most once
+(1 row)
+
