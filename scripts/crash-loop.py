@@ -25,8 +25,8 @@ import threading
 import time
 import traceback
 from typing import Any
-import psycopg  # pyright: ignore[reportMissingImports]
-from psycopg import errors as E  # pyright: ignore[reportMissingImports]
+import psycopg  # pyright: ignore[reportMissingImports]  # pylint: disable=import-error
+from psycopg import errors as E  # pyright: ignore[reportMissingImports]  # pylint: disable=import-error
 
 A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 A.add_argument('--image', default='ghcr.io/nitjsefnie/pgrust:latest'); A.add_argument('--dir', required=True)
