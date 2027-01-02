@@ -115,7 +115,9 @@ fn lookup(function: &str) -> Option<PGFunction> {
         "sparsevec_to_halfvec" => sparse::fc_to_vector::<Half>,
         "hamming_distance" => bit::fc_hamming_distance,
         "jaccard_distance" => bit::fc_jaccard_distance,
-        "hnsw_halfvec_support" | "ivfflat_halfvec_support" => kind::fc_support::<{ Kind::Halfvec as i32 }>,
+        "hnsw_halfvec_support" | "ivfflat_halfvec_support" => {
+            kind::fc_support::<{ Kind::Halfvec as i32 }>
+        }
         "hnsw_bit_support" | "ivfflat_bit_support" => kind::fc_support::<{ Kind::Bit as i32 }>,
         "hnsw_sparsevec_support" => kind::fc_support::<{ Kind::Sparsevec as i32 }>,
         "hnswhandler" | "ivfflathandler" => fc_handler,
