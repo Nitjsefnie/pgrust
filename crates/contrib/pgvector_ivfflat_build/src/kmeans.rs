@@ -21,12 +21,19 @@ impl Values {
         let size = pgvector::kind::item_size(kind, dim);
         let stride = size.div_ceil(8);
         let words = mcx::std_vec_with_capacity("ivfflat build", capacity.saturating_mul(stride))?;
-        Ok(Values { words, stride, size, dim })
+        Ok(Values {
+            words,
+            stride,
+            size,
+            dim,
+        })
     }
 
     /// C's VECTOR_ARRAY_SIZE.
     pub fn bytes(kind: Kind, dim: usize, capacity: usize) -> usize {
-        capacity.saturating_mul(pgvector::kind::item_size(kind, dim).next_multiple_of(8)).saturating_add(32)
+        capacity
+            .saturating_mul(pgvector::kind::item_size(kind, dim).next_multiple_of(8))
+            .saturating_add(32)
     }
 
     pub fn len(&self) -> usize {
@@ -106,7 +113,12 @@ fn zeroed<T: Clone + Default>(n: usize) -> PgResult<Vec<T>> {
 
 /// IvfflatKmeans: `lists` centers of the samples. `support` has the distance of k-means and, where the operator class
 /// normalizes, the norm; `used` is the memory the build has taken already.
-pub fn centers(support: &mut HnswSupport, samples: &Values, lists: usize, used: usize) -> PgResult<Values> {
+pub fn centers(
+    support: &mut HnswSupport,
+    samples: &Values,
+    lists: usize,
+    used: usize,
+) -> PgResult<Values> {
     let kind = support.kind;
     let mut centers = Values::with_capacity(kind, samples.dim, lists)?;
     if samples.is_empty() {
@@ -189,10 +201,20 @@ fn elkan(
     used: usize,
 ) -> PgResult<()> {
     let (n, dim, kind) = (samples.len(), samples.dim, support.kind);
-    let floats = [k.saturating_mul(dim), k, n, n.saturating_mul(k), n, k, k.saturating_mul(k), k];
-    let total = floats.iter().fold(used.saturating_add(Values::bytes(kind, dim, k)), |sum, floats| {
-        sum.saturating_add(floats.saturating_mul(4))
-    });
+    let floats = [
+        k.saturating_mul(dim),
+        k,
+        n,
+        n.saturating_mul(k),
+        n,
+        k,
+        k.saturating_mul(k),
+        k,
+    ];
+    let total = floats.iter().fold(
+        used.saturating_add(Values::bytes(kind, dim, k)),
+        |sum, floats| sum.saturating_add(floats.saturating_mul(4)),
+    );
     check_memory(total)?;
 
     let mut sums: Vec<f32> = zeroed(k * dim)?;
@@ -227,14 +249,18 @@ fn elkan(
         for a in 0..k {
             postgres_seams::check_for_interrupts::call()?;
             for b in a + 1..k {
-                let distance = (0.5 * get_distance(support, centers.datum(a), centers.datum(b))?) as f32;
+                let distance =
+                    (0.5 * get_distance(support, centers.datum(a), centers.datum(b))?) as f32;
                 half[a * k + b] = distance;
                 half[b * k + a] = distance;
             }
         }
         for (a, row) in half.chunks_exact(k).enumerate() {
             let others = row.iter().enumerate().filter(|(b, _)| *b != a);
-            half_least[a] = others.fold(f32::MAX, |least, (_, d)| if *d < least { *d } else { least });
+            half_least[a] = others.fold(
+                f32::MAX,
+                |least, (_, d)| if *d < least { *d } else { least },
+            );
         }
 
         // Steps 2 and 3: the samples that another center may have come closer to.
@@ -253,13 +279,15 @@ fn elkan(
                     continue;
                 }
                 if stale {
-                    let distance = get_distance(support, samples.datum(j), centers.datum(c))? as f32;
+                    let distance =
+                        get_distance(support, samples.datum(j), centers.datum(c))? as f32;
                     lower[c] = distance;
                     upper[j] = distance;
                     stale = false;
                 }
                 if upper[j] > lower[other] || upper[j] > half[c * k + other] {
-                    let distance = get_distance(support, samples.datum(j), centers.datum(other))? as f32;
+                    let distance =
+                        get_distance(support, samples.datum(j), centers.datum(other))? as f32;
                     lower[other] = distance;
                     if distance < upper[j] {
                         c = other;
@@ -282,7 +310,8 @@ fn elkan(
         for (c, x) in sums.chunks_exact_mut(dim).enumerate() {
             if counts[c] > 0 {
                 let count = counts[c] as f32;
-                x.iter_mut().for_each(|x| *x = x.clamp(f32::MIN, f32::MAX) / count);
+                x.iter_mut()
+                    .for_each(|x| *x = x.clamp(f32::MIN, f32::MAX) / count);
             } else {
                 x.fill_with(|| random() as f32);
             }
@@ -377,6 +406,11 @@ mod tests {
         init_small::globals::set_maintenance_work_mem(1024);
         assert!(check_memory(1024 * 1024 + 1023).is_ok());
         let refused = check_memory(1024 * 1024 + 1024).unwrap_err();
-        assert!(refused.to_string().contains("memory required is 2 MB, maintenance_work_mem is 1 MB"), "{refused}");
+        assert!(
+            refused
+                .to_string()
+                .contains("memory required is 2 MB, maintenance_work_mem is 1 MB"),
+            "{refused}"
+        );
     }
 }

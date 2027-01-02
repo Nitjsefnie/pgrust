@@ -12,7 +12,10 @@ use crate::vec::{Elem, Half, VecView};
 pub use types_hnsw::Kind;
 
 /// The support functions: where C hands out the address of a table of functions, this is the type's number.
-pub fn fc_support<const KIND: i32>(_f: Option<&mut FmgrInfo>, _fcinfo: &mut Fcinfo) -> PgResult<Datum> {
+pub fn fc_support<const KIND: i32>(
+    _f: Option<&mut FmgrInfo>,
+    _fcinfo: &mut Fcinfo,
+) -> PgResult<Datum> {
     Ok(Datum::from_i32(KIND))
 }
 
@@ -48,7 +51,9 @@ pub fn dim(kind: Kind, img: &[u8]) -> PgResult<i32> {
         Kind::Halfvec => VecView::<Half>::from_payload(payload)?.dim() as i32,
         Kind::Sparsevec => SparseView::from_payload(payload)?.dim(),
         Kind::Bit => i32::from_ne_bytes(
-            *payload.first_chunk().ok_or_else(|| PgError::error("corrupt bit datum"))?,
+            *payload
+                .first_chunk()
+                .ok_or_else(|| PgError::error("corrupt bit datum"))?,
         ),
     })
 }
@@ -76,7 +81,12 @@ pub fn add_to(kind: Kind, img: &[u8], sums: &mut [f32]) -> PgResult<()> {
     match kind {
         Kind::Vector => add(sums, VecView::<f32>::from_payload(payload)?.iter()),
         Kind::Halfvec => add(sums, VecView::<Half>::from_payload(payload)?.iter()),
-        Kind::Bit => add(sums, payload[4..].iter().flat_map(|b| (0..8).map(move |i| (b >> (7 - i) & 1) as f32))),
+        Kind::Bit => add(
+            sums,
+            payload[4..]
+                .iter()
+                .flat_map(|b| (0..8).map(move |i| (b >> (7 - i) & 1) as f32)),
+        ),
         Kind::Sparsevec => unreachable!("ivfflat has no sparse vectors"),
     }
     Ok(())
@@ -97,12 +107,20 @@ pub fn set_elements(kind: Kind, x: &[f32], img: &mut [u8]) {
         _ => dim.copy_from_slice(&(x.len() as i32).to_ne_bytes()),
     }
     match kind {
-        Kind::Vector => elements.chunks_exact_mut(4).zip(x).for_each(|(e, x)| f32::store(e, *x)),
-        Kind::Halfvec => elements.chunks_exact_mut(2).zip(x).for_each(|(e, x)| Half::store(e, *x)),
-        Kind::Bit => elements
-            .iter_mut()
-            .zip(x.chunks(8))
-            .for_each(|(e, x)| *e = x.iter().enumerate().fold(0, |byte, (i, x)| byte | u8::from(*x > 0.5) << (7 - i))),
+        Kind::Vector => elements
+            .chunks_exact_mut(4)
+            .zip(x)
+            .for_each(|(e, x)| f32::store(e, *x)),
+        Kind::Halfvec => elements
+            .chunks_exact_mut(2)
+            .zip(x)
+            .for_each(|(e, x)| Half::store(e, *x)),
+        Kind::Bit => elements.iter_mut().zip(x.chunks(8)).for_each(|(e, x)| {
+            *e = x
+                .iter()
+                .enumerate()
+                .fold(0, |byte, (i, x)| byte | u8::from(*x > 0.5) << (7 - i))
+        }),
         Kind::Sparsevec => unreachable!("ivfflat has no sparse vectors"),
     }
 }
@@ -119,9 +137,11 @@ pub fn flat<'m>(mcx: Mcx<'m>, value: Datum) -> PgResult<PgVec<'m, u8>> {
 pub fn check_dim(kind: Kind, expected: i32, img: &[u8]) -> PgResult<()> {
     let dim = dim(kind, img)?;
     if dim != expected {
-        return Err(PgError::error(format!("expected {expected} dimensions, not {dim}"))
-            .with_sqlstate(types_error::ERRCODE_DATA_EXCEPTION)
-            .into());
+        return Err(
+            PgError::error(format!("expected {expected} dimensions, not {dim}"))
+                .with_sqlstate(types_error::ERRCODE_DATA_EXCEPTION)
+                .into(),
+        );
     }
     Ok(())
 }

@@ -33,10 +33,18 @@ thread_local! {
 /// The settings `ivfflat.*`.
 pub fn init_seams() {
     use guc_tables::{vars, GucVarAccessors};
-    vars::ivfflat_probes.install_if_absent(GucVarAccessors { get: || PROBES.get(), set: |v| PROBES.set(v) });
-    vars::ivfflat_iterative_scan
-        .install_if_absent(GucVarAccessors { get: || ITERATIVE_SCAN.get(), set: |v| ITERATIVE_SCAN.set(v) });
-    vars::ivfflat_max_probes.install_if_absent(GucVarAccessors { get: || MAX_PROBES.get(), set: |v| MAX_PROBES.set(v) });
+    vars::ivfflat_probes.install_if_absent(GucVarAccessors {
+        get: || PROBES.get(),
+        set: |v| PROBES.set(v),
+    });
+    vars::ivfflat_iterative_scan.install_if_absent(GucVarAccessors {
+        get: || ITERATIVE_SCAN.get(),
+        set: |v| ITERATIVE_SCAN.set(v),
+    });
+    vars::ivfflat_max_probes.install_if_absent(GucVarAccessors {
+        get: || MAX_PROBES.get(),
+        set: |v| MAX_PROBES.set(v),
+    });
 }
 
 pub fn ivfflatvalidate(_opclassoid: types_core::Oid) -> PgResult<bool> {

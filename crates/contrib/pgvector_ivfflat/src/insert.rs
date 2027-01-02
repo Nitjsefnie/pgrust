@@ -14,7 +14,9 @@ use types_rel::Relation;
 use types_storage::lock::ExclusiveLock;
 use types_tuple::itemptr::ItemPointerData;
 
-use crate::page::{add_item, page_of, read_meta, set_insert_page, visit_lists, Chain, IVFFLAT_PAGE_ID};
+use crate::page::{
+    add_item, page_of, read_meta, set_insert_page, visit_lists, Chain, IVFFLAT_PAGE_ID,
+};
 
 /// The nearest list: its place and the page its inserts begin at (FindInsertPage).
 fn nearest_list(

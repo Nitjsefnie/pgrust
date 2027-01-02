@@ -19,13 +19,24 @@ impl RowSort {
     pub fn begin(columns: &[(&str, Oid)], less: Oid, memory: i32) -> PgResult<RowSort> {
         let context = PinnedContext::new(MemoryContext::new("ivfflat sort"));
         // SAFETY: only the description inside the sort keeps the handle, and the sort is dropped before the context.
-        let mut row = tupdesc::CreateTemplateTupleDesc(unsafe { context.handle() }, columns.len() as i32)?;
+        let mut row =
+            tupdesc::CreateTemplateTupleDesc(unsafe { context.handle() }, columns.len() as i32)?;
         for (i, (name, of)) in columns.iter().enumerate() {
             tupdesc::TupleDescInitEntry(&mut row, i as i16 + 1, Some(name), *of, -1, 0)?;
         }
-        let sort =
-            Tuplesort::begin_heap(Rc::new(row), &[1], &[less], &[InvalidOid], &[false], memory, TUPLESORT_NONE)?;
-        Ok(RowSort { sort, _context: context })
+        let sort = Tuplesort::begin_heap(
+            Rc::new(row),
+            &[1],
+            &[less],
+            &[InvalidOid],
+            &[false],
+            memory,
+            TUPLESORT_NONE,
+        )?;
+        Ok(RowSort {
+            sort,
+            _context: context,
+        })
     }
 }
 

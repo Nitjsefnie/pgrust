@@ -73,8 +73,16 @@ mod tests {
         for h in 0..0x7BFFu16 {
             let middle = (half_to_f32(h) + half_to_f32(h + 1)) / 2.0;
             assert_eq!(f32_to_half(middle), h + (h & 1), "{h:#x}");
-            assert_eq!(f32_to_half(f32::from_bits(middle.to_bits() - 1)), h, "{h:#x}");
-            assert_eq!(f32_to_half(f32::from_bits(middle.to_bits() + 1)), h + 1, "{h:#x}");
+            assert_eq!(
+                f32_to_half(f32::from_bits(middle.to_bits() - 1)),
+                h,
+                "{h:#x}"
+            );
+            assert_eq!(
+                f32_to_half(f32::from_bits(middle.to_bits() + 1)),
+                h + 1,
+                "{h:#x}"
+            );
         }
         assert_eq!(f32_to_half(65519.996), 0x7BFF);
         assert_eq!(f32_to_half(65520.0), 0x7C00);

@@ -42,7 +42,9 @@ struct Scan {
 
 fn state<'a>(scan: &'a mut IndexScanDescData<'_>) -> &'a mut Scan {
     match &mut scan.opaque {
-        IndexScanOpaque::Ivfflat(state) => state.downcast_mut().expect("the state ivfflatbeginscan made"),
+        IndexScanOpaque::Ivfflat(state) => state
+            .downcast_mut()
+            .expect("the state ivfflatbeginscan made"),
         _ => unreachable!("not a scan of ivfflat"),
     }
 }
@@ -130,7 +132,11 @@ impl Scan {
             return Ok(0.0);
         };
         let asked = Datum::from_usize(asked.as_ptr() as usize);
-        let HnswSupport { procinfo, collation, .. } = &mut self.support;
+        let HnswSupport {
+            procinfo,
+            collation,
+            ..
+        } = &mut self.support;
         Ok(function_call2_coll_in(procinfo, *collation, mcx, value, asked)?.as_f64())
     }
 
@@ -138,17 +144,28 @@ impl Scan {
     fn find_lists(&mut self, index: &Relation<'_>) -> PgResult<()> {
         let scratch = mcx::MemoryContext::new_wholesale("ivfflat scan lists");
         let count = self.meta.lists as usize;
-        let mut all: Vec<(f64, usize, BlockNumber)> = mcx::std_vec_with_capacity("ivfflat scan", count)?;
+        let mut all: Vec<(f64, usize, BlockNumber)> =
+            mcx::std_vec_with_capacity("ivfflat scan", count)?;
         visit_lists(index, |list| {
             if all.len() == count {
                 return Err(corrupt(index, "has more lists than it was built with"));
             }
             let distance = self.distance(scratch.mcx(), list.center())?;
             // No number is as far as can be.
-            all.push((if distance.is_nan() { f64::INFINITY } else { distance }, all.len(), list.start_page));
+            all.push((
+                if distance.is_nan() {
+                    f64::INFINITY
+                } else {
+                    distance
+                },
+                all.len(),
+                list.start_page,
+            ));
             Ok(())
         })?;
-        let nearer = |a: &(f64, usize, BlockNumber), b: &(f64, usize, BlockNumber)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        let nearer = |a: &(f64, usize, BlockNumber), b: &(f64, usize, BlockNumber)| {
+            a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+        };
         if self.max_probes < all.len() {
             all.select_nth_unstable_by(self.max_probes, nearer);
             all.truncate(self.max_probes);
@@ -179,7 +196,8 @@ impl Scan {
                     let (tid, value) = row(index, &page, offno)?;
                     let distance = self.distance(scratch.mcx(), value)?;
                     let tid = Datum::from_usize(&raw const tid as usize);
-                    self.sort.putvalues(&[Datum::from_f64(distance), tid], &[false, false])?;
+                    self.sort
+                        .putvalues(&[Datum::from_f64(distance), tid], &[false, false])?;
                 }
                 blkno = page_opaque_nextblkno(buf_page_bytes(buf));
                 UnlockReleaseBuffer(buf)?;
@@ -198,11 +216,16 @@ impl Scan {
             self.sort_rows(index)?;
         }
         // SAFETY: the row's tid, in the sort's own memory until the next call.
-        Ok(Some(unsafe { (values[1].as_usize() as *const ItemPointerData).read_unaligned() }))
+        Ok(Some(unsafe {
+            (values[1].as_usize() as *const ItemPointerData).read_unaligned()
+        }))
     }
 }
 
-pub fn ivfflatgettuple(scan: &mut IndexScanDescData<'_>, _direction: ScanDirection) -> PgResult<bool> {
+pub fn ivfflatgettuple(
+    scan: &mut IndexScanDescData<'_>,
+    _direction: ScanDirection,
+) -> PgResult<bool> {
     let index = scan.indexRelation.as_ref().expect("index open").alias();
     if !state(scan).begun {
         scan.xs_pgstat.count(1, 0, 0);
@@ -211,7 +234,11 @@ pub fn ivfflatgettuple(scan: &mut IndexScanDescData<'_>, _direction: ScanDirecti
             return Err(PgError::error("cannot scan ivfflat index without order").into());
         };
         // The rows are sorted without a pin on their pages, which a vacuum could empty in the meantime.
-        if scan.xs_snapshot.as_ref().is_some_and(|snapshot| !IsMVCCSnapshot(snapshot)) {
+        if scan
+            .xs_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !IsMVCCSnapshot(snapshot))
+        {
             return Err(PgError::error("non-MVCC snapshots are not supported with ivfflat").into());
         }
         let state = state(scan);

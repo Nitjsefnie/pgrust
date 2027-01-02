@@ -4,8 +4,8 @@
 
 mod kmeans;
 
-use backend_progress::progress::*;
 use backend_progress::pgstat_progress_update_param;
+use backend_progress::progress::*;
 use bufmgr::{MarkBufferDirty, UnlockReleaseBuffer};
 use datum::Datum;
 use execindexing::IndexInfo;
@@ -13,18 +13,21 @@ use mcx::Mcx;
 use pgvector_hnsw::insert::form_index_value;
 use pgvector_hnsw::layout::{INVALID_BLOCK, MAXALIGN};
 use pgvector_hnsw::utils::{
-    buf_page_bytes_mut, buf_page_mut, build_append_page, get_distance, index_getprocid, new_page, relation_needs_wal,
+    buf_page_bytes_mut, buf_page_mut, build_append_page, get_distance, index_getprocid, new_page,
+    relation_needs_wal,
 };
 use pgvector_ivfflat::insert::{form_row, row_bytes};
-use pgvector_ivfflat::page::{add_item, page_of, set_built_pages, List, Meta, IVFFLAT_PAGE_ID, META};
+use pgvector_ivfflat::page::{
+    add_item, page_of, set_built_pages, List, Meta, IVFFLAT_PAGE_ID, META,
+};
 use pgvector_ivfflat::sort::RowSort;
 use pgvector_ivfflat::{
     max_dimensions, IVFFLAT_DEFAULT_LISTS, IVFFLAT_KMEANS_DISTANCE_PROC, IVFFLAT_KMEANS_NORM_PROC,
 };
 use types_core::{BlockNumber, ForkNumber, INT4OID, TIDOID, VARBITOID};
 use types_error::{
-    ErrorLocation, PgError, PgResult, ERRCODE_FEATURE_NOT_SUPPORTED, ERRCODE_INVALID_PARAMETER_VALUE,
-    ERRCODE_PROGRAM_LIMIT_EXCEEDED, NOTICE,
+    ErrorLocation, PgError, PgResult, ERRCODE_FEATURE_NOT_SUPPORTED,
+    ERRCODE_INVALID_PARAMETER_VALUE, ERRCODE_PROGRAM_LIMIT_EXCEEDED, NOTICE,
 };
 use types_hnsw::HnswSupport;
 use types_rel::Relation;
@@ -61,7 +64,8 @@ type Table<'a, 'mcx> = Option<(&'a Relation<'mcx>, &'a mut IndexInfo<'mcx>)>;
 impl<'a, 'mcx> Build<'a, 'mcx> {
     /// InitBuildState.
     fn new(mcx: Mcx<'mcx>, index: &'a Relation<'mcx>, fork: ForkNumber) -> PgResult<Self> {
-        let invalid = |message: &str| PgError::error(message).with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE);
+        let invalid =
+            |message: &str| PgError::error(message).with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE);
         let column = index.rd_att.attr(0);
         if column.atttypid == VARBITOID {
             return Err(PgError::error("type not supported for ivfflat index")
@@ -74,9 +78,11 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
             return Err(invalid("column does not have dimensions").into());
         }
         if dim > most {
-            return Err(PgError::error(format!("column cannot have more than {most} dimensions for ivfflat index"))
-                .with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED)
-                .into());
+            return Err(PgError::error(format!(
+                "column cannot have more than {most} dimensions for ivfflat index"
+            ))
+            .with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED)
+            .into());
         }
         let norm = index_getprocid(index, IVFFLAT_KMEANS_NORM_PROC);
         if norm != 0 && dim == 1 {
@@ -89,14 +95,30 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
         }
         let kmeans = HnswSupport {
             procinfo: fmgr_seams::fmgr_info::call(distance)?,
-            normprocinfo: if norm == 0 { None } else { Some(fmgr_seams::fmgr_info::call(norm)?) },
+            normprocinfo: if norm == 0 {
+                None
+            } else {
+                Some(fmgr_seams::fmgr_info::call(norm)?)
+            },
             ..support.clone()
         };
         let options = index.rd_options.as_ref().and_then(|o| o.ivfflat());
-        let (dim, lists) = (dim as usize, options.map_or(IVFFLAT_DEFAULT_LISTS, |o| o.lists) as usize);
+        let (dim, lists) = (
+            dim as usize,
+            options.map_or(IVFFLAT_DEFAULT_LISTS, |o| o.lists) as usize,
+        );
         let memory_used = Values::bytes(support.kind, dim, lists);
         check_memory(memory_used)?;
-        Ok(Build { mcx, index, fork, support, kmeans, dim, lists, memory_used })
+        Ok(Build {
+            mcx,
+            index,
+            fork,
+            support,
+            kmeans,
+            dim,
+            lists,
+            memory_used,
+        })
     }
 
     /// ComputeCenters.
@@ -107,10 +129,15 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
         if let Some((heap, _)) = table {
             blocks = bufmgr::RelationGetNumberOfBlocksInFork(heap, ForkNumber::MAIN_FORKNUM)?;
             // 50 samples a list and at least 10,000, but not more than there can be rows.
-            target = (self.lists * 50).max(10000).min(blocks as usize * MaxHeapTuplesPerPage).max(1);
+            target = (self.lists * 50)
+                .max(10000)
+                .min(blocks as usize * MaxHeapTuplesPerPage)
+                .max(1);
         }
         let kind = self.support.kind;
-        self.memory_used = self.memory_used.saturating_add(Values::bytes(kind, self.dim, target));
+        self.memory_used = self
+            .memory_used
+            .saturating_add(Values::bytes(kind, self.dim, target));
         check_memory(self.memory_used)?;
         let mut samples = Values::with_capacity(kind, self.dim, target)?;
         if let Some((heap, info)) = table {
@@ -120,7 +147,11 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
                     .errmsg("ivfflat index created with little data".to_string())
                     .errdetail("This will cause low recall.".to_string())
                     .errhint("Drop the index until the table has more data.".to_string())
-                    .finish(ErrorLocation::new(file!(), line!() as i32, "ComputeCenters"))?;
+                    .finish(ErrorLocation::new(
+                        file!(),
+                        line!() as i32,
+                        "ComputeCenters",
+                    ))?;
             }
         }
         let centers = kmeans::centers(&mut self.kmeans, &samples, self.lists, self.memory_used)?;
@@ -128,7 +159,12 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
         if let Some(norm) = &mut self.support.normprocinfo {
             let scratch = mcx::MemoryContext::new_wholesale("ivfflat center norms");
             for i in 0..centers.len() {
-                let norm = types_fmgr::function_call1_coll_in(norm, self.support.collation, scratch.mcx(), centers.datum(i))?;
+                let norm = types_fmgr::function_call1_coll_in(
+                    norm,
+                    self.support.collation,
+                    scratch.mcx(),
+                    centers.datum(i),
+                )?;
                 if norm.as_f64() == 0.0 {
                     return Err(PgError::error("Zero norm detected. Please report a bug.").into());
                 }
@@ -174,7 +210,12 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
                     // What has no direction is no sample of a spherical k-means.
                     if let Some(norm) = &mut kmeans.normprocinfo {
                         let at = Datum::from_usize(value.as_ptr() as usize);
-                        let norm = types_fmgr::function_call1_coll_in(norm, kmeans.collation, scratch.mcx(), at)?;
+                        let norm = types_fmgr::function_call1_coll_in(
+                            norm,
+                            kmeans.collation,
+                            scratch.mcx(),
+                            at,
+                        )?;
                         if !(norm.as_f64() > 0.0) {
                             return Ok(());
                         }
@@ -183,10 +224,12 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
                         samples.push(&value)?;
                     } else {
                         if skip < 0.0 {
-                            skip = sampling::reservoir_get_next_s(&mut reservoir, seen, target as u32);
+                            skip =
+                                sampling::reservoir_get_next_s(&mut reservoir, seen, target as u32);
                         }
                         if skip <= 0.0 {
-                            let at = target as f64 * sampling::sampler_random_fract(&mut reservoir.randstate);
+                            let at = target as f64
+                                * sampling::sampler_random_fract(&mut reservoir.randstate);
                             samples.set(at as usize, &value)?;
                         }
                         skip -= 1.0;
@@ -205,7 +248,10 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
     /// CreateMetaPage.
     fn write_meta(&self) -> PgResult<()> {
         let buf = new_page(self.index, self.fork, IVFFLAT_PAGE_ID)?;
-        let meta = Meta { dimensions: self.dim as u16, lists: self.lists as u16 };
+        let meta = Meta {
+            dimensions: self.dim as u16,
+            lists: self.lists as u16,
+        };
         buf_page_bytes_mut(buf)[META].copy_from_slice(&meta.to_bytes());
         buf_page_mut(buf).set_pd_lower(META.end as u16);
         MarkBufferDirty(buf)?;
@@ -236,10 +282,22 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
 
     /// AssignTuples: every row, with the number of its nearest center, into a sort by that number. Returns the sort and
     /// the rows of the table and of the index.
-    fn assign(&mut self, table: &mut Table<'_, 'mcx>, centers: &Values) -> PgResult<(RowSort, f64, f64)> {
+    fn assign(
+        &mut self,
+        table: &mut Table<'_, 'mcx>,
+        centers: &Values,
+    ) -> PgResult<(RowSort, f64, f64)> {
         pgstat_progress_update_param(PROGRESS_CREATEIDX_SUBPHASE, PHASE_ASSIGN);
-        let columns = [("list", INT4OID), ("tid", TIDOID), ("vector", self.index.rd_att.attr(0).atttypid)];
-        let mut sort = RowSort::begin(&columns, INT4_LESS_OPERATOR, init_small::globals::maintenance_work_mem())?;
+        let columns = [
+            ("list", INT4OID),
+            ("tid", TIDOID),
+            ("vector", self.index.rd_att.attr(0).atttypid),
+        ];
+        let mut sort = RowSort::begin(
+            &columns,
+            INT4_LESS_OPERATOR,
+            init_small::globals::maintenance_work_mem(),
+        )?;
         let (mut heap_tuples, mut index_tuples) = (0.0, 0.0);
         if let Some((heap, info)) = table {
             let mut scratch = mcx::MemoryContext::new_wholesale("Ivfflat build temporary context");
@@ -290,7 +348,8 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
             let start = bufmgr::BufferGetBlockNumber(buf);
             while more && values[0].as_i32() == i as i32 {
                 // SAFETY: the row's tid, in the sort's own memory until the next row is fetched.
-                let tid = unsafe { (values[1].as_usize() as *const ItemPointerData).read_unaligned() };
+                let tid =
+                    unsafe { (values[1].as_usize() as *const ItemPointerData).read_unaligned() };
                 let row = form_row(scratch.mcx(), self.index, values[2], &tid)?;
                 if page_of(buf).free_space() < row.size() {
                     build_append_page(self.index, &mut buf, self.fork, IVFFLAT_PAGE_ID)?;
@@ -332,7 +391,10 @@ fn build<'mcx>(
         let blocks = bufmgr::RelationGetNumberOfBlocksInFork(index, fork)?;
         xloginsert::log_newpage_range(index, fork, 0, blocks, true)?;
     }
-    Ok(IndexBuildResult { heap_tuples, index_tuples })
+    Ok(IndexBuildResult {
+        heap_tuples,
+        index_tuples,
+    })
 }
 
 pub fn ivfflatbuild<'mcx>(
@@ -341,7 +403,12 @@ pub fn ivfflatbuild<'mcx>(
     index: &Relation<'mcx>,
     index_info: &mut IndexInfo<'mcx>,
 ) -> PgResult<IndexBuildResult> {
-    build(mcx, Some((heap, index_info)), index, ForkNumber::MAIN_FORKNUM)
+    build(
+        mcx,
+        Some((heap, index_info)),
+        index,
+        ForkNumber::MAIN_FORKNUM,
+    )
 }
 
 pub fn ivfflatbuildempty(index: &Relation<'_>) -> PgResult<()> {

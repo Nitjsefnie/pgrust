@@ -10,8 +10,8 @@ use types_fmgr::{cstring_result, FmgrInfo, FunctionCallInfoBaseData as Fcinfo};
 
 use crate::funcs::{arg_vector, array_values, image_datum, integer_typmod};
 use crate::vec::{
-    check_dim as check_dense_dim, check_expected_dim, invalid_text,
-    strtof_prefix, vector_isspace, Elem, StrtofVal, VecBuilder,
+    check_dim as check_dense_dim, check_expected_dim, invalid_text, strtof_prefix, vector_isspace,
+    Elem, StrtofVal, VecBuilder,
 };
 
 pub const SPARSEVEC_MAX_DIM: i32 = 1_000_000_000;
@@ -35,14 +35,19 @@ fn corrupt() -> Box<PgError> {
 impl<'a> SparseView<'a> {
     pub fn from_payload(data: &'a [u8]) -> PgResult<SparseView<'a>> {
         let (head, rest) = data.split_first_chunk::<HDR>().ok_or_else(corrupt)?;
-        let int = |at: usize| i32::from_ne_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+        let int =
+            |at: usize| i32::from_ne_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
         let nnz = usize::try_from(int(4)).map_err(|_| corrupt())?;
         let words = rest.as_chunks::<4>().0;
         if int(0) < 1 || nnz > SPARSEVEC_MAX_NNZ || words.len() < 2 * nnz {
             return Err(corrupt());
         }
         let (indices, values) = words[..2 * nnz].split_at(nnz);
-        Ok(SparseView { dim: int(0), indices, values })
+        Ok(SparseView {
+            dim: int(0),
+            indices,
+            values,
+        })
     }
 
     pub fn dim(&self) -> i32 {
@@ -68,7 +73,10 @@ impl<'a> SparseView<'a> {
     }
 
     fn pairs(&self) -> impl Iterator<Item = (i32, f32)> + Clone + 'a {
-        self.indices.iter().map(|i| i32::from_ne_bytes(*i)).zip(self.values())
+        self.indices
+            .iter()
+            .map(|i| i32::from_ne_bytes(*i))
+            .zip(self.values())
     }
 }
 
@@ -86,7 +94,11 @@ fn build<'m>(
     img[4..8].copy_from_slice(&dim.to_ne_bytes());
     img[8..12].copy_from_slice(&(nnz as i32).to_ne_bytes());
     let (indices, values) = img[4 + HDR..].split_at_mut(4 * nnz);
-    let places = indices.as_chunks_mut::<4>().0.iter_mut().zip(values.as_chunks_mut::<4>().0);
+    let places = indices
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(values.as_chunks_mut::<4>().0);
     for ((i, v), (index, value)) in places.zip(elements) {
         *i = index.to_ne_bytes();
         *v = value.to_ne_bytes();
@@ -97,18 +109,25 @@ fn build<'m>(
 #[track_caller]
 #[cold]
 fn data_error(message: impl Into<String>) -> Box<PgError> {
-    PgError::error(message.into()).with_sqlstate(ERRCODE_DATA_EXCEPTION).into()
+    PgError::error(message.into())
+        .with_sqlstate(ERRCODE_DATA_EXCEPTION)
+        .into()
 }
 
 #[track_caller]
 #[cold]
 fn limit_error(message: impl Into<String>) -> Box<PgError> {
-    PgError::error(message.into()).with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED).into()
+    PgError::error(message.into())
+        .with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED)
+        .into()
 }
 
 fn check_dims(a: &SparseView<'_>, b: &SparseView<'_>) -> PgResult<()> {
     if a.dim != b.dim {
-        return Err(data_error(format!("different sparsevec dimensions {} and {}", a.dim, b.dim)));
+        return Err(data_error(format!(
+            "different sparsevec dimensions {} and {}",
+            a.dim, b.dim
+        )));
     }
     Ok(())
 }
@@ -118,24 +137,32 @@ fn check_dim(dim: i32) -> PgResult<()> {
         return Err(data_error("sparsevec must have at least 1 dimension"));
     }
     if dim > SPARSEVEC_MAX_DIM {
-        return Err(limit_error(format!("sparsevec cannot have more than {SPARSEVEC_MAX_DIM} dimensions")));
+        return Err(limit_error(format!(
+            "sparsevec cannot have more than {SPARSEVEC_MAX_DIM} dimensions"
+        )));
     }
     Ok(())
 }
 
 fn too_many_elements() -> Box<PgError> {
-    limit_error(format!("sparsevec cannot have more than {SPARSEVEC_MAX_NNZ} non-zero elements"))
+    limit_error(format!(
+        "sparsevec cannot have more than {SPARSEVEC_MAX_NNZ} non-zero elements"
+    ))
 }
 
 fn check_nnz(nnz: i32, dim: i32) -> PgResult<()> {
     if nnz < 0 {
-        return Err(data_error("sparsevec cannot have negative number of elements"));
+        return Err(data_error(
+            "sparsevec cannot have negative number of elements",
+        ));
     }
     if nnz as usize > SPARSEVEC_MAX_NNZ {
         return Err(too_many_elements());
     }
     if nnz > dim {
-        return Err(limit_error("sparsevec cannot have more elements than dimensions"));
+        return Err(limit_error(
+            "sparsevec cannot have more elements than dimensions",
+        ));
     }
     Ok(())
 }
@@ -163,7 +190,10 @@ fn check_element(value: f32) -> PgResult<()> {
 
 /// strtol in base 10 over the start of `s`: the value, held within `i64`, and the bytes read.
 fn strtol_prefix(s: &[u8]) -> Option<(i64, usize)> {
-    let blank = s.iter().take_while(|c| pg_string::isspace_c_locale(**c)).count();
+    let blank = s
+        .iter()
+        .take_while(|c| pg_string::isspace_c_locale(**c))
+        .count();
     let sign = s.get(blank).copied().filter(|c| matches!(c, b'+' | b'-'));
     let start = blank + sign.is_some() as usize;
     let digits = s[start..].iter().take_while(|c| c.is_ascii_digit()).count();
@@ -172,7 +202,11 @@ fn strtol_prefix(s: &[u8]) -> Option<(i64, usize)> {
     }
     let value = s[start..start + digits].iter().fold(0i64, |v, c| {
         let d = (c - b'0') as i64;
-        if sign == Some(b'-') { v.saturating_mul(10).saturating_sub(d) } else { v.saturating_mul(10).saturating_add(d) }
+        if sign == Some(b'-') {
+            v.saturating_mul(10).saturating_sub(d)
+        } else {
+            v.saturating_mul(10).saturating_add(d)
+        }
     });
     Some((value, start + digits))
 }
@@ -180,12 +214,18 @@ fn strtol_prefix(s: &[u8]) -> Option<(i64, usize)> {
 /// Whether a number that strtof read as zero was written as another one, which C reports as ERANGE.
 fn underflowed(token: &[u8]) -> bool {
     let token = token.trim_ascii_start();
-    let digits = token.strip_prefix(b"-").or(token.strip_prefix(b"+")).unwrap_or(token);
+    let digits = token
+        .strip_prefix(b"-")
+        .or(token.strip_prefix(b"+"))
+        .unwrap_or(token);
     let (digits, exponent) = match digits {
         [b'0', b'x' | b'X', rest @ ..] => (rest, b'p'),
         _ => (digits, b'e'),
     };
-    digits.iter().take_while(|c| c.to_ascii_lowercase() != exponent).any(|c| !matches!(c, b'0' | b'.'))
+    digits
+        .iter()
+        .take_while(|c| c.to_ascii_lowercase() != exponent)
+        .any(|c| !matches!(c, b'0' | b'.'))
 }
 
 /// The dimensions and the elements, in ascending order of their indices.
@@ -197,7 +237,12 @@ fn parse(lit: &[u8], typmod: i32) -> PgResult<(i32, Vec<(i32, f32)>)> {
     }
     let mut elements: Vec<(i32, f32)> = ::mcx::std_vec_with_capacity("pgvector", max_nnz)?;
     let mut pt = 0;
-    let blanks = |pt: &mut usize| *pt += lit[*pt..].iter().take_while(|c| vector_isspace(**c)).count();
+    let blanks = |pt: &mut usize| {
+        *pt += lit[*pt..]
+            .iter()
+            .take_while(|c| vector_isspace(**c))
+            .count()
+    };
 
     blanks(&mut pt);
     if lit.get(pt) != Some(&b'{') {
@@ -295,14 +340,21 @@ pub fn fc_in(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> 
     // SAFETY: strict input fn — arg0 cstring, arg2 typmod.
     let lit = unsafe { fcinfo.arg_cstring(0) }.to_bytes();
     let (dim, elements) = parse(lit, fcinfo.arg_i32(2))?;
-    Ok(image_datum(build(fcinfo.result_mcx(), dim, elements.len(), elements.iter().copied())?))
+    Ok(image_datum(build(
+        fcinfo.result_mcx(),
+        dim,
+        elements.len(),
+        elements.iter().copied(),
+    )?))
 }
 
 pub fn fc_out(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
     // SAFETY: strict fn — arg0 sparsevec.
     let a = unsafe { arg_sparse(fcinfo, 0)? };
-    let mut out: PgVec<'_, u8> =
-        mcx::vec_with_capacity_in(fcinfo.result_mcx(), (12 + ryu::FLOAT_SHORTEST_DECIMAL_LEN) * a.nnz() + 15)?;
+    let mut out: PgVec<'_, u8> = mcx::vec_with_capacity_in(
+        fcinfo.result_mcx(),
+        (12 + ryu::FLOAT_SHORTEST_DECIMAL_LEN) * a.nnz() + 15,
+    )?;
     let mut scratch = [0u8; ryu::FLOAT_SHORTEST_DECIMAL_LEN];
     out.push(b'{');
     for (i, (index, value)) in a.pairs().enumerate() {
@@ -324,12 +376,18 @@ pub fn fc_out(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum>
 
 pub fn fc_typmod_in(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
     let typmod = integer_typmod(fcinfo)?;
-    let bad = |message: String| Err(PgError::error(message).with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE).into());
+    let bad = |message: String| {
+        Err(PgError::error(message)
+            .with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE)
+            .into())
+    };
     if typmod < 1 {
         return bad("dimensions for type sparsevec must be at least 1".into());
     }
     if typmod > SPARSEVEC_MAX_DIM {
-        return bad(format!("dimensions for type sparsevec cannot exceed {SPARSEVEC_MAX_DIM}"));
+        return bad(format!(
+            "dimensions for type sparsevec cannot exceed {SPARSEVEC_MAX_DIM}"
+        ));
     }
     Ok(Datum::from_i32(typmod))
 }
@@ -357,10 +415,17 @@ pub fn fc_recv(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum
         e.1 = pqformat::pq_getmsgfloat4(buf)?;
         check_element(e.1)?;
         if e.1 == 0.0 {
-            return Err(data_error("binary representation of sparsevec cannot contain zero values"));
+            return Err(data_error(
+                "binary representation of sparsevec cannot contain zero values",
+            ));
         }
     }
-    Ok(image_datum(build(fcinfo.result_mcx(), dim, nnz, elements.iter().copied())?))
+    Ok(image_datum(build(
+        fcinfo.result_mcx(),
+        dim,
+        nnz,
+        elements.iter().copied(),
+    )?))
 }
 
 pub fn fc_send(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
@@ -387,7 +452,11 @@ pub fn fc_typmod(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Dat
 }
 
 /// The elements of a dense vector that are not zero.
-fn from_dense<'m>(mcx: Mcx<'m>, dim: usize, dense: impl Iterator<Item = f32> + Clone) -> PgResult<PgVec<'m, u8>> {
+fn from_dense<'m>(
+    mcx: Mcx<'m>,
+    dim: usize,
+    dense: impl Iterator<Item = f32> + Clone,
+) -> PgResult<PgVec<'m, u8>> {
     let elements = (0i32..).zip(dense).filter(|e| e.1 != 0.0);
     let nnz = elements.clone().count();
     check_nnz(nnz as i32, dim as i32)?;
@@ -400,7 +469,11 @@ pub fn fc_from_vector<E: Elem>(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -
     let v = unsafe { arg_vector::<E>(fcinfo, 0)? };
     check_dim(v.dim() as i32)?;
     check_expected_dim(fcinfo.arg_i32(1), v.dim())?;
-    Ok(image_datum(from_dense(fcinfo.result_mcx(), v.dim(), v.iter())?))
+    Ok(image_datum(from_dense(
+        fcinfo.result_mcx(),
+        v.dim(),
+        v.iter(),
+    )?))
 }
 
 /// sparsevec_to_vector and sparsevec_to_halfvec.
@@ -458,7 +531,9 @@ fn merge(a: &SparseView<'_>, b: &SparseView<'_>, mut f: impl FnMut(Option<f32>, 
 /// The sum over each index of `of` the difference.
 fn sum_differences(a: &SparseView<'_>, b: &SparseView<'_>, of: impl Fn(f32) -> f32) -> f64 {
     let mut distance = 0.0f32;
-    merge(a, b, |x, y| distance += of(x.unwrap_or(0.0) - y.unwrap_or(0.0)));
+    merge(a, b, |x, y| {
+        distance += of(x.unwrap_or(0.0) - y.unwrap_or(0.0))
+    });
     distance as f64
 }
 
@@ -491,7 +566,10 @@ pub fn fc_inner_product(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgRes
     Ok(Datum::from_f64(inner_product(&a, &b)))
 }
 
-pub fn fc_negative_inner_product(_f: Option<&mut FmgrInfo>, fcinfo: &mut Fcinfo) -> PgResult<Datum> {
+pub fn fc_negative_inner_product(
+    _f: Option<&mut FmgrInfo>,
+    fcinfo: &mut Fcinfo,
+) -> PgResult<Datum> {
     let (a, b) = two_alike(fcinfo)?;
     Ok(Datum::from_f64(-inner_product(&a, &b)))
 }
@@ -596,7 +674,11 @@ mod tests {
     }
 
     fn refusal(lit: &str) -> String {
-        parse(lit.as_bytes(), -1).err().unwrap().message().to_string()
+        parse(lit.as_bytes(), -1)
+            .err()
+            .unwrap()
+            .message()
+            .to_string()
     }
 
     #[test]
@@ -610,33 +692,58 @@ mod tests {
         assert!(refusal("{1:4e38}/1").contains("\"4e38\" is out of range"));
         assert!(refusal("{1:NaN}/1").contains("NaN not allowed in sparsevec"));
         assert_eq!(refusal("{0:1}/1"), "sparsevec index out of bounds");
-        assert_eq!(refusal("{99999999999999999999:1}/5"), "sparsevec index out of bounds");
-        assert_eq!(refusal("{1:1,1:2}/2"), "sparsevec indices must not contain duplicates");
+        assert_eq!(
+            refusal("{99999999999999999999:1}/5"),
+            "sparsevec index out of bounds"
+        );
+        assert_eq!(
+            refusal("{1:1,1:2}/2"),
+            "sparsevec indices must not contain duplicates"
+        );
         assert_eq!(refusal("{}/0"), "sparsevec must have at least 1 dimension");
-        for bad in ["", "{", "{1}/1", "{1:}/1", "{1:1,}/1", "{1:1}", "{1:1}/", "{1:1}/1a", "1:1/1", "{1:1/1"] {
-            assert!(refusal(bad).starts_with("invalid input syntax for type sparsevec"), "{bad}");
+        for bad in [
+            "", "{", "{1}/1", "{1:}/1", "{1:1,}/1", "{1:1}", "{1:1}/", "{1:1}/1a", "1:1/1",
+            "{1:1/1",
+        ] {
+            assert!(
+                refusal(bad).starts_with("invalid input syntax for type sparsevec"),
+                "{bad}"
+            );
         }
     }
 
     #[test]
     fn distances_meet_every_element_once() {
         let cx = mcx::MemoryContext::new("t");
-        let (a, b) = (image(&cx, "{1:1,3:2,4:-3,9:1}/9"), image(&cx, "{2:5,3:4,4:1,5:1,7:2}/9"));
-        let (a, b) = (SparseView::from_payload(&a).unwrap(), SparseView::from_payload(&b).unwrap());
+        let (a, b) = (
+            image(&cx, "{1:1,3:2,4:-3,9:1}/9"),
+            image(&cx, "{2:5,3:4,4:1,5:1,7:2}/9"),
+        );
+        let (a, b) = (
+            SparseView::from_payload(&a).unwrap(),
+            SparseView::from_payload(&b).unwrap(),
+        );
         for (x, y) in [(&a, &b), (&b, &a)] {
             assert_eq!(l2_squared(x, y), 1.0 + 25.0 + 4.0 + 16.0 + 1.0 + 4.0 + 1.0);
             assert_eq!(inner_product(x, y), 8.0 - 3.0);
-            assert_eq!(sum_differences(x, y, f32::abs), 1.0 + 5.0 + 2.0 + 4.0 + 1.0 + 2.0 + 1.0);
+            assert_eq!(
+                sum_differences(x, y, f32::abs),
+                1.0 + 5.0 + 2.0 + 4.0 + 1.0 + 2.0 + 1.0
+            );
         }
     }
 
     #[test]
     fn comparison_sees_the_zeros_between() {
         let cx = mcx::MemoryContext::new("t");
-        let order = ["{1:-1}/2", "{}/1", "{2:-1}/2", "{}/2", "{2:1}/2", "{1:1}/2"].map(|l| image(&cx, l));
+        let order =
+            ["{1:-1}/2", "{}/1", "{2:-1}/2", "{}/2", "{2:1}/2", "{1:1}/2"].map(|l| image(&cx, l));
         for (i, x) in order.iter().enumerate() {
             for (j, y) in order.iter().enumerate() {
-                let (x, y) = (SparseView::from_payload(x).unwrap(), SparseView::from_payload(y).unwrap());
+                let (x, y) = (
+                    SparseView::from_payload(x).unwrap(),
+                    SparseView::from_payload(y).unwrap(),
+                );
                 assert_eq!(compare(&x, &y), i.cmp(&j) as i32, "{i} {j}");
             }
         }

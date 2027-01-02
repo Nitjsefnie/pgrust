@@ -44,7 +44,10 @@ impl Meta {
 
     pub fn from_bytes(b: &[u8]) -> Option<Meta> {
         let u16_at = |at: usize| u16::from_ne_bytes([b[at], b[at + 1]]);
-        (b[..4] == MAGIC.to_ne_bytes()).then(|| Meta { dimensions: u16_at(8), lists: u16_at(10) })
+        (b[..4] == MAGIC.to_ne_bytes()).then(|| Meta {
+            dimensions: u16_at(8),
+            lists: u16_at(10),
+        })
     }
 }
 
@@ -60,7 +63,9 @@ pub fn read_meta(index: &Relation<'_>) -> PgResult<Meta> {
 #[track_caller]
 #[cold]
 pub fn corrupt(index: &Relation<'_>, what: &str) -> Box<PgError> {
-    PgError::error(format!("ivfflat index \"{}\" {what}", index.name())).with_sqlstate(ERRCODE_INDEX_CORRUPTED).into()
+    PgError::error(format!("ivfflat index \"{}\" {what}", index.name()))
+        .with_sqlstate(ERRCODE_INDEX_CORRUPTED)
+        .into()
 }
 
 /// The page of a buffer the caller has locked.
@@ -85,7 +90,11 @@ pub struct Chain<'r, 'mcx> {
 
 impl<'r, 'mcx> Chain<'r, 'mcx> {
     pub fn new(index: &'r Relation<'mcx>) -> Self {
-        Chain { index, steps: 0, blocks: 0 }
+        Chain {
+            index,
+            steps: 0,
+            blocks: 0,
+        }
     }
 
     /// The next walk begins.
@@ -99,18 +108,29 @@ impl<'r, 'mcx> Chain<'r, 'mcx> {
         postgres_seams::check_for_interrupts::call()?;
         self.steps += 1;
         if self.steps > self.blocks {
-            self.blocks = bufmgr::RelationGetNumberOfBlocksInFork(self.index, ForkNumber::MAIN_FORKNUM)?;
+            self.blocks =
+                bufmgr::RelationGetNumberOfBlocksInFork(self.index, ForkNumber::MAIN_FORKNUM)?;
         }
         if self.steps > self.blocks {
             return Err(corrupt(self.index, "has a chain of pages without an end"));
         }
         if blkno >= self.blocks {
-            self.blocks = bufmgr::RelationGetNumberOfBlocksInFork(self.index, ForkNumber::MAIN_FORKNUM)?;
+            self.blocks =
+                bufmgr::RelationGetNumberOfBlocksInFork(self.index, ForkNumber::MAIN_FORKNUM)?;
         }
         if blkno == INVALID_BLOCK || blkno >= self.blocks {
-            return Err(corrupt(self.index, &format!("names block {blkno}, which it does not have")));
+            return Err(corrupt(
+                self.index,
+                &format!("names block {blkno}, which it does not have"),
+            ));
         }
-        bufmgr::ReadBufferExtended(self.index, ForkNumber::MAIN_FORKNUM, blkno, ReadBufferMode::Normal, strategy)
+        bufmgr::ReadBufferExtended(
+            self.index,
+            ForkNumber::MAIN_FORKNUM,
+            blkno,
+            ReadBufferMode::Normal,
+            strategy,
+        )
     }
 }
 
@@ -131,8 +151,15 @@ impl<'a> List<'a> {
         let u32_at = |i: usize| Some(u32::from_ne_bytes(*item.get(i..)?.first_chunk()?));
         // A plain 4-byte header: the two low bits are zero.
         let header = u32_at(8)?;
-        let center = item.get(8..8 + (header >> 2) as usize).filter(|c| header & 3 == 0 && c.len() >= 8)?;
-        Some(List { at, start_page: u32_at(0)?, insert_page: u32_at(4)?, center })
+        let center = item
+            .get(8..8 + (header >> 2) as usize)
+            .filter(|c| header & 3 == 0 && c.len() >= 8)?;
+        Some(List {
+            at,
+            start_page: u32_at(0)?,
+            insert_page: u32_at(4)?,
+            center,
+        })
     }
 
     pub fn center(&self) -> Datum {
@@ -141,7 +168,10 @@ impl<'a> List<'a> {
 }
 
 /// Shows `visit` every list of the index in turn; the page is locked for reading while it looks.
-pub fn visit_lists(index: &Relation<'_>, mut visit: impl FnMut(List<'_>) -> PgResult<()>) -> PgResult<()> {
+pub fn visit_lists(
+    index: &Relation<'_>,
+    mut visit: impl FnMut(List<'_>) -> PgResult<()>,
+) -> PgResult<()> {
     let mut chain = Chain::new(index);
     let mut blkno = HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
@@ -160,7 +190,11 @@ pub fn visit_lists(index: &Relation<'_>, mut visit: impl FnMut(List<'_>) -> PgRe
 
 /// The row an item of a list's pages stands for and its value, whole: the value lies in the page and may have a short
 /// header or be compressed.
-pub fn row(index: &Relation<'_>, page: &PageRef<'_>, offno: u16) -> PgResult<(ItemPointerData, Datum)> {
+pub fn row(
+    index: &Relation<'_>,
+    page: &PageRef<'_>,
+    offno: u16,
+) -> PgResult<(ItemPointerData, Datum)> {
     let (item, len) = page.item_raw(page.item_id(offno));
     // SAFETY: `item_raw` keeps the item inside the page, and each read below is inside the item: an index tuple is 8
     // bytes of header and, without nulls, its value, whose size is read only where its header is there.
@@ -202,7 +236,12 @@ pub fn set_insert_page(
     UnlockReleaseBuffer(buf)
 }
 
-fn write_list_pages(page: &mut [u8; BLCKSZ], item: Range<usize>, start: Option<BlockNumber>, insert: BlockNumber) {
+fn write_list_pages(
+    page: &mut [u8; BLCKSZ],
+    item: Range<usize>,
+    start: Option<BlockNumber>,
+    insert: BlockNumber,
+) {
     let item = &mut page[item];
     if let Some(start) = start {
         item[..4].copy_from_slice(&start.to_ne_bytes());
@@ -221,7 +260,12 @@ pub fn set_built_pages(
     let buf = bufmgr::ReadBufferExtended(index, fork, at.0, ReadBufferMode::Normal, None)?;
     LockBuffer(buf, BUFFER_LOCK_EXCLUSIVE)?;
     let item = item_range(&page_of(buf), at.1);
-    write_list_pages(pgvector_hnsw::utils::buf_page_bytes_mut(buf), item, Some(start), insert);
+    write_list_pages(
+        pgvector_hnsw::utils::buf_page_bytes_mut(buf),
+        item,
+        Some(start),
+        insert,
+    );
     bufmgr::MarkBufferDirty(buf)?;
     UnlockReleaseBuffer(buf)
 }
@@ -241,7 +285,10 @@ mod tests {
 
     #[test]
     fn the_meta_page_reads_as_written() {
-        let meta = Meta { dimensions: 2000, lists: 32768 };
+        let meta = Meta {
+            dimensions: 2000,
+            lists: 32768,
+        };
         assert_eq!(Meta::from_bytes(&meta.to_bytes()), Some(meta));
         assert_eq!(Meta::from_bytes(&[0; 12]), None);
     }
@@ -258,9 +305,15 @@ mod tests {
         };
         let good = item(16 << 2);
         let list = List::from_item((1, 1), &good).unwrap();
-        assert_eq!((list.start_page, list.insert_page, list.center.len()), (7, 9, 16));
+        assert_eq!(
+            (list.start_page, list.insert_page, list.center.len()),
+            (7, 9, 16)
+        );
         for header in [17 << 2, 7 << 2, 16 << 2 | 2, 1, u32::MAX] {
-            assert!(List::from_item((1, 1), &item(header)).is_none(), "{header:#x}");
+            assert!(
+                List::from_item((1, 1), &item(header)).is_none(),
+                "{header:#x}"
+            );
         }
         assert!(List::from_item((1, 1), &good[..11]).is_none());
     }
