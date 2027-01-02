@@ -658,3 +658,4 @@ test: pgvector-space
 test: pgvector-resume
 test: pgvector-settings
 test: index-damage-reported
+test: index-build-integer-keys

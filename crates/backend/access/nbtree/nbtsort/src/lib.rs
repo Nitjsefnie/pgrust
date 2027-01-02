@@ -9,6 +9,8 @@
 
 mod parallel;
 mod pool;
+mod spool;
+mod words;
 
 use ::mcx::Mcx;
 use ::types_core::{BlockNumber, ForkNumber, OffsetNumber, BLCKSZ};
@@ -104,16 +106,15 @@ pub fn btbuild<'mcx>(
     };
     let coordinate1 = btleader.as_ref().map(|l| coordinate(&l.shared.state.sharedsort, l.workers));
 
-    // The leader's sort gets the same maintenance_work_mem as a serial sort;
-    // by the time it merges, the workers have released theirs.
-    let mut sortstate = tuplesort::Tuplesort::begin_index_btree_coordinated(
+    // The leader's sort gets maintenance_work_mem: the workers' sorts have ended when it merges.
+    let mut sortstate = spool::Spool::begin(
         heap,
         index,
         indexInfo.ii_Unique,
         indexInfo.ii_NullsNotDistinct,
         init_small::globals::maintenance_work_mem(),
         coordinate1.as_ref(),
-        tuplesort::TUPLESORT_NONE,
+        btleader.as_ref().map(|l| &l.shared.state.parts),
     )?;
     // Unique builds route dead tuples into a second spool, kept out of the
     // uniqueness check and merged back in _bt_load (nbtsort.c:436); it gets
@@ -230,7 +231,7 @@ fn leafbuild<'mcx>(
     mcx: Mcx<'mcx>,
     heap: &Relation<'mcx>,
     index: &Relation<'mcx>,
-    mut sortstate: tuplesort::Tuplesort,
+    mut sortstate: spool::Spool<'_, 'mcx>,
     mut spool2: Option<tuplesort::Tuplesort>,
     is_unique: bool,
 ) -> PgResult<()> {
@@ -262,7 +263,7 @@ fn leafbuild<'mcx>(
     if let Some(sort2) = spool2.as_mut() {
         // _bt_load merge arm (nbtsort.c:1156): interleave the live and dead
         // spools in key-then-TID order; dedup never applies (unique build).
-        let mut itup = sortstate.getindextuple(true)?;
+        let mut itup = sortstate.getindextuple()?;
         let mut itup2 = sort2.getindextuple(true)?;
         loop {
             let load1 = match (itup, itup2) {
@@ -285,7 +286,7 @@ fn leafbuild<'mcx>(
             if load1 {
                 // SAFETY: live image (contract above).
                 unsafe { buildadd(mcx, &mut wstate, &mut levels, 0, itup.expect("itup"), 0)? };
-                itup = sortstate.getindextuple(true)?;
+                itup = sortstate.getindextuple()?;
             } else {
                 // SAFETY: live image (contract above).
                 unsafe { buildadd(mcx, &mut wstate, &mut levels, 0, itup2.expect("itup2"), 0)? };
@@ -300,10 +301,9 @@ fn leafbuild<'mcx>(
         let maxpostingsize = ((BLCKSZ * 10 / 100) & !7) - core::mem::size_of::<ItemIdData>();
         let mut dstate = BTDedupState::new(maxpostingsize);
         let mut basebuf = ItupBuf::with_size(mcx, INDEX_SIZE_MASK as usize + 1)?;
-        while let Some(itup) = sortstate.getindextuple(true)? {
-            // SAFETY: sorted-run image stays live until the next
-            // getindextuple call; base is copied into basebuf, htids into
-            // dstate, before that.
+        while let Some(itup) = sortstate.getindextuple()? {
+            // SAFETY: sorted-run image stays live until the next getindextuple
+            // call; base and htids are copied before that.
             unsafe {
                 if levels.is_empty() {
                     let st = pagestate(&mut wstate, 0);
@@ -325,7 +325,7 @@ fn leafbuild<'mcx>(
             unsafe { sort_dedup_finish_pending(mcx, &mut wstate, &mut levels, &mut dstate)? };
         }
     } else {
-        while let Some(itup) = sortstate.getindextuple(true)? {
+        while let Some(itup) = sortstate.getindextuple()? {
             if levels.is_empty() {
                 let st = pagestate(&mut wstate, 0);
                 levels.push(st);
