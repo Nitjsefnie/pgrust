@@ -2231,10 +2231,6 @@
     3215,
     19673
   ],
-  "crates/backend/access/nbtree/nbtsort/src/parallel.rs": [
-    1893,
-    10757
-  ],
   "crates/backend/access/nbtree/nbtsort/src/pool.rs": [
     13866,
     38775
@@ -9236,8 +9232,8 @@
     2982
   ],
   "crates/contrib/pgvector_hnsw/src/lib.rs": [
-    456,
-    1694
+    392,
+    1639
   ],
   "crates/contrib/postgres_fdw/extension/postgres_fdw--1.0--1.1.sql": [
     112,
