@@ -2,6 +2,7 @@ name: claim
 on:
   issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
+permissions: {}
 concurrency:
   group: claim-${{ github.event.issue.number }}
   cancel-in-progress: false
