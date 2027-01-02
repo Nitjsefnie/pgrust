@@ -1108,6 +1108,7 @@ dependencies = [
  "mcx",
  "nbt_validate",
  "pgvector_hnsw",
+ "pgvector_ivfflat",
  "spgist_validate",
  "syscache_seams",
  "types_core",
@@ -3861,6 +3862,7 @@ dependencies = [
  "nbtree",
  "pgstat",
  "pgvector_hnsw",
+ "pgvector_ivfflat",
  "predicate",
  "relation_seams",
  "snapmgr",
@@ -5834,8 +5836,10 @@ dependencies = [
  "detoast",
  "dfmgr",
  "elog",
+ "fmgr_seams",
  "guc",
  "mcx",
+ "numutils",
  "pg_string",
  "pqformat",
  "ryu",
@@ -5843,6 +5847,7 @@ dependencies = [
  "types_core",
  "types_error",
  "types_fmgr",
+ "types_hnsw",
  "types_tuple",
  "varlena",
 ]
@@ -5867,6 +5872,7 @@ dependencies = [
  "pg_prng",
  "pgvector",
  "postgres_seams",
+ "rustc-hash",
  "transam_xlog_seams",
  "types_core",
  "types_error",
@@ -5882,6 +5888,39 @@ dependencies = [
  "vacuum_seams",
  "xact",
  "xloginsert",
+]
+
+[[package]]
+name = "pgvector_ivfflat"
+version = "0.0.0"
+dependencies = [
+ "bufmgr",
+ "bufmgr_seams",
+ "datum",
+ "generic_xlog",
+ "guc_tables",
+ "init_small",
+ "lmgr",
+ "mcx",
+ "nbtree",
+ "pgvector",
+ "pgvector_hnsw",
+ "postgres_seams",
+ "tupdesc",
+ "tuplesort",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_hnsw",
+ "types_nbtree",
+ "types_rel",
+ "types_relscan",
+ "types_scan",
+ "types_snapshot",
+ "types_storage",
+ "types_tuple",
+ "vacuum_seams",
+ "xact",
 ]
 
 [[package]]

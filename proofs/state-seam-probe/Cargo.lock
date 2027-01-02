@@ -1179,6 +1179,7 @@ dependencies = [
  "mcx",
  "nbt_validate",
  "pgvector_hnsw",
+ "pgvector_ivfflat",
  "spgist_validate",
  "syscache_seams",
  "types_core",
@@ -2195,6 +2196,7 @@ dependencies = [
  "pgstat",
  "pgsync",
  "pgvector_hnsw_build",
+ "pgvector_ivfflat_build",
  "predicate_seams",
  "readfuncs",
  "relcache",
@@ -5603,6 +5605,7 @@ dependencies = [
  "nbtree",
  "pgstat",
  "pgvector_hnsw",
+ "pgvector_ivfflat",
  "predicate",
  "relation_seams",
  "snapmgr",
@@ -8688,8 +8691,10 @@ dependencies = [
  "detoast",
  "dfmgr",
  "elog",
+ "fmgr_seams",
  "guc",
  "mcx",
+ "numutils",
  "pg_string",
  "pqformat",
  "ryu",
@@ -8697,6 +8702,7 @@ dependencies = [
  "types_core",
  "types_error",
  "types_fmgr",
+ "types_hnsw",
  "types_tuple",
  "varlena",
 ]
@@ -8721,6 +8727,7 @@ dependencies = [
  "pg_prng",
  "pgvector",
  "postgres_seams",
+ "rustc-hash",
  "transam_xlog_seams",
  "types_core",
  "types_error",
@@ -8742,6 +8749,7 @@ dependencies = [
 name = "pgvector_hnsw_build"
 version = "0.0.0"
 dependencies = [
+ "backend_progress",
  "bufmgr",
  "bufmgr_seams",
  "datum",
@@ -8749,6 +8757,7 @@ dependencies = [
  "execindexing",
  "init_small",
  "mcx",
+ "pgvector",
  "pgvector_hnsw",
  "postgres_seams",
  "types_core",
@@ -8756,6 +8765,68 @@ dependencies = [
  "types_fmgr",
  "types_hnsw",
  "types_nodes",
+ "types_rel",
+ "types_storage",
+ "types_tuple",
+ "xloginsert",
+]
+
+[[package]]
+name = "pgvector_ivfflat"
+version = "0.0.0"
+dependencies = [
+ "bufmgr",
+ "bufmgr_seams",
+ "datum",
+ "generic_xlog",
+ "guc_tables",
+ "init_small",
+ "lmgr",
+ "mcx",
+ "nbtree",
+ "pgvector",
+ "pgvector_hnsw",
+ "postgres_seams",
+ "tupdesc",
+ "tuplesort",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_hnsw",
+ "types_nbtree",
+ "types_rel",
+ "types_relscan",
+ "types_scan",
+ "types_snapshot",
+ "types_storage",
+ "types_tuple",
+ "vacuum_seams",
+ "xact",
+]
+
+[[package]]
+name = "pgvector_ivfflat_build"
+version = "0.0.0"
+dependencies = [
+ "backend_progress",
+ "bufmgr",
+ "datum",
+ "elog",
+ "execindexing",
+ "fmgr_seams",
+ "init_small",
+ "mcx",
+ "nbtree",
+ "pg_prng",
+ "pgvector",
+ "pgvector_hnsw",
+ "pgvector_ivfflat",
+ "postgres_seams",
+ "sampling",
+ "types_core",
+ "types_error",
+ "types_fmgr",
+ "types_hnsw",
  "types_rel",
  "types_storage",
  "types_tuple",
@@ -8905,6 +8976,7 @@ dependencies = [
  "pg_qsort",
  "pgsync",
  "pgvector_hnsw",
+ "pgvector_ivfflat",
  "planner_seams",
  "postgres_seams",
  "procarray",
@@ -10616,6 +10688,14 @@ name = "s_lock_seams"
 version = "0.0.0"
 dependencies = [
  "seam_core",
+]
+
+[[package]]
+name = "sampling"
+version = "0.1.0"
+dependencies = [
+ "pg_prng",
+ "types_core",
 ]
 
 [[package]]
