@@ -17943,10 +17943,6 @@
     6429,
     16321
   ],
-  "crates/gravity/lowerv4/tests/never_null.rs": [
-    446,
-    2019
-  ],
   "crates/gravity/lowerv4/tests/poolcall_wide.rs": [
     552,
     1626
