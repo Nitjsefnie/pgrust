@@ -1,0 +1,4 @@
+#!/bin/sh
+python3 "$(git rev-parse --show-toplevel)/scripts/ci/rust_changed.py" pre-commit || exit 1
+own=$(git rev-parse --git-common-dir)/hooks/pre-commit
+[ ! -x "$own" ] || "$own" "$@"

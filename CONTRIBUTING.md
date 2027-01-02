@@ -52,6 +52,9 @@ such a push, and refuse it on a finding; pushes to other branches go through unc
 - the tests that read every source for a site without its row or tag: `lint-determinism.sh` and `lint-alloc.sh` of `seams_init`,
   `gravity_lint`, the thread-local census of `session` (`python3 scripts/ci/rust_changed.py scans` runs these alone)
 
+With the same setting a commit that changes a `Cargo.toml` or `Cargo.lock` puts the other lock files in step in the work tree and
+is refused until they are added to it.
+
 ### The instruction budget
 
 `benchmarks/instructions/budget` holds a few workloads and `budget.json`, what each may cost the released build, counted by

@@ -8,6 +8,7 @@
     rust_changed.py scans                    sites without row or tag
     rust_changed.py sizes BASE               no changed file has more lines than its record, or than 500
     rust_changed.py locks                    each Cargo.lock outside the workspace is in step with its manifests
+    rust_changed.py pre-commit               mends them for a commit
     rust_changed.py pre-push                 all of them, for what a push adds to main: .githooks/pre-push hands over git's lines
 
 Vendored sources are left out.
@@ -186,7 +187,7 @@ def sizes(base):
     return int(bool(over))
 
 
-def locks(files=None, cargo="cargo"):
+def locks(files=None, cargo="cargo", how="--locked"):
     """What audit.yml asks of each lock file but the workspace's own: proofs/ depends on its crates.
 
     >>> locks(["a/Cargo.lock"], "false")
@@ -197,7 +198,7 @@ def locks(files=None, cargo="cargo"):
     update = ["update", "--workspace", "--manifest-path"]
     manifests = [f.removesuffix("lock") + "toml" for f in files]
     with ThreadPoolExecutor(8) as pool:
-        done = list(pool.map(lambda m: subprocess.run([cargo, *update, m, "--locked"], cwd=ROOT, stdout=subprocess.PIPE,
+        done = list(pool.map(lambda m: subprocess.run([cargo, *update, m, how], cwd=ROOT, stdout=subprocess.PIPE,
                                                       stderr=subprocess.STDOUT, text=True, check=False), manifests))
     bad = 0
     for file, manifest, process in zip(files, manifests, done):
@@ -205,6 +206,17 @@ def locks(files=None, cargo="cargo"):
             print(f"{process.stdout}{file}: `cargo {' '.join(update)} {manifest}` mends it")
             bad = 1
     return bad
+
+
+def pre_commit():
+    """Puts the lock files in step with a manifest, for a push that skips its hook."""
+    if not git("diff", "--cached", "--name-only", "--", *MANIFESTS):
+        return 0
+    bad = locks(how="--offline")
+    left = git("diff", "--name-only", "--", "*/Cargo.lock").split()
+    if left:
+        print(f"the manifests put lock files out of step; mended in the work tree, for this commit: git add {' '.join(left)}")
+    return int(bool(bad or left))
 
 
 def pre_push():
@@ -227,4 +239,5 @@ def pre_push():
 
 
 if __name__ == "__main__":
-    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "sizes": sizes, "locks": locks, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"fmt": fmt, "clippy": clippy, "scans": scans, "sizes": sizes, "locks": locks,
+              "pre-commit": pre_commit, "pre-push": pre_push}[sys.argv[1]](*sys.argv[2:]))
