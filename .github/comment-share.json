@@ -11548,8 +11548,8 @@
     5521
   ],
   "crates/gravity/exec/src/admit/entry/instrument.rs": [
-    15433,
-    46072
+    15241,
+    45620
   ],
   "crates/gravity/exec/src/admit/entry/keyed.rs": [
     1450,
