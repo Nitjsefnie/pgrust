@@ -22,6 +22,8 @@ use crate::scratch::NodeScratch;
 const ROOM: usize = 1 << 19;
 /// The entries held at most: as many rows as the last word counts for a unique index, less those rows_later.rs brings after.
 const ROWS: usize = (1 << 17) - 1024;
+/// The entries held of an index they reach in its own order: those of a few leaves, as more would find no leaf twice.
+const RISING: usize = 1 << 13;
 /// The most columns of an index held back whose NULLs the last word has bits for; more take part only as NOT NULL columns.
 const NULLS: usize = 4;
 /// The most columns of an index held back.
@@ -43,6 +45,8 @@ pub(crate) struct Later {
     odd: bool,
     words: Vec<u64>,
     unique: bool,
+    /// The entries whose first column sorts before that of the one ahead: few where workers share the rows out.
+    falls: usize,
     /// The last entries, whose rows are not in the heap yet (rows_later.rs).
     waiting: usize,
 }
@@ -66,7 +70,7 @@ impl Later {
         };
         let floats: Vec<u8> = index.rd_opcintype.iter().take(if form.indisunique { n } else { 0 }).map(float).collect(); // alloc: Exec
         let floats = if floats.iter().all(|&f| f == 0) { Vec::new() } else { floats }; // alloc: Exec
-        let l = Rc::new(RefCell::new(Later { heap: heap.rd_id, index: index.rd_id, columns, floats, odd: false, words: Vec::new(), unique: form.indisunique, waiting: 0 })); // alloc: Exec
+        let l = Rc::new(RefCell::new(Later { heap: heap.rd_id, index: index.rd_id, columns, floats, odd: false, words: Vec::new(), unique: form.indisunique, falls: 0, waiting: 0 })); // alloc: Exec
         later(Held::Entries(Rc::clone(&l))).then_some(l)
     }
 
@@ -78,19 +82,29 @@ impl Later {
         self.words.len() / (self.columns.len() + 1)
     }
 
+    fn in_order(&self) -> bool {
+        self.falls <= self.len() / 64
+    }
+
     pub(crate) fn is_full(&self) -> bool {
-        self.words.len() + self.columns.len() >= ROOM || self.len() >= ROWS
+        self.words.len() + self.columns.len() >= ROOM || self.len() >= if self.in_order() { RISING } else { ROWS }
     }
 
     /// One entry, without a TID for a row still to be placed; `true`: the holder is full and every row is in the heap.
     pub(crate) fn push(&mut self, keys: &[Datum], nulls: &[bool], tid: Option<&ItemPointerData>) -> bool {
         let row = if self.unique { self.len() as u64 } else { 0 };
         let mut last = row << 47 | tid.map_or(0, place);
+        let (at, n) = (self.words.len(), self.columns.len() + 1);
+        if !self.in_order() && at == self.words.capacity() && at >= RISING * n {
+            // room for all of them: grown by halves it leaves as much again behind
+            self.words.reserve_exact(((ROWS + 1024) * n).min(ROOM + 1024 * n).saturating_sub(at)); // alloc: Exec
+        }
         for (c, &(flip, null)) in self.columns.iter().enumerate() {
             last |= (nulls[c] as u64) << c;
             self.words.push(if nulls[c] { null } else { keys[c].as_u64() ^ flip }); // alloc: Exec
         }
         self.words.push(last); // alloc: Exec
+        self.falls += (at > 0 && self.words[at - n] > self.words[at]) as usize;
         self.odd |= self.floats.iter().enumerate().any(|(c, &f)| !nulls[c] && usual(f, keys[c].as_u64()) != keys[c].as_u64());
         self.waiting += tid.is_none() as usize;
         tid.is_some() && self.is_full()
@@ -131,6 +145,7 @@ impl Later {
         })?;
         self.words = words;
         self.words.clear();
+        self.falls = 0;
         Ok(())
     }
 
@@ -182,7 +197,7 @@ mod tests {
     /// lands in its own entry alone, beside its row and its NULL bits.
     #[test]
     fn an_entry_waits_for_its_place() {
-        let mut l = Later { heap: 1, index: 2, columns: vec![(SIGN, u64::MAX), (!SIGN, 0)], floats: Vec::new(), odd: false, words: Vec::new(), unique: true, waiting: 0 }; // alloc: Cold
+        let mut l = Later { heap: 1, index: 2, columns: vec![(SIGN, u64::MAX), (!SIGN, 0)], floats: Vec::new(), odd: false, words: Vec::new(), unique: true, falls: 0, waiting: 0 }; // alloc: Cold
         let (at, null) = (|b, o| ItemPointerData::new(b, o), [false, true]);
         assert!(!l.push(&[Datum::from_i32(-1), Datum::from_i32(5)], &[false; 2], Some(&at(7, 3))));
         assert!(!l.push(&[Datum::from_i32(4), Datum::null()], &null, None));
@@ -198,10 +213,28 @@ mod tests {
         assert_eq!((l.len(), l.waiting), (3, 0));
     }
 
+    /// Entries in the index's order go in early; any others wait for `ROWS`, in room taken once.
+    #[test]
+    fn entries_in_order_wait_for_less() {
+        let held = |key: &dyn Fn(usize) -> i32| {
+            let mut l = Later { heap: 1, index: 2, columns: vec![(SIGN, u64::MAX)], floats: Vec::new(), odd: false, words: Vec::new(), unique: false, falls: 0, waiting: 0 }; // alloc: Cold
+            let (mut rooms, mut room) = (0, 0);
+            let n = (0..).position(|i| {
+                let full = l.push(&[Datum::from_i32(key(i))], &[false], Some(&ItemPointerData::new(1, 1)));
+                rooms += (i >= RISING && l.words.capacity() != room) as usize;
+                room = l.words.capacity();
+                full
+            });
+            (n, rooms)
+        };
+        assert_eq!(held(&|i| (i as i32 / 3) ^ 1024), (Some(RISING - 1), 0));
+        assert_eq!(held(&|i| i as i32 % 32), (Some(ROWS - 1), 1));
+    }
+
     /// -0 and 0, and NaNs of any bits, are one key: they lie side by side, the earlier row first.
     #[test]
     fn equal_floats_of_other_bits_sort_together() {
-        let mut l = Later { heap: 1, index: 2, columns: vec![(SIGN, u64::MAX)], floats: vec![8], odd: false, words: Vec::new(), unique: true, waiting: 0 }; // alloc: Cold
+        let mut l = Later { heap: 1, index: 2, columns: vec![(SIGN, u64::MAX)], floats: vec![8], odd: false, words: Vec::new(), unique: true, falls: 0, waiting: 0 }; // alloc: Cold
         let mut rows = |v: &[f64]| {
             v.iter().for_each(|&f| assert!(!l.push(&[Datum::from_f64(f)], &[false], Some(&ItemPointerData::new(1, 1)))));
             let odd = core::mem::take(&mut l.odd);
