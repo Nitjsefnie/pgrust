@@ -6,6 +6,7 @@ BEGIN
 	IF to_regtype('halfvec') IS NULL THEN
 		CREATE FUNCTION ivfflathandler(internal) RETURNS index_am_handler AS 'MODULE_PATHNAME' LANGUAGE C;
 		CREATE ACCESS METHOD ivfflat TYPE INDEX HANDLER ivfflathandler;
+		COMMENT ON ACCESS METHOD ivfflat IS 'ivfflat index access method';
 		CREATE FUNCTION ivfflat_halfvec_support(internal) RETURNS internal AS 'MODULE_PATHNAME' LANGUAGE C;
 		CREATE FUNCTION ivfflat_bit_support(internal) RETURNS internal AS 'MODULE_PATHNAME' LANGUAGE C;
 		CREATE FUNCTION hnsw_halfvec_support(internal) RETURNS internal AS 'MODULE_PATHNAME' LANGUAGE C;
