@@ -15,3 +15,6 @@ elog_seams = { workspace = true }
 guc_tables = { workspace = true }
 init_small = { workspace = true }
 pgsync = { workspace = true }
+procarray_seams = { workspace = true }
+transam_seams = { workspace = true }
+xact_seams = { workspace = true }

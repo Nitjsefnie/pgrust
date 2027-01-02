@@ -82,7 +82,7 @@ fn versioned_rows() {
     let unversioned = form(&two);
     assert_ne!(stamp(&unversioned).0 .1, 0xfffc);
     let (v1, v2, v3) = (3 << 32 | 0xffff_fff0, 4 << 32 | 1, 5 << 32);
-    note_row_versions(TYP, &two.attrs, &[v1, v1]);
+    note_row_versions(TYP, &two.attrs, &[(v1, 0), (v1, 0)]);
     assert_eq!(row_version(&two), v1);
     let t = form(&two);
     assert_eq!(stamp(&t), ((3, 0xfffc), 0xffff_fff0, versioned));
@@ -92,12 +92,12 @@ fn versioned_rows() {
 
     // a column added has a version of its own; what was formed before it is read
     let three = desc(TYP, &[23, 23, 23]);
-    note_row_versions(TYP, &three.attrs, &[v1, v1, v2]);
+    note_row_versions(TYP, &three.attrs, &[(v1, 0), (v1, 0), (v2, 0)]);
     assert_eq!(stamp(&form(&three)).0, (4, 0xfffc));
     assert!(ok(&t, &three) && ok(&form(&three), &three));
     // a column of another type: the datums that reach it are refused, by the readers after a rollback as well
     let changed = desc(TYP, &[23, 26, 23]);
-    note_row_versions(TYP, &changed.attrs, &[v1, v3, v3]);
+    note_row_versions(TYP, &changed.attrs, &[(v1, 0), (v3, 0), (v3, 0)]);
     let e = check_row_shape(t.as_tuple(), &changed).unwrap_err();
     assert_eq!(e.sqlstate(), ERRCODE_DATUM_VERSION_MISMATCH);
     // composite_type_mismatch: a warning, or nothing at all
@@ -129,4 +129,53 @@ fn versioned_rows() {
     let ((_, offset), typmod, mask) = stamp(&moved);
     assert!((0x8000..0xff00).contains(&offset) && typmod == u32::MAX && mask != versioned);
     assert!(ok(&moved, &other));
+}
+
+// An ALTER that keeps the columns' shape: its version is its own transaction's until it commits, and nobody's after a
+// rollback. What a session stored with the version of one rolled back no server could read again.
+#[test]
+fn an_open_alters_version_is_its_own() {
+    const TYP: u32 = 700_201;
+    const RUNNING: u32 = 0;
+    const COMMITTED: u32 = 1;
+    const ABORTED: u32 = 2;
+    static STATE: [AtomicU32; 4] = [const { AtomicU32::new(RUNNING) }; 4];
+    static CURRENT: AtomicU32 = AtomicU32::new(0);
+    xact_seams::transaction_id_is_current_transaction_id::set(|xid| CURRENT.load(Relaxed) == xid);
+    procarray_seams::transaction_id_is_in_progress::set(|xid| {
+        Ok(STATE[xid as usize - 10].load(Relaxed) == RUNNING)
+    });
+    transam_seams::transaction_id_did_commit::set(|xid| {
+        Ok(STATE[xid as usize - 10].load(Relaxed) == COMMITTED)
+    });
+    let ctx = MemoryContext::new("open");
+    let mut d = make_desc(ctx.mcx(), &[attr(4, true, 4)]);
+    d.tdtypeid = TYP;
+    (d.attrs[0].atttypid, d.attrs[0].attlen, d.attrs[0].attalign) = (23, 4, b'i' as i8);
+
+    note_row_versions(TYP, &d.attrs, &[(5, 0)]);
+    CURRENT.store(10, Relaxed);
+    note_row_versions(TYP, &d.attrs, &[(6, 10)]);
+    assert_eq!(row_version(&d), 6, "the transaction that altered it");
+    CURRENT.store(0, Relaxed);
+    assert_eq!(row_version(&d), 5, "another one meanwhile");
+    STATE[0].store(ABORTED, Relaxed);
+    assert_eq!(row_version(&d), 5, "after the rollback");
+    // a subtransaction rolled back inside
+    CURRENT.store(11, Relaxed);
+    note_row_versions(TYP, &d.attrs, &[(7, 11)]);
+    note_row_versions(TYP, &d.attrs, &[(8, 12)]);
+    STATE[2].store(ABORTED, Relaxed);
+    assert_eq!(row_version(&d), 7);
+    // committed, and a descriptor from before it noted late
+    CURRENT.store(0, Relaxed);
+    STATE[1].store(COMMITTED, Relaxed);
+    assert_eq!(row_version(&d), 7);
+    note_row_versions(TYP, &d.attrs, &[(5, 0)]);
+    assert_eq!(row_version(&d), 7);
+    CURRENT.store(13, Relaxed);
+    note_row_versions(TYP, &d.attrs, &[(9, 13)]);
+    CURRENT.store(0, Relaxed);
+    note_row_versions(TYP, &d.attrs, &[(9, 0)]);
+    assert_eq!(row_version(&d), 9, "read from the catalog after its commit");
 }

@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 heaptuple = { workspace = true }
+xact_seams = { workspace = true }
 amapi = { workspace = true }
 types_relscan = { workspace = true }
 reloptions = { workspace = true }
