@@ -19,6 +19,7 @@ use ::types_tuple::itemptr::ItemPointerData;
 use ::types_tuple::{MinimalTupleData, TupleDescData};
 
 mod abbrev;
+mod coordinate;
 mod mgetattr;
 mod qsort;
 mod radix;
@@ -1186,7 +1187,7 @@ impl Tuplesort {
             unsafe { mem::transmute(index_rel.rd_att.clone()) };
         let index_rel_erased: std::rc::Rc<types_rel::RelationData<'static>> =
             unsafe { mem::transmute(index_rel.data_rc().clone()) };
-        let mut sort = Self::begin_index_traced(
+        let sort = Self::begin_index_traced(
             tup_desc,
             &keys,
             nkeys as u16,
@@ -1198,13 +1199,11 @@ impl Tuplesort {
             sortopt,
             ru_start,
         );
-        if let Some(coordinate) = coordinate {
-            if sortopt & TUPLESORT_RANDOMACCESS != 0 {
-                return Err(Box::new(PgError::error("random access disallowed under parallel sort")));
-            }
-            sort.0.with_mut(|st| st.set_coordinate(coordinate));
+        let Some(coordinate) = coordinate else { return Ok(sort) };
+        if sortopt & TUPLESORT_RANDOMACCESS != 0 {
+            return Err(Box::new(PgError::error("random access disallowed under parallel sort")));
         }
-        Ok(sort)
+        Ok(sort.coordinated(coordinate))
     }
 
     /// `tuplesort_begin_index_gist`, serial arm; comparators resolved from
@@ -2642,22 +2641,6 @@ impl<'m> TuplesortData<'m> {
     #[inline]
     pub(crate) fn is_leader(&self) -> bool {
         self.shared.is_some() && self.worker == -1
-    }
-
-    /// tuplesort_begin_common's coordinate arms (tuplesort.c:716-737).
-    fn set_coordinate(&mut self, coordinate: &SortCoordinate) {
-        self.shared = Some(Arc::clone(&coordinate.sharedsort));
-        if coordinate.is_worker {
-            // worker_get_identifier: distinct, gapless ordinals.
-            let mut st = coordinate.sharedsort.lock();
-            self.worker = st.current_worker;
-            st.current_worker += 1;
-            self.n_participants = -1;
-        } else {
-            self.worker = -1;
-            self.n_participants = coordinate.n_participants;
-            debug_assert!(self.n_participants >= 1);
-        }
     }
 
     /// `tuplesort_puttuple_common`; the useAbbrev arm lives in puttuple_full

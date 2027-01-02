@@ -1,0 +1,26 @@
+[package]
+name = "build_parallel"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pgsync = { workspace = true }
+instrument = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_rel = { workspace = true }
+types_storage = { workspace = true }
+mcx = { workspace = true }
+init_small = { workspace = true }
+parallel = { workspace = true }
+elog = { workspace = true }
+xact = { workspace = true }
+table = { workspace = true }
+indexam = { workspace = true }
+latch = { workspace = true }
+postgres_seams = { workspace = true }
+tableam = { workspace = true }
+snapmgr = { workspace = true }
+backend_status = { workspace = true }
+lmgr_proc = { workspace = true }

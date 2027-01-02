@@ -90,20 +90,19 @@ pub fn btbuild<'mcx>(
             heap,
             index,
             indexInfo,
-            indexInfo.ii_Concurrent,
             indexInfo.ii_ParallelWorkers,
         )?
     } else {
         None
     };
-    let coordinate = |sharedsort: &std::sync::Arc<tuplesort::Sharedsort>, l: &parallel::BTLeader| {
+    let coordinate = |sharedsort: &std::sync::Arc<tuplesort::Sharedsort>, workers: i32| {
         tuplesort::SortCoordinate {
             is_worker: false,
-            n_participants: l.nparticipanttuplesorts,
+            n_participants: workers + 1,
             sharedsort: std::sync::Arc::clone(sharedsort),
         }
     };
-    let coordinate1 = btleader.as_ref().map(|l| coordinate(&l.btshared.sharedsort, l));
+    let coordinate1 = btleader.as_ref().map(|l| coordinate(&l.shared.state.sharedsort, l.workers));
 
     // The leader's sort gets the same maintenance_work_mem as a serial sort;
     // by the time it merges, the workers have released theirs.
@@ -121,7 +120,8 @@ pub fn btbuild<'mcx>(
     // only work_mem.
     let mut spool2 = if indexInfo.ii_Unique {
         let coordinate2 = btleader.as_ref().map(|l| {
-            coordinate(l.btshared.sharedsort2.as_ref().expect("unique build has spool2 state"), l)
+            let sort = l.shared.state.sharedsort2.as_ref().expect("unique build has spool2 state");
+            coordinate(sort, l.workers)
         });
         Some(tuplesort::Tuplesort::begin_index_btree_coordinated(
             heap,
@@ -139,7 +139,7 @@ pub fn btbuild<'mcx>(
     let mut indtuples = 0.0f64;
 
     let parallel_scan = match &btleader {
-        Some(l) => Some(parallel::bt_parallel_heapscan(l)?),
+        Some(l) => Some(l.wait()?),
         None => None,
     };
 
@@ -207,7 +207,7 @@ pub fn btbuild<'mcx>(
 
     leafbuild(mcx, heap, index, sortstate, spool2, indexInfo.ii_Unique)?;
     if let Some(l) = btleader {
-        parallel::bt_end_parallel(l)?;
+        l.end()?;
     }
 
     Ok(IndexBuildResult { heap_tuples: reltuples, index_tuples: indtuples })

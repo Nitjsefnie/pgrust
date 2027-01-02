@@ -303,6 +303,7 @@ members = [
     "crates/backend/utils/adt/int8",
     "crates/backend/access/index/amapi",
     "crates/backend/access/index/indexam_seams",
+    "crates/backend/access/index/build_parallel",
     "crates/backend/access/index/indexam",
     "crates/backend/access/index/genam",
     "crates/backend/access/transam/xlogreader_seams",
@@ -1144,6 +1145,7 @@ btree_gist = { path = "crates/contrib/btree_gist" }
 bufmask = { path = "crates/backend/access/common/bufmask" }
 bufmgr = { path = "crates/backend/storage/buffer/bufmgr" }
 bufmgr_seams = { path = "crates/backend/storage/buffer/bufmgr_seams" }
+build_parallel = { path = "crates/backend/access/index/build_parallel" }
 bulkwrite = { path = "crates/backend/storage/smgr/bulkwrite" }
 cache_evtcache = { path = "crates/backend/utils/cache/cache_evtcache" }
 cache_syscache = { path = "crates/backend/utils/cache/cache_syscache" }

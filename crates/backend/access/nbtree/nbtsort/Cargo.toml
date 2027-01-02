@@ -9,6 +9,7 @@ pgsync = { workspace = true }
 instrument = { workspace = true }
 backend_progress = { workspace = true }
 bufmgr = { workspace = true }
+build_parallel = { workspace = true }
 bulkwrite = { workspace = true }
 datum = { workspace = true }
 elog_seams = { workspace = true }

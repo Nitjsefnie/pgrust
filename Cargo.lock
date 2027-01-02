@@ -3120,6 +3120,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "build_parallel"
+version = "0.0.0"
+dependencies = [
+ "backend_status",
+ "elog",
+ "indexam",
+ "init_small",
+ "instrument",
+ "latch",
+ "lmgr_proc",
+ "mcx",
+ "parallel",
+ "pgsync",
+ "postgres_seams",
+ "snapmgr",
+ "table",
+ "tableam",
+ "types_core",
+ "types_error",
+ "types_rel",
+ "types_storage",
+ "xact",
+]
+
+[[package]]
 name = "bulkwrite"
 version = "0.1.0"
 dependencies = [
@@ -12175,6 +12200,7 @@ dependencies = [
  "backend_progress",
  "backend_status",
  "bufmgr",
+ "build_parallel",
  "bulkwrite",
  "catalog",
  "clauses",
