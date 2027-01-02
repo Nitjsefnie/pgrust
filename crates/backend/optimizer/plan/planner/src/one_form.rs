@@ -108,7 +108,9 @@ pub fn standard_planner<'mcx>(
     cursor_options: i32,
     bound_params: ParamListHandle,
 ) -> PgResult<PlannedStmt<'mcx>> {
-    let key = may_have_others(parse).then(|| key(parse, query_string, cursor_options));
+    // what a cursor can do is read from its own plan as written
+    let cursor = cursor_options & types_portal::CURSOR_OPT_FAST_PLAN != 0;
+    let key = (!cursor && may_have_others(parse)).then(|| key(parse, query_string, cursor_options));
     let views = gravity_deps::Opaque::now();
     if let Some(kept) = key.and_then(|k| recall(k, views)) {
         let copy = mcx::leak_in(mcx::alloc_in(mcx, copyfuncs::copy_query(mcx, parse)?)?);

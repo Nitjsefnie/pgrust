@@ -1,0 +1,62 @@
+Parsed test spec with 1 sessions
+
+starting permutation: few many current back end
+step few: BEGIN; DECLARE c CURSOR FOR SELECT id, v FROM cof_t WHERE a = 6 AND v > (SELECT min(s.v) FROM cof_s s WHERE s.k = cof_t.k) ORDER BY id; FETCH 2 FROM c; ROLLBACK;
+ id|  v
+---+---
+307|307
+407|407
+(2 rows)
+
+step many: BEGIN; DECLARE c CURSOR FOR SELECT id, v FROM cof_t WHERE a = 1 AND v > (SELECT min(s.v) FROM cof_s s WHERE s.k = cof_t.k) ORDER BY id; FETCH 2 FROM c;
+ id|  v
+---+---
+303|303
+306|306
+(2 rows)
+
+step current: UPDATE cof_t SET note = 'y' WHERE CURRENT OF c RETURNING id;
+ id
+---
+306
+(1 row)
+
+step back: FETCH BACKWARD 1 FROM c;
+ id|  v
+---+---
+303|303
+(1 row)
+
+step end: ROLLBACK;
+
+starting permutation: many current back end
+step many: BEGIN; DECLARE c CURSOR FOR SELECT id, v FROM cof_t WHERE a = 1 AND v > (SELECT min(s.v) FROM cof_s s WHERE s.k = cof_t.k) ORDER BY id; FETCH 2 FROM c;
+ id|  v
+---+---
+303|303
+306|306
+(2 rows)
+
+step current: UPDATE cof_t SET note = 'y' WHERE CURRENT OF c RETURNING id;
+ id
+---
+306
+(1 row)
+
+step back: FETCH BACKWARD 1 FROM c;
+ id|  v
+---+---
+303|303
+(1 row)
+
+step end: ROLLBACK;
+
+starting permutation: mark6 mark1
+step mark6: SELECT cof_mark(6);
+ERROR:  cursor "<unnamed portal 1>" is not a simply updatable scan of table "cof_t"
+step mark1: SELECT cof_mark(1);
+cof_mark
+--------
+       3
+(1 row)
+
