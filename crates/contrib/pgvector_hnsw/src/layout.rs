@@ -37,7 +37,7 @@ pub fn hnsw_get_max_level(m: i32) -> i32 {
         - SIZE_OF_ITEM_ID)
         / SIZE_OF_ITEM_POINTER
         / (m as usize);
-    ((v as i32) - 2).min(255)
+    ((v as i32) - 2).min(63)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

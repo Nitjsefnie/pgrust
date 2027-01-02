@@ -829,6 +829,7 @@ fn insert_tuple(
         bs.support = support;
         return Ok(false);
     };
+    pgvector::kind::check_dim(support.kind, bs.dimensions, &img)?;
     bs.support = support;
 
     if bs.graph.flushed {
@@ -904,7 +905,8 @@ fn init_build_state<'a, 'g, 'mcx>(
     fork_num: ForkNumber,
     gmcx: Mcx<'g>,
 ) -> PgResult<BuildState<'a, 'g, 'mcx>> {
-    let max_dims = check_type_supported(index)?;
+    let support = init_support(index)?;
+    let max_dims = max_dimensions(support.kind);
     let m = hnsw_get_m(index);
     let ef_construction = hnsw_get_ef_construction(index);
     let dimensions = index.rd_att.attr(0).atttypmod;
@@ -929,7 +931,6 @@ fn init_build_state<'a, 'g, 'mcx>(
         );
     }
 
-    let support = init_support(index)?;
     Ok(BuildState {
         heap,
         index,
@@ -1041,7 +1042,7 @@ mod tests {
     fn support() -> HnswSupport {
         HnswSupport {
             procinfo: types_fmgr::FmgrInfo::new(
-                pgvector::funcs::fc_vector_l2_squared_distance,
+                pgvector::funcs::fc_l2_squared_distance::<f32>,
                 1,
                 2,
                 true,
@@ -1049,13 +1050,14 @@ mod tests {
             ),
             normprocinfo: None,
             collation: 0,
+            kind: Kind::Vector,
         }
     }
 
     fn graph_1d<'g>(mcx: Mcx<'g>, xs: &[f32]) -> Graph<'g> {
         let mut elems = Vec::new();
         for &x in xs {
-            let mut b = pgvector::vec::VecBuilder::new(mcx, 1).unwrap();
+            let mut b = pgvector::vec::VecBuilder::<f32>::new(mcx, 1).unwrap();
             b.set(0, x);
             elems.push(MemElement {
                 heaptids: [ItemPointerData::invalid(); HNSW_HEAPTIDS],

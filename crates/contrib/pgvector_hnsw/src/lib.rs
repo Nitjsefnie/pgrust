@@ -1,4 +1,4 @@
-//! pgvector 0.8.5 hnsw AM (hnsw.c/hnswutils.c/hnswinsert.c/hnswscan.c/
+//! pgvector 0.8.7 hnsw AM (hnsw.c/hnswutils.c/hnswinsert.c/hnswscan.c/
 //! hnswvacuum.c), serial on-disk rendering; the in-memory build phase lives in
 //! pgvector_hnsw_build. DIVERGENCES (recorded): no parallel build (C falls back
 //! to serial when no workers launch); iterative-scan memory cap approximates

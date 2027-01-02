@@ -59,21 +59,18 @@ pub fn init_support(index: &Relation<'_>) -> PgResult<HnswSupport> {
             None
         },
         collation: index.rd_indcollation.first().copied().unwrap_or(0),
+        kind: pgvector::kind::of_proc(index_getprocid(index, HNSW_TYPE_INFO_PROC))?,
     })
 }
 
-// HnswGetTypeInfo: proc 3 (halfvec/bit/sparsevec) is unported — vector only.
-// Unreachable through the trimmed vector--0.8.5.sql (no such opclasses), but
-// error rather than panic if a foreign catalog ever presents one.
-pub fn check_type_supported(index: &Relation<'_>) -> PgResult<i32> {
-    if index_getprocid(index, HNSW_TYPE_INFO_PROC) != 0 {
-        return Err(PgError::error(
-            "hnsw type-info opclasses (halfvec/bit/sparsevec) are not supported",
-        )
-        .with_sqlstate(types_error::ERRCODE_FEATURE_NOT_SUPPORTED)
-        .into());
+/// The dimensions a column may have to be indexed.
+pub fn max_dimensions(kind: Kind) -> i32 {
+    match kind {
+        Kind::Vector => HNSW_MAX_DIM,
+        Kind::Halfvec => HNSW_MAX_DIM * 2,
+        Kind::Bit => HNSW_MAX_DIM * 32,
+        Kind::Sparsevec => pgvector::sparse::SPARSEVEC_MAX_DIM,
     }
-    Ok(HNSW_MAX_DIM as i32)
 }
 
 #[inline]

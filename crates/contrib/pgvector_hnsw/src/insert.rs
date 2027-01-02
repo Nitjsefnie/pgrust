@@ -510,7 +510,6 @@ fn update_neighbor_on_disk(
     lm: i32,
     lc: i32,
     index: &Relation<'_>,
-    check_existing: bool,
     building: bool,
     op_mcx: Mcx<'_>,
 ) -> PgResult<()> {
@@ -529,7 +528,7 @@ fn update_neighbor_on_disk(
     let ntup_bytes = item_bytes_at_mut(page, offno);
     let start_idx = (elem_level - lc) * m;
 
-    if check_existing && connection_exists(pool, new_element, ntup_bytes, start_idx, lm) {
+    if connection_exists(pool, new_element, ntup_bytes, start_idx, lm) {
         idx = -1;
     } else if idx == -2 {
         idx = -1;
@@ -569,7 +568,6 @@ pub fn update_neighbors_on_disk(
     pool: &mut ElementPool<'_>,
     e_id: u32,
     m: i32,
-    check_existing: bool,
     building: bool,
     op_mcx: Mcx<'_>,
 ) -> PgResult<()> {
@@ -594,7 +592,7 @@ pub fn update_neighbors_on_disk(
                 continue;
             }
             update_neighbor_on_disk(
-                pool, hc.element, e_id, idx, m, lm, lc, index, check_existing, building, op_mcx,
+                pool, hc.element, e_id, idx, m, lm, lc, index, building, op_mcx,
             )?;
         }
     }
@@ -724,7 +722,7 @@ fn update_graph_on_disk(
         )?;
     }
 
-    update_neighbors_on_disk(index, support, pool, element, m, false, building, op_mcx)?;
+    update_neighbors_on_disk(index, support, pool, element, m, building, op_mcx)?;
 
     let promote = match entry_point {
         None => true,
@@ -747,6 +745,7 @@ fn update_graph_on_disk(
 // HnswInitElement's level draw.
 pub fn random_level(ml: f64, max_level: i32) -> u8 {
     let r = pg_prng::global_prng(|p| p.next_f64());
+    // ln(0) has no level of its own: the cast holds it at the largest integer, and the cap below at the highest level.
     let mut level = (-(r.ln()) * ml) as i32;
     if level > max_level {
         level = max_level;
@@ -769,6 +768,7 @@ pub fn insert_tuple_on_disk(
     lmgr::LockPage(index, HNSW_UPDATE_LOCK, lockmode)?;
 
     let meta = read_meta(index)?;
+    pgvector::kind::check_dim(support.kind, meta.dimensions as i32, value)?;
     let m = meta.m as i32;
     let ef_construction = hnsw_get_ef_construction(index);
     let mut entry = meta_entry_point(&meta);
@@ -821,18 +821,22 @@ pub fn insert_tuple_on_disk(
     Ok(true)
 }
 
-// HnswFormIndexValue for the vector opclasses: detoast + norm-gate + normalize.
+// HnswFormIndexValue: detoast + norm-gate + normalize.
 pub fn form_index_value<'m>(
     mcx: Mcx<'m>,
     value: Datum,
     support: &mut HnswSupport,
 ) -> PgResult<Option<PgVec<'m, u8>>> {
-    let p = value.as_usize() as *const u8;
-    // SAFETY: non-null vector varlena datum (isnull gated by caller).
-    let raw = unsafe { core::slice::from_raw_parts(p, types_tuple::varatt::varsize_any(p)) };
-    let flat = detoast::detoast_attr(mcx, raw)?;
-    let mut img: PgVec<'m, u8> = mcx::vec_with_capacity_in_infallible(mcx, flat.len());
-    let _ = mcx::vec_append_bytes(&mut img, &flat);
+    let mut img = pgvector::kind::flat(mcx, value)?;
+    if support.kind == Kind::Sparsevec
+        && pgvector::sparse::SparseView::from_payload(&img[4..])?.nnz() > HNSW_MAX_NNZ
+    {
+        return Err(PgError::error(format!(
+            "sparsevec cannot have more than {HNSW_MAX_NNZ} non-zero elements for hnsw index"
+        ))
+        .with_sqlstate(types_error::ERRCODE_PROGRAM_LIMIT_EXCEEDED)
+        .into());
+    }
 
     if support.normprocinfo.is_some() {
         // HnswCheckNorm.
@@ -844,7 +848,7 @@ pub fn form_index_value<'m>(
         if !(norm > 0.0) {
             return Ok(None);
         }
-        img = crate::scan::norm_value(mcx, &img)?;
+        img = pgvector::kind::normalize(support.kind, mcx, &img)?;
     }
     Ok(Some(img))
 }
@@ -861,7 +865,6 @@ pub fn hnswinsert<'mcx>(
     if isnull.first().copied().unwrap_or(true) {
         return Ok(false);
     }
-    check_type_supported(index)?;
     let insert_ctx = mcx::MemoryContext::new_wholesale("Hnsw insert temporary context");
     let imcx = insert_ctx.mcx();
 

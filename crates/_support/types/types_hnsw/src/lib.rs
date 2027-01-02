@@ -5,7 +5,8 @@ use types_core::{BlockNumber, Oid};
 use types_fmgr::FmgrInfo;
 use types_tuple::itemptr::ItemPointerData;
 
-pub const HNSW_MAX_DIM: usize = 2000;
+pub const HNSW_MAX_DIM: i32 = 2000;
+pub const HNSW_MAX_NNZ: usize = 1000;
 
 pub const HNSW_DISTANCE_PROC: u16 = 1;
 pub const HNSW_NORM_PROC: u16 = 2;
@@ -51,6 +52,16 @@ pub fn hnsw_get_ml(m: i32) -> f64 {
     1.0 / (m as f64).ln()
 }
 
+/// The type an index of extension vector holds: what C keeps in a table of functions per operator class
+/// (HnswTypeInfo, IvfflatTypeInfo). The functions are in `pgvector::kind`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Vector = 0,
+    Halfvec = 1,
+    Bit = 2,
+    Sparsevec = 3,
+}
+
 // Resolved support procs (C HnswSupport): distance (proc 1), optional norm
 // (proc 2), index collation.
 #[derive(Clone)]
@@ -58,6 +69,7 @@ pub struct HnswSupport {
     pub procinfo: FmgrInfo,
     pub normprocinfo: Option<FmgrInfo>,
     pub collation: Oid,
+    pub kind: Kind,
 }
 
 #[derive(Clone, Copy)]
@@ -152,8 +164,6 @@ pub struct HnswScanOpaqueData<'mcx> {
     // in hnswrescan/hnswendscan frees them (bounded memory across rescans).
     pub value: Option<Vec<u8>>,
     pub support: HnswSupport,
-    pub max_dimensions: i32,
-    pub norm_is_l2: bool,
     pub w: Vec<HnswScanElement>,
     pub visited: std::collections::HashSet<(BlockNumber, u16), rustc_hash::FxBuildHasher>,
     pub discarded: Option<DistanceMinHeap>,

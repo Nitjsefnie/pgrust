@@ -16606,8 +16606,10 @@ dependencies = [
  "detoast",
  "dfmgr",
  "elog",
+ "fmgr_seams",
  "guc",
  "mcx",
+ "numutils",
  "pg_string",
  "pqformat",
  "ryu",
@@ -16615,6 +16617,7 @@ dependencies = [
  "types_core",
  "types_error",
  "types_fmgr",
+ "types_hnsw",
  "types_tuple",
  "varlena",
 ]

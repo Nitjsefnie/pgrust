@@ -26,7 +26,6 @@ pub fn hnswbeginscan<'mcx>(
     nkeys: i32,
     norderbys: i32,
 ) -> PgResult<IndexScanDescData<'mcx>> {
-    check_type_supported(index)?;
     let support = init_support(index)?;
     let max_memory = (init_small::globals::work_mem() as f64
         * guc_tables::vars::hnsw_scan_mem_multiplier.read()
@@ -44,8 +43,6 @@ pub fn hnswbeginscan<'mcx>(
         mem_used: 0,
         value: None,
         support,
-        max_dimensions: HNSW_MAX_DIM as i32,
-        norm_is_l2: false,
         w: Vec::new(),
         visited: Default::default(),
         discarded: None,
@@ -116,44 +113,11 @@ fn get_scan_value(
         return Ok(None);
     }
     let tmp = mcx::MemoryContext::new_wholesale("hnsw scan value");
-    let tmcx = tmp.mcx();
-    let d = orderby.sk_argument;
-    let p = d.as_usize() as *const u8;
-    // SAFETY: non-null vector varlena datum.
-    let raw = unsafe {
-        core::slice::from_raw_parts(p, types_tuple::varatt::varsize_any(p))
-    };
-    let flat = detoast::detoast_attr(tmcx, raw)?;
-
+    let mut img = pgvector::kind::flat(tmp.mcx(), orderby.sk_argument)?;
     if support.normprocinfo.is_some() {
-        let normed = norm_value(tmcx, &flat)?;
-        return Ok(Some(::mcx::std_vec_from_slice("pgvector_hnsw", &normed)?));
+        img = pgvector::kind::normalize(support.kind, tmp.mcx(), &img)?;
     }
-    Ok(Some(::mcx::std_vec_from_slice("pgvector_hnsw", &flat)?))
-}
-
-// HnswNormValue for the vector opclasses: l2_normalize applied in place.
-pub fn norm_value<'m>(mcx: Mcx<'m>, img: &[u8]) -> PgResult<PgVec<'m, u8>> {
-    let v = pgvector::vec::VecView::from_payload(&img[4..])?;
-    let mut b = pgvector::vec::VecBuilder::new(mcx, v.dim())?;
-    let mut norm = 0.0f64;
-    for x in v.iter() {
-        norm += x as f64 * x as f64;
-    }
-    norm = norm.sqrt();
-    if norm > 0.0 {
-        for i in 0..v.dim() {
-            b.set(i, (v.x(i) as f64 / norm) as f32);
-        }
-        for i in 0..v.dim() {
-            if b.get(i).is_infinite() {
-                return Err(PgError::error("value out of range: overflow")
-                    .with_sqlstate(types_error::ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE)
-                    .into());
-            }
-        }
-    }
-    Ok(b.image())
+    Ok(Some(::mcx::std_vec_from_slice("pgvector_hnsw", &img)?))
 }
 
 fn pool_elem_to_scan(pool: &ElementPool<'_>, sc: &SearchCandidate) -> HnswScanElement {
@@ -223,6 +187,9 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
     // Meta fields come from disk unvalidated; reject out-of-range values before
     // they drive the hash preallocation and layer buffers below.
     validate_meta_fields(meta.m as i32, meta.ef_construction as i32, meta.entry_level as i32)?;
+    if let Some(v) = &so.value {
+        pgvector::kind::check_dim(so.support.kind, meta.dimensions as i32, v)?;
+    }
     so.m = meta.m as i32;
     let q = so
         .value

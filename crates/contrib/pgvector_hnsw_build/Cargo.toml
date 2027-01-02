@@ -26,7 +26,5 @@ execindexing = { workspace = true }
 init_small = { workspace = true }
 elog = { workspace = true }
 postgres_seams = { workspace = true }
-pgvector_hnsw = { workspace = true }
-
-[dev-dependencies]
 pgvector = { workspace = true }
+pgvector_hnsw = { workspace = true }
