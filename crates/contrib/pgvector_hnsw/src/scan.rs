@@ -202,9 +202,8 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
     let iterative = guc_tables::vars::hnsw_iterative_scan.read() != HNSW_ITERATIVE_SCAN_OFF;
     let mut discarded = iterative.then(|| DiscardedHeap::new(tmcx));
 
-    // Layer-0 visited persists across iterations in so.visited. so.m is clamped
-    // to the reloption range by validate_meta_fields above, so this capacity is
-    // bounded; try_reserve keeps even a large ef_search from aborting on OOM.
+    // Layer 0's visited set persists across iterations. read_meta holds so.m to the
+    // reloption's range, which bounds this capacity.
     let visited0_cap = (ef_search * so.m * 2).max(0) as usize;
     so.visited
         .try_reserve(visited0_cap)
