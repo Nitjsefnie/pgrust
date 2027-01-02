@@ -1057,7 +1057,7 @@ fn array_elems<'mcx>(
     };
     let read = |off: usize| i32::from_ne_bytes(body[off..off + 4].try_into().unwrap());
     if read(0) != 1 || read(4) != 0 || read(8) != elemtype as i32 {
-        types_error::elog_error!("{what} has unexpected array shape");
+        types_error::elog_error!("{what} is not a 1-D char array");
     }
     Ok((read(12) as usize, &body[20..]))
 }

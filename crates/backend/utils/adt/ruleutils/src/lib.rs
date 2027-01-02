@@ -5,6 +5,7 @@
 #![allow(non_snake_case)]
 
 pub mod builtins;
+mod catalog_array;
 mod deparse;
 mod functiondef;
 mod plan;
@@ -46,6 +47,7 @@ pub use triggerdef::pg_get_triggerdef_worker;
 pub use viewdef::pg_get_viewdef_worker;
 pub use format_type::quote_identifier;
 
+use catalog_array::{i16_array_at, oid_array_at, text_array_at, CatalogArray};
 use cache_syscache::{
     ReleaseSysCache, SearchSysCache1, SysCacheKey, AMOID, AUTHOID, CONSTROID, INDEXRELID, OPEROID,
     PARTRELID, PROCOID, RELOID, STATEXTOID, TABLESPACEOID, TYPEOID,
@@ -179,68 +181,6 @@ pub(crate) fn varlena_body_at(d: Datum) -> Vec<u8> {
 
 pub(crate) fn text_at(d: Datum) -> String {
     String::from_utf8(varlena_body_at(d)).expect("non-UTF-8 catalog text")
-}
-
-// One-dimensional no-null int16 array body (int2vector or int2[]).
-pub(crate) fn i16_array_at(d: Datum) -> Vec<i16> {
-    array_body(d, 2).chunks_exact(2).map(|c| i16::from_ne_bytes([c[0], c[1]])).collect()
-}
-
-pub(crate) fn oid_array_at(d: Datum) -> Vec<Oid> {
-    array_body(d, 4).chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect()
-}
-
-// One-dimensional no-null text array (TYPALIGN_INT elements).
-pub(crate) fn text_array_at(d: Datum) -> Vec<String> {
-    let b = varlena_body_at(d);
-    let ndim = i32::from_ne_bytes(b[0..4].try_into().unwrap());
-    if ndim == 0 {
-        return Vec::new();
-    }
-    let dataoffset = i32::from_ne_bytes(b[4..8].try_into().unwrap());
-    assert!(ndim == 1 && dataoffset == 0, "ruleutils: unexpected catalog text[] shape");
-    let dim1 = i32::from_ne_bytes(b[12..16].try_into().unwrap()) as usize;
-    let mut out = Vec::new();
-    let _ = out.try_reserve_exact(dim1);
-    let mut off = 20usize;
-    for _ in 0..dim1 {
-        // att_align_pointer: a zero pad byte means the element was aligned.
-        if b[off] == 0 {
-            off = (off + 3) & !3;
-        }
-        let b0 = b[off];
-        let (hdr, len) = if b0 & 0x01 != 0 {
-            (1usize, (((b0 >> 1) & 0x7F) as usize).saturating_sub(1))
-        } else {
-            let raw = u32::from_ne_bytes(b[off..off + 4].try_into().unwrap());
-            (4usize, (raw >> 2) as usize - 4)
-        };
-        out.push(
-            core::str::from_utf8(&b[off + hdr..off + hdr + len])
-                .expect("non-UTF-8 text[] element")
-                .to_string(),
-        );
-        off += hdr + len;
-    }
-    out
-}
-
-pub(crate) fn array_body(d: Datum, elem_width: usize) -> Vec<u8> {
-    // Header fields read bytewise (short varlena headers leave the body
-    // unaligned).
-    let b = varlena_body_at(d);
-    let ndim = i32::from_ne_bytes(b[0..4].try_into().unwrap());
-    if ndim == 0 {
-        return Vec::new();
-    }
-    let dataoffset = i32::from_ne_bytes(b[4..8].try_into().unwrap());
-    assert!(ndim == 1 && dataoffset == 0, "ruleutils: unexpected catalog array shape");
-    let dim1 = i32::from_ne_bytes(b[12..16].try_into().unwrap()) as usize;
-    let slice = &b[20..20 + elem_width * dim1];
-    let mut out = Vec::new();
-    let _ = out.try_reserve_exact(slice.len());
-    out.extend_from_slice(slice);
-    out
 }
 
 pub(crate) fn str_in<'m>(mcx: Mcx<'m>, s: &str) -> PgResult<&'m str> {
@@ -631,10 +571,10 @@ fn pg_index_row(indexrelid: Oid) -> PgResult<Option<PgIndexRow>> {
         indnkeyatts: getattr(&t, INDEXRELID, ANUM_PG_INDEX_INDNKEYATTS).as_i16(),
         indisunique: getattr(&t, INDEXRELID, ANUM_PG_INDEX_INDISUNIQUE).as_bool(),
         indnullsnotdistinct: getattr(&t, INDEXRELID, ANUM_PG_INDEX_INDNULLSNOTDISTINCT).as_bool(),
-        indkey: i16_array_at(notnull(ANUM_PG_INDEX_INDKEY)),
-        indcollation: oid_array_at(notnull(ANUM_PG_INDEX_INDCOLLATION)),
-        indclass: oid_array_at(notnull(ANUM_PG_INDEX_INDCLASS)),
-        indoption: i16_array_at(notnull(ANUM_PG_INDEX_INDOPTION)),
+        indkey: i16_array_at(notnull(ANUM_PG_INDEX_INDKEY))?,
+        indcollation: oid_array_at(notnull(ANUM_PG_INDEX_INDCOLLATION))?,
+        indclass: oid_array_at(notnull(ANUM_PG_INDEX_INDCLASS))?,
+        indoption: i16_array_at(notnull(ANUM_PG_INDEX_INDOPTION))?,
         has_exprs: getattr_null(&t, INDEXRELID, ANUM_PG_INDEX_INDEXPRS).is_some(),
         indexprs_src: getattr_null(&t, INDEXRELID, ANUM_PG_INDEX_INDEXPRS).map(text_at),
         indpred: getattr_null(&t, INDEXRELID, ANUM_PG_INDEX_INDPRED).map(text_at),
@@ -670,7 +610,7 @@ fn flatten_reloptions(relid: Oid) -> PgResult<Option<String>> {
         return Err(cache_lookup_failed("relation", relid));
     };
     let t = ht.tuple();
-    let opts = getattr_null(&t, RELOID, ANUM_PG_CLASS_RELOPTIONS).map(text_array_at);
+    let opts = getattr_null(&t, RELOID, ANUM_PG_CLASS_RELOPTIONS).map(text_array_at).transpose()?;
     drop(t);
     ReleaseSysCache(ht);
     Ok(opts.map(|o| {
@@ -945,7 +885,7 @@ fn pg_get_indexdef_worker_extended(
             )?;
             if has_options {
                 buf.push_str(" (");
-                get_reloptions(&mut buf, &text_array_at(attoptions));
+                get_reloptions(&mut buf, &text_array_at(attoptions)?);
                 buf.push(')');
             }
             if amcanorder {
@@ -959,7 +899,7 @@ fn pg_get_indexdef_worker_extended(
                 }
             }
             if let Some(ops) = exclude_ops {
-                let opname = generate_operator_name(mcx, ops[keyno], keycoltype, keycoltype)?;
+                let opname = generate_operator_name(mcx, ops.get(keyno).copied().unwrap_or(InvalidOid), keycoltype, keycoltype)?;
                 buf.push_str(&format!(" WITH {opname}"));
             }
         }
@@ -1238,11 +1178,12 @@ fn pg_get_constraintdef_worker_full(
             convalidated: getattr(t, CONSTROID, ANUM_PG_CONSTRAINT_CONVALIDATED).as_bool(),
             connoinherit: getattr(t, CONSTROID, ANUM_PG_CONSTRAINT_CONNOINHERIT).as_bool(),
             conperiod: getattr(t, CONSTROID, ANUM_PG_CONSTRAINT_CONPERIOD).as_bool(),
-            conkey: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONKEY).map(i16_array_at),
-            confkey: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONFKEY).map(i16_array_at),
+            conkey: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONKEY).map(i16_array_at).transpose()?,
+            confkey: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONFKEY).map(i16_array_at).transpose()?,
             confdelsetcols: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONFDELSETCOLS)
-                .map(i16_array_at),
-            conexclop: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONEXCLOP).map(oid_array_at),
+                .map(i16_array_at)
+                .transpose()?,
+            conexclop: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONEXCLOP).map(oid_array_at).transpose()?,
             conbin: getattr_null(t, CONSTROID, ANUM_PG_CONSTRAINT_CONBIN).map(text_at),
         })
     })?
@@ -1387,7 +1328,7 @@ fn pg_get_constraintdef_worker_full(
             if conrelid != InvalidOid {
                 // ruleutils.c:2596 SysCacheGetAttrNotNull(CONSTROID, tup, conkey).
                 let conkey = conkey.ok_or_else(|| cache_syscache::unexpected_null_in_cached_tuple(CONSTROID, ANUM_PG_CONSTRAINT_CONKEY))?;
-                assert!(conkey.len() == 1, "NOT NULL constraint has one column");
+                types_error::elog_assert!(conkey.len() == 1, "conkey is not a 1-D smallint array");
                 let colname = lsyscache::get_attname(mcx, conrelid, conkey[0], false)?
                     .expect("get_attname missing_ok=false");
                 buf.push_str(&format!("NOT NULL {}", quote_identifier(colname.as_str())));
@@ -1569,9 +1510,9 @@ pub fn pg_get_partkeydef_worker(
         |anum: i32| getattr_null(&t, PARTRELID, anum).expect("NOT NULL pg_partitioned_table column");
     let partstrat = getattr(&t, PARTRELID, ANUM_PG_PARTITIONED_TABLE_PARTSTRAT).as_i8();
     let partnatts = getattr(&t, PARTRELID, ANUM_PG_PARTITIONED_TABLE_PARTNATTS).as_i16();
-    let partattrs = i16_array_at(notnull(ANUM_PG_PARTITIONED_TABLE_PARTATTRS));
-    let partclass = oid_array_at(notnull(ANUM_PG_PARTITIONED_TABLE_PARTCLASS));
-    let partcollation = oid_array_at(notnull(ANUM_PG_PARTITIONED_TABLE_PARTCOLLATION));
+    let partattrs = i16_array_at(notnull(ANUM_PG_PARTITIONED_TABLE_PARTATTRS))?;
+    let partclass = oid_array_at(notnull(ANUM_PG_PARTITIONED_TABLE_PARTCLASS))?;
+    let partcollation = oid_array_at(notnull(ANUM_PG_PARTITIONED_TABLE_PARTCOLLATION))?;
     let partexprs_text =
         getattr_null(&t, PARTRELID, ANUM_PG_PARTITIONED_TABLE_PARTEXPRS).map(text_at);
     drop(t);
@@ -1674,8 +1615,10 @@ pub fn pg_get_statisticsobj_worker(
     let stxrelid = getattr(&t, STATEXTOID, ANUM_PG_STATISTIC_EXT_STXRELID).as_oid();
     let stxname = name_at(getattr(&t, STATEXTOID, ANUM_PG_STATISTIC_EXT_STXNAME));
     let stxnamespace = getattr(&t, STATEXTOID, ANUM_PG_STATISTIC_EXT_STXNAMESPACE).as_oid();
-    let stxkeys = i16_array_at(notnull(ANUM_PG_STATISTIC_EXT_STXKEYS));
-    let stxkind = array_body(notnull(ANUM_PG_STATISTIC_EXT_STXKIND), 1);
+    let stxkeys = i16_array_at(notnull(ANUM_PG_STATISTIC_EXT_STXKEYS))?;
+    let stxkind = CatalogArray::at(notnull(ANUM_PG_STATISTIC_EXT_STXKIND));
+    types_error::elog_assert!(stxkind.is_plain(types_core::CHAROID), "stxkind is not a 1-D char array");
+    let stxkind: Vec<u8> = stxkind.fixed()?.into_iter().map(|[k]| k).collect();
     let exprs_text = getattr_null(&t, STATEXTOID, ANUM_PG_STATISTIC_EXT_STXEXPRS).map(text_at);
     drop(t);
     ReleaseSysCache(ht);

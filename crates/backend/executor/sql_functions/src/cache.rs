@@ -325,7 +325,6 @@ pub(crate) fn read_input_argnames<'mcx>(
     let scratch = MemoryContext::new("sqlfn argnames");
     let smcx = scratch.mcx();
     let img = varlena_bytes(smcx, names_d)?;
-    // elems borrow img: every read below copies before img drops.
     let elems = datum::array_build::deconstruct_array_image(smcx, &img, -1, false, b'i')?;
     let modes: Option<PgVec<'_, Datum>> = if modes_null {
         None
@@ -333,6 +332,7 @@ pub(crate) fn read_input_argnames<'mcx>(
         let mimg = varlena_bytes(smcx, modes_d)?;
         Some(datum::array_build::deconstruct_array_image(smcx, &mimg, 1, true, b'c')?)
     };
+    types_error::elog_assert!(modes.as_ref().is_none_or(|m| m.len() == elems.len()), "proargmodes is not a 1-D char array of length {} or it contains nulls", elems.len());
     for (i, &e) in elems.iter().enumerate() {
         if let Some(m) = &modes {
             let mode = m[i].as_i8() as u8;

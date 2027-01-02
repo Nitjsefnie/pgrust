@@ -128,7 +128,7 @@ fn fetch_trigger(trigid: Oid) -> PgResult<Option<PgTriggerRow>> {
             tgdeferrable: req(td, tup, ANUM_PG_TRIGGER_TGDEFERRABLE).as_bool(),
             tginitdeferred: req(td, tup, ANUM_PG_TRIGGER_TGINITDEFERRED).as_bool(),
             tgnargs,
-            tgattr: i16_array_at(req(td, tup, ANUM_PG_TRIGGER_TGATTR)),
+            tgattr: i16_array_at(req(td, tup, ANUM_PG_TRIGGER_TGATTR))?,
             tgargs: match opt(td, tup, ANUM_PG_TRIGGER_TGARGS) {
                 Some(d) if tgnargs > 0 => bytea_strings(d, tgnargs as usize)?,
                 _ => Vec::new(),

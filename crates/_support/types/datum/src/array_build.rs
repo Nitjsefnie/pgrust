@@ -2,7 +2,7 @@ use crate::datum::Datum;
 use ::types_core::Oid;
 use alloc::boxed::Box;
 use mcx::{check_alloc_size, slice_borrow_in, vec_with_capacity_in, Mcx, PgVec};
-use types_error::{PgError, PgResult, ERRCODE_DATA_CORRUPTED};
+use types_error::{PgError, PgResult, ERRCODE_DATA_CORRUPTED, ERRCODE_NULL_VALUE_NOT_ALLOWED};
 use crate::varlena::VARHDRSZ;
 
 // varatt.h VARATT_IS_1B on the header's first byte.
@@ -454,18 +454,14 @@ fn deconstruct_1d_image<'mcx>(
             _ => return Err(corrupt()),
         };
     }
-    // dataoffset != 0: a null bitmap follows the header and the payload starts
-    // at ARR_OVERHEAD_WITHNULLS(ndim, nelems) (MAXALIGN, 8). Only callers that
-    // can represent NULL elements accept that shape.
+    // dataoffset != 0: a null bitmap, then the payload at ARR_OVERHEAD_WITHNULLS(ndim, nelems)
     let dataoffset = rd(8)?;
     let mut off = hdrsz;
     let mut bitmap: Option<&[u8]> = None;
     if dataoffset != 0 {
         let bitmap_bytes = (nelems + 7) / 8;
         let expected = (hdrsz + bitmap_bytes + 7) & !7;
-        if !allow_nulls
-            || dataoffset < 0
-            || dataoffset as usize != expected
+        if dataoffset < 0 || dataoffset as usize != expected
             || expected > image.len()
         {
             return Err(corrupt());
@@ -488,6 +484,10 @@ fn deconstruct_1d_image<'mcx>(
             // A set bit marks a present value (arrayfuncs.c bitmask walk).
             let is_null = bm[i / 8] & (1 << (i % 8)) == 0;
             nulls.as_mut().expect("nulls tracks the bitmap").push(is_null);
+            if is_null && !allow_nulls {
+                let e = PgError::error("null array element not allowed in this context");
+                return Err(Box::new(e.with_sqlstate(ERRCODE_NULL_VALUE_NOT_ALLOWED)));
+            }
             if is_null {
                 out.push(Datum::null());
                 continue;

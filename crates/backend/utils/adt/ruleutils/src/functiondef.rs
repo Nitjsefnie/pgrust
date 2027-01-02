@@ -4,13 +4,13 @@
 use cache_syscache::{ReleaseSysCache, SearchSysCache1, SysCacheKey, AGGFNOID, PROCOID};
 use datum::Datum;
 use mcx::Mcx;
-use types_core::{InvalidOid, Oid, CHAROID};
+use types_core::{InvalidOid, Oid, CHAROID, OIDOID};
 use types_error::{PgError, PgResult, ERRCODE_WRONG_OBJECT_TYPE};
 
 use crate::deparse::simple_quote_literal;
 use crate::{
     generate_function_name, getattr, getattr_null, name_at, namespace_name_or_temp,
-    quote_identifier, quote_qualified_identifier, text_array_at, text_at,
+    quote_identifier, quote_qualified_identifier, text_at, CatalogArray,
 };
 
 const ANUM_PG_PROC_PRONAME: i32 = 2;
@@ -85,18 +85,15 @@ struct PgProcRow {
     pronargdefaults: i16,
     prorettype: Oid,
     proargtypes: Vec<Oid>,
-    proallargtypes: Option<Vec<Oid>>,
-    // SQL NULL, or the raw array as get_func_arg_info (funcapi.c:1444) sees
-    // it: Err(()) = not a 1-D no-null "char" array (validated against the
-    // argument count in func_arg_info).
-    proargmodes: Option<Result<Vec<u8>, ()>>,
-    proargnames: Option<Vec<String>>,
+    proallargtypes: Option<CatalogArray>,
+    proargmodes: Option<CatalogArray>,
+    proargnames: Option<CatalogArray>,
     proargdefaults: Option<String>,
-    trftypes: Option<Vec<Oid>>,
+    trftypes: Option<CatalogArray>,
     prosrc: String,
     probin: Option<String>,
     prosqlbody: Option<String>,
-    proconfig: Option<Vec<String>>,
+    proconfig: Option<CatalogArray>,
 }
 
 fn pg_proc_row(funcid: Oid) -> PgResult<Option<PgProcRow>> {
@@ -125,37 +122,21 @@ fn pg_proc_row(funcid: Oid) -> PgResult<Option<PgProcRow>> {
         proargtypes: crate::oid_array_at(
             getattr_null(&t, PROCOID, ANUM_PG_PROC_PROARGTYPES)
                 .expect("proargtypes is NOT NULL"),
-        ),
+        )?,
         proallargtypes: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROALLARGTYPES)
-            .map(crate::oid_array_at),
-        proargmodes: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROARGMODES).map(char_array_checked),
-        proargnames: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROARGNAMES).map(text_array_at),
+            .map(CatalogArray::at),
+        proargmodes: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROARGMODES).map(CatalogArray::at),
+        proargnames: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROARGNAMES).map(CatalogArray::at),
         proargdefaults: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROARGDEFAULTS).map(text_at),
-        trftypes: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROTRFTYPES).map(crate::oid_array_at),
+        trftypes: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROTRFTYPES).map(CatalogArray::at),
         prosrc: text_at(getattr_null(&t, PROCOID, ANUM_PG_PROC_PROSRC).expect("prosrc NOT NULL")),
         probin: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROBIN).map(text_at),
         prosqlbody: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROSQLBODY).map(text_at),
-        proconfig: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROCONFIG).map(text_array_at),
+        proconfig: getattr_null(&t, PROCOID, ANUM_PG_PROC_PROCONFIG).map(CatalogArray::at),
     };
     drop(t);
     ReleaseSysCache(ht);
     Ok(Some(row))
-}
-
-// "char" array body if it is one-dimensional, null-free and of element
-// type "char" (funcapi.c:1453-1456's shape test); Err(()) otherwise.
-fn char_array_checked(d: Datum) -> Result<Vec<u8>, ()> {
-    let b = crate::varlena_body_at(d);
-    let rd = |off: usize| i32::from_ne_bytes(b[off..off + 4].try_into().unwrap());
-    // ndim, dataoffset (non-zero = a nulls bitmap is present), elemtype.
-    if rd(0) != 1 || rd(4) != 0 || rd(8) as Oid != CHAROID {
-        return Err(());
-    }
-    let dim1 = rd(12) as usize;
-    let mut out = Vec::new();
-    let _ = out.try_reserve_exact(dim1);
-    out.extend_from_slice(&b[20..20 + dim1]);
-    Ok(out)
 }
 
 // ruleutils.c:3027 " COST %g": float4 promoted to double, C printf %g.
@@ -169,26 +150,37 @@ struct ArgInfo {
     argmodes: Option<Vec<u8>>,
 }
 
-// get_func_arg_info (funcapi.c:1385): proargmodes is read whether or not
-// proallargtypes is set, and must be a 1-D null-free "char" array of exactly
-// numargs entries (funcapi.c:1444-1458).
+// get_func_arg_info (funcapi.c:1385): its checks in its order; proargmodes is read whether or not proallargtypes is set.
 fn func_arg_info(proc: &PgProcRow) -> PgResult<ArgInfo> {
     let argtypes = match &proc.proallargtypes {
-        Some(all) => all.clone(),
+        Some(all) => {
+            let what = "proallargtypes is not a 1-D Oid array or it contains nulls";
+            types_error::elog_assert!(all.is_plain(OIDOID), "{what}");
+            all.fixed()?.into_iter().map(Oid::from_ne_bytes).collect()
+        }
         None => proc.proargtypes.clone(),
     };
     let numargs = argtypes.len();
-    let argmodes = match &proc.proargmodes {
-        None => None,
-        Some(Ok(modes)) if modes.len() == numargs => Some(modes.clone()),
-        Some(_) => {
-            return Err(PgError::error(format!(
-                "proargmodes is not a 1-D char array of length {numargs} or it contains nulls"
-            ))
-            .into())
+    let argnames = match &proc.proargnames {
+        Some(names) => {
+            let what = "proargnames must have the same number of elements as the function has arguments";
+            let names = names.strings()?;
+            types_error::elog_assert!(names.len() == numargs, "{what}");
+            Some(names)
         }
+        None => None,
     };
-    Ok(ArgInfo { argtypes, argnames: proc.proargnames.clone(), argmodes })
+    let argmodes = match &proc.proargmodes {
+        Some(modes) => {
+            types_error::elog_assert!(
+                modes.is_plain(CHAROID) && modes.len() == numargs,
+                "proargmodes is not a 1-D char array of length {numargs} or it contains nulls"
+            );
+            Some(modes.fixed()?.into_iter().map(|[m]| m).collect())
+        }
+        None => None,
+    };
+    Ok(ArgInfo { argtypes, argnames, argmodes })
 }
 
 fn print_function_arguments(
@@ -355,6 +347,9 @@ pub fn pg_get_functiondef_worker(mcx: Mcx<'_>, funcid: Oid) -> PgResult<Option<S
     }
 
     if let Some(trftypes) = &proc.trftypes {
+        let what = "protrftypes is not a 1-D Oid array or it contains nulls";
+        types_error::elog_assert!(trftypes.is_plain(OIDOID), "{what}");
+        let trftypes: Vec<Oid> = trftypes.fixed()?.into_iter().map(Oid::from_ne_bytes).collect();
         if !trftypes.is_empty() {
             buf.push_str(" TRANSFORM ");
             for (i, t) in trftypes.iter().enumerate() {
@@ -414,8 +409,8 @@ pub fn pg_get_functiondef_worker(mcx: Mcx<'_>, funcid: Oid) -> PgResult<Option<S
         buf.push('\n');
     }
 
-    if let Some(config) = &proc.proconfig {
-        for item in config {
+    if let Some(config) = proc.proconfig.as_ref().filter(|c| c.is_vector()) {
+        for item in config.texts().iter().flatten() {
             let Some(pos) = item.find('=') else { continue };
             let (name, value) = (&item[..pos], &item[pos + 1..]);
             buf.push_str(&format!(" SET {} TO ", quote_identifier(name)));

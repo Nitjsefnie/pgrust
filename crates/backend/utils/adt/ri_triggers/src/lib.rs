@@ -1500,10 +1500,7 @@ fn ri_LoadConstraintInfo(constraint_oid: Oid) -> PgResult<Rc<RiConstraintInfo>> 
     {
         let smcx = scratch.mcx();
         let unpack = |d: Datum| -> PgResult<PgVec<'_, u8>> {
-            // DatumGetArrayTypeP: the on-disk image may carry a 1-byte
-            // header; rebuild the 4-byte form (relcache_build precedent).
-            // not-null array datum of the held syscache tuple; the declared
-            // varlena length is validated against the tuple image extent.
+            // a 1-byte header becomes 4 bytes; the declared length is checked against the tuple
             let htup = tup.tuple();
             let img = array_image_bytes(&htup, d)?;
             let payload = varlena::open_image(smcx, img)?;
@@ -1514,32 +1511,35 @@ fn ri_LoadConstraintInfo(constraint_oid: Oid) -> PgResult<Rc<RiConstraintInfo>> 
             mcx::vec_append_bytes(&mut full, body)?;
             Ok(full)
         };
-        let i16_arr = |d: Datum, out: &mut [i16; RI_MAX_NUMKEYS]| -> PgResult<usize> {
-            let full = unpack(d)?;
-            let vals = datum::array_build::deconstruct_array_image(smcx, &full, 2, true, b's')?;
-            for (i, v) in vals.iter().enumerate() {
-                out[i] = v.as_i16();
-            }
+        let array = |attno: i32, size: i16, align: u8, n: Option<usize>, bad: &str| -> PgResult<PgVec<'_, Datum>> {
+            let full = unpack(req(attno)?)?;
+            // one dimension, no bitmap of NULLs
+            let plain = full[4..8] == 1i32.to_ne_bytes() && full[8..12] == 0i32.to_ne_bytes();
+            types_error::elog_assert!(plain, "{bad}");
+            let vals = datum::array_build::deconstruct_array_image(smcx, &full, size, true, align)?;
+            let fits = n.map_or((1..=RI_MAX_NUMKEYS).contains(&vals.len()), |n| vals.len() == n);
+            types_error::elog_assert!(fits, "{bad}");
+            Ok(vals)
+        };
+        let keys = |attno, n, bad: &str, out: &mut [i16; RI_MAX_NUMKEYS]| -> PgResult<usize> {
+            let vals = array(attno, 2, b's', n, bad)?;
+            out.iter_mut().zip(&vals).for_each(|(o, v)| *o = v.as_i16());
             Ok(vals.len())
         };
-        let oid_arr = |d: Datum, out: &mut [Oid; RI_MAX_NUMKEYS]| -> PgResult<usize> {
-            let full = unpack(d)?;
-            let vals = datum::array_build::deconstruct_array_image(smcx, &full, 4, true, b'i')?;
-            for (i, v) in vals.iter().enumerate() {
-                out[i] = v.as_oid();
-            }
-            Ok(vals.len())
-        };
-        let n = i16_arr(req(Anum_conkey)?, &mut info.fk_attnums)?;
-        let n2 = i16_arr(req(Anum_confkey)?, &mut info.pk_attnums)?;
-        let n3 = oid_arr(req(Anum_conpfeqop)?, &mut info.pf_eq_oprs)?;
-        let n4 = oid_arr(req(Anum_conppeqop)?, &mut info.pp_eq_oprs)?;
-        let n5 = oid_arr(req(Anum_conffeqop)?, &mut info.ff_eq_oprs)?;
-        assert!(n == n2 && n == n3 && n == n4 && n == n5, "foreign key array length mismatch");
+        let n = keys(Anum_conkey, None, "conkey is not a 1-D smallint array", &mut info.fk_attnums)?;
+        keys(Anum_confkey, Some(n), "confkey is not a 1-D smallint array", &mut info.pk_attnums)?;
+        for (attno, bad, out) in [
+            (Anum_conpfeqop, "conpfeqop is not a 1-D Oid array", &mut info.pf_eq_oprs),
+            (Anum_conppeqop, "conppeqop is not a 1-D Oid array", &mut info.pp_eq_oprs),
+            (Anum_conffeqop, "conffeqop is not a 1-D Oid array", &mut info.ff_eq_oprs),
+        ] {
+            let vals = array(attno, 4, b'i', Some(n), bad)?;
+            out.iter_mut().zip(&vals).for_each(|(o, v)| *o = v.as_oid());
+        }
         info.nkeys = n;
-        let (dsc, dsc_null) = SysCacheGetAttr(CONSTROID, &tup, Anum_confdelsetcols)?;
-        if !dsc_null {
-            info.ndelsetcols = i16_arr(dsc, &mut info.confdelsetcols)?;
+        if !SysCacheGetAttr(CONSTROID, &tup, Anum_confdelsetcols)?.1 {
+            let bad = "confdelsetcols is not a 1-D smallint array";
+            info.ndelsetcols = keys(Anum_confdelsetcols, None, bad, &mut info.confdelsetcols)?;
         }
     }
 

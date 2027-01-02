@@ -1,0 +1,148 @@
+Parsed test spec with 1 sessions
+
+starting permutation: b types def r b types args r b types result r
+step b: BEGIN;
+step types: UPDATE pg_proc SET proallargtypes = ARRAY[23,NULL,25]::oid[] WHERE proname IN ('dcq', 'dcp');
+step def: SELECT pg_get_functiondef('dcq'::regproc);
+ERROR:  proallargtypes is not a 1-D Oid array or it contains nulls
+step r: ROLLBACK;
+step b: BEGIN;
+step types: UPDATE pg_proc SET proallargtypes = ARRAY[23,NULL,25]::oid[] WHERE proname IN ('dcq', 'dcp');
+step args: SELECT pg_get_function_arguments('dcq'::regproc);
+ERROR:  proallargtypes is not a 1-D Oid array or it contains nulls
+step r: ROLLBACK;
+step b: BEGIN;
+step types: UPDATE pg_proc SET proallargtypes = ARRAY[23,NULL,25]::oid[] WHERE proname IN ('dcq', 'dcp');
+step result: SELECT pg_get_function_result('dcq'::regproc);
+pg_get_function_result
+----------------------
+record                
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: b modes def r b modes call r b modes plcall r
+step b: BEGIN;
+step modes: UPDATE pg_proc SET proargmodes = ARRAY['i']::"char"[] WHERE proname IN ('dcq', 'dcp');
+step def: SELECT pg_get_functiondef('dcq'::regproc);
+ERROR:  proargmodes is not a 1-D char array of length 3 or it contains nulls
+step r: ROLLBACK;
+step b: BEGIN;
+step modes: UPDATE pg_proc SET proargmodes = ARRAY['i']::"char"[] WHERE proname IN ('dcq', 'dcp');
+step call: SELECT * FROM dcq(1, 'x');
+ERROR:  proargmodes is not a 1-D char array of length 3 or it contains nulls
+step r: ROLLBACK;
+step b: BEGIN;
+step modes: UPDATE pg_proc SET proargmodes = ARRAY['i']::"char"[] WHERE proname IN ('dcq', 'dcp');
+step plcall: SELECT dcp(1);
+ERROR:  proargmodes is not a 1-D char array of length 2 or it contains nulls
+step r: ROLLBACK;
+
+starting permutation: b names args r b names result r b names plcall r b noname args r
+step b: BEGIN;
+step names: UPDATE pg_proc SET proargnames = ARRAY['a'] WHERE proname IN ('dcq', 'dcp');
+step args: SELECT pg_get_function_arguments('dcq'::regproc);
+ERROR:  proargnames must have the same number of elements as the function has arguments
+step r: ROLLBACK;
+step b: BEGIN;
+step names: UPDATE pg_proc SET proargnames = ARRAY['a'] WHERE proname IN ('dcq', 'dcp');
+step result: SELECT pg_get_function_result('dcq'::regproc);
+pg_get_function_result
+----------------------
+record                
+(1 row)
+
+step r: ROLLBACK;
+step b: BEGIN;
+step names: UPDATE pg_proc SET proargnames = ARRAY['a'] WHERE proname IN ('dcq', 'dcp');
+step plcall: SELECT dcp(1);
+ERROR:  proargnames must have the same number of elements as the function has arguments
+step r: ROLLBACK;
+step b: BEGIN;
+step noname: UPDATE pg_proc SET proargnames = ARRAY['a',NULL,'c'] WHERE proname = 'dcq';
+step args: SELECT pg_get_function_arguments('dcq'::regproc);
+ERROR:  null array element not allowed in this context
+step r: ROLLBACK;
+
+starting permutation: b trf def r b trf args r b config def r
+step b: BEGIN;
+step trf: UPDATE pg_proc SET protrftypes = ARRAY[23,NULL]::oid[] WHERE proname IN ('dcq', 'dcp');
+step def: SELECT pg_get_functiondef('dcq'::regproc);
+ERROR:  protrftypes is not a 1-D Oid array or it contains nulls
+step r: ROLLBACK;
+step b: BEGIN;
+step trf: UPDATE pg_proc SET protrftypes = ARRAY[23,NULL]::oid[] WHERE proname IN ('dcq', 'dcp');
+step args: SELECT pg_get_function_arguments('dcq'::regproc);
+pg_get_function_arguments             
+--------------------------------------
+a integer, OUT b integer, INOUT c text
+(1 row)
+
+step r: ROLLBACK;
+step b: BEGIN;
+step config: UPDATE pg_proc SET proconfig = ARRAY[ARRAY['a=1','b=2']] WHERE proname = 'dcq';
+step def: SELECT pg_get_functiondef('dcq'::regproc);
+pg_get_functiondef                                                                                                                              
+------------------------------------------------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.dcq(a integer, OUT b integer, INOUT c text)
+ RETURNS record
+ LANGUAGE sql
+AS $function$SELECT 1, $2$function$
+
+(1 row)
+
+step r: ROLLBACK;
+
+starting permutation: b keys condef r b keys fill r b ops fill r b one condef r
+step b: BEGIN;
+step keys: UPDATE pg_constraint SET conkey = ARRAY[1,NULL]::int2[] WHERE conrelid = 'dcf'::regclass;
+step condef: SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('dca'::regclass, 'dcf'::regclass) ORDER BY conname;
+ERROR:  null array element not allowed in this context
+step r: ROLLBACK;
+step b: BEGIN;
+step keys: UPDATE pg_constraint SET conkey = ARRAY[1,NULL]::int2[] WHERE conrelid = 'dcf'::regclass;
+step fill: INSERT INTO dca VALUES (1, 2); INSERT INTO dcf VALUES (1, 2);
+ERROR:  conkey is not a 1-D smallint array
+step r: ROLLBACK;
+step b: BEGIN;
+step ops: UPDATE pg_constraint SET conpfeqop = ARRAY[96]::oid[] WHERE conrelid = 'dcf'::regclass;
+step fill: INSERT INTO dca VALUES (1, 2); INSERT INTO dcf VALUES (1, 2);
+ERROR:  conpfeqop is not a 1-D Oid array
+step r: ROLLBACK;
+step b: BEGIN;
+step one: UPDATE pg_constraint SET conkey = ARRAY[1,2]::int2[] WHERE conrelid = 'dca'::regclass AND contype = 'n';
+step condef: SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('dca'::regclass, 'dcf'::regclass) ORDER BY conname;
+ERROR:  conkey is not a 1-D smallint array
+step r: ROLLBACK;
+
+starting permutation: b kind stat r def condef stat
+step b: BEGIN;
+step kind: UPDATE pg_statistic_ext SET stxkind = ARRAY[ARRAY['d','f']]::"char"[] WHERE stxname = 'dcs';
+step stat: SELECT pg_get_statisticsobjdef(oid) FROM pg_statistic_ext WHERE stxname = 'dcs';
+ERROR:  stxkind is not a 1-D char array
+step r: ROLLBACK;
+step def: SELECT pg_get_functiondef('dcq'::regproc);
+pg_get_functiondef                                                                                                                                                     
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.dcq(a integer, OUT b integer, INOUT c text)
+ RETURNS record
+ LANGUAGE sql
+ SET work_mem TO '1MB'
+AS $function$SELECT 1, $2$function$
+
+(1 row)
+
+step condef: SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('dca'::regclass, 'dcf'::regclass) ORDER BY conname;
+pg_get_constraintdef                   
+---------------------------------------
+UNIQUE (a, b)                          
+NOT NULL a                             
+FOREIGN KEY (x, y) REFERENCES dca(a, b)
+(3 rows)
+
+step stat: SELECT pg_get_statisticsobjdef(oid) FROM pg_statistic_ext WHERE stxname = 'dcs';
+pg_get_statisticsobjdef                                  
+---------------------------------------------------------
+CREATE STATISTICS public.dcs (ndistinct) ON a, b FROM dca
+(1 row)
+

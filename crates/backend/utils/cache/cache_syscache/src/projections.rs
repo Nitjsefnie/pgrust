@@ -2882,11 +2882,12 @@ fn pg_proc_result_arrays<'mcx>(
     };
     let t = tuple.tuple();
 
+    let pronargs = getattr(&t, PROCOID, ANUM_PG_PROC_PRONARGS).as_i16() as usize;
     let proallargtypes = match varlena_image(mcx, &t, PROCOID, ANUM_PG_PROC_PROALLARGTYPES)? {
         None => None,
         Some(img) => {
             let (ndim, hasnull, nelems, off) = flat_array_meta(&img);
-            types_error::elog_assert!(ndim == 1 && !hasnull, "proallargtypes is not a 1-D Oid array or it contains nulls");
+            types_error::elog_assert!(ndim == 1 && !hasnull && nelems >= pronargs, "proallargtypes is not a 1-D Oid array or it contains nulls");
             let mut v: PgVec<'mcx, Oid> = mcx::vec_with_capacity_in(mcx, nelems)?;
             for i in 0..nelems {
                 v.push(Oid::from_ne_bytes(img[off + 4 * i..off + 4 * i + 4].try_into().unwrap()));
@@ -2894,11 +2895,12 @@ fn pg_proc_result_arrays<'mcx>(
             Some(v)
         }
     };
+    let numargs = proallargtypes.as_ref().map_or(pronargs, |v| v.len());
     let proargmodes = match varlena_image(mcx, &t, PROCOID, ANUM_PG_PROC_PROARGMODES)? {
         None => None,
         Some(img) => {
             let (ndim, hasnull, nelems, off) = flat_array_meta(&img);
-            types_error::elog_assert!(ndim == 1 && !hasnull, "proargmodes is not a 1-D char array or it contains nulls");
+            types_error::elog_assert!(ndim == 1 && !hasnull && nelems == numargs, "proargmodes is not a 1-D char array of length {numargs} or it contains nulls");
             let mut v: PgVec<'mcx, i8> = mcx::vec_with_capacity_in(mcx, nelems)?;
             for i in 0..nelems {
                 v.push(img[off + i] as i8);
@@ -2910,13 +2912,11 @@ fn pg_proc_result_arrays<'mcx>(
         None => None,
         Some(img) => {
             let (ndim, hasnull, nelems, mut off) = flat_array_meta(&img);
-            types_error::elog_assert!(ndim == 1 && !hasnull, "proargnames is not a 1-D text array or it contains nulls");
+            types_error::elog_assert!(ndim == 1 && !hasnull && nelems == numargs, "proargnames is not a 1-D text array of length {numargs} or it contains nulls");
             let mut v: PgVec<'mcx, PgString<'mcx>> = PgVec::new_in(mcx);
             v.try_reserve_exact(nelems).map_err(|_| mcx.oom(nelems))?;
             for _ in 0..nelems {
-                // text elements: short (1B) or 4B headers, 'i' alignment for
-                // the 4B form only when the preceding byte run requires it —
-                // PG packs short varlenas unaligned.
+                // short (1B) or 4B headers, the 4B form aligned
                 let (payload, adv): (&[u8], usize) = if img[off] & 0x01 == 0x01 {
                     let total = ((img[off] >> 1) & 0x7F) as usize;
                     (&img[off + 1..off + total], total)

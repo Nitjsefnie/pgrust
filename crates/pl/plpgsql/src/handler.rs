@@ -448,11 +448,12 @@ fn read_proc_row(fn_oid: Oid) -> PgResult<ProcInfo> {
         let img = varlena_bytes(mcx, allarg_d)?;
         let elems = datum::array_build::deconstruct_array_image(mcx, &img, 4, true, b'i')?;
         let types: Vec<Oid> = elems.iter().map(|d| d.as_oid()).collect();
-        assert!(!modes_null, "proallargtypes without proargmodes (function {fn_oid})");
-        let mimg = varlena_bytes(mcx, modes_d)?;
-        let melems = datum::array_build::deconstruct_array_image(mcx, &mimg, 1, true, b'c')?;
-        let modes: Vec<i8> = melems.iter().map(|d| d.as_i8()).collect();
-        assert_eq!(types.len(), modes.len(), "proargmodes length mismatch (function {fn_oid})");
+        let mut modes = Vec::new();
+        if !modes_null {
+            let mimg = varlena_bytes(mcx, modes_d)?;
+            modes.extend(datum::array_build::deconstruct_array_image(mcx, &mimg, 1, true, b'c')?.iter().map(|d| d.as_i8()));
+            types_error::elog_assert!(modes.len() == types.len(), "proargmodes is not a 1-D char array of length {} or it contains nulls", types.len());
+        }
         (types, modes)
     } else {
         let (argv, _) = SysCacheGetAttr(PROCOID, &tup, ANUM_PG_PROC_PROARGTYPES)?;
@@ -460,7 +461,6 @@ fn read_proc_row(fn_oid: Oid) -> PgResult<ProcInfo> {
         (argtypes_pg.iter().copied().collect(), Vec::new())
     };
     let numargs = argtypes.len();
-    let _ = nargs;
     let (prosrc_d, prosrc_null) = SysCacheGetAttr(PROCOID, &tup, ANUM_PG_PROC_PROSRC)?;
     assert!(!prosrc_null, "null prosrc for function {fn_oid}");
     let prosrc = varlena_str(mcx, prosrc_d)?;
@@ -540,7 +540,7 @@ fn read_argnames_attr<'mcx>(
     }
     let img = varlena_bytes(mcx, d)?;
     let elems = datum::array_build::deconstruct_array_image(mcx, &img, -1, false, b'i')?;
-    assert!(elems.len() >= nargs, "proargnames shorter than pronargs");
+    types_error::elog_assert!(elems.len() == nargs, "proargnames must have the same number of elements as the function has arguments");
     for e in elems.iter().take(nargs) {
         out.push(varlena_str(mcx, *e)?);
     }
