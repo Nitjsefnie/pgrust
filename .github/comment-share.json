@@ -1811,6 +1811,10 @@
     2036,
     5865
   ],
+  "crates/backend/access/common/heaptuple/src/version.rs": [
+    799,
+    4767
+  ],
   "crates/backend/access/common/printtup/src/debugtup.rs": [
     1250,
     3838
@@ -4859,6 +4863,10 @@
     2736,
     9986
   ],
+  "crates/backend/optimizer/plan/planner/src/one_form.rs": [
+    974,
+    6467
+  ],
   "crates/backend/optimizer/plan/planner/src/orclauses.rs": [
     850,
     4611
@@ -4898,6 +4906,10 @@
   "crates/backend/optimizer/plan/planner/src/replan.rs": [
     1504,
     5137
+  ],
+  "crates/backend/optimizer/plan/planner/src/replan_found.rs": [
+    552,
+    3016
   ],
   "crates/backend/optimizer/plan/planner/src/selfuncs.rs": [
     29011,
@@ -11546,6 +11558,10 @@
   "crates/gravity/exec/src/admit/entry/raw.rs": [
     3024,
     5486
+  ],
+  "crates/gravity/exec/src/admit/entry/rows.rs": [
+    883,
+    5715
   ],
   "crates/gravity/exec/src/admit/entry/run.rs": [
     23019,
