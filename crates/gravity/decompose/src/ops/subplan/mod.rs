@@ -424,9 +424,8 @@ fn place<'p>(b: &mut Builder<'p, '_>, open: &mut Open<'p>, plan_id: i32, op: Op<
             p.insert(i, op);
             let d = inner.as_ref().map_or(&[][..], |d| d.consumes);
             let lives = inner.as_ref().map_or(&[][..], |d| d.consumes_from);
-            // a slot the SubPlan's own rerun set fills is filled on demand, when the op runs the set (`rerun::declare_rerun`)
-            let own = |l: u16| b.graph.reruns.iter().any(|r| r.plan_id == plan_id && r.pipelines.contains(&l));
-            let before = lives.len() == d.len() && lives.iter().all(|l| (l.0 as usize) < c || (at_join && l.0 as usize == c) || own(l.0));
+            // one its own rerun set fills too: the set's pipelines come after this one in program order
+            let before = lives.len() == d.len() && lives.iter().all(|l| (l.0 as usize) < c || (at_join && l.0 as usize == c));
             match inner.map(|x| crate::breakers::embed(arena, p.desc, &x, None)) {
                 Some(Ok(e)) if before => {
                     p.desc = e;
@@ -724,7 +723,8 @@ pub fn attach<'p>(b: &mut Builder<'p, '_>, node: Node<'p>, k: Kind, mut open: Op
     let mut err = None;
     let window = k == Kind::WindowAgg;
     // a grouping-sets aggregate's lists are each arm's (`ops::list_subplans` from agg's map_sets, after the arm's filters)
-    let per_set = node.as_agg().is_some_and(crate::ops::per_set);
+    // (`placed`: nor are a sorted group's whose key Sort closed over them)
+    let per_set = node.as_agg().is_some_and(crate::ops::per_set) || b.placed.take_if(|p| *p == id).is_some();
     // a qual conjunct is its own filter op, in order (`ops::filters`): unconditional at its place (`conditional`'s doc)
     for n in plan.targetlist.iter().chain(plan.qual.iter()).filter(|_| !per_set) {
         scan(n, SubSite::Row, false, window, &mut found, &mut err, rows, k, id);

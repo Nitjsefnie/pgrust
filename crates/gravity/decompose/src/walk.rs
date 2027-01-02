@@ -97,6 +97,9 @@ pub struct Builder<'p, 'f> {
     pub fill_quals: ArenaVec<(i32, Node<'p>)>,
     /// The plain SubPlans that run their own fills, since a one-time gate asks them ahead of their node's set (gate_fills.rs).
     pub gate_fills: ArenaVec<i32>,
+    /// The sorted group (its node id) whose lists' SubPlans `agg` placed itself, before the key Sort it closes over its
+    /// emit: `subplan::attach` leaves them.
+    pub placed: Option<i32>,
 }
 
 pub const STMT_NODE: i32 = -1;
@@ -119,7 +122,7 @@ impl<'p, 'f> Builder<'p, 'f> {
     }
 
     pub fn new_in(arena: ArenaRef, stmt: &'p PlannedStmt<'p>, facts: &'f dyn Facts, mcx: mcx::Mcx<'f>) -> Builder<'p, 'f> {
-        Builder { arena, mcx, stmt, facts, graph: PipelineGraph::new(arena), limit: None, absorb: None, merge_by: None, chain: None, keyed_material: None, words: 0, work: ArenaVec::new_in(arena), ctes: ArenaVec::new_in(arena), closers: ArenaVec::new_in(arena), mapping: None, alloc: None, carry: None, parents: None, demand: None, #[cfg(debug_assertions)] demand_log: crate::facts::demand::census::new_log(arena), ahead_licensed: ArenaVec::new_in(arena), order_free: false, merge_free: false, unordered: false, partition: &[], seed_pulls: 0, nested_spans: ArenaVec::new_in(arena), write_set: -1, fill_quals: ArenaVec::new_in(arena), gate_fills: ArenaVec::new_in(arena) }
+        Builder { arena, mcx, stmt, facts, graph: PipelineGraph::new(arena), limit: None, absorb: None, merge_by: None, chain: None, keyed_material: None, words: 0, work: ArenaVec::new_in(arena), ctes: ArenaVec::new_in(arena), closers: ArenaVec::new_in(arena), mapping: None, alloc: None, carry: None, parents: None, demand: None, #[cfg(debug_assertions)] demand_log: crate::facts::demand::census::new_log(arena), ahead_licensed: ArenaVec::new_in(arena), order_free: false, merge_free: false, unordered: false, partition: &[], seed_pulls: 0, nested_spans: ArenaVec::new_in(arena), write_set: -1, fill_quals: ArenaVec::new_in(arena), gate_fills: ArenaVec::new_in(arena), placed: None }
     }
 
     pub fn run(mut self) -> Result<PipelineGraph<'p>, Refusal> {
