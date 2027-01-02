@@ -279,16 +279,10 @@ impl<'a> PageRef<'a> {
         self.read_u16(core::mem::offset_of!(PageHeaderData, pd_upper)) == 0
     }
 
-    /// `*PageGetItemId(page, offnum)` by value; hard-bounded to the page image.
+    /// `*PageGetItemId(page, offnum)` by value; a number outside the page, which a damaged page can name, is an error.
     #[inline]
     pub fn item_id(&self, offnum: OffsetNumber) -> ItemIdData {
-        assert!(
-            offnum >= 1
-                && SizeOfPageHeaderData
-                    + offnum as usize * core::mem::size_of::<ItemIdData>()
-                    <= BLCKSZ
-        );
-        // SAFETY: bounds checked above.
+        // SAFETY: it checks the bounds itself.
         unsafe { self.item_id_unchecked(offnum) }
     }
 
@@ -297,11 +291,8 @@ impl<'a> PageRef<'a> {
     /// `offnum >= 1` and `SizeOfPageHeaderData + offnum * 4 <= BLCKSZ`: any
     /// `offnum <= max_offset_number()` after ONE per-page `pd_lower` check.
     ///
-    /// The line-pointer array offset is release-asserted (not just
-    /// `debug_assert!`) so a crafted on-disk/WAL page can never make this read
-    /// the ItemIdData slot outside the `BLCKSZ` image; C relies on the page
-    /// invariant, but pgrust hardens hostile input into a deterministic
-    /// "corrupt line pointer" bounds-check instead of a silent OOB read.
+    /// A release build checks the bounds too: a crafted page on disk or in WAL must not make this read outside the
+    /// image, where C relies on the page's invariant.
     #[inline]
     pub unsafe fn item_id_unchecked(&self, offnum: OffsetNumber) -> ItemIdData {
         let offnum = offnum as usize;
@@ -1859,6 +1850,10 @@ mod tests {
         // SAFETY: exercising the malformed path; the release check must fire.
         let err = unwind_pg_error(|| unsafe { r.item_id_unchecked(bad) });
         assert_data_corrupted(&err, ERROR, "corrupt line pointer offset");
+        for bad in [0, bad] {
+            let err = unwind_pg_error(|| r.item_id(bad));
+            assert_data_corrupted(&err, ERROR, "corrupt line pointer offset");
+        }
     }
 
     fn fill_index_page(pm: &mut PageMut<'_>, n: usize) -> alloc::vec::Vec<[u8; 16]> {
