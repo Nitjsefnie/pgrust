@@ -26,7 +26,7 @@ pub fn hnswbeginscan<'mcx>(
     nkeys: i32,
     norderbys: i32,
 ) -> PgResult<IndexScanDescData<'mcx>> {
-    let support = init_support(index)?;
+    let support = init_support(index, HNSW_TYPE_INFO_PROC)?;
     let max_memory = (init_small::globals::work_mem() as f64
         * guc_tables::vars::hnsw_scan_mem_multiplier.read()
         * 1024.0

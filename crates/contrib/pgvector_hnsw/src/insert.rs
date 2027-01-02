@@ -25,8 +25,8 @@ unsafe fn page_mut<'a>(p: *mut u8) -> PageMut<'a> {
     unsafe { PageMut::from_raw(core::ptr::NonNull::new(p).unwrap()) }
 }
 
-unsafe fn page_bytes_mut<'a>(p: *mut u8) -> &'a mut [u8] {
-    unsafe { core::slice::from_raw_parts_mut(p, BLCKSZ) }
+unsafe fn page_bytes_mut<'a>(p: *mut u8) -> &'a mut [u8; BLCKSZ] {
+    unsafe { &mut *p.cast() }
 }
 
 fn work_page(
@@ -165,9 +165,7 @@ fn insert_append_page(
     };
     // SAFETY: nbuf exclusively locked by new_buffer.
     unsafe {
-        let mut pm = page_mut(npage);
-        pm.init(HNSW_PAGE_OPAQUE_SIZE);
-        page_opaque_init(page_bytes_mut(npage));
+        init_page(page_bytes_mut(npage), HNSW_PAGE_ID);
         page_opaque_set_nextblkno(page_bytes_mut(page), bufmgr::BufferGetBlockNumber(nbuf));
     }
     Ok((nbuf, npage))
@@ -868,7 +866,7 @@ pub fn hnswinsert<'mcx>(
     let insert_ctx = mcx::MemoryContext::new_wholesale("Hnsw insert temporary context");
     let imcx = insert_ctx.mcx();
 
-    let mut support = init_support(index)?;
+    let mut support = init_support(index, HNSW_TYPE_INFO_PROC)?;
     let Some(img) = form_index_value(imcx, values[0], &mut support)? else {
         return Ok(false);
     };

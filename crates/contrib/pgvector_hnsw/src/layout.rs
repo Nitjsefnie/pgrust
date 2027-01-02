@@ -1,5 +1,5 @@
 use types_core::{BlockNumber, BLCKSZ};
-use types_hnsw::{HNSW_HEAPTIDS, HNSW_PAGE_ID};
+use types_hnsw::HNSW_HEAPTIDS;
 use types_tuple::itemptr::ItemPointerData;
 
 pub const MAXALIGN: usize = 8;
@@ -182,9 +182,10 @@ pub fn page_opaque_set_nextblkno(page: &mut [u8], blkno: BlockNumber) {
     page[off..off + 4].copy_from_slice(&blkno.to_ne_bytes());
 }
 
-pub fn page_opaque_init(page: &mut [u8]) {
+/// The special space of an empty page; `page_id` tells the pages of the two access methods apart.
+pub fn page_opaque_init(page: &mut [u8], page_id: u16) {
     let off = BLCKSZ - HNSW_PAGE_OPAQUE_SIZE;
     page[off..off + 4].copy_from_slice(&INVALID_BLOCK.to_ne_bytes());
     page[off + 4..off + 6].copy_from_slice(&0u16.to_ne_bytes());
-    page[off + 6..off + 8].copy_from_slice(&HNSW_PAGE_ID.to_ne_bytes());
+    page[off + 6..off + 8].copy_from_slice(&page_id.to_ne_bytes());
 }

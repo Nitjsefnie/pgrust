@@ -1,7 +1,7 @@
 use crate::layout::*;
 use bufmgr::{
     LockBuffer, MarkBufferDirty, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE,
-    BUFFER_LOCK_SHARE,
+    BUFFER_LOCK_SHARE, BUFFER_LOCK_UNLOCK,
 };
 use datum::Datum;
 use mcx::{Mcx, PgFxHashMap, PgVec};
@@ -30,9 +30,7 @@ pub fn hnsw_get_ef_construction(index: &Relation<'_>) -> i32 {
         .unwrap_or(HNSW_DEFAULT_EF_CONSTRUCTION)
 }
 
-const HNSW_NPROCS: usize = 3;
-
-fn index_getprocid(index: &Relation<'_>, procnum: u16) -> Oid {
+pub fn index_getprocid(index: &Relation<'_>, procnum: u16) -> Oid {
     index
         .rd_support
         .get(procnum as usize - 1)
@@ -40,8 +38,9 @@ fn index_getprocid(index: &Relation<'_>, procnum: u16) -> Oid {
         .unwrap_or(0)
 }
 
-pub fn init_support(index: &Relation<'_>) -> PgResult<HnswSupport> {
-    let _ = HNSW_NPROCS;
+/// The support functions of an index; `type_info_proc` is the number of the one that names its type, 3 for hnsw and 5
+/// for ivfflat.
+pub fn init_support(index: &Relation<'_>, type_info_proc: u16) -> PgResult<HnswSupport> {
     let dist = index_getprocid(index, HNSW_DISTANCE_PROC);
     if dist == 0 {
         return Err(PgError::error(format!(
@@ -59,7 +58,7 @@ pub fn init_support(index: &Relation<'_>) -> PgResult<HnswSupport> {
             None
         },
         collation: index.rd_indcollation.first().copied().unwrap_or(0),
-        kind: pgvector::kind::of_proc(index_getprocid(index, HNSW_TYPE_INFO_PROC))?,
+        kind: pgvector::kind::of_proc(index_getprocid(index, type_info_proc))?,
     })
 }
 
@@ -91,14 +90,9 @@ pub fn buf_page_bytes<'a>(buffer: Buffer) -> &'a [u8] {
 }
 
 #[inline]
-pub fn buf_page_bytes_mut<'a>(buffer: Buffer) -> &'a mut [u8] {
+pub fn buf_page_bytes_mut<'a>(buffer: Buffer) -> &'a mut [u8; types_core::BLCKSZ] {
     // SAFETY: caller holds the exclusive content lock.
-    unsafe {
-        core::slice::from_raw_parts_mut(
-            bufmgr_seams::buffer_get_page::call(buffer).as_ptr(),
-            types_core::BLCKSZ,
-        )
-    }
+    unsafe { &mut *bufmgr_seams::buffer_get_page::call(buffer).as_ptr().cast() }
 }
 
 pub fn item_bytes<'a>(page: &PageRef<'a>, offno: u16) -> &'a [u8] {
@@ -121,19 +115,39 @@ pub fn new_buffer(index: &Relation<'_>, fork_num: ForkNumber) -> PgResult<Buffer
     Ok(buffer)
 }
 
-// HnswInitPage.
-pub fn init_page(buffer: Buffer) {
-    let mut pm = buf_page_mut(buffer);
+// HnswInitPage and IvfflatInitPage.
+pub fn init_page(page: &mut [u8; types_core::BLCKSZ], page_id: u16) {
+    // SAFETY: exclusive access to the whole page.
+    let mut pm = unsafe { PageMut::from_raw(core::ptr::NonNull::from(&mut *page).cast()) };
     pm.init(HNSW_PAGE_OPAQUE_SIZE);
-    page_opaque_init(buf_page_bytes_mut(buffer));
+    page_opaque_init(page, page_id);
 }
 
-pub fn init_page_bytes(page: &mut [u8; types_core::BLCKSZ]) {
-    // SAFETY: exclusive access to the registered image.
-    let mut pm =
-        unsafe { PageMut::from_raw(core::ptr::NonNull::new(page.as_mut_ptr()).unwrap()) };
-    pm.init(HNSW_PAGE_OPAQUE_SIZE);
-    page_opaque_init(page);
+/// A new page of the fork, locked and empty.
+pub fn new_page(index: &Relation<'_>, fork_num: ForkNumber, page_id: u16) -> PgResult<Buffer> {
+    let buf = new_buffer(index, fork_num)?;
+    init_page(buf_page_bytes_mut(buf), page_id);
+    Ok(buf)
+}
+
+/// The build's step to the next page (HnswBuildAppendPage, IvfflatAppendPage): `buf` is linked to a new page, written
+/// and released, and becomes that page.
+pub fn build_append_page(
+    index: &Relation<'_>,
+    buf: &mut Buffer,
+    fork_num: ForkNumber,
+    page_id: u16,
+) -> PgResult<()> {
+    let newbuf = new_buffer(index, fork_num)?;
+    page_opaque_set_nextblkno(buf_page_bytes_mut(*buf), bufmgr::BufferGetBlockNumber(newbuf));
+    MarkBufferDirty(*buf)?;
+    UnlockReleaseBuffer(*buf)?;
+    LockBuffer(newbuf, BUFFER_LOCK_UNLOCK)?;
+    postgres_seams::check_for_interrupts::call()?;
+    LockBuffer(newbuf, BUFFER_LOCK_EXCLUSIVE)?;
+    *buf = newbuf;
+    init_page(buf_page_bytes_mut(newbuf), page_id);
+    Ok(())
 }
 
 // Metapage contents start at pd_lower base (PageGetContents = MAXALIGNed header).

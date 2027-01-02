@@ -31,7 +31,7 @@ fn tid_cmp(a: &ItemPointerData, b: &ItemPointerData) -> core::cmp::Ordering {
         ))
 }
 
-fn tid_reaped(dead_items: &[ItemPointerData], tid: &ItemPointerData) -> bool {
+pub fn tid_reaped(dead_items: &[ItemPointerData], tid: &ItemPointerData) -> bool {
     dead_items.binary_search_by(|probe| tid_cmp(probe, tid)).is_ok()
 }
 
@@ -670,7 +670,7 @@ pub fn hnswbulkdelete<'mcx>(
 ) -> PgResult<IndexBulkDeleteResult> {
     let op = mcx::MemoryContext::new_wholesale("hnsw vacuum");
     let op_mcx = op.mcx();
-    let support = init_support(info.index)?;
+    let support = init_support(info.index, HNSW_TYPE_INFO_PROC)?;
     let meta = read_meta(info.index)?;
     let mut vs = VacState {
         index: info.index,

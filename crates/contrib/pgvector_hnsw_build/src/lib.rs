@@ -2,7 +2,7 @@
 //! bump arena (u32 element handles mirror C's graphCtx pointer sharing), flush
 //! to disk at maintenance_work_mem, then per-tuple on-disk inserts.
 
-use bufmgr::{LockBuffer, MarkBufferDirty, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE, BUFFER_LOCK_UNLOCK};
+use bufmgr::{LockBuffer, MarkBufferDirty, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE};
 use datum::Datum;
 use execindexing::IndexInfo;
 use mcx::{Mcx, PgVec};
@@ -556,8 +556,7 @@ fn insert_tuple_in_memory(bs: &mut BuildState<'_, '_, '_>, element: u32) -> PgRe
 // ---- flush to disk ----
 
 fn create_meta_page(bs: &BuildState<'_, '_, '_>) -> PgResult<()> {
-    let buf = new_buffer(bs.index, bs.fork_num)?;
-    init_page(buf);
+    let buf = new_page(bs.index, bs.fork_num, HNSW_PAGE_ID)?;
     let meta = MetaPage {
         magic_number: HNSW_MAGIC_NUMBER,
         version: HNSW_VERSION,
@@ -578,23 +577,6 @@ fn create_meta_page(bs: &BuildState<'_, '_, '_>) -> PgResult<()> {
     }
     MarkBufferDirty(buf)?;
     UnlockReleaseBuffer(buf)?;
-    Ok(())
-}
-
-fn build_append_page(
-    index: &Relation<'_>,
-    buf: &mut Buffer,
-    fork_num: ForkNumber,
-) -> PgResult<()> {
-    let newbuf = new_buffer(index, fork_num)?;
-    page_opaque_set_nextblkno(buf_page_bytes_mut(*buf), bufmgr::BufferGetBlockNumber(newbuf));
-    MarkBufferDirty(*buf)?;
-    UnlockReleaseBuffer(*buf)?;
-    LockBuffer(newbuf, BUFFER_LOCK_UNLOCK)?;
-    postgres_seams::check_for_interrupts::call()?;
-    LockBuffer(newbuf, BUFFER_LOCK_EXCLUSIVE)?;
-    *buf = newbuf;
-    init_page(*buf);
     Ok(())
 }
 
@@ -672,8 +654,7 @@ fn create_graph_pages(bs: &mut BuildState<'_, '_, '_>) -> PgResult<()> {
     let mut etup: Vec<u8> = Vec::new();
     let mut ntup_placeholder: Vec<u8> = Vec::new();
 
-    let mut buf = new_buffer(bs.index, bs.fork_num)?;
-    init_page(buf);
+    let mut buf = new_page(bs.index, bs.fork_num, HNSW_PAGE_ID)?;
 
     // C iterates graph->head (non-duplicates only), newest-first.
     let order: Vec<usize> = bs.graph.head.iter().rev().map(|&e| e as usize).collect();
@@ -698,7 +679,7 @@ fn create_graph_pages(bs: &mut BuildState<'_, '_, '_>) -> PgResult<()> {
         }
         .free_space();
         if free < etup_size || (combined_size <= max_size && free < combined_size) {
-            build_append_page(bs.index, &mut buf, bs.fork_num)?;
+            build_append_page(bs.index, &mut buf, bs.fork_num, HNSW_PAGE_ID)?;
         }
 
         {
@@ -732,7 +713,7 @@ fn create_graph_pages(bs: &mut BuildState<'_, '_, '_>) -> PgResult<()> {
         }
         .free_space();
         if free < ntup_size {
-            build_append_page(bs.index, &mut buf, bs.fork_num)?;
+            build_append_page(bs.index, &mut buf, bs.fork_num, HNSW_PAGE_ID)?;
         }
         ntup_placeholder.clear();
         ::mcx::std_vec_resize("pgvector_hnsw_build", &mut ntup_placeholder, ntup_size, 0)?;
@@ -905,7 +886,7 @@ fn init_build_state<'a, 'g, 'mcx>(
     fork_num: ForkNumber,
     gmcx: Mcx<'g>,
 ) -> PgResult<BuildState<'a, 'g, 'mcx>> {
-    let support = init_support(index)?;
+    let support = init_support(index, HNSW_TYPE_INFO_PROC)?;
     let max_dims = max_dimensions(support.kind);
     let m = hnsw_get_m(index);
     let ef_construction = hnsw_get_ef_construction(index);
