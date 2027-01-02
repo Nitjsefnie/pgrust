@@ -1444,8 +1444,8 @@
     3524
   ],
   "crates/_support/types/datum/src/array_build.rs": [
-    6998,
-    27203
+    6906,
+    27285
   ],
   "crates/_support/types/datum/src/datum.rs": [
     715,
@@ -4476,8 +4476,8 @@
     17494
   ],
   "crates/backend/executor/sql_functions/src/cache.rs": [
-    7300,
-    31643
+    7248,
+    31740
   ],
   "crates/backend/executor/sql_functions/src/inline_fn.rs": [
     1619,
@@ -6888,8 +6888,8 @@
     251
   ],
   "crates/backend/utils/adt/ri_triggers/src/lib.rs": [
-    15558,
-    71989
+    15333,
+    71012
   ],
   "crates/backend/utils/adt/ri_triggers/src/tests.rs": [
     2752,
