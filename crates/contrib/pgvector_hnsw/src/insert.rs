@@ -103,7 +103,7 @@ fn hnsw_free_offset(
         let (nbuf, npage) = if neighbor_page == element_page {
             (buf, page)
         } else {
-            let nbuf = bufmgr::ReadBuffer(index, neighbor_page)?;
+            let nbuf = read_index_buffer_checked(index, neighbor_page)?;
             LockBuffer(nbuf, BUFFER_LOCK_EXCLUSIVE)?;
             (nbuf, bufmgr_seams::buffer_get_page::call(nbuf).as_ptr())
         };
@@ -207,20 +207,16 @@ fn add_element_on_disk(
     let npage: *mut u8;
     let mut state: Option<PgBox<'_, GenericXLogState>> = None;
 
-    // The page-chain walk below follows on-disk `nextblkno` links, which are
-    // untrusted (a hostile/corrupt page image can point them into a cycle).
-    // Bound the walk by the relation's block count: a cycle-free chain visits
-    // only distinct existing blocks, so more than `max_blocks` iterations
-    // proves the chain does not terminate. Each iteration also services
-    // pending interrupts so a long (or cyclic) walk stays cancellable, and a
-    // bound overrun raises a catchable index-corruption error rather than
-    // spinning INSERT forever.
-    let max_blocks = bufmgr::RelationGetNumberOfBlocksInFork(index, ForkNumber::MAIN_FORKNUM)?;
-    let mut walked: BlockNumber = 0;
+    // `nextblkno` comes from a page: more steps than the index has blocks are a cycle. Other inserts extend it
+    // meanwhile, so the count is taken again before it says so.
+    let (mut blocks, mut walked): (BlockNumber, BlockNumber) = (0, 0);
 
     loop {
         postgres_seams::check_for_interrupts::call()?;
-        if walked >= max_blocks {
+        if walked >= blocks {
+            blocks = bufmgr::RelationGetNumberOfBlocksInFork(index, ForkNumber::MAIN_FORKNUM)?;
+        }
+        if walked >= blocks {
             return Err(PgError::error(format!(
                 "hnsw index \"{}\" page chain does not terminate (cycle detected)",
                 index.name()
@@ -230,7 +226,7 @@ fn add_element_on_disk(
         }
         walked += 1;
 
-        buf = bufmgr::ReadBuffer(index, current_page)?;
+        buf = read_index_buffer_checked(index, current_page)?;
         LockBuffer(buf, BUFFER_LOCK_EXCLUSIVE)?;
 
         if !building {
@@ -515,7 +511,7 @@ fn update_neighbor_on_disk(
         let e = pool.get(element);
         (e.neighbor_page, e.neighbor_offno, e.level as i32)
     };
-    let buf = bufmgr::ReadBuffer(index, neighbor_page)?;
+    let buf = read_index_buffer_checked(index, neighbor_page)?;
     LockBuffer(buf, BUFFER_LOCK_EXCLUSIVE)?;
     let mut state: Option<PgBox<'_, GenericXLogState>> = None;
     if !building {
@@ -531,8 +527,7 @@ fn update_neighbor_on_disk(
     } else if idx == -2 {
         idx = -1;
         for j in 0..lm {
-            let tid_off = NEIGHBOR_TIDS_OFFSET + ((start_idx + j) as usize) * 6;
-            if !itemptr_is_valid(&ntup_bytes[tid_off..tid_off + 6]) {
+            if !itemptr_is_valid(part(ntup_bytes, neighbor_tid((start_idx + j) as usize))) {
                 idx = start_idx + j;
                 break;
             }
@@ -544,8 +539,7 @@ fn update_neighbor_on_disk(
     let count = NeighborTupleView { bytes: ntup_bytes }.count() as i32;
     if idx >= 0 && idx < count {
         let ne = pool.get(new_element);
-        let tid_off = NEIGHBOR_TIDS_OFFSET + (idx as usize) * 6;
-        ntup_bytes[tid_off..tid_off + 6]
+        part_mut(ntup_bytes, neighbor_tid(idx as usize))
             .copy_from_slice(&itemptr_encode(ne.blkno, ne.offno));
         if building {
             MarkBufferDirty(buf)?;

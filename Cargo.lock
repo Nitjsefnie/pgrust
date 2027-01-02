@@ -16646,6 +16646,7 @@ dependencies = [
  "pg_prng",
  "pgvector",
  "postgres_seams",
+ "rustc-hash",
  "transam_xlog_seams",
  "types_core",
  "types_error",

@@ -62,6 +62,7 @@ fn remove_heap_tids(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
 
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
+        check_block(vs.index, blkno)?;
         let buf = bufmgr::ReadBufferExtended(
             vs.index,
             ForkNumber::MAIN_FORKNUM,
@@ -90,9 +91,10 @@ fn remove_heap_tids(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
             let bytes = unsafe {
                 core::slice::from_raw_parts_mut(page_ptr.add(item_off), item_len)
             };
-            if bytes[0] != HNSW_ELEMENT_TUPLE_TYPE {
+            if *part(bytes, 0) != HNSW_ELEMENT_TUPLE_TYPE {
                 continue;
             }
+            part(bytes, ..ELEMENT_DATA_OFFSET);
             if bytes[2] != 0 {
                 continue;
             }
@@ -160,6 +162,7 @@ fn needs_updated(
     neighbor_page: BlockNumber,
     neighbor_offno: u16,
 ) -> PgResult<bool> {
+    check_block(vs.index, neighbor_page)?;
     let buf = bufmgr::ReadBufferExtended(
         vs.index,
         ForkNumber::MAIN_FORKNUM,
@@ -238,6 +241,7 @@ fn repair_graph_element(
         let e = pool.get(e_id);
         (e.neighbor_page, e.neighbor_offno)
     };
+    check_block(vs.index, npage_blk)?;
     let buf = bufmgr::ReadBufferExtended(
         vs.index,
         ForkNumber::MAIN_FORKNUM,
@@ -283,7 +287,7 @@ fn element_neighbor_tid(
     vs: &VacState<'_, '_, '_>,
     element: (BlockNumber, u16),
 ) -> PgResult<(BlockNumber, u16)> {
-    let buf = bufmgr::ReadBuffer(vs.index, element.0)?;
+    let buf = read_index_buffer_checked(vs.index, element.0)?;
     LockBuffer(buf, BUFFER_LOCK_SHARE)?;
     let page = buf_page_bytes(buf);
     // SAFETY: share lock held.
@@ -353,6 +357,7 @@ fn repair_graph(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
         vacuum_delay()?;
 
         let mut elements: Vec<(BlockNumber, u16, u8, BlockNumber, u16)> = Vec::new();
+        check_block(vs.index, blkno)?;
         let buf = bufmgr::ReadBufferExtended(
             vs.index,
             ForkNumber::MAIN_FORKNUM,
@@ -432,6 +437,7 @@ fn confirm_repaired(vs: &VacState<'_, '_, '_>) -> PgResult<()> {
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
+        check_block(vs.index, blkno)?;
         let buf = bufmgr::ReadBufferExtended(
             vs.index,
             ForkNumber::MAIN_FORKNUM,
@@ -461,6 +467,7 @@ fn confirm_repaired(vs: &VacState<'_, '_, '_>) -> PgResult<()> {
                 nbuf = buf;
                 npr = pr;
             } else {
+                check_block(vs.index, np)?;
                 nbuf = bufmgr::ReadBufferExtended(
                     vs.index,
                     ForkNumber::MAIN_FORKNUM,
@@ -515,6 +522,7 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
+        check_block(vs.index, blkno)?;
         let buf = bufmgr::ReadBufferExtended(
             vs.index,
             ForkNumber::MAIN_FORKNUM,
@@ -547,7 +555,7 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
             let is_element = {
                 // SAFETY: item bounds.
                 let b = unsafe { core::slice::from_raw_parts(page_ptr.add(eoff), elen) };
-                b[0] == HNSW_ELEMENT_TUPLE_TYPE
+                *part(b, 0) == HNSW_ELEMENT_TUPLE_TYPE
             };
             if !is_element {
                 continue;
@@ -577,6 +585,7 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
             let (nbuf, same_page) = if np == blkno {
                 (buf, true)
             } else {
+                check_block(vs.index, np)?;
                 let nb = bufmgr::ReadBufferExtended(
                     vs.index,
                     ForkNumber::MAIN_FORKNUM,
@@ -596,10 +605,10 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
                 let b = unsafe { core::slice::from_raw_parts_mut(page_ptr.add(eoff), elen) };
                 b[2] = 1;
                 let vlen = {
-                    let d = &b[ELEMENT_DATA_OFFSET..];
-                    (u32::from_ne_bytes(d[0..4].try_into().unwrap()) >> 2) as usize
+                    let d = part(b, ELEMENT_DATA_OFFSET..);
+                    (u32::from_ne_bytes(part(d, 0..4).try_into().unwrap()) >> 2) as usize
                 };
-                for x in b[ELEMENT_DATA_OFFSET..ELEMENT_DATA_OFFSET + vlen].iter_mut() {
+                for x in part_mut(b, ELEMENT_DATA_OFFSET..ELEMENT_DATA_OFFSET + vlen) {
                     *x = 0;
                 }
                 // Rewrite the varlena header (memset also cleared it in C? No —
@@ -627,10 +636,9 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
                 let nb = unsafe {
                     core::slice::from_raw_parts_mut(npage_ptr.add(noff2), nlen2)
                 };
-                let count = u16::from_ne_bytes(nb[2..4].try_into().unwrap()) as usize;
+                let count = NeighborTupleView { bytes: nb }.count() as usize;
                 for i in 0..count {
-                    let off = NEIGHBOR_TIDS_OFFSET + i * 6;
-                    nb[off..off + 6]
+                    part_mut(nb, neighbor_tid(i))
                         .copy_from_slice(&itemptr_encode(INVALID_BLOCK, INVALID_OFFSET));
                 }
                 nb[1] = new_version;
@@ -700,7 +708,7 @@ pub fn hnswbulkdelete_collect<'mcx>(
     let mut stats = IndexBulkDeleteResult::default();
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
-        let buf = bufmgr::ReadBuffer(info.index, blkno)?;
+        let buf = read_index_buffer_checked(info.index, blkno)?;
         LockBuffer(buf, BUFFER_LOCK_SHARE)?;
         let page = buf_page_bytes(buf);
         // SAFETY: share lock held.

@@ -29,6 +29,7 @@ xloginsert = { workspace = true }
 lmgr = { workspace = true }
 fmgr_seams = { workspace = true }
 pairingheap = { workspace = true }
+rustc-hash = { version = "2", default-features = false }
 pg_prng = { workspace = true }
 init_small = { workspace = true }
 guc_tables = { workspace = true }

@@ -121,6 +121,26 @@ pub fn ipd_from_bytes(b: &[u8]) -> ItemPointerData {
     ItemPointerData::new(blk, off)
 }
 
+/// A part of an item on a page. One outside it is damage: an error at the statement's end, as `bufpage`'s own checks
+/// raise it, where a plain index would end the server.
+#[inline]
+pub fn part<I: core::slice::SliceIndex<[u8]>>(item: &[u8], at: I) -> &I::Output {
+    item.get(at).unwrap_or_else(|| damaged_item())
+}
+
+#[inline]
+pub fn part_mut<I: core::slice::SliceIndex<[u8]>>(item: &mut [u8], at: I) -> &mut I::Output {
+    item.get_mut(at).unwrap_or_else(|| damaged_item())
+}
+
+#[cold]
+#[inline(never)]
+fn damaged_item() -> ! {
+    let e = types_error::PgError::error("hnsw index has a damaged item")
+        .with_sqlstate(types_error::ERRCODE_INDEX_CORRUPTED);
+    std::panic::panic_any(Box::new(e))
+}
+
 // Borrowed view of an on-page element tuple.
 pub struct ElementTupleView<'a> {
     pub bytes: &'a [u8],
@@ -128,29 +148,35 @@ pub struct ElementTupleView<'a> {
 
 impl<'a> ElementTupleView<'a> {
     pub fn tuple_type(&self) -> u8 {
-        self.bytes[0]
+        *part(self.bytes, 0)
     }
     pub fn level(&self) -> u8 {
-        self.bytes[1]
+        *part(self.bytes, 1)
     }
     pub fn deleted(&self) -> u8 {
-        self.bytes[2]
+        *part(self.bytes, 2)
     }
     pub fn version(&self) -> u8 {
-        self.bytes[3]
+        *part(self.bytes, 3)
     }
     pub fn heaptid_bytes(&self, i: usize) -> &'a [u8] {
-        &self.bytes[4 + i * 6..4 + i * 6 + 6]
+        part(self.bytes, 4 + i * 6..4 + i * 6 + 6)
     }
     pub fn neighbortid(&self) -> (BlockNumber, u16) {
-        itemptr_decode(&self.bytes[4 + HNSW_HEAPTIDS * 6..])
+        itemptr_decode(self.heaptid_bytes(HNSW_HEAPTIDS))
     }
     // The stored value varlena image (4B header).
     pub fn value_image(&self) -> &'a [u8] {
-        let d = &self.bytes[ELEMENT_DATA_OFFSET..];
-        let size = (u32::from_ne_bytes(d[0..4].try_into().unwrap()) >> 2) as usize;
-        &d[..size]
+        let d = part(self.bytes, ELEMENT_DATA_OFFSET..);
+        let size = (u32::from_ne_bytes(part(d, 0..4).try_into().unwrap()) >> 2) as usize;
+        part(d, ..size)
     }
+}
+
+/// Where neighbor `i` of a neighbor tuple stands.
+pub fn neighbor_tid(i: usize) -> core::ops::Range<usize> {
+    let at = i.saturating_mul(6).saturating_add(NEIGHBOR_TIDS_OFFSET);
+    at..at.saturating_add(6)
 }
 
 pub struct NeighborTupleView<'a> {
@@ -159,16 +185,16 @@ pub struct NeighborTupleView<'a> {
 
 impl<'a> NeighborTupleView<'a> {
     pub fn tuple_type(&self) -> u8 {
-        self.bytes[0]
+        *part(self.bytes, 0)
     }
     pub fn version(&self) -> u8 {
-        self.bytes[1]
+        *part(self.bytes, 1)
     }
     pub fn count(&self) -> u16 {
-        u16::from_ne_bytes(self.bytes[2..4].try_into().unwrap())
+        u16::from_ne_bytes(part(self.bytes, 2..4).try_into().unwrap())
     }
     pub fn indextid_bytes(&self, i: usize) -> &'a [u8] {
-        &self.bytes[NEIGHBOR_TIDS_OFFSET + i * 6..NEIGHBOR_TIDS_OFFSET + i * 6 + 6]
+        part(self.bytes, neighbor_tid(i))
     }
 }
 

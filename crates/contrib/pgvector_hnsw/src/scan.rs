@@ -1,6 +1,6 @@
 use crate::utils::*;
 use datum::Datum;
-use mcx::{Mcx, PgBox, PgFxHashMap, PgVec};
+use mcx::{Mcx, PgBox, PgVec};
 use types_core::InvalidOid;
 use types_error::{PgError, PgResult};
 use types_fmgr::FmgrInfo;
@@ -135,41 +135,18 @@ fn pool_elem_to_scan(pool: &ElementPool<'_>, sc: &SearchCandidate) -> HnswScanEl
     }
 }
 
-// Approximate C tmpCtx accounting: element + candidate + hash entry bytes.
-const SCAN_TUPLE_MEM: usize = 200;
+// What one element kept takes in C's tmpCtx: an HnswElementData of 128 bytes and an HnswSearchCandidate of 64, each with
+// its chunk header.
+const SCAN_TUPLE_MEM: usize = 208;
 
-// Reloption invariants the rest of the HNSW code assumes, matching pgvector's
-// limits (2 <= m <= HNSW_MAX_M, 4 <= ef_construction <= 1000). Meta-page fields
-// are read from block 0 on disk unvalidated, so a corrupt or crafted meta page
-// (e.g. m = 65535) could otherwise size multi-GB allocations and index fixed
-// buffers. entry_level is a level index (stored per-element as a u8, -1 means
-// "no entry"), so it is bounded to a small sane range as well.
-const HNSW_MIN_M: i32 = 2;
-const HNSW_MIN_EF_CONSTRUCTION: i32 = 4;
-const HNSW_MAX_EF_CONSTRUCTION: i32 = 1000;
-const HNSW_MIN_ENTRY_LEVEL: i32 = -1;
-const HNSW_MAX_ENTRY_LEVEL: i32 = 255;
-
-fn corrupt_meta(field: &str, value: i64) -> PgError {
-    PgError::error(format!(
-        "hnsw index metapage is corrupt: {field} = {value} is out of range"
-    ))
-    .with_sqlstate(types_error::ERRCODE_INDEX_CORRUPTED)
-}
-
-// Reject out-of-range meta-page fields as index corruption before any of them
-// size an allocation or index a fixed buffer.
-fn validate_meta_fields(m: i32, ef_construction: i32, entry_level: i32) -> PgResult<()> {
-    if !(HNSW_MIN_M..=HNSW_MAX_M).contains(&m) {
-        return Err(corrupt_meta("m", m as i64).into());
-    }
-    if !(HNSW_MIN_EF_CONSTRUCTION..=HNSW_MAX_EF_CONSTRUCTION).contains(&ef_construction) {
-        return Err(corrupt_meta("ef_construction", ef_construction as i64).into());
-    }
-    if !(HNSW_MIN_ENTRY_LEVEL..=HNSW_MAX_ENTRY_LEVEL).contains(&entry_level) {
-        return Err(corrupt_meta("entry_level", entry_level as i64).into());
-    }
-    Ok(())
+/// What C's `MemoryContextMemAllocated(so->tmpCtx)` shows after a search: blocks of 8 KiB, 16 KiB and so on up to 8 MiB
+/// for the most elements kept at once (C frees an element it has returned and uses its chunk again) and the table of
+/// visited ones, 8 bytes an entry.
+fn note_memory(so: &mut HnswScanOpaqueData<'_>) {
+    let kept = (so.w.len() + so.discarded.as_ref().map_or(0, |d| d.items.len())) * SCAN_TUPLE_MEM;
+    let blocks = ((kept.div_ceil(8 << 10) + 1).next_power_of_two() - 1) * (8 << 10);
+    let visited = (so.visited.len() * 10 / 9).next_power_of_two() * 8;
+    so.mem_used = so.mem_used.max(blocks.min(kept + (8 << 20)) + visited);
 }
 
 // GetScanItems (algorithm 5).
@@ -184,9 +161,6 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
         _ => unreachable!(),
     };
     let meta = read_meta(&index)?;
-    // Meta fields come from disk unvalidated; reject out-of-range values before
-    // they drive the hash preallocation and layer buffers below.
-    validate_meta_fields(meta.m as i32, meta.ef_construction as i32, meta.entry_level as i32)?;
     if let Some(v) = &so.value {
         pgvector::kind::check_dim(so.support.kind, meta.dimensions as i32, v)?;
     }
@@ -215,8 +189,7 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
 
     let mut lc = entry.level as i32;
     while lc >= 1 {
-        let mut visited: Visited<'_> =
-            PgFxHashMap::with_capacity_and_hasher_in(64, Default::default(), tmcx);
+        let mut visited = Visited::with_capacity_and_hasher(64, Default::default());
         ep = search_layer_disk(
             &mut pool, q, ep, 1, lc, &index, &mut support, so.m, false, None, &mut visited,
             None, true, None,
@@ -233,9 +206,7 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
     // to the reloption range by validate_meta_fields above, so this capacity is
     // bounded; try_reserve keeps even a large ef_search from aborting on OOM.
     let visited0_cap = (ef_search * so.m * 2).max(0) as usize;
-    let mut visited0: Visited<'_> =
-        PgFxHashMap::with_hasher_in(Default::default(), tmcx);
-    visited0
+    so.visited
         .try_reserve(visited0_cap)
         .map_err(|_| tmcx.oom(visited0_cap))?;
     let mut tuples = so.tuples;
@@ -250,7 +221,7 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
         so.m,
         false,
         None,
-        &mut visited0,
+        &mut so.visited,
         discarded.as_mut(),
         true,
         Some(&mut tuples),
@@ -262,9 +233,6 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
     for sc in w.iter() {
         so.w.push(pool_elem_to_scan(&pool, sc));
     }
-    for key in visited0.keys() {
-        so.visited.insert(*key);
-    }
     if let Some(dh) = discarded {
         let mut out = DistanceMinHeap::new();
         for sc in dh.items.iter() {
@@ -272,7 +240,7 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
         }
         so.discarded = Some(out);
     }
-    so.mem_used += pool.elems.len() * SCAN_TUPLE_MEM;
+    note_memory(so);
     Ok(())
 }
 
@@ -320,16 +288,6 @@ fn resume_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
         }
     }
 
-    // Bounded working copy of the persistent visited set keyed the same.
-    let mut visited: Visited<'_> = PgFxHashMap::with_capacity_and_hasher_in(
-        so.visited.len() + 256,
-        Default::default(),
-        tmcx,
-    );
-    for k in so.visited.iter() {
-        visited.insert(*k, ());
-    }
-
     let mut discarded = DiscardedHeap::new(tmcx);
     let mut tuples = so.tuples;
     let w = search_layer_disk(
@@ -343,7 +301,7 @@ fn resume_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
         so.m,
         false,
         None,
-        &mut visited,
+        &mut so.visited,
         Some(&mut discarded),
         false,
         Some(&mut tuples),
@@ -355,14 +313,11 @@ fn resume_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
     for sc in w.iter() {
         so.w.push(pool_elem_to_scan(&pool, sc));
     }
-    for key in visited.keys() {
-        so.visited.insert(*key);
-    }
     let out = so.discarded.as_mut().expect("checked");
     for sc in discarded.items.iter() {
         out.push(pool_elem_to_scan(&pool, sc));
     }
-    so.mem_used += pool.elems.len() * SCAN_TUPLE_MEM;
+    note_memory(so);
     Ok(())
 }
 

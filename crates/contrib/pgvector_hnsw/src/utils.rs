@@ -5,13 +5,15 @@ use bufmgr::{
     BUFFER_LOCK_SHARE,
 };
 use datum::Datum;
-use mcx::{Mcx, PgFxHashMap, PgVec};
+use mcx::{Mcx, PgVec};
+use pairingheap::PairingHeap;
 use types_core::{BlockNumber, Buffer, ForkNumber, Oid};
 use types_error::{PgError, PgResult};
 use types_hnsw::*;
 use types_rel::Relation;
 use types_storage::bufpage::{PageMut, PageRef};
 use types_tuple::itemptr::{ItemPointerData, ItemPointerIsValid};
+use std::collections::HashSet;
 
 pub fn hnsw_get_m(index: &Relation<'_>) -> i32 {
     index
@@ -115,7 +117,42 @@ pub fn read_meta(index: &Relation<'_>) -> PgResult<MetaPage> {
     if meta.magic_number != HNSW_MAGIC_NUMBER {
         return Err(PgError::error("hnsw index is not valid").into());
     }
+    validate_meta_fields(meta.m as i32, meta.ef_construction as i32, meta.entry_level as i32)?;
     Ok(meta)
+}
+
+// Reloption invariants the rest of the HNSW code assumes, matching pgvector's
+// limits (2 <= m <= HNSW_MAX_M, 4 <= ef_construction <= 1000). Meta-page fields
+// are read from block 0 on disk unvalidated, so a corrupt or crafted meta page
+// (e.g. m = 65535) could otherwise size multi-GB allocations and index fixed
+// buffers. entry_level is a level index (stored per-element as a u8, -1 means
+// "no entry"), so it is bounded to a small sane range as well.
+const HNSW_MIN_M: i32 = 2;
+const HNSW_MIN_EF_CONSTRUCTION: i32 = 4;
+const HNSW_MAX_EF_CONSTRUCTION: i32 = 1000;
+const HNSW_MIN_ENTRY_LEVEL: i32 = -1;
+const HNSW_MAX_ENTRY_LEVEL: i32 = 255;
+
+fn corrupt_meta(field: &str, value: i64) -> PgError {
+    PgError::error(format!(
+        "hnsw index metapage is corrupt: {field} = {value} is out of range"
+    ))
+    .with_sqlstate(types_error::ERRCODE_INDEX_CORRUPTED)
+}
+
+// Reject out-of-range meta-page fields as index corruption before any of them
+// size an allocation or index a fixed buffer.
+fn validate_meta_fields(m: i32, ef_construction: i32, entry_level: i32) -> PgResult<()> {
+    if !(HNSW_MIN_M..=HNSW_MAX_M).contains(&m) {
+        return Err(corrupt_meta("m", m as i64).into());
+    }
+    if !(HNSW_MIN_EF_CONSTRUCTION..=HNSW_MAX_EF_CONSTRUCTION).contains(&ef_construction) {
+        return Err(corrupt_meta("ef_construction", ef_construction as i64).into());
+    }
+    if !(HNSW_MIN_ENTRY_LEVEL..=HNSW_MAX_ENTRY_LEVEL).contains(&entry_level) {
+        return Err(corrupt_meta("entry_level", entry_level as i64).into());
+    }
+    Ok(())
 }
 
 pub struct EntryPoint {
@@ -331,7 +368,12 @@ pub fn load_element_from_tuple(
 // ReadBuffer would silently extend the relation on a read path. Any block at or
 // beyond the fork's block count is likewise corruption. Reject both with a
 // catchable index-corruption error before touching the buffer manager.
-fn read_index_buffer_checked(index: &Relation<'_>, blkno: BlockNumber) -> PgResult<Buffer> {
+pub fn read_index_buffer_checked(index: &Relation<'_>, blkno: BlockNumber) -> PgResult<Buffer> {
+    check_block(index, blkno)?;
+    bufmgr::ReadBuffer(index, blkno)
+}
+
+pub fn check_block(index: &Relation<'_>, blkno: BlockNumber) -> PgResult<()> {
     let nblocks = bufmgr::RelationGetNumberOfBlocksInFork(index, ForkNumber::MAIN_FORKNUM)?;
     if blkno == INVALID_BLOCK || blkno >= nblocks {
         return Err(PgError::error(format!(
@@ -342,7 +384,7 @@ fn read_index_buffer_checked(index: &Relation<'_>, blkno: BlockNumber) -> PgResu
         .with_sqlstate(types_error::ERRCODE_INDEX_CORRUPTED)
         .into());
     }
-    bufmgr::ReadBuffer(index, blkno)
+    Ok(())
 }
 
 // HnswLoadElementImpl. Returns Some(id) when the element was (re)loaded.
@@ -444,7 +486,7 @@ pub struct SearchCandidate {
     pub distance: f64,
 }
 
-pub type Visited<'v> = PgFxHashMap<'v, (BlockNumber, u16), ()>;
+pub type Visited = HashSet<(BlockNumber, u16), rustc_hash::FxBuildHasher>;
 
 pub struct DiscardedHeap<'t> {
     pub items: PgVec<'t, SearchCandidate>,
@@ -498,106 +540,15 @@ impl<'t> DiscardedHeap<'t> {
     }
 }
 
-// Binary max/min heaps over (distance, candidate index): C's pairingheaps C
-// (nearest-first) and W (furthest-first) in HnswSearchLayer.
-struct MinHeapF {
-    v: Vec<(f64, u32)>,
-}
-struct MaxHeapF {
-    v: Vec<(f64, u32)>,
+/// C's pairing heap C of HnswSearchLayer over (distance, candidate), nearest first. Equal distances leave it in C's order:
+/// which of many equal vectors a search keeps decides whether the next one finds an element with room.
+pub fn nearest_first() -> PairingHeap<(f64, u32), impl Fn(&(f64, u32), &(f64, u32)) -> i32> {
+    PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| (a.0 < b.0) as i32 - (a.0 > b.0) as i32)
 }
 
-impl MinHeapF {
-    fn new() -> Self {
-        MinHeapF { v: Vec::new() }
-    }
-    fn push(&mut self, d: f64, x: u32) {
-        self.v.push((d, x));
-        let mut i = self.v.len() - 1;
-        while i > 0 {
-            let p = (i - 1) / 2;
-            if self.v[i].0 < self.v[p].0 {
-                self.v.swap(i, p);
-                i = p;
-            } else {
-                break;
-            }
-        }
-    }
-    fn pop(&mut self) -> Option<(f64, u32)> {
-        if self.v.is_empty() {
-            return None;
-        }
-        let last = self.v.len() - 1;
-        self.v.swap(0, last);
-        let out = self.v.pop();
-        let n = self.v.len();
-        let mut i = 0;
-        loop {
-            let (l, r) = (2 * i + 1, 2 * i + 2);
-            let mut sm = i;
-            if l < n && self.v[l].0 < self.v[sm].0 {
-                sm = l;
-            }
-            if r < n && self.v[r].0 < self.v[sm].0 {
-                sm = r;
-            }
-            if sm == i {
-                break;
-            }
-            self.v.swap(i, sm);
-            i = sm;
-        }
-        out
-    }
-}
-
-impl MaxHeapF {
-    fn new() -> Self {
-        MaxHeapF { v: Vec::new() }
-    }
-    fn push(&mut self, d: f64, x: u32) {
-        self.v.push((d, x));
-        let mut i = self.v.len() - 1;
-        while i > 0 {
-            let p = (i - 1) / 2;
-            if self.v[i].0 > self.v[p].0 {
-                self.v.swap(i, p);
-                i = p;
-            } else {
-                break;
-            }
-        }
-    }
-    fn first(&self) -> Option<(f64, u32)> {
-        self.v.first().copied()
-    }
-    fn pop(&mut self) -> Option<(f64, u32)> {
-        if self.v.is_empty() {
-            return None;
-        }
-        let last = self.v.len() - 1;
-        self.v.swap(0, last);
-        let out = self.v.pop();
-        let n = self.v.len();
-        let mut i = 0;
-        loop {
-            let (l, r) = (2 * i + 1, 2 * i + 2);
-            let mut sm = i;
-            if l < n && self.v[l].0 > self.v[sm].0 {
-                sm = l;
-            }
-            if r < n && self.v[r].0 > self.v[sm].0 {
-                sm = r;
-            }
-            if sm == i {
-                break;
-            }
-            self.v.swap(i, sm);
-            i = sm;
-        }
-        out
-    }
+/// C's pairing heap W, furthest first.
+pub fn furthest_first() -> PairingHeap<(f64, u32), impl Fn(&(f64, u32), &(f64, u32)) -> i32> {
+    PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| (a.0 > b.0) as i32 - (a.0 < b.0) as i32)
 }
 
 pub struct SearchStats {
@@ -619,14 +570,14 @@ pub fn search_layer_disk<'t>(
     m: i32,
     inserting: bool,
     skip_element: Option<(BlockNumber, u16)>,
-    visited: &mut Visited<'_>,
+    visited: &mut Visited,
     mut discarded: Option<&mut DiscardedHeap<'t>>,
     init_visited: bool,
     mut tuples: Option<&mut i64>,
 ) -> PgResult<PgVec<'t, SearchCandidate>> {
     let lm = hnsw_get_layer_m(m, lc);
-    let mut c_heap = MinHeapF::new();
-    let mut w_heap = MaxHeapF::new();
+    let mut c_heap = nearest_first();
+    let mut w_heap = furthest_first();
     let mut wlen: i32 = 0;
 
     // CountElement: skip elements being deleted when vacuuming.
@@ -640,13 +591,13 @@ pub fn search_layer_disk<'t>(
     for sc in ep.iter() {
         if init_visited {
             let e = pool.get(sc.element);
-            visited.insert((e.blkno, e.offno), ());
+            visited.insert((e.blkno, e.offno));
             if let Some(t) = tuples.as_deref_mut() {
                 *t += 1;
             }
         }
-        c_heap.push(sc.distance, sc.element);
-        w_heap.push(sc.distance, sc.element);
+        c_heap.add((sc.distance, sc.element));
+        w_heap.add((sc.distance, sc.element));
         if count_element(pool, sc.element) {
             wlen += 1;
         }
@@ -656,8 +607,8 @@ pub fn search_layer_disk<'t>(
     let mut unvisited: Vec<(BlockNumber, u16)> = ::mcx::std_vec_with_capacity("pgvector_hnsw", lm as usize)?;
     let mut tidbuf = [[0u8; 6]; 200];
 
-    while let Some((c_dist, c_elem)) = c_heap.pop() {
-        let (f_dist, _) = w_heap.first().expect("W nonempty while C nonempty");
+    while let Some((c_dist, c_elem)) = c_heap.remove_first() {
+        let &(f_dist, _) = w_heap.first().expect("W nonempty while C nonempty");
         if c_dist > f_dist {
             break;
         }
@@ -670,7 +621,7 @@ pub fn search_layer_disk<'t>(
                     break;
                 }
                 let key = itemptr_decode(tid);
-                if visited.insert(key, ()).is_none() {
+                if visited.insert(key) {
                     unvisited.push(key);
                 }
             }
@@ -682,7 +633,7 @@ pub fn search_layer_disk<'t>(
 
         for &(blkno, offno) in unvisited.iter() {
             let always_add = wlen < ef;
-            let (f_dist, _) = w_heap.first().expect("W nonempty");
+            let &(f_dist, _) = w_heap.first().expect("W nonempty");
 
             let id = pool.from_block(blkno, offno);
             let mut e_distance = 0.0f64;
@@ -717,13 +668,13 @@ pub fn search_layer_disk<'t>(
                 continue;
             }
 
-            c_heap.push(e_distance, id);
-            w_heap.push(e_distance, id);
+            c_heap.add((e_distance, id));
+            w_heap.add((e_distance, id));
 
             if count_element(pool, id) {
                 wlen += 1;
                 if wlen > ef {
-                    let (d_dist, d_elem) = w_heap.pop().expect("W nonempty");
+                    let (d_dist, d_elem) = w_heap.remove_first().expect("W nonempty");
                     if let Some(dh) = discarded.as_deref_mut() {
                         dh.push(SearchCandidate { element: d_elem, distance: d_dist });
                     }
@@ -733,8 +684,8 @@ pub fn search_layer_disk<'t>(
     }
 
     let mut w: PgVec<'t, SearchCandidate> =
-        mcx::vec_with_capacity_in_infallible(pool.mcx, w_heap.v.len());
-    while let Some((d, x)) = w_heap.pop() {
+        mcx::vec_with_capacity_in_infallible(pool.mcx, wlen.min(ef).max(0) as usize);
+    while let Some((d, x)) = w_heap.remove_first() {
         w.push(SearchCandidate { element: x, distance: d });
     }
     Ok(w)
@@ -1006,11 +957,7 @@ pub fn find_element_neighbors<'t>(
 
     let mut lc = entry_level;
     while lc >= level + 1 {
-        let mut visited: Visited<'_> = PgFxHashMap::with_capacity_and_hasher_in(
-            64,
-            Default::default(),
-            pool.mcx,
-        );
+        let mut visited = Visited::with_capacity_and_hasher(64, Default::default());
         ep = search_layer_disk(
             pool, q, ep, 1, lc, index, support, m, true, skip, &mut visited, None, true, None,
         )?;
@@ -1025,11 +972,7 @@ pub fn find_element_neighbors<'t>(
     let mut lc = level;
     loop {
         let lm = hnsw_get_layer_m(m, lc);
-        let mut visited: Visited<'_> = PgFxHashMap::with_capacity_and_hasher_in(
-            (ef_construction * m * 2) as usize,
-            Default::default(),
-            pool.mcx,
-        );
+        let mut visited = Visited::with_capacity_and_hasher((ef_construction * m * 2) as usize, Default::default());
         let w = search_layer_disk(
             pool,
             q,
