@@ -38,8 +38,8 @@ mod tests {
     use mcx::MemoryContext;
     use types_nodes::NodeList;
 
-    /// The options of an index whose access method is not built in (pgvector's ivfflat): none for the relcache build, which
-    /// goes on to the handler's error, and an error for a statement that sets them.
+    /// The options of an index whose access method this server lacks: none for the relcache build, which goes on to the
+    /// handler's error, and an error for a statement that sets them.
     #[test]
     fn options_of_a_missing_access_method_never_panic() {
         let cx = MemoryContext::new("t");
