@@ -69,6 +69,33 @@ struct Graph<'g> {
     indtuples: f64,
 }
 
+/// The elements a search has met: each holds the number of the last search that met it.
+#[derive(Default)]
+struct Visited {
+    met: Vec<u32>,
+    search: u32,
+}
+
+impl Visited {
+    /// Begins a search of a graph with room for `elems` elements.
+    fn begin(&mut self, elems: usize) -> PgResult<()> {
+        if self.met.len() < elems {
+            ::mcx::std_vec_resize("pgvector_hnsw_build", &mut self.met, elems, 0)?;
+        }
+        if self.search == u32::MAX {
+            self.met.fill(0);
+            self.search = 0;
+        }
+        self.search += 1;
+        Ok(())
+    }
+
+    /// Whether this search meets `e` for the first time.
+    fn insert(&mut self, e: u32) -> bool {
+        core::mem::replace(&mut self.met[e as usize], self.search) != self.search
+    }
+}
+
 struct BuildState<'a, 'g, 'mcx> {
     heap: Option<&'a Relation<'mcx>>,
     index: &'a Relation<'mcx>,
@@ -80,6 +107,7 @@ struct BuildState<'a, 'g, 'mcx> {
     max_level: i32,
     support: HnswSupport,
     graph: Graph<'g>,
+    visited: Visited,
     reltuples: f64,
 }
 
@@ -106,9 +134,9 @@ fn search_layer_mem(
     ep: Vec<(u32, f64)>,
     ef: i32,
     lc: i32,
-    _m: i32,
+    visited: &mut Visited,
 ) -> PgResult<Vec<(u32, f64)>> {
-    let mut visited: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    visited.begin(graph.elems.capacity())?;
     let (mut c_heap, mut w_heap) = (nearest_first(), furthest_first());
     let mut wlen: i32 = 0;
 
@@ -125,13 +153,8 @@ fn search_layer_mem(
             break;
         }
         let layer_idx = (graph.elems[c_elem as usize].level as i32 - lc) as usize;
-        let neighbor_ids: Vec<u32> = graph.elems[c_elem as usize].neighbors[layer_idx]
-            .items
-            .iter()
-            .map(|hc| hc.element)
-            .collect();
-
-        for e in neighbor_ids {
+        for hc in graph.elems[c_elem as usize].neighbors[layer_idx].items.iter() {
+            let e = hc.element;
             if !visited.insert(e) {
                 continue;
             }
@@ -304,7 +327,7 @@ fn find_element_neighbors_mem(
 
     let mut lc = entry_level;
     while lc >= level + 1 {
-        ep = search_layer_mem(&bs.graph, &mut support, q, ep, 1, lc, bs.m)?;
+        ep = search_layer_mem(&bs.graph, &mut support, q, ep, 1, lc, &mut bs.visited)?;
         lc -= 1;
     }
 
@@ -319,7 +342,7 @@ fn find_element_neighbors_mem(
             ep.clone(),
             bs.ef_construction,
             lc,
-            bs.m,
+            &mut bs.visited,
         )?;
 
         let mut lw: Vec<MemCandidate> = w
@@ -866,6 +889,7 @@ fn init_build_state<'a, 'g, 'mcx>(
         ml: hnsw_get_ml(m),
         max_level: hnsw_get_max_level(m),
         support,
+        visited: Visited::default(),
         graph: Graph {
             mcx: gmcx,
             elems: Vec::new(),
@@ -1009,6 +1033,16 @@ mod tests {
             flushed: false,
             indtuples: 0.0,
         }
+    }
+
+    #[test]
+    fn each_search_meets_an_element_once() {
+        let mut v = Visited { met: vec![7], search: u32::MAX - 1 };
+        for elems in [1, 1, 3, 3] {
+            v.begin(elems).unwrap();
+            assert_eq!([v.insert(0), v.insert(0)], [true, false]);
+        }
+        assert!(v.insert(2));
     }
 
     // New candidate survives selection: the pruned slot is replaced by the
