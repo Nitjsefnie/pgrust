@@ -1060,7 +1060,7 @@ pub fn RI_Initial_Check<'mcx>(
     if !initial_check::allowed(pk_rel, fk_rel, &riinfo)? {
         return Ok(false);
     }
-    if initial_check::no_blocks(fk_rel)? {
+    if initial_check::no_row(pk_rel, fk_rel, &riinfo)? {
         return Ok(true);
     }
 

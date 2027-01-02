@@ -2,10 +2,30 @@ use super::*;
 use tableam_vocab::HEAP_TABLE_AM_OID;
 use types_core::ForkNumber;
 
-/// Whether `fk_rel` is a heap without a block, which has no row to check. A column store's main fork is always empty.
-pub(crate) fn no_blocks(fk_rel: &Relation<'_>) -> PgResult<bool> {
-    Ok(fk_rel.rd_rel.relam == HEAP_TABLE_AM_OID
-        && tableam::table_relation_size(fk_rel, ForkNumber::MAIN_FORKNUM)? == 0)
+/// Whether `fk_rel` is a heap without a block, which has no row to check, and the query would name no schema its user may
+/// not look into, an error over no row too. A column store's main fork is always empty.
+pub(crate) fn no_row(
+    pk_rel: &Relation<'_>,
+    fk_rel: &Relation<'_>,
+    riinfo: &RiConstraintInfo,
+) -> PgResult<bool> {
+    if fk_rel.rd_rel.relam != HEAP_TABLE_AM_OID
+        || tableam::table_relation_size(fk_rel, ForkNumber::MAIN_FORKNUM)? != 0
+        || riinfo.pf_eq_oprs[..riinfo.nkeys]
+            .iter()
+            .any(|&o| o >= types_core::FirstNormalObjectId)
+    {
+        return Ok(false);
+    }
+    let userid = miscinit::GetUserId();
+    for schema in [pk_rel.rd_rel.relnamespace, fk_rel.rd_rel.relnamespace] {
+        let class = types_core::catalog::NAMESPACE_RELATION_ID;
+        let usage = types_nodes::parsenodes::ACL_USAGE;
+        if aclchk_seams::object_aclcheck::call(class, schema, userid, usage)? != ACLCHECK_OK {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // ExecCheckOneRelPerms over an RTE whose selectedCols are the key columns:

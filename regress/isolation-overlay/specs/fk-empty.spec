@@ -16,9 +16,16 @@ setup
  CREATE TABLE fke_t1 PARTITION OF fke_t FOR VALUES IN (1);
  CREATE TABLE fke_t2 PARTITION OF fke_t FOR VALUES IN (2);
  INSERT INTO fke_t VALUES (2);
+ CREATE ROLE regress_fke;
+ CREATE SCHEMA fke_s;
+ CREATE TABLE fke_s.p (id int PRIMARY KEY);
+ CREATE TABLE fke_o (r int);
+ ALTER TABLE fke_o ADD CONSTRAINT fke_o_r FOREIGN KEY (r) REFERENCES fke_s.p NOT VALID;
+ GRANT SELECT, REFERENCES ON fke_s.p TO regress_fke;
+ ALTER TABLE fke_o OWNER TO regress_fke;
 }
 
-teardown { DROP TABLE fke_e, fke_h, fke_c, fke_t, fke_p; }
+teardown { DROP TABLE fke_e, fke_h, fke_c, fke_t, fke_p, fke_o; DROP SCHEMA fke_s CASCADE; DROP ROLE regress_fke; }
 
 session s
 step empty
@@ -43,5 +50,8 @@ step same
  ALTER TABLE fke_n ADD FOREIGN KEY (r) REFERENCES fke_q;
 }
 step end { ROLLBACK; }
+# the query names a schema its user may not look into, which is an error over no row too
+step hidden { SET ROLE regress_fke; ALTER TABLE fke_o VALIDATE CONSTRAINT fke_o_r; }
+step seen { RESET ROLE; GRANT USAGE ON SCHEMA fke_s TO regress_fke; SET ROLE regress_fke; ALTER TABLE fke_o VALIDATE CONSTRAINT fke_o_r; RESET ROLE; }
 
-permutation empty checks heap deleted columns parts same end
+permutation empty checks heap deleted columns parts same end hidden seen

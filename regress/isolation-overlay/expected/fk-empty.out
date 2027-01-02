@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: empty checks heap deleted columns parts same end
+starting permutation: empty checks heap deleted columns parts same end hidden seen
 step empty: 
  BEGIN;
  ALTER TABLE fke_e ADD CONSTRAINT fke_e_r FOREIGN KEY (r) REFERENCES fke_p;
@@ -36,3 +36,6 @@ step same:
 
 ERROR:  insert or update on table "fke_n" violates foreign key constraint "fke_n_r_fkey"
 step end: ROLLBACK;
+step hidden: SET ROLE regress_fke; ALTER TABLE fke_o VALIDATE CONSTRAINT fke_o_r;
+ERROR:  permission denied for schema fke_s
+step seen: RESET ROLE; GRANT USAGE ON SCHEMA fke_s TO regress_fke; SET ROLE regress_fke; ALTER TABLE fke_o VALIDATE CONSTRAINT fke_o_r; RESET ROLE;
