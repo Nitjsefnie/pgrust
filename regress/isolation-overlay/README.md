@@ -53,3 +53,9 @@ upstream.
   where the sort only brings equal keys together. This planner sorts by
   bytes there. The rows are PostgreSQL's. It needs the locale
   `en_US.utf8`.
+- `expected/index-am-missing.out`. A new spec, so nothing is replaced, but
+  C PostgreSQL 18 raises `cache lookup failed for function` for the
+  definition of such an index and for every DROP of it or its table too.
+  Here the definition prints and the DROPs work, since a data directory can
+  hold indexes of an extension that is not built in, which PostgreSQL would
+  drop with the extension's library at hand.

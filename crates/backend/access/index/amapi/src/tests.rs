@@ -198,6 +198,10 @@ fn by_am_id_probes_pg_am() {
     assert_eq!(GetIndexAmRoutineByAmId(4242, true).unwrap(), None);
     let e = GetIndexAmRoutineByAmId(4242, false).unwrap_err();
     assert_eq!(e.message, "cache lookup failed for access method 4242");
+
+    assert!(!index_am_is_missing(BTREE_AM_OID).unwrap());
+    assert!(index_am_is_missing(4242).unwrap());
+    assert!(index_am_is_missing(777).is_err());
 }
 
 #[test]

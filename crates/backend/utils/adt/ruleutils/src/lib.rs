@@ -847,9 +847,7 @@ fn pg_get_indexdef_worker_extended(
     let idxrel =
         pg_class_row(indexrelid)?.ok_or_else(|| cache_lookup_failed("relation", indexrelid))?;
     let amname = pg_am_name(idxrel.relam)?;
-    let amcanorder = amapi::GetIndexAmRoutineByAmId(idxrel.relam, false)?
-        .expect("noerror=false returned Some")
-        .amcanorder();
+    let amcanorder = amapi::canorder_or_missing(idxrel.relam)?;
     let mut indexpr_items: std::vec::Vec<types_nodes::Node<'_>> = std::vec::Vec::new();
     if let Some(src) = idx.indexprs_src.as_deref() {
         let node = readfuncs::stringToNode(mcx, src)?;

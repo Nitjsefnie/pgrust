@@ -105,7 +105,7 @@ pub(crate) fn relation_init_index_access_info(
         Ok(k) => k,
         Err(e) => {
             ReleaseSysCache(tup);
-            return Err(e);
+            return Err(amapi::unavailable(e, form.relname.name_str()));
         }
     };
     let get = |attno: i32| -> PgResult<Datum> {

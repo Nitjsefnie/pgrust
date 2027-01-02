@@ -225,6 +225,19 @@ fn resolve_backend(form: &FormData_pg_class) -> PgResult<(ProcNumber, bool)> {
 // On error the in_progress frame stays, exactly like C: AtEOXact_RelationCache
 // clears it during abort.
 pub(crate) fn build_desc_data(target_rel_id: Oid) -> PgResult<Option<RelationData<'static>>> {
+    build_desc_data_ext(target_rel_id, true)
+}
+
+/// An index's entry without what its access method fills in (`rd_index`, the operator families, the support procs),
+/// never put into the cache: what DROP needs of an index whose access method this server lacks.
+pub fn index_desc_without_access_method(index_id: Oid) -> PgResult<Option<RelationData<'static>>> {
+    build_desc_data_ext(index_id, false)
+}
+
+fn build_desc_data_ext(
+    target_rel_id: Oid,
+    index_access: bool,
+) -> PgResult<Option<RelationData<'static>>> {
     if elog::message_level_is_interesting(types_error::DEBUG5) {
         let _ = elog::elog(types_error::DEBUG5, format!("relcache: build desc {target_rel_id}"));
     }
@@ -259,10 +272,9 @@ pub(crate) fn build_desc_data(target_rel_id: Oid) -> PgResult<Option<RelationDat
             )?;
 
         let (rd_index, opcintype, opfamily, indoption, indcollation, supportinfo, support) =
-            if matches!(
-                scanned.form.relkind,
-                RELKIND_INDEX | RELKIND_PARTITIONED_INDEX
-            ) {
+            if index_access
+                && matches!(scanned.form.relkind, RELKIND_INDEX | RELKIND_PARTITIONED_INDEX)
+            {
                 let ii = relcache_build_seams::relation_init_index_access_info::call(
                     mcx,
                     target_rel_id,

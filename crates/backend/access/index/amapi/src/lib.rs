@@ -12,6 +12,10 @@ use types_pathnodes::{CompareType, COMPARE_GT, COMPARE_INVALID};
 use types_relscan::IndexAmKind;
 use types_scan::scankey::{BTMaxStrategyNumber, InvalidStrategy, StrategyNumber};
 
+mod missing;
+use missing::am_lookup_failed;
+pub use missing::{canorder_or_missing, index_am_is_missing, unavailable};
+
 pub const F_BTHANDLER: Oid = 330;
 pub const F_HASHHANDLER: Oid = 331;
 pub const F_GINHANDLER: Oid = 333;
@@ -465,15 +469,6 @@ fn proc_lookup_failed(amhandler: Oid) -> Box<PgError> {
         PgError::error(format!("cache lookup failed for function {amhandler}"))
             .with_sqlstate(ERRCODE_INTERNAL_ERROR),
     )
-}
-
-#[track_caller]
-#[cold]
-#[inline(never)]
-fn am_lookup_failed(amoid: Oid) -> Box<PgError> {
-    Box::new(PgError::error(format!(
-        "cache lookup failed for access method {amoid}"
-    )))
 }
 
 // amapi.c:185 elog(ERROR, "cache lookup failed for operator class %u").

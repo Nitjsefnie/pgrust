@@ -3350,6 +3350,7 @@ name = "catalog_index"
 version = "0.1.0"
 dependencies = [
  "allpaths",
+ "amapi",
  "autovacuum_seams",
  "backend_progress",
  "bloom_build",

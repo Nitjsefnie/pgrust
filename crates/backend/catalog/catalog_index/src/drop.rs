@@ -2,7 +2,10 @@
 use mcx::Mcx;
 use types_core::{InvalidOid, InvalidTransactionId, Oid, INDEX_RELATION_ID};
 use types_error::{PgResult, ERRCODE_FEATURE_NOT_SUPPORTED};
-use types_rel::{AccessExclusiveLock, NoLock, RowExclusiveLock, ShareUpdateExclusiveLock};
+use types_rel::{
+    AccessExclusiveLock, LockRelId, NoLock, Relation, RelationData, RowExclusiveLock,
+    ShareUpdateExclusiveLock,
+};
 use types_storage::lock::LOCKTAG;
 
 use crate::{err, getattr, oid_scankey, IndexRelidIndexId, IndexStateFlagsAction};
@@ -45,6 +48,17 @@ pub fn index_drop<'mcx>(
 
     let heapId = IndexGetRelation(mcx, indexId, false)?;
     let mut userHeapRelation = table::table_open(mcx, heapId, lockmode)?;
+
+    // C cannot drop an index whose access method it cannot load, nor its table. Nothing below needs the access method,
+    // so a plain DROP goes on; CONCURRENTLY gets index_open's error.
+    if !concurrent && amapi::index_am_is_missing(lsyscache::get_rel_relam(indexId)?)? {
+        lmgr::LockRelationOid(indexId, lockmode)?;
+        let index = relcache::build::index_desc_without_access_method(indexId)?
+            .ok_or_else(|| crate::index_lookup_failed(indexId))?;
+        drop_storage_and_stats(&index)?;
+        return drop_catalog_rows(mcx, indexId, userHeapRelation, None);
+    }
+
     let mut userIndexRelation = indexam::index_open(mcx, indexId, lockmode)?;
 
     catalog_heap::CheckTableNotInUse(&userIndexRelation, "DROP INDEX")?;
@@ -95,16 +109,31 @@ pub fn index_drop<'mcx>(
         predicate_seams::transfer_predicate_locks_to_heap_relation::call(&userIndexRelation)?;
     }
 
-    if types_rel::RELKIND_HAS_STORAGE(userIndexRelation.rd_rel.relkind) {
-        catalog_storage::RelationDropStorage(&userIndexRelation)?;
-    }
-    pgstat::relation::pgstat_drop_relation(
-        indexId,
-        userIndexRelation.rd_rel.relisshared,
-        userIndexRelation.pgstat_enabled.get(),
-    );
+    drop_storage_and_stats(&userIndexRelation)?;
 
     indexam::index_close(userIndexRelation, NoLock)?;
+    drop_catalog_rows(mcx, indexId, userHeapRelation, session_relids)
+}
+
+fn drop_storage_and_stats(index: &RelationData<'_>) -> PgResult<()> {
+    if types_rel::RELKIND_HAS_STORAGE(index.rd_rel.relkind) {
+        catalog_storage::RelationDropStorage(index)?;
+    }
+    pgstat::relation::pgstat_drop_relation(
+        index.rd_id,
+        index.rd_rel.relisshared,
+        index.pgstat_enabled.get(),
+    );
+    Ok(())
+}
+
+// index_drop's second half: the relcache entry, the catalog rows, the heap's invalidation and the session locks.
+fn drop_catalog_rows<'mcx>(
+    mcx: Mcx<'mcx>,
+    indexId: Oid,
+    userHeapRelation: Relation<'mcx>,
+    session_relids: Option<(LockRelId, LockRelId)>,
+) -> PgResult<()> {
     relcache::invalidate::RelationForgetRelation(indexId)?;
 
     let snapshot = snapmgr::GetTransactionSnapshot()?;

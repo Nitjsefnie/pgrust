@@ -1,0 +1,50 @@
+Parsed test spec with 1 sessions
+
+starting permutation: read write vacuum analyze options def later undone drop1 still drop2 read write vacuum table parent parts left
+step read: SELECT count(*) FROM ag1;
+ERROR:  cache lookup failed for function 4294900000
+step write: INSERT INTO ag1 VALUES (11);
+ERROR:  cache lookup failed for function 4294900000
+step vacuum: VACUUM ag1;
+ERROR:  cache lookup failed for function 4294900000
+step analyze: ANALYZE ag1;
+ERROR:  cache lookup failed for function 4294900000
+step options: ALTER INDEX ag1_with SET (fillfactor = 60);
+ERROR:  cache lookup failed for function 4294900000
+step def: SELECT pg_get_indexdef('ag1_with'::regclass);
+pg_get_indexdef                                                             
+----------------------------------------------------------------------------
+CREATE INDEX ag1_with ON public.ag1 USING am_gone (v) WITH (fillfactor='50')
+(1 row)
+
+step later: DROP INDEX CONCURRENTLY ag1_with;
+ERROR:  cache lookup failed for function 4294900000
+step undone: BEGIN; DROP INDEX ag1_with; ROLLBACK;
+step drop1: DROP INDEX ag1_with;
+step still: SELECT count(*) FROM ag1;
+ERROR:  cache lookup failed for function 4294900000
+step drop2: DROP INDEX ag1_plain;
+step read: SELECT count(*) FROM ag1;
+count
+-----
+   10
+(1 row)
+
+step write: INSERT INTO ag1 VALUES (11);
+step vacuum: VACUUM ag1;
+step table: DROP TABLE ag2;
+step parent: DROP INDEX ag3_with;
+step parts: SELECT count(*) FROM ag3;
+count
+-----
+   30
+(1 row)
+
+step left: SELECT relname FROM pg_class WHERE relname LIKE 'ag%' ORDER BY 1;
+relname
+-------
+ag1    
+ag3    
+ag31   
+(3 rows)
+

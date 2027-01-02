@@ -1304,6 +1304,8 @@ pub fn view_reloptions<'mcx>(
     Ok(Some(out))
 }
 
+mod missing_am;
+
 pub fn index_reloptions<'mcx>(
     mcx: Mcx<'mcx>,
     relam: Oid,
@@ -1322,19 +1324,12 @@ pub fn index_reloptions<'mcx>(
         GIST_AM_OID => gistoptions(mcx, options, validate),
         SPGIST_AM_OID => spgoptions(mcx, options, validate),
         BRIN_AM_OID => brinoptions(mcx, options, validate),
-        other => match extension_am_handler_symbol(other).as_deref() {
+        other => match missing_am::extension_am_handler_symbol(other).as_deref() {
             Some("hnswhandler") => hnswoptions(mcx, options, validate),
             Some("blhandler") => bloomoptions(mcx, options, validate),
-            _ => panic!("index_reloptions: no amoptions for access method {other}"),
+            _ => missing_am::amoptions(other, validate),
         },
     }
-}
-
-// Extension AM (dynamic pg_am row): identify by the handler proc's C symbol.
-fn extension_am_handler_symbol(amoid: Oid) -> Option<String> {
-    let handler = syscache_seams::pg_am_amhandler::call(amoid).ok()??;
-    let name = syscache_seams::pg_proc_proname::call(handler).ok()??;
-    Some(String::from_utf8_lossy(name.name_str()).into_owned())
 }
 
 // pg_am.amhandler -> the handler's builtin AM (amapi.c GetIndexAmRoutine).
