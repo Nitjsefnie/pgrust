@@ -3,7 +3,10 @@ use super::*;
 #[test]
 fn prop_names_case_insensitive() {
     assert!(matches!(lookup_prop_name(b"ASC"), Prop::Asc));
-    assert!(matches!(lookup_prop_name(b"distance_orderable"), Prop::DistanceOrderable));
+    assert!(matches!(
+        lookup_prop_name(b"distance_orderable"),
+        Prop::DistanceOrderable
+    ));
     assert!(matches!(lookup_prop_name(b"Can_Include"), Prop::CanInclude));
     assert!(matches!(lookup_prop_name(b"bogus"), Prop::Unknown));
     assert!(matches!(lookup_prop_name(b"asc2"), Prop::Unknown));
@@ -53,9 +56,19 @@ fn extension_am_identified_by_handler_prosrc() {
     let bloom = am_flags(20000).unwrap();
     assert!(bloom.amcanmulticol && !bloom.has_ambuildphasename && !bloom.amcanorderbyop);
     let hnsw = am_flags(20001).unwrap();
-    assert!(hnsw.amcanorderbyop && hnsw.has_ambuildphasename && !hnsw.amcanmulticol);
+    assert!(
+        hnsw.amcanorderbyop
+            && hnsw.has_ambuildphasename
+            && !hnsw.amcanmulticol
+            && !hnsw.has_amgetbitmap
+    );
     let ivfflat = am_flags(20002).unwrap();
-    assert!(ivfflat.amcanorderbyop && ivfflat.has_ambuildphasename && !ivfflat.amcanmulticol);
+    assert!(
+        ivfflat.amcanorderbyop
+            && ivfflat.has_ambuildphasename
+            && !ivfflat.amcanmulticol
+            && !ivfflat.has_amgetbitmap
+    );
 }
 
 #[test]
@@ -66,7 +79,9 @@ fn am_flag_rows_match_c_handlers() {
     let hash = am_flags(HASH_AM_OID).unwrap();
     assert!(hash.amcanbackward && !hash.amcanorder && !hash.amcaninclude);
     let gin = am_flags(GIN_AM_OID).unwrap();
-    assert!(!gin.has_amgettuple && gin.has_ambuildphasename && gin.amcanmulticol);
+    assert!(
+        !gin.has_amgettuple && gin.has_amgetbitmap && gin.has_ambuildphasename && gin.amcanmulticol
+    );
     let brin = am_flags(BRIN_AM_OID).unwrap();
     assert!(!brin.has_amgettuple && brin.amsearchnulls && !brin.amclusterable);
     assert!(am_flags(42).is_none());
@@ -105,7 +120,10 @@ fn index_cache_lookup_failure_is_a_catchable_xx000() {
 // the first NUL, so a byteain-built name with an embedded NUL still matches.
 #[test]
 fn prop_names_stop_at_the_first_nul() {
-    assert!(matches!(lookup_prop_name(b"can_order\0junk"), Prop::CanOrder));
+    assert!(matches!(
+        lookup_prop_name(b"can_order\0junk"),
+        Prop::CanOrder
+    ));
     assert!(matches!(lookup_prop_name(b"CAN_ORDER\0"), Prop::CanOrder));
     assert!(matches!(lookup_prop_name(b"\0can_order"), Prop::Unknown));
 }
