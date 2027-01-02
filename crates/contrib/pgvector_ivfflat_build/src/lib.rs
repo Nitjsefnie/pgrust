@@ -139,7 +139,7 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
             .memory_used
             .saturating_add(Values::bytes(kind, self.dim, target));
         check_memory(self.memory_used)?;
-        let mut samples = Values::with_capacity(kind, self.dim, target)?;
+        let mut samples = Values::with_room(kind, self.dim, target)?;
         if let Some((heap, info)) = table {
             self.sample(heap, info, blocks, target, &mut samples)?;
             if samples.len() < self.lists {

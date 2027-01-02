@@ -17,7 +17,7 @@ pub struct Values {
 
 impl Values {
     /// Room for `capacity` values, which are then added one by one.
-    pub fn with_capacity(kind: Kind, dim: usize, capacity: usize) -> PgResult<Values> {
+    pub fn with_room(kind: Kind, dim: usize, capacity: usize) -> PgResult<Values> {
         let size = pgvector::kind::item_size(kind, dim);
         let stride = size.div_ceil(8);
         let words = mcx::std_vec_with_capacity("ivfflat build", capacity.saturating_mul(stride))?;
@@ -63,7 +63,8 @@ impl Values {
     /// Adds a value behind the others; the caller stays within the capacity.
     pub fn push(&mut self, value: &[u8]) -> PgResult<()> {
         debug_assert!(self.words.len() + self.stride <= self.words.capacity());
-        self.words.resize(self.words.len() + self.stride, 0);
+        let words = self.words.len() + self.stride;
+        mcx::std_vec_resize("ivfflat build", &mut self.words, words, 0)?;
         self.set(self.len() - 1, value)
     }
 
@@ -120,7 +121,7 @@ pub fn centers(
     used: usize,
 ) -> PgResult<Values> {
     let kind = support.kind;
-    let mut centers = Values::with_capacity(kind, samples.dim, lists)?;
+    let mut centers = Values::with_room(kind, samples.dim, lists)?;
     if samples.is_empty() {
         let mut x: Vec<f32> = zeroed(samples.dim)?;
         let mut value: Vec<u8> = zeroed(pgvector::kind::item_size(kind, samples.dim))?;
@@ -228,7 +229,7 @@ fn elkan(
     let mut half: Vec<f32> = zeroed(k * k)?;
     let mut moved: Vec<f32> = zeroed(k)?;
     let mut value: Vec<u8> = zeroed(pgvector::kind::item_size(kind, dim))?;
-    let mut new_centers = Values::with_capacity(kind, dim, k)?;
+    let mut new_centers = Values::with_room(kind, dim, k)?;
     for _ in 0..k {
         new_centers.push(&value)?;
     }
@@ -361,7 +362,7 @@ mod tests {
     }
 
     fn values(kind: Kind, rows: &[[f32; 2]]) -> Values {
-        let mut values = Values::with_capacity(kind, 2, rows.len()).unwrap();
+        let mut values = Values::with_room(kind, 2, rows.len()).unwrap();
         let mut value = vec![0; pgvector::kind::item_size(kind, 2)];
         for row in rows {
             pgvector::kind::set_elements(kind, row, &mut value);

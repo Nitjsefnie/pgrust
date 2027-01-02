@@ -135,7 +135,7 @@ pub fn part_mut<I: core::slice::SliceIndex<[u8]>>(item: &mut [u8], at: I) -> &mu
 
 #[cold]
 #[inline(never)]
-fn damaged_item() -> ! {
+pub fn damaged_item() -> ! {
     let e = types_error::PgError::error("hnsw index has a damaged item")
         .with_sqlstate(types_error::ERRCODE_INDEX_CORRUPTED);
     std::panic::panic_any(Box::new(e))

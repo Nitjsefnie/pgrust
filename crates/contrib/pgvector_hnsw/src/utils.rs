@@ -411,7 +411,9 @@ pub fn load_element(
         PageRef::from_raw(core::ptr::NonNull::new(page_bytes.as_ptr() as *mut u8).unwrap())
     };
     let etup = ElementTupleView { bytes: item_bytes(&page, offno) };
-    debug_assert!(etup.tuple_type() == HNSW_ELEMENT_TUPLE_TYPE);
+    if etup.tuple_type() != HNSW_ELEMENT_TUPLE_TYPE {
+        damaged_item();
+    }
     if etup.deleted() != 0 {
         UnlockReleaseBuffer(buf)?;
         return Err(PgError::error("cannot load deleted element").into());
@@ -972,7 +974,9 @@ pub fn find_element_neighbors<'t>(
     let mut lc = level;
     loop {
         let lm = hnsw_get_layer_m(m, lc);
-        let mut visited = Visited::with_capacity_and_hasher((ef_construction * m * 2) as usize, Default::default());
+        let room = (ef_construction * m * 2) as usize;
+        let mut visited = Visited::default();
+        visited.try_reserve(room).map_err(|_| ::mcx::oom_named("pgvector_hnsw", room * 8))?;
         let w = search_layer_disk(
             pool,
             q,
