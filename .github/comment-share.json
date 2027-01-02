@@ -1680,8 +1680,8 @@
     1941
   ],
   "crates/_support/types/types_storage/src/bufpage.rs": [
-    14449,
-    58782
+    14318,
+    58672
   ],
   "crates/_support/types/types_storage/src/file.rs": [
     338,
@@ -1828,8 +1828,8 @@
     4233
   ],
   "crates/backend/access/common/reloptions/src/missing_am.rs": [
-    372,
-    1744
+    356,
+    1728
   ],
   "crates/backend/access/common/syncscan/src/lib.rs": [
     1420,
@@ -2120,8 +2120,8 @@
     17174
   ],
   "crates/backend/access/index/amapi/src/lib.rs": [
-    3878,
-    15545
+    3763,
+    15572
   ],
   "crates/backend/access/index/amapi/src/missing.rs": [
     371,
@@ -9234,10 +9234,6 @@
   "crates/contrib/pgstattuple/extension/pgstattuple--1.4.sql": [
     884,
     2982
-  ],
-  "crates/contrib/pgvector/src/lib.rs": [
-    341,
-    1993
   ],
   "crates/contrib/pgvector_hnsw/src/lib.rs": [
     456,
