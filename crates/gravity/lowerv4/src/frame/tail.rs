@@ -5,7 +5,7 @@
 //! before its end; nothing declared, nothing changes. And renumber_seeded (D1188) and merge_arms (D1187). M1-CORE scope, owner M7-DRAIN. Budget 96.
 use gravity_kernels::ops::shared::object::entries::SUBHASH_LAZY;
 use gravity_program::protos::{Proto, ProtoKind, NO_SLOT};
-use gravity_program::{ArenaRef, Pipeline};
+use gravity_program::{ArenaRef, LifeId, Pipeline};
 use mcx::{CollectIn, PgBox, PgVec};
 
 use crate::face::step::StepMech;
@@ -166,7 +166,9 @@ pub(crate) fn renumber_seeded(arena: ArenaRef, pipelines: &mut [Pipeline], proto
         let kind = pipelines[q].breaker().map(|b| b.kind);
         let mut x = k + 1;
         while x < q {
-            if pipelines[x].produces() == Some(s) && pipelines[x].breaker().map(|b| b.kind) != kind {
+            // of the end's own kind, it is no arm when a pipeline up to the drain reads it
+            let other = |pipelines: &[Pipeline]| pipelines[x].breaker().map(|b| b.kind) != kind || between_arms(pipelines, protos, (k, q), x, s).iter().any(|&a| (a + 1..=q).any(|m| gravity_program::lives::reads(pipelines, m, LifeId(a as u16))));
+            if pipelines[x].produces() == Some(s) && other(pipelines) {
                 let Some(to) = (0..NO_SLOT).find(|&t| !pipelines.iter().any(|p| p.produces() == Some(t) || p.consumes.contains(&t))) else {
                     crate::refuse!(node, Reason::Width { needed: NO_SLOT as u32 + 1, have: NO_SLOT as u32 })
                 };
@@ -326,6 +328,24 @@ mod tests {
         assert_eq!((pipes[2].produces(), pipes[3].produces()), (Some(t), Some(t)), "every arm folds into one production");
         assert_eq!((pipes[4].consumes, protos[2].slot), (&[t][..], t), "its reader and its run follow it");
         assert_eq!((pipes[0].produces(), pipes[5].produces(), pipes[6].consumes), (Some(2), Some(2), &[2u8][..]), "the seeded run keeps its number");
+    }
+
+    /// A seeded run that fills a hash build (probes 0 and 2, the drain 3, slot 2) holds a build (1) the second probe reads,
+    /// under the run's number and of its kind: the build takes a free number, its reader with it; the run keeps its own.
+    #[test]
+    fn a_build_between_the_probes_of_a_run_of_builds_takes_its_own_number() {
+        use gravity_abi::breaker::{Breaker, BreakerKind, Budget, Spill};
+        use gravity_program::{Arena, End};
+        let arena = Arena::new(1 << 16);
+        let a = arena.handle();
+        let build = Pipeline::eligible(-1, End::Breaker(Breaker { kind: BreakerKind::HashBuild, slot: 2, bytes: 64, budget: Budget::Fixed(64), spill: Spill::None }), 0);
+        let mut pipes = [build, build, build.consuming_from_in(a, 2, LifeId(1)), build, Pipeline::eligible(-1, End::Sink, 0).consuming_from_in(a, 2, LifeId(3))];
+        let mut protos = [Proto::new(ProtoKind::Arms, 0).slot(2).arg(4), Proto::new(ProtoKind::Follows, 3).peer(0), Proto::new(ProtoKind::Arms, 2).slot(2).arg(2), Proto::new(ProtoKind::Follows, 3).peer(2)];
+        renumber_seeded(a, &mut pipes, &mut protos, -1);
+        let t = pipes[1].produces().expect("the build's slot");
+        assert_ne!(t, 2, "the build leaves the run's number");
+        assert_eq!(pipes[2].consumes, &[t][..], "its reader follows it");
+        assert_eq!((pipes[0].produces(), pipes[2].produces(), pipes[3].produces(), pipes[4].consumes), (Some(2), Some(2), Some(2), &[2u8][..]), "the run keeps its number");
     }
 
     /// D3822: a drain's probe is a union of two arms (1, 2), each a seeded run of drain 3 on the Sort's slot 2; arm 1 reads

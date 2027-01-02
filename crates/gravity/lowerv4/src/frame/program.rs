@@ -3,6 +3,8 @@
 //! otherwise), the program's v4 protocols. The lowering stops between pipelines on a pending interrupt (D231).
 mod assembles;
 use assembles::{assembles, fed_ahead};
+mod order;
+use order::to_program;
 
 use gravity_ir::builder::ProgramBuilder;
 use gravity_ir::{Block, Func};
@@ -761,70 +763,6 @@ fn last_pull(pipelines: &[Pipeline], deferred: &[bool], p: usize, out: u8) -> Op
     (p + 1..next).filter(|&j| pipelines[j].consumes.contains(&out)).map(at).max()
 }
 
-/// Program order is `resolve`'s (each pass right after its `after`): every make-time pipeline reference, a graph index or a
-/// pass's virtual id (`Px::add_pass`), becomes its program index: protocols' pipeline / peer, the two-pass admit's pass 1,
-/// the lives slots are read from, join.buildside's skip mask (D276: `arg` bit 8 + p = pipeline p, p < 40).
-fn to_program(arena: ArenaRef, protos: &mut [gravity_program::protos::Proto], pipelines: &mut [Pipeline], at: &[u16], node: i32) {
-    let map = |x: u16| at.get(x as usize).copied().filter(|&i| i != u16::MAX).unwrap_or(x);
-    super::tail::seeded_arms(protos, map); // B4c-2: a seeded drain's run ends at its drain
-    for p in protos.iter_mut() {
-        p.pipeline = map(p.pipeline);
-        if peer_is_pipeline(p.kind) {
-            p.peer = map(p.peer);
-        }
-        if p.kind == gravity_program::protos::ProtoKind::BuildSide {
-            let field = ((1u64 << 40) - 1) << 8;
-            let (mut m, mut out) = ((p.arg & field) >> 8, 0u64);
-            while m != 0 {
-                let q = map(m.trailing_zeros() as u16) as u32;
-                m &= m - 1;
-                if q >= 40 {
-                    crate::refuse!(node, Reason::Width { needed: q + 1, have: 40 });
-                }
-                out |= 1 << q;
-            }
-            p.arg = (p.arg & !field) | (out << 8);
-        }
-    }
-    // M7-SPILL B4b-1: an Arms run's slot is one life, the last arm's (the driver finishes it there): a reader naming an
-    // earlier arm (a spill pair's probe `q`, whose graph reader names it) reads the run's last arm.
-    // D3218: an arm ends in the last arm's breaker kind; a pipeline inside the span producing the same slot number under
-    // another kind is no arm (B4d: a build between a seeded probe and its drain, under a number decompose reused, which
-    // tail.rs `renumber_seeded` renames with its readers), so its readers keep its life
-    let mut runs: Vec<(u16, u16, u8)> = protos.iter().filter(|p| p.kind == gravity_program::protos::ProtoKind::Arms && p.arg >= 2).map(|p| (p.pipeline, p.pipeline + p.arg as u16 - 1, p.slot)).collect(); // alloc: Program
-    super::tail::union_runs(&mut runs); // B4c-2: same-first runs on one slot are one production
-    let kinds: Vec<Option<gravity_abi::breaker::BreakerKind>> = pipelines.iter().map(|p| p.breaker().map(|b| b.kind)).collect(); // alloc: Program
-    let arm = |l: u16, z: u16| kinds.get(l as usize) == kinds.get(z as usize);
-    let life = |slot: u8, l: u16| runs.iter().find(|&&(a, z, s)| s == slot && (a..z).contains(&l) && arm(l, z)).map_or(l, |r| r.1);
-    for d in pipelines.iter_mut() {
-        if let Some(a) = d.admit.as_mut() {
-            a.pass1 = map(a.pass1);
-        }
-        if d.consumes.iter().zip(d.consumes_from).any(|(&s, l)| life(s, map(l.0)) != l.0) {
-            let mut n = Pipeline { consumes: &[], consumes_from: &[], ..*d };
-            for (&slot, l) in d.consumes.iter().zip(d.consumes_from) {
-                n = n.consuming_from_in(arena, slot, LifeId(life(slot, map(l.0))));
-            }
-            *d = n;
-        }
-    }
-}
-
-/// D2841: whether kind `k`'s `peer` names a pipeline, which `to_program` maps to its program index. src.verdicts carries
-/// the condition cache's varlena word mask there and runs.sort a fixed row's key count: values the map keeps. No `_` arm:
-/// a new kind says which it is.
-const fn peer_is_pipeline(k: ProtoKind) -> bool {
-    use ProtoKind as K;
-    match k {
-        K::Verdicts | K::SortMerge => false,
-        K::TwoPass | K::OrderedSink | K::Width | K::Facts | K::RtFilter | K::BuildSide | K::Render | K::TopGroups | K::Observe | K::Arms | K::Prune | K::Walk | K::Fetch => true,
-        K::OwnerTop | K::Route | K::Literals | K::Transition | K::SetFn | K::CodeCut | K::Heads | K::Drain | K::RightMarks | K::SemiMarks | K::HandOver | K::Spill | K::Spool | K::Feeds | K::SpoolChunks => true,
-        K::Rerun | K::Cache | K::Init | K::ParallelOuter | K::Cte | K::SubHash | K::SubHashEpq | K::SubResult | K::Rescan | K::NestPrune | K::Generation | K::SetOp | K::PartTable | K::OwnedView => true,
-        K::PartRuns | K::Window | K::Markable | K::KWay | K::CoSplit | K::Volatile | K::AggArena | K::Follows | K::TwoPassFloor | K::UserKeys | K::EmitRuns | K::GroupNames => true,
-    }
-}
-
-
 /// The calling thread's running statement, else its session: a lowering's IR is its statement's from birth (the plan's
 /// owner ends before the compile). Planmem's `memledger::charge::statement_owner`, carried here until it lands.
 fn statement_owner() -> memledger::Owner {
@@ -997,6 +935,21 @@ mod tests {
         assert_eq!(pipes[5].consumes_from, &[LifeId(3)][..], "a reader naming the probe's life reads the run's last arm");
     }
 
+    /// The same under the run's own kind: a seeded run that fills a hash build (probes 0 and 2, the drain 3), whose span holds
+    /// a build (1) the second probe reads, under the run's number. The run's reader (4) alone reads its last arm.
+    #[test]
+    fn a_build_inside_a_seeded_run_of_builds_is_no_arm() {
+        use gravity_abi::breaker::{Breaker, BreakerKind, Budget, Spill};
+        let arena = Arena::new(1 << 16);
+        let a = arena.handle();
+        let build = Pipeline::eligible(-1, End::Breaker(Breaker { kind: BreakerKind::HashBuild, slot: 5, bytes: 64, budget: Budget::Fixed(64), spill: Spill::None }), 0);
+        let mut protos = [Proto::new(ProtoKind::Arms, 0).slot(5).arg(4), Proto::new(ProtoKind::Follows, 3).peer(0), Proto::new(ProtoKind::Arms, 2).slot(5).arg(2), Proto::new(ProtoKind::Follows, 3).peer(2)];
+        let mut pipes = [build, build, build.consuming_from_in(a, 5, LifeId(1)), build, Pipeline::eligible(-1, End::Sink, 0).consuming_from_in(a, 5, LifeId(0))];
+        super::to_program(a, &mut protos, &mut pipes, &[0, 1, 2, 3, 4], -1);
+        assert_eq!(pipes[2].consumes_from, &[LifeId(1)][..], "the second probe reads the build");
+        assert_eq!(pipes[4].consumes_from, &[LifeId(3)][..], "the run's reader reads its last arm");
+    }
+
     /// join.buildside's skip mask (D276) follows the same map: bits 0..7 and 48..63 stay, each pipeline bit moves.
     #[test]
     fn a_spliced_pass_remaps_the_buildside_skip_mask() {
@@ -1022,7 +975,7 @@ mod tests {
             let peer = if kept.contains(&k) { 0b10 } else { 3 };
             assert_eq!((protos[0].pipeline, protos[0].peer), (2, peer), "{k:?}: the pipeline moves; the peer {}", if peer == 3 { "moves" } else { "stays" });
         }
-        assert_eq!(ProtoKind::ALL.iter().filter(|&&k| !super::peer_is_pipeline(k)).copied().collect::<Vec<_>>(), kept, "the value peers are exactly these");
+        assert_eq!(ProtoKind::ALL.iter().filter(|&&k| !super::order::peer_is_pipeline(k)).copied().collect::<Vec<_>>(), kept, "the value peers are exactly these");
     }
 
     /// D296: a pipeline that consumes the slot it produces (D295's top-k drain) is `Reason::Bug` at that pipeline's plan
