@@ -672,9 +672,12 @@ dependencies = [
  "init_small",
  "mcx",
  "pgsync",
+ "procarray_seams",
+ "transam_seams",
  "types_core",
  "types_error",
  "types_tuple",
+ "xact_seams",
 ]
 
 [[package]]
