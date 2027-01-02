@@ -7095,10 +7095,6 @@
     3840,
     16782
   ],
-  "crates/backend/utils/cache/plancache/src/give_back.rs": [
-    404,
-    1926
-  ],
   "crates/backend/utils/cache/plancache/src/tests.rs": [
     7744,
     40776
@@ -11598,6 +11594,10 @@
   "crates/gravity/exec/src/admit/reentry.rs": [
     7349,
     19656
+  ],
+  "crates/gravity/exec/src/admit/refused.rs": [
+    1861,
+    8999
   ],
   "crates/gravity/exec/src/admit/regen.rs": [
     1055,
