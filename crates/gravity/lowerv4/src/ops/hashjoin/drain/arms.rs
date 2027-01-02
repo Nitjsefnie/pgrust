@@ -175,7 +175,7 @@ fn arm_run<'g>(gx: &Gx<'g, '_>, u: &UnionRec<'_>) -> Option<ArmRun<'g>> {
     let ps = gx.pipelines();
     // a grouping-sets node's arms (`UnionRec::sets`) keep graph order: they are one Agg node's sets over one input, not
     // an Append's children, and the Append order below is not theirs
-    if u.sets {
+    if u.sets.is_some() {
         return None;
     }
     let n = u.starts.len().checked_sub(1)?;

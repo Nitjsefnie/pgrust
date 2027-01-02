@@ -125,7 +125,9 @@ pub(crate) fn settle_arms<'p>(g: &mut PipelineGraph<'p>, mut c: Open<'p>, arms: 
         // an inner union settles first and the slot is the lowest free at the first feed, as the child-by-child form chose
         let mut a = settle(g, a);
         let s = *slot.get_or_insert_with(|| feed_slot(g, &a, &c));
-        a.node_ops.push(NodeOps { node_id: c.node_id, first_op: a.ops.len() as u16, producer_top: true });
+        // as `push_union`: its rows are those past its filter
+        let own = a.node_ops.is_empty() && a.node_id == c.node_id;
+        a.node_ops.push(NodeOps { node_id: c.node_id, first_op: if own { 0 } else { a.ops.len() as u16 }, producer_top: true });
         a.push(Op::Append(AppendDesc::Feed { slot: s, ordered: order.is_known() }));
         let breaker = Breaker { kind: BreakerKind::Materialize, slot: s, bytes: 0, budget: Budget::Share, spill: Spill::Runs };
         breakers::declare_producers(g, a, breaker, ROW_LAYOUT, order);

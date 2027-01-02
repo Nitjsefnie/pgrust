@@ -58,6 +58,6 @@ pub struct UnionRec<'p> {
     pub pushed: core::ops::Range<u16>,
     /// The union is a grouping-sets node's arms (ops/agg/gsets.rs `map_sets`): each arm folds the node's one input, or
     /// its run, by its own set, where an Append's child is a plan of its own. lowerv4 keeps such a union in graph order
-    /// (ops/hashjoin/drain/arms.rs `arm_run`).
-    pub sets: bool,
+    /// (ops/hashjoin/drain/arms.rs `arm_run`). Its id.
+    pub sets: Option<i32>,
 }

@@ -541,7 +541,7 @@ fn sentinel<'p>(b: &mut Builder<'p, '_>, walk: Open<'p>, cols: &'p NodeList<'p>,
     arms.push(one);
     arms.push(walk);
     let u = b.graph.unions.len() as u32;
-    b.graph.unions.push(crate::ops::shared::append::UnionRec { arms, order: Order::NONE, prune: None, starts: ArenaVec::new_in(b.arena), pushed: 0..0, sets: false });
+    b.graph.unions.push(crate::ops::shared::append::UnionRec { arms, order: Order::NONE, prune: None, starts: ArenaVec::new_in(b.arena), pushed: 0..0, sets: None });
     let mut out = Open::new(b.arena, id, Source::Const, crate::ops::shared::union::BASE);
     out.union = Some(u);
     out.node_ops.push(own(0));

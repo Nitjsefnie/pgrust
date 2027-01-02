@@ -40,6 +40,9 @@ step cube_filter	{ SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WH
 step having		{ SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v % 2 = 0 GROUP BY GROUPING SETS ((1), (2)) HAVING count(*) > 3000'); }
 step subquery		{ SELECT gc_counts('SELECT a, b, count(*) FROM (SELECT v % 10 a, v % 3 b FROM gc_a WHERE v % 2 = 0 OFFSET 0) s WHERE a <> 4 GROUP BY GROUPING SETS ((1), (2), ())'); }
 step under_sort		{ SELECT gc_counts('SELECT t, k % 3, count(*) FROM gc_a JOIN gc_b USING (k) GROUP BY ROLLUP (1, 2) ORDER BY 3, 1, 2'); }
+step top_scan		{ SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE k % 2 = 0 GROUP BY GROUPING SETS ((1), (2)) ORDER BY 3, 1, 2 LIMIT 4'); }
+step top_having		{ SELECT gc_counts('SELECT v % 10, k % 3, count(*) FROM gc_a WHERE v % 2 = 0 GROUP BY CUBE (1, 2) HAVING count(*) > 3000 ORDER BY 3, 1, 2 LIMIT 2'); }
+step top_append		{ SELECT gc_counts('SELECT a % 10, a % 3, count(*) FROM (SELECT v a FROM gc_a UNION ALL SELECT k FROM gc_b) s WHERE a % 2 = 0 GROUP BY CUBE (1, 2) HAVING count(*) > 3000 ORDER BY 3, 1, 2 LIMIT 2'); }
 step bitmap
 {
  SET enable_seqscan = off; SET enable_indexscan = off;
@@ -52,4 +55,4 @@ step index
 }
 step index_only		{ SELECT gc_counts('SELECT v % 10, v % 3, count(*) FROM gc_a WHERE v < 2000 GROUP BY GROUPING SETS ((1), (2))'); }
 
-permutation rollup_join sets_join no_empty_join sets_scan cube_filter having subquery under_sort bitmap index index_only
+permutation rollup_join sets_join no_empty_join sets_scan cube_filter having subquery under_sort top_scan top_having top_append bitmap index index_only

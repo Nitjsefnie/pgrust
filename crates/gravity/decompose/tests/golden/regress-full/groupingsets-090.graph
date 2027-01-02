@@ -22,13 +22,13 @@ p2 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 Materialize)
   outs 1=w4:val
 p3 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 HashAgg)
   desc consumes=slot0@p2 owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n0@0
+  nodes n0@0^
   source breaker slot=0
   project (1=outer.1)
   outs 1=w4:val
 p4 node=0 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 PlainAgg)
   desc consumes=slot0@p2
-  nodes n0@0
+  nodes n0@0^
   source breaker slot=0
   project (1=outer.1)
   outs 1=w4:val

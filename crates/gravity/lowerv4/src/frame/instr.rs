@@ -194,7 +194,7 @@ impl Bounds {
         }
         // the node owning op 0: the last of the entries starting there (a bitmap heap scan after its index scans, which
         // own no op)
-        let src = entries.iter().take_while(|e| e.1 == 0).last().filter(|e| !e.2).map(|e| e.0);
+        let src = entries.iter().take_while(|e| e.1 == 0).last().map(|e| e.0);
         let mut b = Bounds { at: vec![Vec::new(); nops], end: Vec::new(), loops: Vec::new(), out: false, win: false, src, again: None }; // alloc: Program
         for (i, &(node, _, top)) in entries.iter().enumerate() {
             if (top && !hash) || own(node) || b.loops.contains(&node) {

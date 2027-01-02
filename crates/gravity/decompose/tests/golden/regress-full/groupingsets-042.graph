@@ -28,32 +28,32 @@ p1 node=2 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 Sort)
   outs 1=w4:val 2=w4:val 3=w4:val
 p2 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=0 HashAgg)
   desc consumes=slot1@p1 owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n1@0
+  nodes n1@0^
   source breaker slot=1
   project (1=outer.1, 2=outer.2, 3=outer.3)
   outs 1=w4:val 2=w4:val 3=w4:val
 p3 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=2 HashAgg)
   desc consumes=slot1@p1 owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n1@0
+  nodes n1@0^
   source breaker slot=1
   project (1=outer.1, 2=outer.2, 3=outer.3)
   outs 1=w4:val 2=w4:val 3=w4:val
 p4 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=3 PlainAgg)
   desc consumes=slot1@p1
-  nodes n1@0
+  nodes n1@0^
   source breaker slot=1
   project (1=outer.1, 2=outer.2, 3=outer.3)
   outs 1=w4:val 2=w4:val 3=w4:val
 p5 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Sort)
   desc consumes=slot1@p1
-  nodes n1@0
+  nodes n1@0^
   source breaker slot=1
   project (1=outer.1, 2=outer.2, 3=outer.3)
   sort keys=2+:I32 form=runs
   outs 1=w4:val 2=w4:val 3=w4:val
 p6 node=1 serial site=-1 reason=NoDrivingSite end=breaker(slot=1 HashAgg)
   desc consumes=slot4@p5 owner=none/0 words=dense_lo@1,dense_hi@2,bits@3,order@4/5
-  nodes n1@0
+  nodes n1@0^
   source breaker slot=4
   project (1=outer.1, 2=outer.2, 3=outer.3)
   project (1=outer.1, 2=outer.2, 3=outer.3)

@@ -278,7 +278,7 @@ fn map_append<'p>(b: &mut Builder<'p, '_>, a: &'p Append<'p>) -> Result<Open<'p>
     // the streamed union (V3-R1C): the children are held as arms; the open stands for the union's row until its
     // parent's end is pushed (`push_union`)
     let u = b.graph.unions.len() as u32;
-    b.graph.unions.push(UnionRec { arms: opens, order, prune, starts, pushed: 0..0, sets: false });
+    b.graph.unions.push(UnionRec { arms: opens, order, prune, starts, pushed: 0..0, sets: None });
     let mut out = Open::new(b.arena, id, Source::Const, BASE);
     out.union = Some(u);
     ops::filters(&mut out, &plan.qual);

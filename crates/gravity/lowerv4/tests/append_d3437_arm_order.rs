@@ -17,7 +17,7 @@ fn order_of(name: &str) -> (Vec<usize>, Vec<(Vec<usize>, std::ops::Range<usize>)
     let path = common::plans_dir().join(format!("{name}.plan"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     write_rig::declared(&text, |a, graph, facts| {
-        let unions = graph.unions.iter().filter(|u| !u.sets).map(|u| (u.starts.iter().map(|&s| s as usize).collect(), u.pushed.start as usize..u.pushed.end as usize)).collect();
+        let unions = graph.unions.iter().filter(|u| u.sets.is_none()).map(|u| (u.starts.iter().map(|&s| s as usize).collect(), u.pushed.start as usize..u.pushed.end as usize)).collect();
         (gravity_lowerv4::program_order(a.handle(), rig.mcx(), graph, facts, common::RigCatalog::get()), unions)
     })
     .unwrap_or_else(|| panic!("{name}: decompose declined"))

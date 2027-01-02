@@ -206,11 +206,9 @@ fn plan_bounds(gx: &Gx<'_, '_>, k: usize) {
     }
 }
 
-/// The grouping-sets node whose input graph pipeline `k` walks again: `k` is an own pipeline of a later arm of its union
-/// (decompose gsets.rs `map_sets`; `UnionRec::starts`).
+/// The grouping-sets node whose input graph pipeline `k`, a later arm's own, walks again.
 fn set_walk(gx: &Gx<'_, '_>, k: usize) -> Option<i32> {
-    let u = gx.graph.unions.iter().find(|u| u.sets && u.starts.get(1).zip(u.starts.last()).is_some_and(|(&lo, &hi)| (lo as usize..hi as usize).contains(&k)))?;
-    gx.pipelines().get(u.pushed.start as usize).map(|p| p.node_id)
+    gx.graph.unions.iter().filter(|u| u.starts.get(1).zip(u.starts.last()).is_some_and(|(&lo, &hi)| (lo as usize..hi as usize).contains(&k))).find_map(|u| u.sets)
 }
 
 /// Graph pipeline `k` builds the table a nest's catalog probe reads (decompose join.rs `map_catalog`: nest.catalog,

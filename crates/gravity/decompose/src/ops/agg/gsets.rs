@@ -1,5 +1,5 @@
 //! Grouping sets: the Agg node with a grouping-sets chain, one walk per set (split out of `ops/agg/mod.rs`, v5 agg A2).
-use super::*; mod states;
+use super::*; mod reread; mod states; use reread::reread;
 
 /// A grouping-sets aggregate as the planner's rewrite would plan it (ruling 2026-09-12: rewrites go through the planner;
 /// decision 70): one hashed (or plain) group per grouping set of the node and its chain, each over its own walk of the
@@ -148,7 +148,7 @@ pub(super) fn map_sets<'p>(b: &mut Builder<'p, '_>, a: &'p Agg<'p>) -> Result<Op
     }
     // the streamed union (map_append's form): the arms are held until the parent's end is pushed (`push_union`)
     let u = b.graph.unions.len() as u32;
-    b.graph.unions.push(crate::ops::shared::append::UnionRec { arms: opens, order: Order::NONE, prune: None, starts, pushed: 0..0, sets: true });
+    b.graph.unions.push(crate::ops::shared::append::UnionRec { arms: opens, order: Order::NONE, prune: None, starts, pushed: 0..0, sets: Some(id) });
     let mut out = Open::new(b.arena, id, Source::Const, crate::ops::shared::union::BASE);
     out.union = Some(u);
     b.graph.note(k);
@@ -443,15 +443,13 @@ impl<'p> Spool<'p> {
                 return Ok(lone);
             }
         }
-        let mut e = crate::ops::shared::breaker::emit(b, id, self.runs[p].expect("built above"));
-        crate::ops::project(&mut e, self.cols);
+        let e = reread(b, id, self.runs[p].expect("built above"), self.cols);
         Ok(e)
     }
 
     /// Phase `p`'s input rows: phase 0's run re-sorted by the chain node's Sort (nodeAgg's next-phase tuplesort).
     pub(super) fn resort(&mut self, b: &mut Builder<'p, '_>, p: usize, k: Kind, id: i32) -> Result<Open<'p>, Refusal> {
-        let mut src = crate::ops::shared::breaker::emit(b, id, self.runs[0].expect("phase 0 is built first"));
-        crate::ops::project(&mut src, self.bare);
+        let mut src = reread(b, id, self.runs[0].expect("phase 0 is built first"), self.bare);
         let Some(s) = self.nodes[p].plan.lefttree.and_then(|c| c.as_sort()).filter(|s| s.numCols > 0) else { return Ok(src) };
         let n = (s.numCols.max(0) as usize).min(s.sortColIdx.len()).min(s.sortOperators.len()).min(s.nullsFirst.len());
         let mut keys = ArenaVec::new_in(b.arena);
@@ -464,8 +462,7 @@ impl<'p> Spool<'p> {
         let layout = crate::ops::shared::sort::keys_layout(b.arena, keys.iter().map(|x| x.kind));
         src.push(Op::Sort(crate::ops::shared::sort::SortDesc { keys, presorted: 0, form: crate::ops::shared::sort::SortForm::Runs, tlist: self.bare }));
         let slot = crate::ops::shared::breaker::close(b, src, BreakerKind::Sort, layout, Budget::Share, Spill::Runs, k, id)?;
-        let mut e = crate::ops::shared::breaker::emit(b, id, slot);
-        crate::ops::project(&mut e, self.bare);
+        let e = reread(b, id, slot, self.bare);
         Ok(e)
     }
 

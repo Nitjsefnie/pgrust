@@ -30,28 +30,28 @@ p3 node=6 eligible rows=1000 end=breaker(slot=3 HashAgg)
   outs 1=w8:val 2=w8:val
 p4 node=4 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Materialize)
   desc consumes=slot0@p0
-  nodes n4@1^
+  nodes n4@0^
   source breaker slot=0
   project (1=$exec0, 2=outer.1, 3=outer.2, 4=agg2803*())
   feed slot=4
   outs 1=w4:val 2=w4:val 3=w4:val 4=w8:val
 p5 node=4 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Materialize)
   desc consumes=slot1@p1
-  nodes n4@1^
+  nodes n4@0^
   source breaker slot=1
   project (1=$exec0, 2=outer.1, 3=c23:null, 4=agg2803*())
   feed slot=4
   outs 1=w4:val 2=w4:val 3=w4:val 4=w8:val
 p6 node=4 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Materialize)
   desc consumes=slot2@p2
-  nodes n4@1^
+  nodes n4@0^
   source breaker slot=2
   project (1=$exec0, 2=c23:null, 3=c23:null, 4=agg2803*())
   feed slot=4
   outs 1=w4:val 2=w4:val 3=w4:val 4=w8:val
 p7 node=4 serial site=-1 reason=NoDrivingSite end=breaker(slot=4 Materialize)
   desc consumes=slot3@p3
-  nodes n4@1^
+  nodes n4@0^
   source breaker slot=3
   project (1=$exec0, 2=c23:null, 3=outer.2, 4=agg2803*())
   feed slot=4
