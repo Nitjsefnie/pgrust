@@ -6,8 +6,11 @@
 
 mod none;
 mod sites;
+mod writes;
 pub(super) use none::*;
 use sites::{both, walks_again};
+pub(super) use writes::counting_writes;
+use writes::written;
 
 use execmain_seams::TrigInstrReport;
 use gravity_driver::entry::record::PipeRun;
@@ -328,17 +331,6 @@ fn node_pipes(cells: &[(i32, u8)], id: i32) -> impl Iterator<Item = u16> + '_ {
     cells.windows(2).filter(move |w| w[0] == (id, 7) && w[1].1 == 8).map(|w| w[1].0 as u16)
 }
 
-/// In a plan of one ModifyTable, which shares its pipeline with the nodes below it: `Some(true)` for it and the nodes above
-/// it, which have the statement's WAL, `Some(false)` for those below. `None`: the node's pipelines tell.
-fn one_write(mcx: mcx::Mcx<'_>, pstmt: &PlannedStmt<'_>, id: i32) -> Option<bool> {
-    let write = gravity_decompose::explain::sole_write(pstmt)?;
-    let under = |of, id| gravity_decompose::explain::subtree(mcx, pstmt, of).contains(&id);
-    if under(id, write) {
-        return Some(true);
-    }
-    under(write, id).then_some(false)
-}
-
 /// A served EXPLAIN ANALYZE's node as PostgreSQL's Instrumentation: its rows and loops (`gravity_node`); its time off
 /// its pipelines' runs on the run's clock, inclusive of the pipelines that ran before; its buffers and WAL the
 /// leader's delta over every pipeline that counts a node at or under it (the root: the statement's whole delta when
@@ -372,9 +364,8 @@ fn served_instrument(qd: &QueryDesc, id: i32) -> Option<Instrumentation> {
     if root && s.bufusage != types_core::instrument::BufferUsage::default() {
         bufusage = s.bufusage;
     }
-    let walusage = match one_write(cx.mcx(), pstmt, id) {
-        Some(true) => s.walusage,
-        Some(false) => Default::default(),
+    let walusage = match written(cx.mcx(), qd, r, id) {
+        Some(w) => w,
         None if root && s.walusage != Default::default() => s.walusage,
         None => wal_usage(&buf),
     };

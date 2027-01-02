@@ -19,7 +19,10 @@ gravity_abi::host! {
             gravity_abi::program::WRITE_DELETE => "dml delete",
             _ => "dml write",
         });
-        guarded((*(*ctx).program.ptr()).env.ptr(), || write_in(ctx, op, site), |status| status)
+        guarded((*(*ctx).program.ptr()).env.ptr(), || match beside(ctx, site) {
+            Some(own) => watch::counted(own, || write_in(ctx, op, site)),
+            None => write_in(ctx, op, site),
+        }, |status| status)
     }
 }
 
@@ -32,6 +35,13 @@ unsafe fn sub_in(ctx: *mut Ctx, site: usize) -> i64 {
         Ok(p) => p as i64,
         Err(e) => fail(n, e),
     }
+}
+
+/// The write site of the writer beside the program's own that answers at `site`.
+/// # Safety — As `write`.
+#[inline(always)]
+unsafe fn beside(ctx: *mut Ctx, site: u64) -> Option<u32> {
+    inner_of(ctx).writers.iter().find(|(s, _)| owns(*s, site as usize)).map(|(s, _)| *s & !OWNS_NEXT)
 }
 
 /// # Safety — As `write`.

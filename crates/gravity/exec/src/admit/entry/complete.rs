@@ -50,7 +50,7 @@ pub fn run(qd: &mut QueryDesc, count: u64, dest: &mut DestReceiver<'_>) -> PgRes
         let token = (serve.report.is_some() || b.reporting()).then(|| b.entry.record_open_probed(&serve.a.program, probe));
         let sent = b.entry.sent.get_or_insert_default().clone();
         sent.set(0);
-        let ran = crate::runner::hand(depth, nested.as_ref(), || drive(mcx, &mut b.entry, &mut b.plan_scratch, &mut serve.a, None, snap, &kparams[..nk], &knulls[..nk], cid, cmd, dest, None, None, false));
+        let ran = super::instrument::counting_writes(serve, |serve| crate::runner::hand(depth, nested.as_ref(), || drive(mcx, &mut b.entry, &mut b.plan_scratch, &mut serve.a, None, snap, &kparams[..nk], &knulls[..nk], cid, cmd, dest, None, None, false)));
         serve.sent += sent.get();
         let runs = token.map(|t| b.entry.record_close(t));
         if let Some(b0) = b0 {

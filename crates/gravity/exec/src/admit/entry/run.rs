@@ -77,6 +77,7 @@ pub struct Serve {
     /// an EXPLAIN ANALYZE execution's fresh count; 0 for any other site), every one a row the scan's qual removes.
     pub site_skipped: Vec<u64>,
     pub instr: Vec<u64>, // the counter cells read at completion (`Program.instr`'s order)
+    pub writes: Vec<(u32, gravity_driver::entry::record::Bufs)>, // each write beside the program's own: its site, its counters
     /// M12 Row D (D1717): pgBufferUsage's and pgWalUsage's delta over this execution's runs (the lowering and compile are outside them).
     pub bufusage: types_core::instrument::BufferUsage,
     pub walusage: types_core::instrument::WalUsage,
@@ -204,7 +205,7 @@ impl Serve {
         let nw = crate::runner::key_words(&a);
         let hosted = a.program.owner.is_some() || a.registry.owner_of().is_some() || a.graph.as_ref().is_some_and(|g| g.arms.iter().any(|x| x.program.owner.is_some()) || g.inits.iter().any(|x| x.program.owner.is_some()));
         crate::runner::install_held_hooks();
-        Ok(Box::new(Serve { sent: 0, started: false, home: 0, key: None, completion: false, fill_rows: false, nested: None, producers: None, pulled: None, serial: None, limited: false, rechecked: 0, via: VIA, hosted, cmd: a.cmd, shape: a.shape, run: PullAdapter::new(natts, cap), a, kparams: vec![0; nw], knulls: vec![0; nw], keys_done: false, arm: 0, snap: core::ptr::null(), cid, tupdesc, ctx, es_processed: 0, rows: 0, entries: 0, done: false, elapsed_ns: 0, site_rows: Vec::new(), site_rels: Vec::new(), site_fetches: Vec::new(), site_skipped: Vec::new(), fetch_base, workers: 0, site_bitmap: Vec::new(), bitmap_base, bitmap_leaves: Vec::new(), leaf_base: Vec::new(), instr: Vec::new(), bufusage: Default::default(), walusage: Default::default(), report: None, ident: false, last_tid: None, fetched: i64::MIN, rearmed: false, named_cursor: false, fetch_portal: false, images: Vec::new(), held: Default::default(), inits: Default::default(), soft: false, pin: crate::admit::reentry::Pin::NONE })) // alloc: Exec
+        Ok(Box::new(Serve { sent: 0, started: false, home: 0, key: None, completion: false, fill_rows: false, nested: None, producers: None, pulled: None, serial: None, limited: false, rechecked: 0, via: VIA, hosted, cmd: a.cmd, shape: a.shape, run: PullAdapter::new(natts, cap), a, kparams: vec![0; nw], knulls: vec![0; nw], keys_done: false, arm: 0, snap: core::ptr::null(), cid, tupdesc, ctx, es_processed: 0, rows: 0, entries: 0, done: false, elapsed_ns: 0, site_rows: Vec::new(), site_rels: Vec::new(), site_fetches: Vec::new(), site_skipped: Vec::new(), fetch_base, workers: 0, site_bitmap: Vec::new(), bitmap_base, bitmap_leaves: Vec::new(), leaf_base: Vec::new(), instr: Vec::new(), writes: Vec::new(), bufusage: Default::default(), walusage: Default::default(), report: None, ident: false, last_tid: None, fetched: i64::MIN, rearmed: false, named_cursor: false, fetch_portal: false, images: Vec::new(), held: Default::default(), inits: Default::default(), soft: false, pin: crate::admit::reentry::Pin::NONE })) // alloc: Exec
     }
 
     /// D761: the relations the plan's ExecutorStart opens, held from the served ExecutorStart on (before any key
@@ -989,9 +990,8 @@ fn run_measured(serve: &mut Serve, (home, hosted): (usize, bool), count: u64, de
 /// (every level of a nested statement's stack path) holds none of the recording's frame.
 #[inline(never)]
 fn step_recorded(serve: &mut Serve, b: &mut crate::Backend, depth: usize, nested: Option<&Rc<core::cell::RefCell<crate::runner::NestedGrants>>>, runs: &mut Option<(Vec<gravity_driver::entry::record::PipeRun>, u64, Vec<u64>)>, run: &mut dyn FnMut(&mut Serve, &mut crate::Backend) -> PgResult<()>) -> PgResult<()> {
-    let probe = Some(super::instrument::buffer_probe as fn() -> gravity_driver::entry::record::Bufs);
-    let token = b.entry.record_open_probed(&serve.a.program, probe);
-    let r = crate::runner::hand(depth, nested, &mut || run(serve, b));
+    let token = b.entry.record_open_probed(&serve.a.program, Some(super::instrument::buffer_probe));
+    let r = super::instrument::counting_writes(serve, |serve| crate::runner::hand(depth, nested, &mut || run(serve, b)));
     *runs = Some(b.entry.record_close(token));
     r
 }

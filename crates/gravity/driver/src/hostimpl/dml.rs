@@ -53,4 +53,6 @@ macro_rules! writer_at {
 }
 
 mod raw;
+mod watch;
+pub use watch::Watch;
 pub use raw::{lock, trap_lock, trap_write, write};

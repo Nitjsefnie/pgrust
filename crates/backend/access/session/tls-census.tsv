@@ -1752,3 +1752,5 @@ gravity/kernels/src/ops/sort/raw/apart.rs	FAKE	non-session	test
 gravity/kernels/src/ops/sort/raw/runs/small_road_tests/behind.rs	GIVEN	non-session	test
 gravity/wire/tests/datarow.rs	REFUSE	non-session	test
 interfaces/pgclient/src/client_tests.rs	SEEN	non-session	test
+gravity/driver/src/hostimpl/dml/watch.rs	WATCH	non-session	an EXPLAIN ANALYZE's writes, counted while it runs
+gravity/driver/src/hostimpl/dml/watch.rs	NOW	non-session	a unit test's counter

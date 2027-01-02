@@ -1,6 +1,6 @@
 //! The plan facts Gravity's EXPLAIN ANALYZE reads at print time (exec admit/entry instrument.rs, docs/gravity/entry.md §4).
 mod write;
-pub use write::sole_write;
+pub use write::{writes, writes_pulled};
 use types_nodes::plannodes::{Append, BitmapAnd, BitmapHeapScan, BitmapIndexScan, BitmapOr, IndexOnlyScan, MergeAppend, PlannedStmt, SubqueryScan};
 use types_nodes::{Node, NodeTag};
 

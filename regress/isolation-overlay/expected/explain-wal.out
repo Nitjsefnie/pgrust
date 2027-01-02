@@ -1,6 +1,6 @@
 Parsed test spec with 1 sessions
 
-starting permutation: ins ret upd del mer sel
+starting permutation: ins ret upd del mer sel noidx two twoscans unread unread2 above
 step ins: select * from ew('insert into ew_t select g, g from generate_series(101, 150) g', true);
 ew                                                                  
 --------------------------------------------------------------------
@@ -65,4 +65,107 @@ Aggregate (actual rows=1.00 loops=1)
         Filter: (b < 0)                          
         Rows Removed by Filter: 135              
 (4 rows)
+
+step noidx: set enable_indexscan = off; set enable_bitmapscan = off;
+step two: select * from ew('with q as (delete from ew_t where a between 11 and 15 returning *) insert into ew_u select a, b from q where a > 13');
+ew                                                       
+---------------------------------------------------------
+Insert on ew_u (actual rows=0.00 loops=1)                
+  WAL: records=7                                         
+  CTE q                                                  
+    ->  Delete on ew_t (actual rows=5.00 loops=1)        
+          WAL: records=5                                 
+          ->  Seq Scan on ew_t (actual rows=5.00 loops=1)
+                Filter: ((a >= 11) AND (a <= 15))        
+                Rows Removed by Filter: 130              
+  ->  CTE Scan on q (actual rows=2.00 loops=1)           
+        Filter: (a > 13)                                 
+        Rows Removed by Filter: 3                        
+        Storage: Memory  Maximum Storage: 17kB           
+        WAL: records=5                                   
+(13 rows)
+
+step twoscans: select * from ew('with q as (insert into ew_u select g, g from generate_series(1, 7) g returning a), r as (delete from ew_t where a between 21 and 23 returning a) select count(*) from q, r');
+ew                                                                         
+---------------------------------------------------------------------------
+Aggregate (actual rows=1.00 loops=1)                                       
+  WAL: records=10                                                          
+  CTE q                                                                    
+    ->  Insert on ew_u (actual rows=7.00 loops=1)                          
+          WAL: records=7                                                   
+          ->  Function Scan on generate_series g (actual rows=7.00 loops=1)
+  CTE r                                                                    
+    ->  Delete on ew_t (actual rows=3.00 loops=1)                          
+          WAL: records=3                                                   
+          ->  Seq Scan on ew_t (actual rows=3.00 loops=1)                  
+                Filter: ((a >= 21) AND (a <= 23))                          
+                Rows Removed by Filter: 127                                
+  ->  Nested Loop (actual rows=21.00 loops=1)                              
+        WAL: records=10                                                    
+        ->  CTE Scan on r (actual rows=3.00 loops=1)                       
+              Storage: Memory  Maximum Storage: 17kB                       
+              WAL: records=3                                               
+        ->  CTE Scan on q (actual rows=7.00 loops=3)                       
+              Storage: Memory  Maximum Storage: 17kB                       
+              WAL: records=7                                               
+(20 rows)
+
+step unread: select * from ew('with q as (delete from ew_t where a between 31 and 34) insert into ew_u values (1, 1)');
+ew                                                       
+---------------------------------------------------------
+Insert on ew_u (actual rows=0.00 loops=1)                
+  WAL: records=1                                         
+  CTE q                                                  
+    ->  Delete on ew_t (actual rows=0.00 loops=1)        
+          WAL: records=4                                 
+          ->  Seq Scan on ew_t (actual rows=4.00 loops=1)
+                Filter: ((a >= 31) AND (a <= 34))        
+                Rows Removed by Filter: 123              
+  ->  Result (actual rows=1.00 loops=1)                  
+(9 rows)
+
+step unread2: select * from ew('with q as (delete from ew_t where a between 41 and 44), r as (insert into ew_u values (1, 1), (2, 2)) select 1');
+ew                                                                
+------------------------------------------------------------------
+Result (actual rows=1.00 loops=1)                                 
+  CTE q                                                           
+    ->  Delete on ew_t (actual rows=0.00 loops=1)                 
+          WAL: records=4                                          
+          ->  Seq Scan on ew_t (actual rows=4.00 loops=1)         
+                Filter: ((a >= 41) AND (a <= 44))                 
+                Rows Removed by Filter: 119                       
+  CTE r                                                           
+    ->  Insert on ew_u (actual rows=0.00 loops=1)                 
+          WAL: records=2                                          
+          ->  Values Scan on "*VALUES*" (actual rows=2.00 loops=1)
+(11 rows)
+
+step above: select * from ew('with q as (update ew_t set b = 0 where a between 51 and 53 returning a), r as (insert into ew_u select a, 1 from q returning a) select * from (select a from r order by a limit 10) s where a > 0');
+ew                                                        
+----------------------------------------------------------
+Subquery Scan on s (actual rows=3.00 loops=1)             
+  Filter: (s.a > 0)                                       
+  WAL: records=6                                          
+  CTE q                                                   
+    ->  Update on ew_t (actual rows=3.00 loops=1)         
+          WAL: records=3                                  
+          ->  Seq Scan on ew_t (actual rows=3.00 loops=1) 
+                Filter: ((a >= 51) AND (a <= 53))         
+                Rows Removed by Filter: 116               
+  CTE r                                                   
+    ->  Insert on ew_u (actual rows=3.00 loops=1)         
+          WAL: records=6                                  
+          ->  CTE Scan on q (actual rows=3.00 loops=1)    
+                Storage: Memory  Maximum Storage: 17kB    
+                WAL: records=3                            
+  ->  Limit (actual rows=3.00 loops=1)                    
+        WAL: records=6                                    
+        ->  Sort (actual rows=3.00 loops=1)               
+              Sort Key: r.a                               
+              Sort Method: quicksort  Memory: 25kB        
+              WAL: records=6                              
+              ->  CTE Scan on r (actual rows=3.00 loops=1)
+                    Storage: Memory  Maximum Storage: 17kB
+                    WAL: records=6                        
+(24 rows)
 
