@@ -213,7 +213,9 @@ fn select_neighbors_mem(
                 .partial_cmp(&w[a].distance)
                 // NaN (an overflowed distance) after every number: std's sort panics on an order that is not total
                 .unwrap_or_else(|| w[b].distance.is_nan().cmp(&w[a].distance.is_nan()))
-                .then_with(|| w[b].element.cmp(&w[a].element))
+                // C compares addresses, which follow the allocator. The newest of equal vectors stays linked: it is the
+                // one with room for a duplicate, and an index of the oldest ones takes three times the pages
+                .then_with(|| w[a].element.cmp(&w[b].element))
         });
         let neww: Vec<MemCandidate> = order.iter().map(|&i| mem_candidate_clone(&w[i])).collect();
         let newn: Vec<bool> = order.iter().map(|&i| w_is_new[i]).collect();
