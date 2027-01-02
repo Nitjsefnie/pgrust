@@ -64,6 +64,10 @@ and the licenses for that code, are listed in [`NOTICE`](NOTICE).
   Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs."
   IEEE TPAMI 42(4), 2020. The vector index, via pgvector
   (`crates/contrib/pgvector_hnsw`).
+- **k-means.** David Arthur, Sergei Vassilvitskii. "k-means++: The Advantages of
+  Careful Seeding." SODA 2007; Charles Elkan. "Using the Triangle Inequality to
+  Accelerate k-Means." ICML 2003. The lists of an ivfflat index, via pgvector
+  (`crates/contrib/pgvector_ivfflat_build`).
 - **Dremel.** Sergey Melnik et al. "Dremel: Interactive Analysis of Web-Scale
   Datasets." PVLDB 3(1), 2010. Nested-column record assembly in the Parquet
   reader (`crates/backend/commands/copy/src/fromparquet.rs`).
