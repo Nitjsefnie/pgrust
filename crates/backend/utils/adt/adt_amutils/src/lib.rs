@@ -228,7 +228,8 @@ fn am_flags(amoid: Oid) -> Option<&'static AmFlags> {
         SPGIST_AM_OID => Some(&SPGIST),
         BRIN_AM_OID => Some(&BRIN),
         other => match extension_am_handler(other).as_deref() {
-            Some(b"hnswhandler") => Some(&HNSW),
+            // Ivfflat's handler answers each of these as hnsw's does.
+            Some(b"hnswhandler" | b"ivfflathandler") => Some(&HNSW),
             Some(b"blhandler") => Some(&BLOOM),
             _ => None,
         },
@@ -589,7 +590,11 @@ pub fn fc_pg_indexam_progress_phasename(
         BTREE_AM_OID => bt_phasename(phasenum),
         GIN_AM_OID => gin_phasename(phasenum),
         _ => match am_flags(amoid) {
-            Some(_) => None,
+            Some(_) => match extension_am_handler(amoid).as_deref() {
+                Some(b"hnswhandler") => hnsw_phasename(phasenum),
+                Some(b"ivfflathandler") => ivfflat_phasename(phasenum),
+                _ => None,
+            },
             None if is_index_am(amoid)? => {
                 // unported: out-of-core index AM build-phase-name lane.
                 return Err(Box::new(
@@ -633,6 +638,26 @@ fn gin_phasename(phasenum: i64) -> Option<&'static str> {
         4 => Some("merging tuples (workers)"),
         5 => Some("sorting tuples"),
         6 => Some("merging tuples"),
+        _ => None,
+    }
+}
+
+// hnswbuildphasename (pgvector hnsw.c).
+fn hnsw_phasename(phasenum: i64) -> Option<&'static str> {
+    match phasenum {
+        1 => Some("initializing"),
+        2 => Some("loading tuples"),
+        _ => None,
+    }
+}
+
+// ivfflatbuildphasename (pgvector ivfflat.c).
+fn ivfflat_phasename(phasenum: i64) -> Option<&'static str> {
+    match phasenum {
+        1 => Some("initializing"),
+        2 => Some("performing k-means"),
+        3 => Some("assigning tuples"),
+        4 => Some("loading tuples"),
         _ => None,
     }
 }

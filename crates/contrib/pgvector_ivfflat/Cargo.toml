@@ -1,0 +1,38 @@
+[package]
+name = "pgvector_ivfflat"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pgvector_ivfflat"
+path = "src/lib.rs"
+
+[dependencies]
+mcx = { workspace = true }
+datum = { workspace = true }
+types_core = { workspace = true }
+types_error = { workspace = true }
+types_fmgr = { workspace = true }
+types_tuple = { workspace = true }
+types_rel = { workspace = true }
+types_storage = { workspace = true }
+types_relscan = { workspace = true }
+types_scan = { workspace = true }
+types_nbtree = { workspace = true }
+types_hnsw = { workspace = true }
+types_snapshot = { workspace = true }
+bufmgr = { workspace = true }
+bufmgr_seams = { workspace = true }
+generic_xlog = { workspace = true }
+lmgr = { workspace = true }
+init_small = { workspace = true }
+guc_tables = { workspace = true }
+postgres_seams = { workspace = true }
+vacuum_seams = { workspace = true }
+xact = { workspace = true }
+pgvector = { workspace = true }
+pgvector_hnsw = { workspace = true }
+nbtree = { workspace = true }
+tupdesc = { workspace = true }
+tuplesort = { workspace = true }

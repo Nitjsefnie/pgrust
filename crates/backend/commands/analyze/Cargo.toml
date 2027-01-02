@@ -25,6 +25,7 @@ types_tuple = { workspace = true }
 types_fmgr = { workspace = true }
 fmgr_seams = { workspace = true }
 pg_prng = { workspace = true }
+sampling = { workspace = true }
 table = { workspace = true }
 tableam = { workspace = true }
 catalog_indexing = { workspace = true }

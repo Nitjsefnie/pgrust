@@ -2173,6 +2173,7 @@ pub fn amcostestimate(
         types_relscan::IndexAmKind::Spgist => spgcostestimate(run, path_id, loop_count),
         types_relscan::IndexAmKind::Brin => brincostestimate(run, path_id, loop_count),
         types_relscan::IndexAmKind::Hnsw => hnswcostestimate(run, path_id, loop_count),
+        types_relscan::IndexAmKind::Ivfflat => ivfflatcostestimate(run, path_id, loop_count),
         types_relscan::IndexAmKind::Bloom => blcostestimate(run, path_id, loop_count),
         #[allow(unreachable_patterns)]
         other => panic!("amcostestimate (selfuncs.c): {other:?}; M2 index-AM lane"),
@@ -2293,6 +2294,71 @@ fn hnswcostestimate(
     if startup_pages > rel_pages && ratio < 0.5 {
         costs.index_startup_cost -= startup_pages * (spc_random_page_cost - spc_seq_page_cost);
         costs.index_startup_cost -= (startup_pages - rel_pages) * spc_seq_page_cost;
+    }
+
+    Ok(AmCostEstimate {
+        index_startup_cost: costs.index_startup_cost,
+        index_total_cost: costs.index_total_cost,
+        index_selectivity: costs.index_selectivity,
+        index_correlation: costs.index_correlation,
+        index_pages: costs.num_index_pages,
+    })
+}
+
+// ivfflatcostestimate (pgvector ivfflat.c).
+#[inline(never)]
+fn ivfflatcostestimate(
+    run: &mut PlannerRun<'_>,
+    path_id: types_pathnodes::PathId,
+    loop_count: f64,
+) -> PgResult<AmCostEstimate> {
+    let (has_orderbys, indexoid, reltablespace, rel_pages) = {
+        let PathNode::IndexPath(ip) = run.root.path(path_id) else {
+            panic!("ivfflatcostestimate: not an IndexPath")
+        };
+        let index = ip.indexinfo.as_ref().expect("indexinfo set");
+        let rel_pages = index.rel.as_ref().map_or(0.0, |r| run.root.rel(*r).pages as f64);
+        (!ip.indexorderbys.is_empty(), index.indexoid, index.reltablespace, rel_pages)
+    };
+    if !has_orderbys {
+        // Never without an order, as hnsw.
+        run.root.path_mut(path_id).base_mut().disabled_nodes = 2;
+        return Ok(AmCostEstimate {
+            index_startup_cost: f64::INFINITY,
+            index_total_cost: f64::INFINITY,
+            index_selectivity: 0.0,
+            index_correlation: 0.0,
+            index_pages: 0.0,
+        });
+    }
+
+    let mut costs = GenericCosts {
+        num_index_tuples: 0.0,
+        num_sa_scans: 1.0,
+        index_startup_cost: 0.0,
+        index_total_cost: 0.0,
+        index_selectivity: 0.0,
+        index_correlation: 0.0,
+        num_index_pages: 0.0,
+    };
+    genericcostestimate(run, path_id, loop_count, &mut costs)?;
+
+    let lists = {
+        let index = indexam::index_open(run.mcx, indexoid, types_rel::NoLock)?;
+        pgvector_ivfflat::page::read_meta(&index)?.lists as f64
+    };
+    // The share of the lists that a scan visits.
+    let ratio = (guc_tables::vars::ivfflat_probes.read() as f64 / lists).min(1.0);
+    let (random_page_cost, seq_page_cost) = crate::costsize::get_tablespace_page_costs(run.mcx, reltablespace)?;
+    let sequential = 0.5;
+    let dearer = random_page_cost - seq_page_cost;
+    costs.index_total_cost -= sequential * costs.num_index_pages * dearer;
+    costs.index_startup_cost = costs.index_total_cost * ratio;
+    // A sequential scan's cost leaves out the TOAST table: what the index has more than the table does not count.
+    let startup_pages = costs.num_index_pages * ratio;
+    if startup_pages > rel_pages && ratio < 0.5 {
+        costs.index_startup_cost -= (1.0 - sequential) * startup_pages * dearer;
+        costs.index_startup_cost -= (startup_pages - rel_pages) * seq_page_cost;
     }
 
     Ok(AmCostEstimate {

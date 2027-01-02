@@ -2,6 +2,8 @@
 //! bump arena (u32 element handles mirror C's graphCtx pointer sharing), flush
 //! to disk at maintenance_work_mem, then per-tuple on-disk inserts.
 
+use backend_progress::pgstat_progress_update_param;
+use backend_progress::progress::{PROGRESS_CREATEIDX_SUBPHASE, PROGRESS_CREATEIDX_TUPLES_DONE};
 use bufmgr::{LockBuffer, MarkBufferDirty, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE};
 use datum::Datum;
 use execindexing::IndexInfo;
@@ -15,6 +17,8 @@ use types_hnsw::*;
 use types_rel::Relation;
 use types_storage::bufpage::PageMut;
 use types_tuple::itemptr::ItemPointerData;
+
+const PROGRESS_HNSW_PHASE_LOAD: i64 = 2;
 
 pub struct IndexBuildResult {
     pub heap_tuples: f64,
@@ -948,6 +952,7 @@ fn build_index<'mcx>(
     let mut bs = init_build_state(heap, index, fork_num, gmcx)?;
 
     if let (Some(heap), Some(index_info)) = (bs.heap, index_info) {
+        pgstat_progress_update_param(PROGRESS_CREATEIDX_SUBPHASE, PROGRESS_HNSW_PHASE_LOAD);
         let mut inner_err: Option<Box<PgError>> = None;
         // BuildState is threaded via raw pointer: the callback is FnMut and
         // borrows would alias bs.
@@ -965,6 +970,7 @@ fn build_index<'mcx>(
                 match insert_tuple(bs, values, isnull, tid) {
                     Ok(true) => {
                         bs.graph.indtuples += 1.0;
+                        pgstat_progress_update_param(PROGRESS_CREATEIDX_TUPLES_DONE, bs.graph.indtuples as i64);
                         Ok(())
                     }
                     Ok(false) => Ok(()),

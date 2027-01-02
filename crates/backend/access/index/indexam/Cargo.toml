@@ -33,6 +33,7 @@ indexam_seams = { workspace = true }
 types_relscan = { workspace = true }
 spgist = { workspace = true }
 pgvector_hnsw = { workspace = true }
+pgvector_ivfflat = { workspace = true }
 gist = { workspace = true }
 nbtree = { workspace = true }
 hash = { workspace = true }

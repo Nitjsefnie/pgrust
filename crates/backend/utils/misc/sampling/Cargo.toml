@@ -1,0 +1,9 @@
+[package]
+name = "sampling"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pg_prng = { workspace = true }
+types_core = { workspace = true }

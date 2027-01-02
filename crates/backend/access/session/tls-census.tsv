@@ -1283,6 +1283,9 @@ contrib/pgvector_hnsw/src/lib.rs	EF_SEARCH	non-session
 contrib/pgvector_hnsw/src/lib.rs	ITERATIVE_SCAN	non-session
 contrib/pgvector_hnsw/src/lib.rs	MAX_SCAN_TUPLES	non-session
 contrib/pgvector_hnsw/src/lib.rs	SCAN_MEM_MULTIPLIER	non-session
+contrib/pgvector_ivfflat/src/lib.rs	ITERATIVE_SCAN	non-session
+contrib/pgvector_ivfflat/src/lib.rs	MAX_PROBES	non-session
+contrib/pgvector_ivfflat/src/lib.rs	PROBES	non-session
 contrib/postgres_fdw/src/connection.rs	CALLBACKS_REGISTERED	non-session
 contrib/postgres_fdw/src/connection.rs	CONNECTIONS	non-session
 contrib/postgres_fdw/src/connection.rs	CURSOR_NUMBER	non-session

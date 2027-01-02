@@ -104,6 +104,7 @@ members = [
     "crates/backend/utils/error/elog_seams",
     "crates/backend/utils/misc/guc_tables",
     "crates/backend/utils/misc/rls",
+    "crates/backend/utils/misc/sampling",
     "crates/backend/utils/misc/rls_seams",
     "crates/backend/utils/mb/mbutils_seams",
     "crates/backend/utils/mb/mbutils",
@@ -757,6 +758,8 @@ members = [
     "crates/contrib/bloom_build",
     "crates/_support/types/types_bloom",
     "crates/contrib/pgvector_hnsw_build",
+    "crates/contrib/pgvector_ivfflat",
+    "crates/contrib/pgvector_ivfflat_build",
     "crates/_support/types/types_hnsw",
     "crates/contrib/hstore",
     "crates/contrib/pg_trgm",
@@ -1586,6 +1589,8 @@ pgtz_seams = { path = "crates/backend/timezone/pgtz_seams" }
 pgvector = { path = "crates/contrib/pgvector" }
 pgvector_hnsw = { path = "crates/contrib/pgvector_hnsw" }
 pgvector_hnsw_build = { path = "crates/contrib/pgvector_hnsw_build" }
+pgvector_ivfflat = { path = "crates/contrib/pgvector_ivfflat" }
+pgvector_ivfflat_build = { path = "crates/contrib/pgvector_ivfflat_build" }
 plancache = { path = "crates/backend/utils/cache/plancache" }
 plancache_portal_seams = { path = "crates/backend/utils/cache/plancache_portal_seams" }
 planner = { path = "crates/backend/optimizer/plan/planner" }
@@ -1685,6 +1690,7 @@ runtime = { path = "crates/backend/executor/runtime" }
 ryu = { path = "crates/common/ryu" }
 s_lock = { path = "crates/backend/storage/lmgr/s_lock" }
 s_lock_seams = { path = "crates/backend/storage/lmgr/s_lock_seams" }
+sampling = { path = "crates/backend/utils/misc/sampling" }
 saslprep = { path = "crates/common/saslprep" }
 scalar_seams = { path = "crates/backend/utils/adt/scalar_seams" }
 scan_fgram = { path = "crates/backend/parser/scan_fgram" }

@@ -38,6 +38,7 @@ pub enum IndexAmKind {
     Spgist,
     Brin,
     Hnsw,
+    Ivfflat,
     Bloom,
     #[cfg(feature = "mock")]
     Mock,
@@ -66,7 +67,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => true,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => true,
@@ -81,7 +82,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => true,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -97,7 +98,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -114,7 +115,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => true,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -129,7 +130,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => true,
@@ -144,7 +145,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -159,7 +160,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => 0,
             IndexAmKind::Spgist => 0,
             IndexAmKind::Brin => 0,
-            IndexAmKind::Hnsw => 0,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => 0,
             IndexAmKind::Bloom => 1,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => 5,
@@ -175,6 +176,7 @@ impl IndexAmKind {
             IndexAmKind::Spgist => 7,
             IndexAmKind::Brin => 15,
             IndexAmKind::Hnsw => 3,
+            IndexAmKind::Ivfflat => 5,
             IndexAmKind::Bloom => 2,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => 6,
@@ -189,7 +191,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => 10,
             IndexAmKind::Spgist => 7,
             IndexAmKind::Brin => 5,
-            IndexAmKind::Hnsw => 0,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => 0,
             IndexAmKind::Bloom => 2,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => 5,
@@ -204,7 +206,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => true,
             IndexAmKind::Spgist => true,
             IndexAmKind::Brin => true,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -219,7 +221,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => true,
@@ -234,7 +236,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -249,7 +251,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => true,
             IndexAmKind::Spgist => true,
             IndexAmKind::Brin => false,
-            IndexAmKind::Hnsw => true,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => true,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -264,7 +266,7 @@ impl IndexAmKind {
             IndexAmKind::Gist => false,
             IndexAmKind::Spgist => false,
             IndexAmKind::Brin => true,
-            IndexAmKind::Hnsw => false,
+            IndexAmKind::Hnsw | IndexAmKind::Ivfflat => false,
             IndexAmKind::Bloom => false,
             #[cfg(feature = "mock")]
             IndexAmKind::Mock => false,
@@ -350,7 +352,7 @@ fn registered_index_am(relam: Oid) -> IndexAmKind {
 #[cold]
 #[inline(never)]
 fn unported_index_am(relam: Oid) -> ! {
-    panic!("unported: index AM {relam} (IndexAmKind covers btree+hash+gin+gist+spgist+brin+hnsw+bloom)")
+    panic!("unported: index AM {relam} (IndexAmKind covers btree+hash+gin+gist+spgist+brin+hnsw+ivfflat+bloom)")
 }
 
 pub enum IndexScanOpaque<'mcx> {
@@ -361,6 +363,8 @@ pub enum IndexScanOpaque<'mcx> {
     Spgist(PgBox<'mcx, ::types_spgist::state::SpGistScanOpaqueData<'mcx>>),
     Brin(PgBox<'mcx, ::types_brin::BrinOpaque<'mcx>>),
     Hnsw(PgBox<'mcx, ::types_hnsw::HnswScanOpaqueData<'mcx>>),
+    /// The scan's state belongs to pgvector_ivfflat alone.
+    Ivfflat(Box<dyn core::any::Any>),
     Bloom(PgBox<'mcx, ::types_bloom::BloomScanOpaqueData>),
     #[cfg(feature = "mock")]
     Mock(MockOpaque),
@@ -377,6 +381,7 @@ impl IndexScanOpaque<'_> {
             IndexScanOpaque::Spgist(_) => IndexAmKind::Spgist,
             IndexScanOpaque::Brin(_) => IndexAmKind::Brin,
             IndexScanOpaque::Hnsw(_) => IndexAmKind::Hnsw,
+            IndexScanOpaque::Ivfflat(_) => IndexAmKind::Ivfflat,
             IndexScanOpaque::Bloom(_) => IndexAmKind::Bloom,
             #[cfg(feature = "mock")]
             IndexScanOpaque::Mock(_) => IndexAmKind::Mock,

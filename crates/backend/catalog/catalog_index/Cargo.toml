@@ -41,6 +41,7 @@ mcx = { workspace = true }
 miscinit_seams = { workspace = true }
 spgist_build = { workspace = true }
 pgvector_hnsw_build = { workspace = true }
+pgvector_ivfflat_build = { workspace = true }
 brin_build = { workspace = true }
 gistbuild = { workspace = true }
 nbtsort = { workspace = true }

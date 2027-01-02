@@ -158,7 +158,8 @@ pub fn get_relation_info<'mcx>(
             let am_is_gist = am_kind == types_relscan::IndexAmKind::Gist;
             let am_is_brin = am_kind == types_relscan::IndexAmKind::Brin;
             let am_is_spgist = am_kind == types_relscan::IndexAmKind::Spgist;
-            let am_is_hnsw = am_kind == types_relscan::IndexAmKind::Hnsw;
+            let am_is_pgvector =
+                matches!(am_kind, types_relscan::IndexAmKind::Hnsw | types_relscan::IndexAmKind::Ivfflat);
             let am_is_bloom = am_kind == types_relscan::IndexAmKind::Bloom;
             let ncolumns = ind.indnatts as i32;
             let nkeycolumns = ind.indnkeyatts as i32;
@@ -217,19 +218,19 @@ pub fn get_relation_info<'mcx>(
             // Per-AM IndexAmRoutine flags (bt/hash/gin/gist/brin handlers);
             // a partitioned index has no AM (C NULLifies these fields).
             if !is_partitioned_index {
-                info.amcanorderbyop = am_is_gist || am_is_spgist || am_is_hnsw;
+                info.amcanorderbyop = am_is_gist || am_is_spgist || am_is_pgvector;
                 info.amoptionalkey = am_is_btree
                     || am_is_gin
                     || am_is_gist
                     || am_is_spgist
                     || am_is_brin
-                    || am_is_hnsw
+                    || am_is_pgvector
                     || am_is_bloom;
                 info.amsearcharray = am_is_btree;
                 info.amsearchnulls = am_is_btree || am_is_gist || am_is_spgist || am_is_brin;
                 info.amcanparallel = am_is_btree;
                 info.amhasgettuple = !am_is_gin && !am_is_brin && !am_is_bloom;
-                info.amhasgetbitmap = !am_is_hnsw;
+                info.amhasgetbitmap = !am_is_pgvector;
                 info.amcanmarkpos = am_is_btree;
 
                 // amcanorder arm: a non-ordering AM leaves the sort vectors

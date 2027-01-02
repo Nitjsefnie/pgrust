@@ -16,6 +16,7 @@ types_gist = { workspace = true }
 gin_vocab = { workspace = true }
 syscache_seams = { workspace = true }
 pgvector_hnsw = { workspace = true }
+pgvector_ivfflat = { workspace = true }
 nbt_validate = { workspace = true }
 hash_validate = { workspace = true }
 spgist_validate = { workspace = true }

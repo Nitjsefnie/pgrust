@@ -30,7 +30,7 @@ use ::types_nodes::parsenodes::DefElem;
 use ::types_nodes::NodeList;
 use ::types_rel::{
     AutoVacOpts, BTOptions, BrinOptions, GinOptions, GistOptBufferingMode, GistOptions,
-    HashOptions, HnswOptions, RdOptions, SpGistOptions, StdRdOptIndexCleanup, StdRdOptions,
+    HashOptions, HnswOptions, IvfflatOptions, RdOptions, SpGistOptions, StdRdOptIndexCleanup, StdRdOptions,
     ViewOptCheckOption,
     ViewOptions, LOCKMODE, RELKIND_INDEX, RELKIND_MATVIEW, RELKIND_PARTITIONED_INDEX,
     RELKIND_PARTITIONED_TABLE, RELKIND_RELATION, RELKIND_TOASTVALUE, RELKIND_VIEW,
@@ -56,6 +56,8 @@ pub const RELOPT_KIND_PARTITIONED: relopt_kind = 1 << 11;
 pub const RELOPT_KIND_HNSW: relopt_kind = 1 << 12;
 // contrib/bloom: C add_reloption_kind() in _PG_init; static here.
 pub const RELOPT_KIND_BLOOM: relopt_kind = 1 << 13;
+// pgvector ivfflat: as hnsw.
+pub const RELOPT_KIND_IVFFLAT: relopt_kind = 1 << 14;
 
 pub const HEAP_RELOPT_NAMESPACES: &[&str] = &["toast"];
 
@@ -177,6 +179,7 @@ static RELOPTS: &[OptDef] = &[
     ),
     i("m", RELOPT_KIND_HNSW, AEL, 16, 2, 100),
     i("ef_construction", RELOPT_KIND_HNSW, AEL, 64, 4, 1000),
+    i("lists", RELOPT_KIND_IVFFLAT, AEL, 100, 1, 32768),
     // contrib/bloom _PG_init: "length" in bits, then col1..col32 bits-per-key.
     i("length", RELOPT_KIND_BLOOM, AEL, 80, 1, 4096),
     i("col1", RELOPT_KIND_BLOOM, AEL, 2, 1, 4095),
@@ -1326,6 +1329,7 @@ pub fn index_reloptions<'mcx>(
         BRIN_AM_OID => brinoptions(mcx, options, validate),
         other => match missing_am::extension_am_handler_symbol(other).as_deref() {
             Some("hnswhandler") => hnswoptions(mcx, options, validate),
+            Some("ivfflathandler") => ivfflatoptions(mcx, options, validate),
             Some("blhandler") => bloomoptions(mcx, options, validate),
             _ => missing_am::amoptions(other, validate),
         },
@@ -1545,6 +1549,12 @@ fn hnswoptions<'mcx>(
         }
     }
     Ok(Some(RdOptions::Hnsw(out)))
+}
+
+// ivfflatoptions (pgvector ivfflat.c): "lists" is the one there is.
+fn ivfflatoptions(mcx: Mcx<'_>, options: Option<&[u8]>, validate: bool) -> PgResult<Option<RdOptions>> {
+    let values = parseRelOptions(mcx, options, validate, RELOPT_KIND_IVFFLAT)?;
+    Ok(values.first().map(|lists| RdOptions::Ivfflat(IvfflatOptions { lists: lists.int_val() })))
 }
 
 // bloptions (contrib/bloom blutils.c): parse, then convert the signature

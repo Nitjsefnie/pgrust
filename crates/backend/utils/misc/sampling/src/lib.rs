@@ -1,3 +1,5 @@
+//! sampling.c: the block and reservoir samplers of ANALYZE, ivfflat's build and the foreign tables.
+
 use pg_prng::PgPrng;
 use types_core::BlockNumber;
 

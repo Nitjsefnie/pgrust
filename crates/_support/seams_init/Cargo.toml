@@ -314,6 +314,7 @@ passwordcheck = { workspace = true }
 test_oat_hooks = { workspace = true }
 pgvector = { workspace = true }
 pgvector_hnsw = { workspace = true }
+pgvector_ivfflat = { workspace = true }
 bloom = { workspace = true }
 hstore = { workspace = true }
 adt_expandedrecord = { workspace = true }

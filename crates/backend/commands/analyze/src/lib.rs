@@ -7,7 +7,7 @@ mod jsonb_typanalyze;
 mod scalar_sort;
 mod range_typanalyze;
 mod ts_typanalyze;
-pub mod sampling;
+pub use sampling;
 
 use backend_progress::progress::*;
 use backend_progress::{

@@ -83,6 +83,7 @@ guc = { workspace = true }
 types_guc = { workspace = true }
 gravity_entry_seams = { workspace = true }
 pgvector_hnsw = { workspace = true }
+pgvector_ivfflat = { workspace = true }
 init_small = { workspace = true }
 pgsync = { workspace = true }
 tidbitmap = { workspace = true }

@@ -19,6 +19,7 @@ types_rel = { workspace = true }
 types_storage = { workspace = true }
 types_hnsw = { workspace = true }
 types_nodes = { workspace = true }
+backend_progress = { workspace = true }
 bufmgr = { workspace = true }
 bufmgr_seams = { workspace = true }
 xloginsert = { workspace = true }
