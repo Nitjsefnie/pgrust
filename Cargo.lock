@@ -8457,6 +8457,7 @@ dependencies = [
  "lmgr_seams",
  "lock_seams",
  "lsyscache",
+ "lwlock",
  "matview_seams",
  "mbutils",
  "mcx",

@@ -1,6 +1,7 @@
 //! A claim's standing owner at the claim's end: parked, and after a failed claim emptied first.
 use std::cell::Cell;
 
+use init_small::globals;
 use types_error::PgResult;
 use types_resowner::ResourceOwner;
 
@@ -10,7 +11,8 @@ thread_local! {
     static FAILED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The running claim ends by an error: what it still holds (the pages of a combined read) goes back at its end.
+/// The running claim ends by an error: what it still holds (locks on pages, the pages of a combined read) goes back at
+/// its end.
 pub fn claim_failed() {
     FAILED.with(|f| f.set(true));
 }
@@ -30,20 +32,35 @@ impl ClaimState for StandingOwner {
     type Armed = Restore;
     fn capture() {}
     fn arm(_: &()) -> PgResult<Restore> {
-        Ok(Restore(DISPLACED.with(Cell::take)))
+        Ok(Restore(
+            DISPLACED.with(Cell::take),
+            (
+                globals::InterruptHoldoffCount(),
+                globals::QueryCancelHoldoffCount(),
+            ),
+        ))
     }
 }
 
 /// D3401: puts back the owner `arm_once` displaced for a claim; a nested claim displaced none.
-pub(super) struct Restore(Option<ResourceOwner>);
+/// With it the interrupt holdoffs of the claim's start.
+pub(super) struct Restore(Option<ResourceOwner>, (u32, u32));
 
 impl Drop for Restore {
     fn drop(&mut self) {
         if let Some(prev) = self.0 {
             if FAILED.with(Cell::take) {
-                if let Err(e) = resowner::ReleaseStandingResources() {
-                    elog::emit_error_report_for(&types_error::PgError::warning(e.message()));
+                // as C's abort does: the locks before the pages they lie on, and no interrupt held off any more
+                for released in [
+                    lwlock::LWLockReleaseAll(),
+                    resowner::ReleaseStandingResources(),
+                ] {
+                    if let Err(e) = released {
+                        elog::emit_error_report_for(&types_error::PgError::warning(e.message()));
+                    }
                 }
+                globals::SetInterruptHoldoffCount(self.1 .0);
+                globals::SetQueryCancelHoldoffCount(self.1 .1);
             }
             resowner::SetCurrentResourceOwner(prev);
         }
@@ -93,6 +110,34 @@ mod tests {
             assert_eq!((released(), resowner::ResourceOwnerStateIssue()), (2, None));
             claim(&|| hold(3));
             assert_eq!(released(), 2, "one failure, one release");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_failed_claims_end_gives_back_its_locks_and_takes_interrupts_again() {
+        use init_small::globals::InterruptHoldoffCount;
+        static LOCK: lwlock::LWLockPadded = lwlock::LWLockPadded::new_unlocked(1);
+        let carry = SessionCarry::capture();
+        let claim = move |fails: bool| {
+            arm_once(arm_owner).unwrap();
+            let _carried = carry.arm().unwrap();
+            lwlock::LWLockAcquire(&LOCK.lock, lwlock::LW_SHARED, 1).unwrap();
+            if fails {
+                claim_failed();
+            } else {
+                lwlock::LWLockRelease(&LOCK.lock).unwrap();
+            }
+        };
+        std::thread::spawn(move || {
+            for fails in [true, false, true] {
+                claim(fails);
+                assert_eq!(
+                    (lwlock::LWLockHoldsAny(), InterruptHoldoffCount()),
+                    (false, 0)
+                );
+            }
         })
         .join()
         .unwrap();

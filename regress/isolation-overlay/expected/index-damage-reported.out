@@ -1,0 +1,31 @@
+Parsed test spec with 1 sessions
+
+starting permutation: before damage wide groups
+step before: SELECT seen('SELECT count(t) FROM dm WHERE v BETWEEN 5000 AND 60000');
+ seen
+-----
+55001
+(1 row)
+
+step damage: 
+  DO $$
+  DECLARE p text := pg_relation_filepath('dm_v'); b bytea := pg_read_binary_file(p); o oid;
+  BEGIN
+    PERFORM buffers_evicted FROM pg_buffercache_evict_relation('dm_v');
+    o := lo_from_bytea(0, set_byte(b, 100 * 8192 + 777, get_byte(b, 100 * 8192 + 777) # 16));
+    PERFORM lo_export(o, p);
+    PERFORM lo_unlink(o);
+  END $$;
+
+step wide: SELECT seen('SELECT count(t) FROM dm WHERE v BETWEEN 5000 AND 60000');
+seen                                              
+--------------------------------------------------
+XX001 invalid page in block 100 of relation "FILE"
+(1 row)
+
+step groups: SELECT seen('SELECT count(*) FROM (SELECT t FROM dm WHERE v BETWEEN 5000 AND 60000 GROUP BY t) s');
+seen                                              
+--------------------------------------------------
+XX001 invalid page in block 100 of relation "FILE"
+(1 row)
+

@@ -59,6 +59,7 @@ pg_prng = { workspace = true }
 execmain_seams = { workspace = true }
 matview_seams = { workspace = true }
 init_small = { workspace = true }
+lwlock = { workspace = true }
 heaptuple = { workspace = true }
 trigger = { workspace = true }
 tupdesc = { workspace = true }

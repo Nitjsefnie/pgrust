@@ -657,3 +657,4 @@ test: pgvector-build
 test: pgvector-space
 test: pgvector-resume
 test: pgvector-settings
+test: index-damage-reported

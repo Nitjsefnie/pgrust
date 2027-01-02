@@ -783,11 +783,8 @@ impl RuntimePool {
             Some(first) => {
                 if let Some((lo, ord, mut pg)) = work.pg.lock().unwrap_or_else(|p| p.into_inner()).take() {
                     if (lo, ord) == (first.claim_lo, first.ordinal) {
-                        // The worker's errstart set the report's destinations on its own thread, which has no client
-                        // (output_to_client false). Re-raised here the error is the leader's report, so the leader decides
-                        // them when it emits it, as C's ThrowErrorData runs errstart again in the leader.
-                        pg.output_to_server = None;
-                        pg.output_to_client = None;
+                        // as C's ThrowErrorData runs errstart again in the leader: the worker's had no client to report to
+                        pg.report_here();
                         let _ = stash(pg);
                     }
                 }

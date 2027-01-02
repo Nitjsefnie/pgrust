@@ -470,6 +470,11 @@ impl PgError {
         self.with_context(context)
     }
 
+    pub fn report_here(&mut self) {
+        self.output_to_server = None;
+        self.output_to_client = None;
+    }
+
     pub fn add_context_line(&mut self, line: impl Into<String>) {
         if !self.context_abandoned {
             self.context = append_context(self.context.take(), line.into());
@@ -611,79 +616,6 @@ impl PgError {
             }
         }
         Ok(())
-    }
-}
-
-/// `ErrorSaveContext` semantics: captures a recoverable [`PgError`] or merely
-/// records that one occurred; the `errsave` driver lives elsewhere.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SoftErrorContext {
-    details_wanted: bool,
-    error_occurred: bool,
-    error: Option<PgError>,
-}
-
-impl SoftErrorContext {
-    pub fn new(details_wanted: bool) -> Self {
-        Self {
-            details_wanted,
-            error_occurred: false,
-            error: None,
-        }
-    }
-
-    pub fn details_wanted(&self) -> bool {
-        self.details_wanted
-    }
-
-    pub fn error_occurred(&self) -> bool {
-        self.error_occurred
-    }
-
-    pub fn error(&self) -> Option<&PgError> {
-        self.error.as_ref()
-    }
-
-    pub fn take_error(&mut self) -> Option<PgError> {
-        self.error.take()
-    }
-
-    pub fn save(&mut self, error: PgError) {
-        self.error_occurred = true;
-        self.error = Some(error);
-    }
-
-    pub fn mark_error_occurred(&mut self) {
-        self.error_occurred = true;
-    }
-
-    /// C resets `error_occurred = false` after handling a skipped COPY row;
-    /// clears any saved error so the context is reusable.
-    pub fn reset_error_occurred(&mut self) {
-        self.error_occurred = false;
-        self.error = None;
-    }
-}
-
-/// C `ereturn(escontext, errorval, ...)` in value form: with a soft-error
-/// context the error is saved into it (full details only when wanted) and
-/// `errorval` is returned; without one the error propagates as a hard error.
-#[cold]
-pub fn ereturn<T>(
-    escontext: Option<&mut SoftErrorContext>,
-    errorval: T,
-    error: PgError,
-) -> PgResult<T> {
-    match escontext {
-        Some(context) => {
-            if context.details_wanted() {
-                context.save(error);
-            } else {
-                context.mark_error_occurred();
-            }
-            Ok(errorval)
-        }
-        None => Err(Box::new(error)),
     }
 }
 
@@ -925,7 +857,7 @@ mod tests {
             .with_error_field(ErrorField(0), "v")
             .is_err());
 
-        let mut soft = SoftErrorContext::new(true);
+        let mut soft = crate::SoftErrorContext::new(true);
         assert!(!soft.error_occurred());
         soft.save(PgError::error("boom"));
         assert!(soft.error_occurred());

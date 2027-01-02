@@ -135,7 +135,8 @@ pub fn getbitmap_wide(index: &Relation<'_>, snapshot: &Rc<SnapshotData<'static>>
         }
     };
     let ran = fan(width, &job);
-    if let Some(e) = failed.into_inner().unwrap_or_else(|p| p.into_inner()) {
+    if let Some(mut e) = failed.into_inner().unwrap_or_else(|p| p.into_inner()) {
+        e.report_here();
         return Err(Box::<types_error::PgError>::new(e)); // alloc: Cold
     }
     if !ran? {
