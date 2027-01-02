@@ -11,8 +11,11 @@ use mcx::{Mcx, PgVec};
 use pgvector_hnsw::insert::{form_index_value, insert_tuple_on_disk, random_level};
 use pgvector_hnsw::layout::*;
 use pgvector_hnsw::utils::*;
-use types_core::{BlockNumber, Buffer, ForkNumber};
-use types_error::{PgError, PgResult, ERRCODE_INVALID_PARAMETER_VALUE, ERRCODE_PROGRAM_LIMIT_EXCEEDED, NOTICE};
+use types_core::{BlockNumber, Buffer, ForkNumber, VARBITOID};
+use types_error::{
+    PgError, PgResult, ERRCODE_FEATURE_NOT_SUPPORTED, ERRCODE_INVALID_PARAMETER_VALUE, ERRCODE_PROGRAM_LIMIT_EXCEEDED,
+    NOTICE,
+};
 use types_hnsw::*;
 use types_rel::Relation;
 use types_storage::bufpage::PageMut;
@@ -832,6 +835,10 @@ fn init_build_state<'a, 'g, 'mcx>(
     fork_num: ForkNumber,
     gmcx: Mcx<'g>,
 ) -> PgResult<BuildState<'a, 'g, 'mcx>> {
+    let refused = |code, message: &str| Err(PgError::error(message).with_sqlstate(code).into());
+    if index.rd_att.attr(0).atttypid == VARBITOID {
+        return refused(ERRCODE_FEATURE_NOT_SUPPORTED, "type not supported for hnsw index");
+    }
     let support = init_support(index, HNSW_TYPE_INFO_PROC)?;
     let max_dims = max_dimensions(support.kind);
     let m = hnsw_get_m(index);
@@ -839,23 +846,14 @@ fn init_build_state<'a, 'g, 'mcx>(
     let dimensions = index.rd_att.attr(0).atttypmod;
 
     if dimensions < 0 {
-        return Err(PgError::error("column does not have dimensions")
-            .with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE)
-            .into());
+        return refused(ERRCODE_INVALID_PARAMETER_VALUE, "column does not have dimensions");
     }
     if dimensions > max_dims {
-        return Err(PgError::error(format!(
-            "column cannot have more than {max_dims} dimensions for hnsw index"
-        ))
-        .with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED)
-        .into());
+        let message = format!("column cannot have more than {max_dims} dimensions for hnsw index");
+        return refused(ERRCODE_PROGRAM_LIMIT_EXCEEDED, &message);
     }
     if ef_construction < 2 * m {
-        return Err(
-            PgError::error("ef_construction must be greater than or equal to 2 * m")
-                .with_sqlstate(ERRCODE_INVALID_PARAMETER_VALUE)
-                .into(),
-        );
+        return refused(ERRCODE_INVALID_PARAMETER_VALUE, "ef_construction must be greater than or equal to 2 * m");
     }
 
     Ok(BuildState {

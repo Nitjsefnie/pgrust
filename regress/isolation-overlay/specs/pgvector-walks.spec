@@ -10,13 +10,14 @@ setup
   INSERT INTO vw VALUES (0, NULL);
   CREATE TABLE vh (LIKE vw) WITH (autovacuum_enabled = off);
   INSERT INTO vh SELECT * FROM vw;
+  CREATE TABLE vb (b varbit(3));
   CREATE INDEX vw_i ON vw USING ivfflat (v vector_l2_ops) WITH (lists = 1);
   CREATE INDEX vh_i ON vh USING hnsw (v vector_l2_ops);
 }
 setup { ANALYZE vw; }
 setup { ANALYZE vh; }
 
-teardown { DROP TABLE vw, vh; DROP EXTENSION vector; }
+teardown { DROP TABLE vw, vh, vb; DROP EXTENSION vector; }
 
 session s1
 setup { SET enable_seqscan = off; SET hnsw.ef_search = 400; }
@@ -34,6 +35,8 @@ step open {
 step fetchf { FETCH 2 FROM cf; }
 step fetchh { FETCH 2 FROM ch; }
 step close { COMMIT; }
+step varbitf { CREATE INDEX ON vb USING ivfflat (b bit_hamming_ops); }
+step varbith { CREATE INDEX ON vb USING hnsw (b bit_hamming_ops); }
 
 session s2
 step begin { BEGIN; }
@@ -47,3 +50,4 @@ permutation planf planh countf counth
 permutation begin write nearf nearh commit nearf nearh
 permutation open fetchf fetchh delete vacf vach fetchf fetchh close vacf vach nearf nearh
 permutation delete vacf vach write nearf nearh countf counth
+permutation varbitf varbith

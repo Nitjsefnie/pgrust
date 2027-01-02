@@ -169,3 +169,9 @@ count
   198
 (1 row)
 
+
+starting permutation: varbitf varbith
+step varbitf: CREATE INDEX ON vb USING ivfflat (b bit_hamming_ops);
+ERROR:  type not supported for ivfflat index
+step varbith: CREATE INDEX ON vb USING hnsw (b bit_hamming_ops);
+ERROR:  type not supported for hnsw index
