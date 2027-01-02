@@ -295,7 +295,6 @@ measured again here.
 
 - Extension binaries compiled for PostgreSQL cannot be loaded, and PL/Python, PL/Perl and PL/Tcl do not exist.
 - UTF8 is the only server encoding.
-- pgvector is 0.8.7 whole, but builds its indexes in one thread.
 - Data of a PostgreSQL older than 18 has to be dumped and restored. Columnar tables written by upstream's v0.3 have to be dumped with v0.3.
 
 ## Building from source

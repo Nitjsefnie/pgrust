@@ -653,3 +653,4 @@ test: prepared-memory
 test: grouping-over-partitions
 test: index-am-missing
 test: pgvector-walks
+test: pgvector-build

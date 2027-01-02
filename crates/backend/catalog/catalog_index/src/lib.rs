@@ -1257,11 +1257,11 @@ pub fn index_build<'mcx>(
 ) -> PgResult<()> {
     let am_kind = types_relscan::IndexAmKind::from_relam(indexRelation.rd_rel.relam);
 
-    // Only btree builds in parallel here; C's GIN and BRIN parallel builds
-    // are not ported, so they build serially.
+    // C's GIN and BRIN parallel builds are not ported, so they build serially.
+    use types_relscan::IndexAmKind::{Btree, Hnsw, Ivfflat};
     if parallel
         && miscinit::IsNormalProcessingMode()
-        && am_kind == types_relscan::IndexAmKind::Btree
+        && matches!(am_kind, Btree | Hnsw | Ivfflat)
     {
         indexInfo.ii_ParallelWorkers = plan_create_index_workers(heapRelation, indexInfo)?;
     }

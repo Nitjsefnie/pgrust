@@ -32,3 +32,7 @@ pgvector = { workspace = true }
 pgvector_hnsw = { workspace = true }
 pgvector_ivfflat = { workspace = true }
 nbtree = { workspace = true }
+build_parallel = { workspace = true }
+parallel = { workspace = true }
+tuplesort = { workspace = true }
+tableam = { workspace = true }

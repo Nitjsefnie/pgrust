@@ -1,8 +1,9 @@
 //! ivfbuild.c: samples of the table give the centers, then every row is sorted to its nearest center and written.
-//! shortcut: one process builds (C shares the scan and the sort with parallel workers), to be lifted when a build of a
-//! large table has to be faster.
 
 mod kmeans;
+mod workers;
+
+use std::sync::Arc;
 
 use backend_progress::pgstat_progress_update_param;
 use backend_progress::progress::*;
@@ -280,60 +281,64 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
         Ok(places)
     }
 
-    /// AssignTuples: every row, with the number of its nearest center, into a sort by that number. Returns the sort and
-    /// the rows of the table and of the index.
-    fn assign(
-        &mut self,
-        table: &mut Table<'_, 'mcx>,
-        centers: &Values,
-    ) -> PgResult<(RowSort, f64, f64)> {
-        pgstat_progress_update_param(PROGRESS_CREATEIDX_SUBPHASE, PHASE_ASSIGN);
+    /// InitBuildSortState.
+    fn begin_sort(&self, memory: i32) -> PgResult<RowSort> {
         let columns = [
             ("list", INT4OID),
             ("tid", TIDOID),
             ("vector", self.index.rd_att.attr(0).atttypid),
         ];
-        let mut sort = RowSort::begin(
-            &columns,
-            INT4_LESS_OPERATOR,
-            init_small::globals::maintenance_work_mem(),
-        )?;
-        let (mut heap_tuples, mut index_tuples) = (0.0, 0.0);
-        if let Some((heap, info)) = table {
-            let mut scratch = mcx::MemoryContext::new_wholesale("Ivfflat build temporary context");
-            let (support, dim) = (&mut self.support, self.dim as i32);
-            heap_tuples = execindexing::table_index_build_scan(
-                self.mcx,
-                heap,
-                self.index,
-                info,
-                true,
-                true,
-                |_, tid, values, isnull, _| {
-                    if isnull[0] {
-                        return Ok(());
-                    }
-                    scratch.reset();
-                    let Some(value) = form_index_value(scratch.mcx(), values[0], support)? else {
-                        return Ok(());
-                    };
-                    pgvector::kind::check_dim(support.kind, dim, &value)?;
-                    let value = Datum::from_usize(value.as_ptr() as usize);
-                    let (mut nearest, mut least) = (0, f64::MAX);
-                    for i in 0..centers.len() {
-                        let distance = get_distance(support, value, centers.datum(i))?;
-                        if distance < least {
-                            (nearest, least) = (i as i32, distance);
-                        }
-                    }
-                    let tid = Datum::from_usize(core::ptr::from_ref(tid) as usize);
-                    index_tuples += 1.0;
-                    sort.putvalues(&[Datum::from_i32(nearest), tid, value], &[false; 3])
-                },
-            )?;
-        }
-        sort.performsort()?;
-        Ok((sort, heap_tuples, index_tuples))
+        RowSort::begin(&columns, INT4_LESS_OPERATOR, memory)
+    }
+
+    /// Every row of a scan, or of this participant's part of a `parallel` one, with the number of its nearest center
+    /// into `sort`. Returns the rows of the table and of the index.
+    fn assign(
+        &mut self,
+        (heap, info): (&Relation<'mcx>, &mut IndexInfo<'mcx>),
+        centers: &Values,
+        sort: &mut RowSort,
+        parallel: Option<&tableam::ParallelTableScanDescShared>,
+        progress: bool,
+    ) -> PgResult<(f64, f64)> {
+        let mut index_tuples = 0.0;
+        let mut scratch = mcx::MemoryContext::new_wholesale("Ivfflat build temporary context");
+        let (support, dim) = (&mut self.support, self.dim as i32);
+        let put = |_: &Relation<'mcx>,
+                   tid: &ItemPointerData,
+                   values: &[Datum],
+                   isnull: &[bool],
+                   _alive: bool| {
+            if isnull[0] {
+                return Ok(());
+            }
+            scratch.reset();
+            let Some(value) = form_index_value(scratch.mcx(), values[0], support)? else {
+                return Ok(());
+            };
+            pgvector::kind::check_dim(support.kind, dim, &value)?;
+            let value = Datum::from_usize(value.as_ptr() as usize);
+            let (mut nearest, mut least) = (0, f64::MAX);
+            for i in 0..centers.len() {
+                let distance = get_distance(support, value, centers.datum(i))?;
+                if distance < least {
+                    (nearest, least) = (i as i32, distance);
+                }
+            }
+            let tid = Datum::from_usize(core::ptr::from_ref(tid) as usize);
+            index_tuples += 1.0;
+            sort.putvalues(&[Datum::from_i32(nearest), tid, value], &[false; 3])
+        };
+        let (mcx, index) = (self.mcx, self.index);
+        let heap_tuples = match parallel {
+            None => {
+                execindexing::table_index_build_scan(mcx, heap, index, info, true, progress, put)
+            }
+            Some(scan) => execindexing::table_index_build_scan_parallel(
+                mcx, heap, index, info, progress, scan, put,
+            ),
+        }?;
+        Ok((heap_tuples, index_tuples))
     }
 
     /// InsertTuples: the pages of each list, one list after the other.
@@ -382,11 +387,35 @@ fn build<'mcx>(
     let centers = build.centers(&mut table)?;
     build.write_meta()?;
     let places = build.write_lists(&centers)?;
-    let (mut sort, heap_tuples, index_tuples) = build.assign(&mut table, &centers)?;
+    pgstat_progress_update_param(PROGRESS_CREATEIDX_SUBPHASE, PHASE_ASSIGN);
+    let centers = Arc::new(centers);
+    let leader = match &table {
+        Some((heap, info)) if info.ii_ParallelWorkers > 0 => {
+            workers::begin(heap, index, info, &centers)?
+        }
+        _ => None,
+    };
+    let mut sort = build.begin_sort(init_small::globals::maintenance_work_mem())?;
+    let (heap_tuples, index_tuples) = match (table, &leader) {
+        (None, _) => (0.0, 0.0),
+        (Some(table), None) => build.assign(table, &centers, &mut sort, None, true)?,
+        (Some((heap, info)), Some(leader)) => {
+            sort = sort.coordinated(&workers::merge(leader));
+            workers::lead(mcx, heap, index, leader)?;
+            let all = leader.wait()?;
+            info.ii_BrokenHotChain |= all.brokenhotchain;
+            (all.reltuples, all.indtuples)
+        }
+    };
     drop(centers);
+    sort.performsort()?;
     pgstat_progress_update_param(PROGRESS_CREATEIDX_SUBPHASE, PHASE_LOAD);
     pgstat_progress_update_param(PROGRESS_CREATEIDX_TUPLES_TOTAL, index_tuples as i64);
     build.write_rows(&mut sort, &places)?;
+    drop(sort);
+    if let Some(leader) = leader {
+        leader.end()?;
+    }
     if relation_needs_wal(index) || fork == ForkNumber::INIT_FORKNUM {
         let blocks = bufmgr::RelationGetNumberOfBlocksInFork(index, fork)?;
         xloginsert::log_newpage_range(index, fork, 0, blocks, true)?;

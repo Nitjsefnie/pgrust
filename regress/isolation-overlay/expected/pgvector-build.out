@@ -1,0 +1,92 @@
+Parsed test spec with 1 sessions
+
+starting permutation: hnsw count near droph ivfflat count near dropi
+step hnsw: CREATE INDEX vp_h ON vp USING hnsw ((v::vector(3)) vector_l2_ops);
+step count: SELECT count(*), count(DISTINCT id), sum(id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[0,0,0]') s;
+count|count|  sum
+-----+-----+-----
+  200|  200|22650
+(1 row)
+
+step near: SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[9,2,9]' LIMIT 2) s;
+array_agg
+---------
+{9,159}  
+(1 row)
+
+step droph: DROP INDEX vp_h;
+step ivfflat: CREATE INDEX vp_i ON vp USING ivfflat ((v::vector(3)) vector_l2_ops) WITH (lists = 5);
+step count: SELECT count(*), count(DISTINCT id), sum(id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[0,0,0]') s;
+count|count|  sum
+-----+-----+-----
+  200|  200|22650
+(1 row)
+
+step near: SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[9,2,9]' LIMIT 2) s;
+array_agg
+---------
+{9,159}  
+(1 row)
+
+step dropi: DROP INDEX vp_i;
+
+starting permutation: full hnsw count near droph
+step full: SET maintenance_work_mem = '3073kB';
+s1: NOTICE:  hnsw graph no longer fits into maintenance_work_mem after 0 tuples
+DETAIL:  Building will take significantly more time.
+HINT:  Increase maintenance_work_mem to speed up builds.
+step hnsw: CREATE INDEX vp_h ON vp USING hnsw ((v::vector(3)) vector_l2_ops);
+step count: SELECT count(*), count(DISTINCT id), sum(id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[0,0,0]') s;
+count|count|  sum
+-----+-----+-----
+  200|  200|22650
+(1 row)
+
+step near: SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[9,2,9]' LIMIT 2) s;
+array_agg
+---------
+{9,159}  
+(1 row)
+
+step droph: DROP INDEX vp_h;
+
+starting permutation: hnswc count near droph ivfflatc count near dropi
+step hnswc: CREATE INDEX CONCURRENTLY vp_h ON vp USING hnsw ((v::vector(3)) vector_l2_ops);
+step count: SELECT count(*), count(DISTINCT id), sum(id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[0,0,0]') s;
+count|count|  sum
+-----+-----+-----
+  200|  200|22650
+(1 row)
+
+step near: SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[9,2,9]' LIMIT 2) s;
+array_agg
+---------
+{9,159}  
+(1 row)
+
+step droph: DROP INDEX vp_h;
+step ivfflatc: CREATE INDEX CONCURRENTLY vp_i ON vp USING ivfflat ((v::vector(3)) vector_l2_ops) WITH (lists = 5);
+step count: SELECT count(*), count(DISTINCT id), sum(id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[0,0,0]') s;
+count|count|  sum
+-----+-----+-----
+  200|  200|22650
+(1 row)
+
+step near: SELECT array_agg(id ORDER BY id) FROM (SELECT id FROM vp ORDER BY v::vector(3) <-> '[9,2,9]' LIMIT 2) s;
+array_agg
+---------
+{9,159}  
+(1 row)
+
+step dropi: DROP INDEX vp_i;
+
+starting permutation: short hnsw ivfflat hnswc ivfflatc
+step short: INSERT INTO vp VALUES (999, '[1,2]');
+step hnsw: CREATE INDEX vp_h ON vp USING hnsw ((v::vector(3)) vector_l2_ops);
+ERROR:  expected 3 dimensions, not 2
+step ivfflat: CREATE INDEX vp_i ON vp USING ivfflat ((v::vector(3)) vector_l2_ops) WITH (lists = 5);
+ERROR:  expected 3 dimensions, not 2
+step hnswc: CREATE INDEX CONCURRENTLY vp_h ON vp USING hnsw ((v::vector(3)) vector_l2_ops);
+ERROR:  expected 3 dimensions, not 2
+step ivfflatc: CREATE INDEX CONCURRENTLY vp_i ON vp USING ivfflat ((v::vector(3)) vector_l2_ops) WITH (lists = 5);
+ERROR:  expected 3 dimensions, not 2

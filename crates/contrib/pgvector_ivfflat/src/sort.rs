@@ -4,7 +4,7 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use mcx::{MemoryContext, PinnedContext};
-use tuplesort::{Tuplesort, TUPLESORT_NONE};
+use tuplesort::{SortCoordinate, Tuplesort, TUPLESORT_NONE};
 use types_core::{InvalidOid, Oid};
 use types_error::PgResult;
 
@@ -36,6 +36,14 @@ impl RowSort {
             sort,
             _context: context,
         })
+    }
+
+    /// A sort of a parallel build.
+    pub fn coordinated(self, coordinate: &SortCoordinate) -> RowSort {
+        RowSort {
+            sort: self.sort.coordinated(coordinate),
+            ..self
+        }
     }
 }
 

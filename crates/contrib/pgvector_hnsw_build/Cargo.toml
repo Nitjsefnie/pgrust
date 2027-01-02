@@ -18,7 +18,6 @@ types_tuple = { workspace = true }
 types_rel = { workspace = true }
 types_storage = { workspace = true }
 types_hnsw = { workspace = true }
-types_nodes = { workspace = true }
 backend_progress = { workspace = true }
 bufmgr = { workspace = true }
 bufmgr_seams = { workspace = true }
@@ -29,3 +28,8 @@ elog = { workspace = true }
 postgres_seams = { workspace = true }
 pgvector = { workspace = true }
 pgvector_hnsw = { workspace = true }
+pgsync = { workspace = true }
+build_parallel = { workspace = true }
+parallel = { workspace = true }
+tableam = { workspace = true }
+guc_tables = { workspace = true }
