@@ -10,7 +10,7 @@ use pgvector_hnsw::layout::{INVALID_BLOCK, INVALID_OFFSET};
 use pgvector_hnsw::utils::{furthest_first, get_distance, nearest_first};
 use types_core::BlockNumber;
 use types_error::PgResult;
-use types_hnsw::{hnsw_get_layer_m, HnswSupport, HNSW_HEAPTIDS};
+use types_hnsw::{by_distance, hnsw_get_layer_m, nearer, HnswSupport, HNSW_HEAPTIDS};
 use types_tuple::itemptr::ItemPointerData;
 
 use visited::Visited;
@@ -265,7 +265,7 @@ impl Inserter {
 
         while let Some((c_dist, c_elem)) = c_heap.remove_first() {
             let &(f_dist, _) = w_heap.first().expect("W nonempty");
-            if c_dist > f_dist {
+            if nearer(f_dist, c_dist) {
                 break;
             }
             let c_elem = graph.elem(c_elem);
@@ -280,7 +280,7 @@ impl Inserter {
                 let always_add = wlen < ef;
                 let &(f_dist, _) = w_heap.first().expect("W nonempty");
                 let e_distance = get_distance(&mut self.support, q, element.value.datum())?;
-                if !(e_distance < f_dist || always_add) || (element.level as i32) < lc {
+                if !(nearer(e_distance, f_dist) || always_add) || (element.level as i32) < lc {
                     continue;
                 }
                 c_heap.add((e_distance, e));
@@ -359,7 +359,7 @@ fn is_closer(
     let value = graph.elem(e.element).value.datum();
     for ri in r {
         let distance = get_distance(support, value, graph.elem(ri.element).value.datum())? as f32;
-        if distance <= e.distance {
+        if !nearer(e.distance, distance) {
             return Ok(false);
         }
     }
@@ -385,10 +385,7 @@ fn select_neighbors(
     w.extend(c.iter().copied().enumerate());
     if new.is_some() {
         w.sort_by(|(_, a), (_, b)| {
-            b.distance
-                .partial_cmp(&a.distance)
-                // NaN (an overflowed distance) after every number: std's sort panics on an order that is not total
-                .unwrap_or_else(|| b.distance.is_nan().cmp(&a.distance.is_nan()))
+            by_distance(b.distance, a.distance)
                 // C compares addresses, which follow the allocator. The newest of equal vectors stays linked: it is the
                 // one with room for a duplicate, and an index of the oldest ones takes three times the pages
                 .then_with(|| a.element.cmp(&b.element))

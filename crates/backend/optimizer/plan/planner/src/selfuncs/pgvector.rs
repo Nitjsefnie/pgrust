@@ -1,6 +1,11 @@
 //! The cost estimates of pgvector's access methods.
 use super::*;
 
+/// A scan of an index may return fewer rows than there are: none where the planner expects that all are needed.
+fn wants_all(run: &PlannerRun<'_>) -> bool {
+    run.root.tuple_fraction <= 0.0 && crate::costsize::gucs::enable_seqscan()
+}
+
 // hnswcostestimate (pgvector hnsw.c).
 // D4562: out of line, so amcostestimate (every index path) does not carry it inlined.
 #[inline(never)]
@@ -28,8 +33,8 @@ pub(super) fn hnswcostestimate(
         )
     };
 
-    if !has_orderbys {
-        // "On disable_cost" (PG18): never use the index without an order.
+    if !has_orderbys || wants_all(run) {
+        // "On disable_cost" (PG18).
         run.root.path_mut(path_id).base_mut().disabled_nodes = 2;
         return Ok(AmCostEstimate {
             index_startup_cost: f64::INFINITY,
@@ -74,7 +79,7 @@ pub(super) fn hnswcostestimate(
     let (spc_random_page_cost, spc_seq_page_cost) =
         crate::costsize::get_tablespace_page_costs(run.mcx, reltablespace)?;
 
-    costs.index_startup_cost = costs.index_total_cost * ratio;
+    costs.index_startup_cost += (costs.index_total_cost - costs.index_startup_cost) * ratio;
     let startup_pages = costs.num_index_pages * ratio;
     if startup_pages > rel_pages && ratio < 0.5 {
         costs.index_startup_cost -= startup_pages * (spc_random_page_cost - spc_seq_page_cost);
@@ -113,8 +118,7 @@ pub(super) fn ivfflatcostestimate(
             rel_pages,
         )
     };
-    if !has_orderbys {
-        // Never without an order, as hnsw.
+    if !has_orderbys || wants_all(run) {
         run.root.path_mut(path_id).base_mut().disabled_nodes = 2;
         return Ok(AmCostEstimate {
             index_startup_cost: f64::INFINITY,
@@ -138,16 +142,16 @@ pub(super) fn ivfflatcostestimate(
 
     let lists = {
         let index = indexam::index_open(run.mcx, indexoid, types_rel::NoLock)?;
-        pgvector_ivfflat::page::read_meta(&index)?.lists as f64
+        pgvector_ivfflat::page::read_meta(&index)?.lists
     };
     // The share of the lists that a scan visits.
-    let ratio = (guc_tables::vars::ivfflat_probes.read() as f64 / lists).min(1.0);
+    let ratio = (f64::from(pgvector_ivfflat::probes(lists)) / f64::from(lists)).min(1.0);
     let (random_page_cost, seq_page_cost) =
         crate::costsize::get_tablespace_page_costs(run.mcx, reltablespace)?;
     let sequential = 0.5;
     let dearer = random_page_cost - seq_page_cost;
     costs.index_total_cost -= sequential * costs.num_index_pages * dearer;
-    costs.index_startup_cost = costs.index_total_cost * ratio;
+    costs.index_startup_cost += (costs.index_total_cost - costs.index_startup_cost) * ratio;
     // A sequential scan's cost leaves out the TOAST table: what the index has more than the table does not count.
     let startup_pages = costs.num_index_pages * ratio;
     if startup_pages > rel_pages && ratio < 0.5 {

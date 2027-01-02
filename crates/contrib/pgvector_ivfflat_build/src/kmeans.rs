@@ -4,6 +4,7 @@
 use datum::Datum;
 use pgvector_hnsw::utils::get_distance;
 use types_error::{PgError, PgResult, ERRCODE_PROGRAM_LIMIT_EXCEEDED};
+use types_fmgr::function_call1_coll_in;
 use types_hnsw::{HnswSupport, Kind};
 
 /// Values of one size behind each other (VectorArray).
@@ -318,8 +319,17 @@ fn elkan(
             }
             pgvector::kind::set_elements(kind, x, new_centers.get_mut(c));
         }
-        if support.normprocinfo.is_some() {
+        if let Some(norm) = &mut support.normprocinfo {
             new_centers.normalize(kind)?;
+            let scratch = mcx::MemoryContext::new_wholesale("Ivfflat norm temporary context");
+            for c in 0..k {
+                let center = new_centers.datum(c);
+                let of = function_call1_coll_in(norm, support.collation, scratch.mcx(), center)?;
+                // The samples cancel each other out: the center stays where it was.
+                if of.as_f64().is_nan() || of.as_f64() <= 0.0 {
+                    new_centers.set(c, centers.get(c))?;
+                }
+            }
         }
 
         // Steps 5 to 7: the bounds follow the centers.
@@ -400,6 +410,28 @@ mod tests {
             got.sort_by(|a, b| a.partial_cmp(b).unwrap());
             assert_eq!(got, [[0.0, 0.0], [0.0, 1000.0], [1000.0, 0.0]]);
         }
+    }
+
+    // Opposite directions have no mean: normalized, it would be NaN, and no row would find its list.
+    #[test]
+    fn a_center_without_a_direction_stays_a_sample() {
+        init_small::globals::set_maintenance_work_mem(65536);
+        if !postgres_seams::check_for_interrupts::is_installed() {
+            postgres_seams::check_for_interrupts::set(|| Ok(()));
+        }
+        let mut support = support(Kind::Vector);
+        support.normprocinfo = Some(types_fmgr::FmgrInfo::new(
+            pgvector::funcs::fc_norm::<f32>,
+            2,
+            1,
+            true,
+            false,
+        ));
+        let samples = values(Kind::Vector, &[[1.0, 0.0], [-1.0, 0.0]]);
+        let centers = centers(&mut support, &samples, 1, 0).unwrap();
+        let mut x = [0.0; 2];
+        pgvector::kind::add_to(Kind::Vector, centers.get(0), &mut x).unwrap();
+        assert!(x == [1.0, 0.0] || x == [-1.0, 0.0], "{x:?}");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! pgvector 0.8.7 hnswbuild.c: the graph is built in memory (graph.rs), written to the index when it is complete or
+//! pgvector 1.0.0 hnswbuild.c: the graph is built in memory (graph.rs), written to the index when it is complete or
 //! takes more than maintenance_work_mem (flush.rs), and what is left then goes in row by row as an INSERT does it.
 
 mod flush;
@@ -14,14 +14,16 @@ use pgsync::atomic::Ordering::Relaxed;
 use pgsync::RwLock;
 use pgvector_hnsw::insert::{form_index_value, insert_tuple_on_disk, random_level};
 use pgvector_hnsw::layout::hnsw_get_max_level;
+use pgvector_hnsw::pages::record_free_space;
 use pgvector_hnsw::utils::*;
 use types_core::{ForkNumber, VARBITOID};
 use types_error::{
     ErrorLocation, PgError, PgResult, DEBUG1, ERRCODE_FEATURE_NOT_SUPPORTED,
-    ERRCODE_INVALID_PARAMETER_VALUE, ERRCODE_PROGRAM_LIMIT_EXCEEDED,
+    ERRCODE_INVALID_PARAMETER_VALUE,
 };
 use types_hnsw::*;
 use types_rel::Relation;
+use types_storage::bufpage::PageRef;
 use types_tuple::itemptr::ItemPointerData;
 
 use flush::Target;
@@ -59,16 +61,19 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
         let m = hnsw_get_m(index);
         let ef_construction = hnsw_get_ef_construction(index);
         let dimensions = index.rd_att.attr(0).atttypmod;
-        if dimensions < 0 {
+        if dimensions < 1 {
             return refused(
                 ERRCODE_INVALID_PARAMETER_VALUE,
                 "column does not have dimensions",
             );
         }
         if dimensions > max_dims {
-            let message =
-                format!("column cannot have more than {max_dims} dimensions for hnsw index");
-            return refused(ERRCODE_PROGRAM_LIMIT_EXCEEDED, &message);
+            return Err(too_many_dimensions(
+                support.kind,
+                dimensions,
+                max_dims,
+                "hnsw",
+            ));
         }
         if ef_construction < 2 * m {
             let message = "ef_construction must be greater than or equal to 2 * m";
@@ -217,6 +222,21 @@ fn parallel_workers(heap: &Relation<'_>, index_info: &IndexInfo<'_>) -> i32 {
     }
 }
 
+/// RecordFreeSpace.
+fn record_all_free_space(index: &Relation<'_>, m: i32) -> PgResult<()> {
+    for blkno in
+        HNSW_HEAD_BLKNO..bufmgr::RelationGetNumberOfBlocksInFork(index, ForkNumber::MAIN_FORKNUM)?
+    {
+        let buf = bufmgr::ReadBuffer(index, blkno)?;
+        bufmgr::LockBuffer(buf, bufmgr::BUFFER_LOCK_SHARE)?;
+        // SAFETY: pinned and locked.
+        let page = unsafe { PageRef::from_raw(bufmgr_seams::buffer_get_page::call(buf)) };
+        record_free_space(index, blkno, page, m)?;
+        bufmgr::UnlockReleaseBuffer(buf)?;
+    }
+    freespace::FreeSpaceMapVacuum(index)
+}
+
 /// BuildIndex.
 fn build_index<'mcx>(
     mcx: Mcx<'mcx>,
@@ -279,6 +299,9 @@ fn build_index<'mcx>(
     if relation_needs_wal(index) || fork == ForkNumber::INIT_FORKNUM {
         let nblocks = bufmgr::RelationGetNumberOfBlocksInFork(index, fork)?;
         xloginsert::log_newpage_range(index, fork, 0, nblocks, true)?;
+    }
+    if build.inserter.support.kind.uses_free_space_map() && fork == ForkNumber::MAIN_FORKNUM {
+        record_all_free_space(index, build.target.m)?;
     }
     Ok(IndexBuildResult {
         heap_tuples,

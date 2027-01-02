@@ -15,7 +15,7 @@ use pgvector_hnsw::insert::form_index_value;
 use pgvector_hnsw::layout::{INVALID_BLOCK, MAXALIGN};
 use pgvector_hnsw::utils::{
     buf_page_bytes_mut, buf_page_mut, build_append_page, get_distance, index_getprocid, new_page,
-    relation_needs_wal,
+    relation_needs_wal, too_many_dimensions,
 };
 use pgvector_ivfflat::insert::{form_row, row_bytes};
 use pgvector_ivfflat::page::{
@@ -28,7 +28,7 @@ use pgvector_ivfflat::{
 use types_core::{BlockNumber, ForkNumber, INT4OID, TIDOID, VARBITOID};
 use types_error::{
     ErrorLocation, PgError, PgResult, ERRCODE_FEATURE_NOT_SUPPORTED,
-    ERRCODE_INVALID_PARAMETER_VALUE, ERRCODE_PROGRAM_LIMIT_EXCEEDED, NOTICE,
+    ERRCODE_INVALID_PARAMETER_VALUE, NOTICE,
 };
 use types_hnsw::HnswSupport;
 use types_rel::Relation;
@@ -75,15 +75,11 @@ impl<'a, 'mcx> Build<'a, 'mcx> {
         }
         let support = pgvector_ivfflat::support(index)?;
         let (dim, most) = (column.atttypmod, max_dimensions(support.kind));
-        if dim < 0 {
+        if dim < 1 {
             return Err(invalid("column does not have dimensions").into());
         }
         if dim > most {
-            return Err(PgError::error(format!(
-                "column cannot have more than {most} dimensions for ivfflat index"
-            ))
-            .with_sqlstate(ERRCODE_PROGRAM_LIMIT_EXCEEDED)
-            .into());
+            return Err(too_many_dimensions(support.kind, dim, most, "ivfflat"));
         }
         let norm = index_getprocid(index, IVFFLAT_KMEANS_NORM_PROC);
         if norm != 0 && dim == 1 {

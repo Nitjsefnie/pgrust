@@ -17,6 +17,7 @@ types_fmgr = { workspace = true }
 types_tuple = { workspace = true }
 types_rel = { workspace = true }
 types_storage = { workspace = true }
+freespace = { workspace = true }
 types_hnsw = { workspace = true }
 backend_progress = { workspace = true }
 bufmgr = { workspace = true }

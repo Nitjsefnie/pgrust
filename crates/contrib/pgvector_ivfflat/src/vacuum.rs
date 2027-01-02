@@ -6,11 +6,10 @@ use generic_xlog::{GenericXLogFinish, GenericXLogStart};
 use nbtree::IndexVacuumInfo;
 use pgvector_hnsw::layout::{page_opaque_nextblkno, INVALID_BLOCK};
 use pgvector_hnsw::utils::buf_page_bytes;
-use pgvector_hnsw::vacuum::tid_reaped;
+use pgvector_hnsw::vacuum::{tid_reaped, Progress};
 use types_core::BlockNumber;
 use types_error::PgResult;
 use types_nbtree::genam::IndexBulkDeleteResult;
-use types_storage::buf::BufferAccessStrategyType;
 use types_storage::bufpage::PageMut;
 use types_tuple::itemptr::ItemPointerData;
 
@@ -39,7 +38,7 @@ fn bulk_delete(
 ) -> PgResult<IndexBulkDeleteResult> {
     let index = info.index;
     let mut stats = stats.unwrap_or_default();
-    let strategy = bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread);
+    let mut progress = Progress::new(index, "ivfflat", 1_000_000)?;
     // Neither the lists' places nor their first pages ever change.
     let mut lists: Vec<((BlockNumber, u16), BlockNumber)> =
         mcx::std_vec_with_capacity("ivfflat vacuum", read_meta(index)?.lists as usize)?;
@@ -47,6 +46,9 @@ fn bulk_delete(
         lists.push((list.at, list.start_page));
         Ok(())
     })?;
+    for _ in lists.chunk_by(|a, b| a.0 .0 == b.0 .0) {
+        progress.block_done()?;
+    }
 
     let mut scratch = mcx::MemoryContext::new_wholesale("ivfflat vacuum xlog");
     let mut chain = Chain::new(index);
@@ -56,7 +58,7 @@ fn bulk_delete(
         chain.restart();
         while blkno != INVALID_BLOCK {
             vacuum_seams::vacuum_delay_point::call(false)?;
-            let buf = chain.pin(blkno, strategy.clone())?;
+            let buf = chain.pin(blkno, info.strategy.clone())?;
             // No row may go from a page that another backend has pinned (PostgreSQL's index-locking.html).
             LockBufferForCleanup(buf)?;
             let page = page_of(buf);
@@ -69,9 +71,14 @@ fn bulk_delete(
                 }
             }
             let next = page_opaque_nextblkno(buf_page_bytes(buf));
+            let roomy = !dead.is_empty()
+                || page.max_offset_number() == 0
+                || page.free_space() >= page.item_raw(page.item_id(1)).1 as usize;
+            if roomy {
+                with_room = with_room.or(Some(blkno));
+            }
             if !dead.is_empty() {
                 stats.tuples_removed += dead.len() as f64;
-                with_room = with_room.or(Some(blkno));
                 let mut state = GenericXLogStart(scratch.mcx(), index)?;
                 let image = state.register_buffer(buf, 0)?;
                 // SAFETY: the registered image, a whole page, borrowed for writing.
@@ -80,6 +87,7 @@ fn bulk_delete(
                 scratch.reset();
             }
             UnlockReleaseBuffer(buf)?;
+            progress.block_done()?;
             blkno = next;
         }
         if let Some(blkno) = with_room {

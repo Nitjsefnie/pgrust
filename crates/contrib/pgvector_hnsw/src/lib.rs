@@ -1,4 +1,4 @@
-//! pgvector 0.8.7 hnsw AM (hnsw.c/hnswutils.c/hnswinsert.c/hnswscan.c/
+//! pgvector 1.0.0 hnsw AM (hnsw.c/hnswutils.c/hnswinsert.c/hnswscan.c/
 //! hnswvacuum.c), on-disk rendering; the in-memory build phase lives in
 //! pgvector_hnsw_build. DIVERGENCES (recorded): iterative-scan memory cap
 //! approximates C's MemoryContextMemAllocated with per-tuple estimates; level
@@ -6,10 +6,12 @@
 
 pub mod insert;
 pub mod layout;
-mod pages;
+mod load;
+pub mod pages;
 pub mod scan;
 pub mod utils;
 pub mod vacuum;
+pub mod validate;
 
 pub use insert::hnswinsert;
 pub use scan::{hnswbeginscan, hnswendscan, hnswgettuple, hnswrescan};
@@ -18,14 +20,15 @@ pub use vacuum::{hnswbulkdelete, hnswbulkdelete_collect, hnswvacuumcleanup};
 use types_core::Oid;
 use types_error::PgResult;
 
-pub fn hnswvalidate(_opclassoid: Oid) -> PgResult<bool> {
-    Ok(true)
+pub fn hnswvalidate(opclassoid: Oid) -> PgResult<bool> {
+    use validate::Support::*;
+    validate::validate(opclassoid, "hnsw", &[Distance, Norm, TypeInfo])
 }
 
 use std::cell::Cell;
 thread_local! {
     static EF_SEARCH: Cell<i32> = const { Cell::new(40) };
-    static ITERATIVE_SCAN: Cell<i32> = const { Cell::new(0) };
+    static ITERATIVE_SCAN: Cell<i32> = const { Cell::new(2) };
     static MAX_SCAN_TUPLES: Cell<i32> = const { Cell::new(20000) };
     static SCAN_MEM_MULTIPLIER: Cell<f64> = const { Cell::new(1.0) };
 }

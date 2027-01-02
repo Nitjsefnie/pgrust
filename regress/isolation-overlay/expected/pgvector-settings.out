@@ -1,0 +1,87 @@
+Parsed test spec with 1 sessions
+
+starting permutation: defaults probes0 all some set settings nan nanp wide wider valid property dims
+vector
+------
+[1]   
+(1 row)
+
+step defaults: SHOW hnsw.iterative_scan; SHOW ivfflat.probes;
+hnsw.iterative_scan
+-------------------
+strict_order       
+(1 row)
+
+ivfflat.probes
+--------------
+            -1
+(1 row)
+
+step probes0: SET ivfflat.probes = 0;
+ERROR:  invalid value for parameter "ivfflat.probes": 0
+step all: EXPLAIN (COSTS OFF) SELECT id FROM vt ORDER BY v <-> '[1,2,3]';
+QUERY PLAN                             
+---------------------------------------
+Sort                                   
+  Sort Key: ((v <-> '[1,2,3]'::vector))
+  ->  Seq Scan on vt                   
+(3 rows)
+
+step some: EXPLAIN (COSTS OFF) SELECT id FROM vt ORDER BY v <-> '[1,2,3]' LIMIT 5;
+QUERY PLAN                                 
+-------------------------------------------
+Limit                                      
+  ->  Index Scan using vt_h on vt          
+        Order By: (v <-> '[1,2,3]'::vector)
+(3 rows)
+
+step set: SET hnsw.ef_search = 30; SET ivfflat.probes = 2;
+step settings: EXPLAIN (COSTS OFF, SETTINGS) SELECT id FROM vt ORDER BY v <-> '[1,2,3]' LIMIT 5;
+QUERY PLAN                                           
+-----------------------------------------------------
+Limit                                                
+  ->  Index Scan using vt_h on vt                    
+        Order By: (v <-> '[1,2,3]'::vector)          
+Settings: hnsw.ef_search = '30', ivfflat.probes = '2'
+(4 rows)
+
+step nan: SET enable_seqscan = off; SET enable_sort = off; SELECT id, v <#> '[1.0384593717069655e34,-1.0384593717069655e34,1]' FROM vt ORDER BY v <#> '[1.0384593717069655e34,-1.0384593717069655e34,1]' LIMIT 4 OFFSET 1998;
+  id|?column?
+----+--------
+   2|-2      
+   1|-1      
+3001|Infinity
+3000|NaN     
+(4 rows)
+
+step nanp: EXPLAIN (COSTS OFF) SELECT id, v <#> '[1.0384593717069655e34,-1.0384593717069655e34,1]' FROM vt ORDER BY v <#> '[1.0384593717069655e34,-1.0384593717069655e34,1]' LIMIT 4 OFFSET 1998;
+QUERY PLAN                                                          
+--------------------------------------------------------------------
+Limit                                                               
+  ->  Index Scan using vt_i on vt                                   
+        Order By: (v <#> '[1.0384594e+34,-1.0384594e+34,1]'::vector)
+(3 rows)
+
+step wide: CREATE INDEX ON vt USING hnsw (w vector_l2_ops);
+ERROR:  vector column cannot have more than 2000 dimensions for hnsw index
+step wider: CREATE INDEX ON vt USING ivfflat (b vector_l2_ops);
+ERROR:  vector column cannot have more than 2000 dimensions for ivfflat index
+step valid: SELECT count(*), bool_and(amvalidate(c.oid)) FROM pg_opclass c JOIN pg_am a ON a.oid = opcmethod WHERE amname IN ('hnsw', 'ivfflat');
+count|bool_and
+-----+--------
+   21|t       
+(1 row)
+
+step property: SELECT amname, pg_index_column_has_property(i::regclass, 1, 'distance_orderable') FROM (VALUES ('hnsw', 'vt_h'), ('ivfflat', 'vt_i')) s (amname, i);
+amname |pg_index_column_has_property
+-------+----------------------------
+hnsw   |t                           
+ivfflat|t                           
+(2 rows)
+
+step dims: SELECT vector_dims('[1,0,0,2,0]'::vector::sparsevec), extversion FROM pg_extension WHERE extname = 'vector';
+vector_dims|extversion
+-----------+----------
+          5|     1.0.0
+(1 row)
+

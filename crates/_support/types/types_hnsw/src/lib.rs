@@ -52,6 +52,17 @@ pub fn hnsw_get_ml(m: i32) -> f64 {
     1.0 / (m as f64).ln()
 }
 
+/// float8_lt: no number is further away than every number.
+#[inline]
+pub fn nearer<T: Into<f64>>(a: T, b: T) -> bool {
+    let (a, b) = (a.into(), b.into());
+    a < b || (b.is_nan() && !a.is_nan())
+}
+
+pub fn by_distance(a: f32, b: f32) -> core::cmp::Ordering {
+    nearer(b, a).cmp(&nearer(a, b))
+}
+
 /// The indexed type (C: HnswTypeInfo, IvfflatTypeInfo; its functions: `pgvector::kind`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -59,6 +70,13 @@ pub enum Kind {
     Halfvec = 1,
     Bit = 2,
     Sparsevec = 3,
+}
+
+impl Kind {
+    /// C's useFsm: values of one column differ in size, so a page full for one has room for another.
+    pub fn uses_free_space_map(self) -> bool {
+        self == Kind::Sparsevec
+    }
 }
 
 // C HnswSupport.
@@ -110,7 +128,7 @@ impl DistanceMinHeap {
         let mut i = self.items.len() - 1;
         while i > 0 {
             let parent = (i - 1) / 2;
-            if self.items[i].distance < self.items[parent].distance {
+            if nearer(self.items[i].distance, self.items[parent].distance) {
                 self.items.swap(i, parent);
                 i = parent;
             } else {
@@ -131,10 +149,10 @@ impl DistanceMinHeap {
         loop {
             let (l, r) = (2 * i + 1, 2 * i + 2);
             let mut m = i;
-            if l < n && self.items[l].distance < self.items[m].distance {
+            if l < n && nearer(self.items[l].distance, self.items[m].distance) {
                 m = l;
             }
-            if r < n && self.items[r].distance < self.items[m].distance {
+            if r < n && nearer(self.items[r].distance, self.items[m].distance) {
                 m = r;
             }
             if m == i {
@@ -165,4 +183,23 @@ pub struct HnswScanOpaqueData<'mcx> {
     pub w: Vec<HnswScanElement>,
     pub visited: std::collections::HashSet<(BlockNumber, u16), rustc_hash::FxBuildHasher>,
     pub discarded: Option<DistanceMinHeap>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cmp::Ordering::*;
+
+    #[test]
+    fn no_number_is_furthest() {
+        for (a, b, order) in [
+            (1.0, 2.0, Less),
+            (f32::INFINITY, f32::NAN, Less),
+            (-f32::NAN, 0.0, Greater),
+            (f32::NAN, -f32::NAN, Equal),
+        ] {
+            assert_eq!(by_distance(a, b), order, "{a} {b}");
+            assert_eq!(by_distance(b, a), order.reverse(), "{b} {a}");
+        }
+    }
 }

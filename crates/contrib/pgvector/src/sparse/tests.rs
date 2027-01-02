@@ -32,6 +32,20 @@ fn text_is_read_as_pgvector_reads_it() {
         refusal("{1:1,1:2}/2"),
         "sparsevec indices must not contain duplicates"
     );
+    // Zeros count as elements until the indices are checked, and against the most elements never.
+    assert_eq!(
+        refusal("{1:0,1:1}/2"),
+        "sparsevec indices must not contain duplicates"
+    );
+    let many = |value: u8| {
+        let all: Vec<String> = (1..=17000).map(|i| format!("{i}:{value}")).collect();
+        format!("{{{}}}/20000", all.join(","))
+    };
+    assert_eq!(ok(&many(0)), (20000, vec![]));
+    assert_eq!(
+        refusal(&many(1)),
+        "sparsevec cannot have more than 16000 non-zero elements"
+    );
     assert_eq!(refusal("{}/0"), "sparsevec must have at least 1 dimension");
     for bad in [
         "", "{", "{1}/1", "{1:}/1", "{1:1,}/1", "{1:1}", "{1:1}/", "{1:1}/1a", "1:1/1", "{1:1/1",

@@ -1,4 +1,5 @@
 use crate::layout::*;
+use crate::pages::record_free_space;
 use crate::utils::*;
 use bufmgr::{
     LockBuffer, LockBufferForCleanup, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE,
@@ -12,13 +13,18 @@ use types_hnsw::*;
 use types_nbtree::genam::IndexBulkDeleteResult;
 use types_rel::Relation;
 use types_storage::bufpage::PageRef;
-use types_storage::buf::BufferAccessStrategyType;
+use types_storage::buf::BufferAccessStrategy;
 use types_storage::lock::{ExclusiveLock, ShareLock};
 use types_tuple::itemptr::{
     ItemPointerData, ItemPointerGetBlockNumberNoCheck, ItemPointerGetOffsetNumberNoCheck,
 };
 
 use nbtree::IndexVacuumInfo;
+
+mod deleting;
+mod progress;
+
+pub use progress::Progress;
 
 fn tid_cmp(a: &ItemPointerData, b: &ItemPointerData) -> core::cmp::Ordering {
     (
@@ -46,12 +52,13 @@ struct VacState<'a, 't, 'mcx> {
     support: HnswSupport,
     deleting: Deleting<'t>,
     op_mcx: Mcx<'t>,
+    strategy: BufferAccessStrategy,
     highest: Option<(BlockNumber, u16, u8)>,
     fallback: Option<(BlockNumber, u16, u8)>,
 }
 
 fn vacuum_delay() -> PgResult<()> {
-    postgres_seams::check_for_interrupts::call()
+    vacuum_seams::vacuum_delay_point::call(false)
 }
 
 // RemoveHeapTids (pass 1).
@@ -157,7 +164,7 @@ fn read_bulk(vs: &VacState<'_, '_, '_>, blkno: BlockNumber) -> PgResult<types_co
         ForkNumber::MAIN_FORKNUM,
         blkno,
         types_storage::storage::ReadBufferMode::Normal,
-        bufmgr::GetAccessStrategy(BufferAccessStrategyType::BasBulkread),
+        vs.strategy.clone(),
     )
 }
 
@@ -212,7 +219,7 @@ fn repair_graph_element(
     let e_id = pool.from_block(element.0, element.1);
     let mut support = vs.support.clone();
     // Load level/version/value; then clear heaptids per C (skip self search).
-    load_element(&mut pool, e_id, None, None, vs.index, &mut support, true, None)?;
+    load_element(&mut pool, e_id, None, None, vs.index, &mut support, Vectors::All, None)?;
     pool.get_mut(e_id).heaptids_len = 0;
 
     let entry_id = entry_point.map(|(b, o, l)| {
@@ -343,6 +350,7 @@ fn repair_graph(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
 
     repair_graph_entry_point(vs)?;
 
+    let mut progress = Progress::new(vs.index, "hnsw", 1000)?;
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
         vacuum_delay()?;
@@ -411,83 +419,19 @@ fn repair_graph(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
             }
             lmgr::UnlockPage(vs.index, HNSW_UPDATE_LOCK, lockmode)?;
         }
+        progress.block_done()?;
         blkno = next;
     }
     Ok(())
 }
 
-// ConfirmRepaired (pass 3).
-fn confirm_repaired(vs: &VacState<'_, '_, '_>) -> PgResult<()> {
-    let mut blkno = HNSW_HEAD_BLKNO;
-    while blkno != INVALID_BLOCK {
-        vacuum_delay()?;
-        let buf = read_bulk(vs, blkno)?;
-        LockBuffer(buf, BUFFER_LOCK_SHARE)?;
-        let page = buf_page_bytes(buf);
-        // SAFETY: share lock held.
-        let pr = unsafe {
-            PageRef::from_raw(core::ptr::NonNull::new(page.as_ptr() as *mut u8).unwrap())
-        };
-        let maxoffno = pr.max_offset_number();
-        for offno in 1..=maxoffno {
-            let etup = ElementTupleView { bytes: item_bytes(&pr, offno) };
-            if etup.tuple_type() != HNSW_ELEMENT_TUPLE_TYPE
-                || etup.deleted() != 0
-                || !itemptr_is_valid(etup.heaptid_bytes(0))
-            {
-                continue;
-            }
-            let (np, no) = etup.neighbortid();
-            let (nbuf, npr_owned);
-            let npr: PageRef<'_>;
-            if np == blkno {
-                nbuf = buf;
-                npr = pr;
-            } else {
-                nbuf = read_bulk(vs, np)?;
-                LockBuffer(nbuf, BUFFER_LOCK_SHARE)?;
-                let npage = buf_page_bytes(nbuf);
-                // SAFETY: share lock held.
-                npr_owned = unsafe {
-                    PageRef::from_raw(
-                        core::ptr::NonNull::new(npage.as_ptr() as *mut u8).unwrap(),
-                    )
-                };
-                npr = npr_owned;
-            }
-            let ntup = NeighborTupleView { bytes: item_bytes(&npr, no) };
-            for i in 0..ntup.count() as usize {
-                let tid = ntup.indextid_bytes(i);
-                if !itemptr_is_valid(tid) {
-                    continue;
-                }
-                if vs.deleting.contains_key(&itemptr_decode(tid)) {
-                    return Err(
-                        types_error::PgError::error("hnsw graph not repaired").into()
-                    );
-                }
-            }
-            if nbuf != buf {
-                UnlockReleaseBuffer(nbuf)?;
-            }
-        }
-        let next = page_opaque_nextblkno(page);
-        UnlockReleaseBuffer(buf)?;
-        blkno = next;
-    }
-    Ok(())
-}
-
-// MarkDeleted (pass 4).
+// MarkDeleted (pass 5).
 fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
-    lmgr::LockPage(vs.index, HNSW_UPDATE_LOCK, ExclusiveLock)?;
-    lmgr::UnlockPage(vs.index, HNSW_UPDATE_LOCK, ExclusiveLock)?;
-
-    confirm_repaired(vs)?;
-
+    // The batch of an iterative scan that still runs.
     lmgr::LockPage(vs.index, HNSW_SCAN_LOCK, ExclusiveLock)?;
     lmgr::UnlockPage(vs.index, HNSW_SCAN_LOCK, ExclusiveLock)?;
 
+    let use_fsm = vs.support.kind.uses_free_space_map();
     let mut insert_page = INVALID_BLOCK;
     let mut blkno = HNSW_HEAD_BLKNO;
     while blkno != INVALID_BLOCK {
@@ -535,7 +479,7 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
                 )
             };
             if deleted {
-                if insert_page == INVALID_BLOCK {
+                if !use_fsm && insert_page == INVALID_BLOCK {
                     insert_page = blkno;
                 }
                 continue;
@@ -604,11 +548,18 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
             if !same_page {
                 UnlockReleaseBuffer(nbuf)?;
             }
-            if insert_page == INVALID_BLOCK {
+            if !use_fsm && insert_page == INVALID_BLOCK {
                 insert_page = blkno;
             }
             state = GenericXLogStart(vs.op_mcx, vs.index)?;
             let _ = state.register_buffer(buf, 0)?;
+        }
+
+        if use_fsm {
+            let page = core::ptr::NonNull::from(state.page_image_mut(0)).cast();
+            // SAFETY: registered image.
+            record_free_space(vs.index, blkno, unsafe { PageRef::from_raw(page) }, vs.m)?;
+            insert_page = blkno;
         }
 
         let next = page_opaque_nextblkno(state.page_image_mut(0));
@@ -617,6 +568,9 @@ fn mark_deleted(vs: &mut VacState<'_, '_, '_>) -> PgResult<()> {
         blkno = next;
     }
 
+    if use_fsm {
+        freespace::FreeSpaceMapVacuum(vs.index)?;
+    }
     update_meta_page(
         vs.index,
         0,
@@ -645,12 +599,15 @@ pub fn hnswbulkdelete<'mcx>(
         support,
         deleting: PgFxHashMap::with_capacity_and_hasher_in(256, Default::default(), op_mcx),
         op_mcx,
+        strategy: info.strategy.clone(),
         highest: None,
         fallback: None,
     };
 
     remove_heap_tids(&mut vs)?;
     repair_graph(&mut vs)?;
+    deleting::repair_deleting(&vs)?;
+    deleting::confirm_repaired(&vs)?;
     mark_deleted(&mut vs)?;
 
     Ok(vs.stats)

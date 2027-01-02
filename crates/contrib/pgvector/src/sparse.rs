@@ -237,11 +237,8 @@ fn underflowed(token: &[u8]) -> bool {
 /// The dimensions and the elements, in ascending order of their indices.
 fn parse(lit: &[u8], typmod: i32) -> PgResult<(i32, Vec<(i32, f32)>)> {
     let invalid = |detail: Option<&str>| invalid_text("sparsevec", lit, detail);
-    let max_nnz = 1 + lit.iter().filter(|c| **c == b',').count();
-    if max_nnz > SPARSEVEC_MAX_NNZ {
-        return Err(too_many_elements());
-    }
-    let mut elements: Vec<(i32, f32)> = ::mcx::std_vec_with_capacity("pgvector", max_nnz)?;
+    let commas = lit.iter().filter(|c| **c == b',').count();
+    let mut elements: Vec<(i32, f32)> = ::mcx::std_vec_with_capacity("pgvector", commas + 1)?;
     let mut pt = 0;
     let blanks = |pt: &mut usize| {
         *pt += lit[*pt..]
@@ -283,10 +280,8 @@ fn parse(lit: &[u8], typmod: i32) -> PgResult<(i32, Vec<(i32, f32)>)> {
                 }
             };
             check_element(value)?;
-            if value != 0.0 {
-                // From 1 in SQL, from 0 within.
-                elements.push((index - 1, value));
-            }
+            // From 1 in SQL, from 0 within.
+            elements.push((index - 1, value));
             pt += read;
             blanks(&mut pt);
             pt += 1;
@@ -319,6 +314,8 @@ fn parse(lit: &[u8], typmod: i32) -> PgResult<(i32, Vec<(i32, f32)>)> {
         check_index(*index, before, dim)?;
         before = Some(*index);
     }
+    elements.retain(|e| e.1 != 0.0);
+    check_nnz(elements.len().min(i32::MAX as usize) as i32, dim)?;
     Ok((dim, elements))
 }
 

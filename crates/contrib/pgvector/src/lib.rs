@@ -1,4 +1,4 @@
-//! pgvector 0.8.7 (github.com/pgvector/pgvector): the types vector, halfvec and sparsevec, the distances of
+//! pgvector 1.0.0 (github.com/pgvector/pgvector): the types vector, halfvec and sparsevec, the distances of
 //! bit, their functions and aggregates. Its access methods are the crates pgvector_hnsw and pgvector_ivfflat.
 
 pub mod bit;

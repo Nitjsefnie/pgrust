@@ -182,7 +182,7 @@ fn get_scan_items(scan: &mut IndexScanDescData<'_>) -> PgResult<()> {
     let ep_id = pool.from_block(entry.blkno, entry.offno);
     pool.get_mut(ep_id).level = entry.level;
     let mut ep_dist = 0.0f64;
-    load_element(&mut pool, ep_id, Some(&mut ep_dist), q, &index, &mut support, false, None)?;
+    load_element(&mut pool, ep_id, Some(&mut ep_dist), q, &index, &mut support, Vectors::None, None)?;
 
     let mut ep: PgVec<'_, SearchCandidate> = mcx::vec_with_capacity_in_infallible(tmcx, 1);
     ep.push(SearchCandidate { element: ep_id, distance: ep_dist });
@@ -409,7 +409,7 @@ pub fn hnswgettuple(
         let heaptid: ItemPointerData = e.heaptids[e.heaptids_len as usize];
 
         if guc_tables::vars::hnsw_iterative_scan.read() == HNSW_ITERATIVE_SCAN_STRICT {
-            if sc_distance < so.previous_distance {
+            if nearer(sc_distance, so.previous_distance) {
                 continue;
             }
             so.previous_distance = sc_distance;

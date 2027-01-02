@@ -110,7 +110,7 @@ pub fn set_elements(kind: Kind, x: &[f32], img: &mut [u8]) {
         Kind::Halfvec => elements
             .chunks_exact_mut(2)
             .zip(x)
-            .for_each(|(e, x)| Half::store(e, *x)),
+            .for_each(|(e, x)| Half::store(e, x.clamp(-65504.0, 65504.0))),
         Kind::Bit => elements.iter_mut().zip(x.chunks(8)).for_each(|(e, x)| {
             *e = x
                 .iter()
@@ -164,5 +164,10 @@ mod tests {
         let mut img = [0u8; 9];
         set_elements(Kind::Bit, &[0.5, 0.51, 0.0, 1.0], &mut img);
         assert_eq!(img[8], 0b0101_0000);
+        // A mean past the largest halfvec is held to it.
+        let (mut img, mut x) = ([0u8; 12], [0.0; 2]);
+        set_elements(Kind::Halfvec, &[1e6, -65520.0], &mut img);
+        add_to(Kind::Halfvec, &img, &mut x).unwrap();
+        assert_eq!(x, [65504.0, -65504.0]);
     }
 }

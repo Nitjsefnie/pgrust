@@ -206,7 +206,7 @@ pub fn row(
 }
 
 /// IvfflatUpdateList of a running server: the list at `at` takes inserts from page `to` on. An insert that began at page
-/// `from` leaves a list alone that would go below it, since a vacuum has found room in between.
+/// `from` leaves a list alone that names an earlier one, where a vacuum has found room in between.
 pub fn set_insert_page(
     index: &Relation<'_>,
     at: (BlockNumber, u16),
@@ -219,7 +219,7 @@ pub fn set_insert_page(
     let now = List::from_item(at, &buf_page_bytes(buf)[item.clone()])
         .ok_or_else(|| corrupt(index, "has a damaged list"))?
         .insert_page;
-    if now != to && from.is_none_or(|from| to >= from) {
+    if now != to && from.is_none_or(|from| now >= from) {
         let scratch = mcx::MemoryContext::new_wholesale("ivfflat list xlog");
         let mut state = GenericXLogStart(scratch.mcx(), index)?;
         write_list_pages(state.register_buffer(buf, 0)?, item, None, to);

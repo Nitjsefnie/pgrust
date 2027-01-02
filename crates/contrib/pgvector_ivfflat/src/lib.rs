@@ -1,6 +1,7 @@
-//! pgvector 0.8.7's access method ivfflat (ivfutils.c, ivfinsert.c, ivfscan.c, ivfvacuum.c): lists of rows around
-//! centers. The build is the crate pgvector_ivfflat_build; what hnsw does alike is in pgvector_hnsw.
+//! pgvector 1.0.0's access method ivfflat (ivfutils.c, ivfinsert.c, ivfscan.c, ivfvacuum.c): lists of rows around
+//! centers. Built by pgvector_ivfflat_build; what hnsw does alike is pgvector_hnsw's.
 
+pub mod heap;
 pub mod insert;
 pub mod page;
 pub mod scan;
@@ -24,14 +25,16 @@ pub const IVFFLAT_TYPE_INFO_PROC: u16 = 5;
 pub const IVFFLAT_DEFAULT_LISTS: i32 = 100;
 
 thread_local! {
-    static PROBES: Cell<i32> = const { Cell::new(1) };
+    static PROBES: Cell<i32> = const { Cell::new(-1) };
     static ITERATIVE_SCAN: Cell<i32> = const { Cell::new(0) };
     static MAX_PROBES: Cell<i32> = const { Cell::new(32768) };
 }
 
-/// The settings `ivfflat.*`.
+/// Settings `ivfflat.*`.
 pub fn init_seams() {
     use guc_tables::{vars, GucVarAccessors};
+    // Zero stays free, perhaps to turn index scans off.
+    guc_tables::hooks::check_ivfflat_probes.install_if_absent(|new, _, _| Ok(*new != 0));
     vars::ivfflat_probes.install_if_absent(GucVarAccessors {
         get: || PROBES.get(),
         set: |v| PROBES.set(v),
@@ -46,8 +49,21 @@ pub fn init_seams() {
     });
 }
 
-pub fn ivfflatvalidate(_opclassoid: types_core::Oid) -> PgResult<bool> {
-    Ok(true)
+pub fn ivfflatvalidate(opclassoid: types_core::Oid) -> PgResult<bool> {
+    use pgvector_hnsw::validate::{validate, Support::*};
+    validate(
+        opclassoid,
+        "ivfflat",
+        &[Distance, Norm, Distance, Norm, TypeInfo],
+    )
+}
+
+/// IvfflatGetProbes: how many of an index's lists a scan visits; -1 is their square root.
+pub fn probes(lists: u16) -> i32 {
+    match guc_tables::vars::ivfflat_probes.read() {
+        -1 => f64::from(lists).sqrt().round() as i32,
+        probes => probes,
+    }
 }
 
 pub fn max_dimensions(kind: Kind) -> i32 {

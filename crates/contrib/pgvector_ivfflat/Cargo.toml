@@ -24,6 +24,7 @@ types_hnsw = { workspace = true }
 types_snapshot = { workspace = true }
 bufmgr = { workspace = true }
 bufmgr_seams = { workspace = true }
+elog = { workspace = true }
 generic_xlog = { workspace = true }
 lmgr = { workspace = true }
 init_small = { workspace = true }

@@ -24,6 +24,7 @@ types_hnsw = { workspace = true }
 types_snapshot = { workspace = true }
 bufmgr = { workspace = true }
 bufmgr_seams = { workspace = true }
+freespace = { workspace = true }
 generic_xlog = { workspace = true }
 xloginsert = { workspace = true }
 lmgr = { workspace = true }
@@ -41,3 +42,7 @@ xact = { workspace = true }
 transam_xlog_seams = { workspace = true }
 pgvector = { workspace = true }
 nbtree = { workspace = true }
+adt_regproc = { workspace = true }
+index_amvalidate = { workspace = true }
+lsyscache = { workspace = true }
+syscache_seams = { workspace = true }

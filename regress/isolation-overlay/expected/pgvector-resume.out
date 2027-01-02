@@ -1,0 +1,23 @@
+Parsed test spec with 2 sessions
+
+starting permutation: vacuum scans end
+step vacuum: VACUUM vr; <waiting ...>
+step scans: 
+  DO $$
+  DECLARE c refcursor; x int; n int; ended bool := false;
+  BEGIN
+    WHILE NOT ended LOOP
+      ended := EXISTS (SELECT FROM done);
+      OPEN c FOR SELECT id FROM vr ORDER BY v <-> '[700,700,700]' LIMIT 100;
+      n := 0;
+      LOOP
+        FETCH c INTO x; EXIT WHEN NOT FOUND; n := n + 1;
+        PERFORM pg_sleep(0.03);
+      END LOOP;
+      CLOSE c;
+    END LOOP;
+  END $$;
+ <waiting ...>
+step vacuum: <... completed>
+step end: INSERT INTO done VALUES (1);
+step scans: <... completed>

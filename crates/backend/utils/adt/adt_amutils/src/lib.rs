@@ -1,6 +1,5 @@
-//! amutils.c over the closed in-core AM set (IndexAmKind); AM flags are the
-//! handler-routine constants from nbtree.c/hash.c/gist.c/ginutil.c/
-//! spgutils.c/brin.c 18.3.
+//! amutils.c over the closed AM set (IndexAmKind); AM flags are the handlers'
+//! constants (nbtree.c/hash.c/gist.c/ginutil.c/spgutils.c/brin.c 18.3).
 
 mod phasenames;
 
@@ -229,7 +228,7 @@ fn am_flags(amoid: Oid) -> Option<&'static AmFlags> {
         has_amgettuple: true,
         has_amgetbitmap: false,
         has_amcanreturn: false,
-        has_amproperty: false,
+        has_amproperty: true,
         has_ambuildphasename: true,
     };
     match canonical_index_am(amoid) {
@@ -381,7 +380,8 @@ fn am_property(
             }
             Ok(Some(Some(res)))
         }
-        _ => Ok(None),
+        // hnswproperty and ivfflatproperty
+        _ => Ok((attno != 0 && prop == Prop::DistanceOrderable).then_some(Some(attno == 1))),
     }
 }
 

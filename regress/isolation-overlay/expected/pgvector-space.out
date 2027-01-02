@@ -1,0 +1,50 @@
+Parsed test spec with 1 sessions
+
+starting permutation: maps built small grown delete vacuum last vacuum found again grown rows
+step maps: SELECT pg_relation_size('vs_h', 'fsm') > 0 AS sparse, pg_relation_size('vv_h', 'fsm') AS hnsw, pg_relation_size('vv_i', 'fsm') AS ivfflat;
+sparse|hnsw|ivfflat
+------+----+-------
+t     |   0|      0
+(1 row)
+
+step built: SELECT count(*) > 20 AS pages_with_room FROM pg_freespace('vs_h') WHERE avail > 500;
+pages_with_room
+---------------
+f              
+(1 row)
+
+step small: INSERT INTO vs SELECT i, sv(i, 20) FROM generate_series(101, 150) i;
+step grown: SELECT pg_relation_size('vs_h') - h < 20000 AS hnsw, pg_relation_size('vv_i') - i AS ivfflat FROM size;
+hnsw|ivfflat
+----+-------
+t   |      0
+(1 row)
+
+step delete: DELETE FROM vs WHERE id <= 60; DELETE FROM vv WHERE id BETWEEN 10 AND 20;
+step vacuum: VACUUM vs, vv;
+step last: DELETE FROM vv WHERE id = 30;
+step vacuum: VACUUM vs, vv;
+step found: SELECT count(*) > 20 AS pages_with_room FROM pg_freespace('vs_h') WHERE avail > 2000;
+pages_with_room
+---------------
+t              
+(1 row)
+
+step again: INSERT INTO vs SELECT i, sv(i, CASE WHEN i % 2 = 0 THEN 600 ELSE 300 END) FROM generate_series(201, 240) i; INSERT INTO vv SELECT i, array_fill(i, ARRAY[900])::vector FROM generate_series(31, 40) i;
+step grown: SELECT pg_relation_size('vs_h') - h < 20000 AS hnsw, pg_relation_size('vv_i') - i AS ivfflat FROM size;
+hnsw|ivfflat
+----+-------
+t   |      0
+(1 row)
+
+step rows: SELECT count(*), sum(id) FROM (SELECT id FROM vs ORDER BY v <-> sv(3, 300) LIMIT 400) s; SELECT count(*), sum(id) FROM (SELECT id FROM vv ORDER BY v <-> array_fill(3, ARRAY[900])::vector LIMIT 400) s;
+count|  sum
+-----+-----
+   90|15095
+(1 row)
+
+count|sum
+-----+---
+   28|625
+(1 row)
+

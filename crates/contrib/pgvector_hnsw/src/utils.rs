@@ -1,4 +1,5 @@
 use crate::layout::*;
+pub use crate::load::{load_element, Vectors};
 pub use crate::pages::*;
 use bufmgr::{
     LockBuffer, MarkBufferDirty, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE,
@@ -72,6 +73,22 @@ pub fn max_dimensions(kind: Kind) -> i32 {
         Kind::Halfvec => HNSW_MAX_DIM * 2,
         Kind::Bit => HNSW_MAX_DIM * 32,
         Kind::Sparsevec => pgvector::sparse::SPARSEVEC_MAX_DIM,
+    }
+}
+
+/// The refusal of a column of too many dimensions, with what could hold them.
+pub fn too_many_dimensions(kind: Kind, dimensions: i32, most: i32, am: &str) -> Box<PgError> {
+    let error = PgError::error(format!(
+        "{} column cannot have more than {most} dimensions for {am} index",
+        ["vector", "halfvec", "bit", "sparsevec"][kind as usize]
+    ))
+    .with_sqlstate(types_error::ERRCODE_PROGRAM_LIMIT_EXCEEDED);
+    if dimensions <= HNSW_MAX_DIM * 2 {
+        error.with_hint("Use halfvec or binary quantization.").into()
+    } else if dimensions <= HNSW_MAX_DIM * 32 {
+        error.with_hint("Use binary quantization if possible.").into()
+    } else {
+        error.into()
     }
 }
 
@@ -387,69 +404,6 @@ pub fn check_block(index: &Relation<'_>, blkno: BlockNumber) -> PgResult<()> {
     Ok(())
 }
 
-// HnswLoadElementImpl. Returns Some(id) when the element was (re)loaded.
-#[allow(clippy::too_many_arguments)]
-pub fn load_element(
-    pool: &mut ElementPool<'_>,
-    id: u32,
-    distance: Option<&mut f64>,
-    q: Option<Datum>,
-    index: &Relation<'_>,
-    support: &mut HnswSupport,
-    load_vec: bool,
-    max_distance: Option<f64>,
-) -> PgResult<bool> {
-    let (blkno, offno) = {
-        let e = pool.get(id);
-        (e.blkno, e.offno)
-    };
-    let buf = read_index_buffer_checked(index, blkno)?;
-    LockBuffer(buf, BUFFER_LOCK_SHARE)?;
-    let page_bytes = buf_page_bytes(buf);
-    // SAFETY: share lock held; PageRef borrows the locked page image.
-    let page = unsafe {
-        PageRef::from_raw(core::ptr::NonNull::new(page_bytes.as_ptr() as *mut u8).unwrap())
-    };
-    let etup = ElementTupleView { bytes: item_bytes(&page, offno) };
-    if etup.tuple_type() != HNSW_ELEMENT_TUPLE_TYPE {
-        damaged_item();
-    }
-    if etup.deleted() != 0 {
-        UnlockReleaseBuffer(buf)?;
-        return Err(PgError::error("cannot load deleted element").into());
-    }
-
-    let mut dist_val = 0.0f64;
-    let have_distance = if distance.is_some() {
-        match q {
-            None => {
-                dist_val = 0.0;
-                true
-            }
-            Some(qd) => {
-                let vd = Datum::from_usize(etup.value_image().as_ptr() as usize);
-                dist_val = get_distance(support, qd, vd)?;
-                true
-            }
-        }
-    } else {
-        false
-    };
-
-    let loaded = if !have_distance || max_distance.is_none() || dist_val < max_distance.unwrap() {
-        load_element_from_tuple(pool, id, &etup, true, load_vec);
-        true
-    } else {
-        false
-    };
-
-    if let Some(d) = distance {
-        *d = dist_val;
-    }
-    UnlockReleaseBuffer(buf)?;
-    Ok(loaded)
-}
-
 // HnswLoadNeighborTids: copies layer-lc TIDs; false when version/count mismatch.
 pub fn load_neighbor_tids(
     pool: &ElementPool<'_>,
@@ -506,7 +460,7 @@ impl<'t> DiscardedHeap<'t> {
         let mut i = self.items.len() - 1;
         while i > 0 {
             let parent = (i - 1) / 2;
-            if self.items[i].distance < self.items[parent].distance {
+            if nearer(self.items[i].distance, self.items[parent].distance) {
                 self.items.swap(i, parent);
                 i = parent;
             } else {
@@ -526,10 +480,10 @@ impl<'t> DiscardedHeap<'t> {
         loop {
             let (l, r) = (2 * i + 1, 2 * i + 2);
             let mut sm = i;
-            if l < n && self.items[l].distance < self.items[sm].distance {
+            if l < n && nearer(self.items[l].distance, self.items[sm].distance) {
                 sm = l;
             }
-            if r < n && self.items[r].distance < self.items[sm].distance {
+            if r < n && nearer(self.items[r].distance, self.items[sm].distance) {
                 sm = r;
             }
             if sm == i {
@@ -546,13 +500,13 @@ impl<'t> DiscardedHeap<'t> {
 /// which of many equal vectors a search keeps decides whether the next one finds an element with room.
 #[allow(clippy::type_complexity)]
 pub fn nearest_first() -> PairingHeap<(f64, u32), impl Fn(&(f64, u32), &(f64, u32)) -> i32> {
-    PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| (a.0 < b.0) as i32 - (a.0 > b.0) as i32)
+    PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| nearer(a.0, b.0) as i32 - nearer(b.0, a.0) as i32)
 }
 
 /// C's pairing heap W, furthest first.
 #[allow(clippy::type_complexity)]
 pub fn furthest_first() -> PairingHeap<(f64, u32), impl Fn(&(f64, u32), &(f64, u32)) -> i32> {
-    PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| (a.0 > b.0) as i32 - (a.0 < b.0) as i32)
+    PairingHeap::new(|a: &(f64, u32), b: &(f64, u32)| nearer(b.0, a.0) as i32 - nearer(a.0, b.0) as i32)
 }
 
 pub struct SearchStats {
@@ -610,10 +564,15 @@ pub fn search_layer_disk<'t>(
 
     let mut unvisited: Vec<(BlockNumber, u16)> = ::mcx::std_vec_with_capacity("pgvector_hnsw", lm as usize)?;
     let mut tidbuf = [[0u8; 6]; 200];
+    let vectors = match (inserting, skip_element) {
+        (_, Some(_)) => Vectors::Live,
+        (true, None) => Vectors::All,
+        (false, None) => Vectors::None,
+    };
 
     while let Some((c_dist, c_elem)) = c_heap.remove_first() {
         let &(f_dist, _) = w_heap.first().expect("W nonempty while C nonempty");
-        if c_dist > f_dist {
+        if nearer(f_dist, c_dist) {
             break;
         }
 
@@ -653,14 +612,14 @@ pub fn search_layer_disk<'t>(
                 q,
                 index,
                 support,
-                inserting,
+                vectors,
                 max_distance,
             )?;
             if !loaded {
                 continue;
             }
 
-            if !(e_distance < f_dist || always_add) {
+            if !(nearer(e_distance, f_dist) || always_add) {
                 if let Some(dh) = discarded.as_deref_mut() {
                     dh.push(SearchCandidate { element: id, distance: e_distance });
                 }
@@ -706,7 +665,7 @@ fn check_element_closer(
     for ri in r {
         let ri_value = pool.value_datum(ri.element);
         let distance = get_distance(support, e_value, ri_value)? as f32;
-        if distance <= e.distance {
+        if !nearer(e.distance, distance) {
             return Ok(false);
         }
     }
@@ -742,10 +701,7 @@ pub fn select_neighbors(
     if sort_candidates {
         let mut order: Vec<usize> = (0..w.len()).collect();
         order.sort_by(|&a, &b| {
-            w[b].distance
-                .partial_cmp(&w[a].distance)
-                // NaN (an overflowed distance) after every number: std's sort panics on an order that is not total
-                .unwrap_or_else(|| w[b].distance.is_nan().cmp(&w[a].distance.is_nan()))
+            by_distance(w[b].distance, w[a].distance)
                 .then_with(|| w[b].element.cmp(&w[a].element))
         });
         let neww: Vec<Candidate> = order.iter().map(|&i| w[i]).collect();
@@ -953,7 +909,7 @@ pub fn find_element_neighbors<'t>(
 
     // HnswEntryCandidate (loadVec = true).
     let mut ep_dist = 0.0f64;
-    load_element(pool, entry_point, Some(&mut ep_dist), q, index, support, true, None)?;
+    load_element(pool, entry_point, Some(&mut ep_dist), q, index, support, Vectors::All, None)?;
     let entry_level = pool.get(entry_point).level as i32;
 
     let mut ep: PgVec<'_, SearchCandidate> = mcx::vec_with_capacity_in_infallible(pool.mcx, 1);

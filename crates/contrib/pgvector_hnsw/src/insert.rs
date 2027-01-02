@@ -1,4 +1,5 @@
 use crate::layout::*;
+use crate::pages::record_free_space;
 use crate::utils::*;
 use bufmgr::{
     LockBuffer, MarkBufferDirty, UnlockReleaseBuffer, BUFFER_LOCK_EXCLUSIVE,
@@ -13,6 +14,9 @@ use types_rel::Relation;
 use types_storage::bufpage::{PageMut, PageRef};
 use types_storage::lock::{ExclusiveLock, ShareLock, LOCKMODE};
 use types_tuple::itemptr::ItemPointerData;
+
+mod space;
+use space::{get_insert_page, hnsw_free_offset, insert_append_page, page_with_space};
 
 // SAFETY of all raw page ptrs below: either the buffer's page under an
 // exclusive content lock (building) or a registered image inside a pinned
@@ -59,118 +63,6 @@ fn item_bytes_at_mut<'a>(p: *mut u8, offno: u16) -> &'a mut [u8] {
     unsafe { core::slice::from_raw_parts_mut(ip as *mut u8, len as usize) }
 }
 
-// GetInsertPage.
-fn get_insert_page(index: &Relation<'_>) -> PgResult<BlockNumber> {
-    Ok(read_meta(index)?.insert_page)
-}
-
-struct FreeOffsetResult {
-    nbuf: Buffer,
-    npage: *mut u8,
-    free_offno: u16,
-    free_neighbor_offno: u16,
-    tuple_version: u8,
-}
-
-// HnswFreeOffset: hunt for a deleted element with room for both tuples.
-#[allow(clippy::too_many_arguments)]
-fn hnsw_free_offset(
-    index: &Relation<'_>,
-    buf: Buffer,
-    page: *mut u8,
-    etup_size: usize,
-    ntup_size: usize,
-    new_insert_page: &mut BlockNumber,
-) -> PgResult<Option<FreeOffsetResult>> {
-    // SAFETY: exclusive lock held on buf.
-    let pr = unsafe { page_ref(page) };
-    let maxoffno = pr.max_offset_number();
-    for offno in 1..=maxoffno {
-        let etup = ElementTupleView { bytes: item_bytes_at(page, offno) };
-        if etup.tuple_type() != HNSW_ELEMENT_TUPLE_TYPE {
-            continue;
-        }
-        if etup.deleted() == 0 {
-            continue;
-        }
-        let element_page = bufmgr::BufferGetBlockNumber(buf);
-        let (neighbor_page, neighbor_offno) = etup.neighbortid();
-
-        if *new_insert_page == INVALID_BLOCK {
-            *new_insert_page = element_page;
-        }
-
-        let (nbuf, npage) = if neighbor_page == element_page {
-            (buf, page)
-        } else {
-            let nbuf = read_index_buffer_checked(index, neighbor_page)?;
-            LockBuffer(nbuf, BUFFER_LOCK_EXCLUSIVE)?;
-            (nbuf, bufmgr_seams::buffer_get_page::call(nbuf).as_ptr())
-        };
-
-        let eitem_len = {
-            let id = pr.item_id(offno);
-            let (_, len) = pr.item_raw(id);
-            len as usize
-        };
-        // SAFETY: nbuf locked above (or == buf).
-        let npr = unsafe { page_ref(npage) };
-        let nitem_len = {
-            let id = npr.item_id(neighbor_offno);
-            let (_, len) = npr.item_raw(id);
-            len as usize
-        };
-
-        let page_free = eitem_len + pr.exact_free_space();
-        let mut npage_free = nitem_len;
-        if neighbor_page != element_page {
-            npage_free += npr.exact_free_space();
-        } else if page_free >= etup_size {
-            npage_free += page_free - etup_size;
-        }
-
-        if page_free >= etup_size && npage_free >= ntup_size {
-            return Ok(Some(FreeOffsetResult {
-                nbuf,
-                npage,
-                free_offno: offno,
-                free_neighbor_offno: neighbor_offno,
-                tuple_version: etup.version(),
-            }));
-        } else if nbuf != buf {
-            UnlockReleaseBuffer(nbuf)?;
-        }
-    }
-    Ok(None)
-}
-
-// HnswInsertAppendPage.
-fn insert_append_page(
-    index: &Relation<'_>,
-    state: Option<&mut PgBox<'_, GenericXLogState>>,
-    page: *mut u8,
-    building: bool,
-) -> PgResult<(Buffer, *mut u8)> {
-    lmgr::LockRelationForExtension(index, ExclusiveLock)?;
-    let nbuf = new_buffer(index, ForkNumber::MAIN_FORKNUM)?;
-    lmgr::UnlockRelationForExtension(index, ExclusiveLock)?;
-
-    let npage = if building {
-        bufmgr_seams::buffer_get_page::call(nbuf).as_ptr()
-    } else {
-        let state = state.expect("xlog state");
-        state
-            .register_buffer(nbuf, generic_xlog::GENERIC_XLOG_FULL_IMAGE)?
-            .as_mut_ptr()
-    };
-    // SAFETY: nbuf exclusively locked by new_buffer.
-    unsafe {
-        init_page(page_bytes_mut(npage), HNSW_PAGE_ID);
-        page_opaque_set_nextblkno(page_bytes_mut(page), bufmgr::BufferGetBlockNumber(nbuf));
-    }
-    Ok((nbuf, npage))
-}
-
 // AddElementOnDisk.
 #[allow(clippy::too_many_arguments)]
 fn add_element_on_disk(
@@ -178,9 +70,9 @@ fn add_element_on_disk(
     pool: &mut ElementPool<'_>,
     e_id: u32,
     m: i32,
-    insert_page: BlockNumber,
     updated_insert_page: &mut BlockNumber,
     building: bool,
+    use_fsm: bool,
     op_mcx: Mcx<'_>,
 ) -> PgResult<()> {
     let value_len = pool.get(e_id).value.as_ref().expect("value").len();
@@ -196,7 +88,11 @@ fn add_element_on_disk(
     let mut ntup: Vec<u8> = Vec::new();
     set_neighbor_tuple(&mut ntup, pool, e_id, m)?;
 
-    let mut current_page = insert_page;
+    // None before the walk from the insert page on has begun.
+    let mut insert_page = None;
+    let mut current_page = INVALID_BLOCK;
+    let mut tried = Vec::new();
+    let mut from_map = use_fsm;
     let mut new_insert_page = INVALID_BLOCK;
     let mut free_offno: u16 = INVALID_OFFSET;
     let mut free_neighbor_offno: u16 = INVALID_OFFSET;
@@ -213,6 +109,15 @@ fn add_element_on_disk(
 
     loop {
         postgres_seams::check_for_interrupts::call()?;
+        if from_map {
+            let page = page_with_space(index, etup_size, &mut tried)?;
+            from_map = page.is_some();
+            current_page = page.unwrap_or(INVALID_BLOCK);
+        }
+        if !from_map && insert_page.is_none() {
+            current_page = get_insert_page(index)?;
+            insert_page = Some(current_page);
+        }
         if walked >= blocks {
             blocks = bufmgr::RelationGetNumberOfBlocksInFork(index, ForkNumber::MAIN_FORKNUM)?;
         }
@@ -224,7 +129,7 @@ fn add_element_on_disk(
             .with_sqlstate(types_error::ERRCODE_INDEX_CORRUPTED)
             .into());
         }
-        walked += 1;
+        walked += BlockNumber::from(!from_map);
 
         buf = read_index_buffer_checked(index, current_page)?;
         LockBuffer(buf, BUFFER_LOCK_EXCLUSIVE)?;
@@ -236,7 +141,7 @@ fn add_element_on_disk(
 
         // SAFETY: exclusive lock held.
         let free = unsafe { page_ref(page) }.free_space();
-        if new_insert_page == INVALID_BLOCK && free >= min_combined_size {
+        if new_insert_page == INVALID_BLOCK && free >= min_combined_size && !use_fsm {
             new_insert_page = current_page;
         }
 
@@ -246,9 +151,8 @@ fn add_element_on_disk(
             break;
         }
 
-        if let Some(fo) =
-            hnsw_free_offset(index, buf, page, etup_size, ntup_size, &mut new_insert_page)?
-        {
+        let first_free = (!use_fsm).then_some(&mut new_insert_page);
+        if let Some(fo) = hnsw_free_offset(index, buf, page, etup_size, ntup_size, first_free)? {
             nbuf = fo.nbuf;
             if nbuf != buf {
                 npage = if building {
@@ -268,6 +172,14 @@ fn add_element_on_disk(
             etup[3] = fo.tuple_version;
             ntup[1] = fo.tuple_version;
             break;
+        }
+
+        if from_map {
+            if let Some(st) = state.take() {
+                GenericXLogAbort(st);
+            }
+            UnlockReleaseBuffer(buf)?;
+            continue;
         }
 
         let next_blkno = page_opaque_nextblkno(
@@ -324,7 +236,7 @@ fn add_element_on_disk(
         let e = pool.get_mut(e_id);
         e.blkno = bufmgr::BufferGetBlockNumber(buf);
         e.neighbor_page = bufmgr::BufferGetBlockNumber(nbuf);
-        if new_insert_page == INVALID_BLOCK {
+        if new_insert_page == INVALID_BLOCK && !from_map {
             new_insert_page = e.neighbor_page;
         }
 
@@ -367,6 +279,16 @@ fn add_element_on_disk(
         }
     }
 
+    if use_fsm {
+        // SAFETY: locks held.
+        unsafe {
+            record_free_space(index, bufmgr::BufferGetBlockNumber(buf), page_ref(page), m)?;
+            if nbuf != buf {
+                record_free_space(index, bufmgr::BufferGetBlockNumber(nbuf), page_ref(npage), m)?;
+            }
+        }
+    }
+
     if building {
         MarkBufferDirty(buf)?;
         if nbuf != buf {
@@ -380,7 +302,7 @@ fn add_element_on_disk(
         UnlockReleaseBuffer(nbuf)?;
     }
 
-    if new_insert_page != INVALID_BLOCK && new_insert_page != insert_page {
+    if insert_page.is_some_and(|from| new_insert_page != INVALID_BLOCK && new_insert_page != from) {
         *updated_insert_page = new_insert_page;
     }
     Ok(())
@@ -441,11 +363,11 @@ fn get_update_index(
         idx = -2;
     } else {
         // LoadElementsForInsert: q = the neighbor-owner's value.
-        load_element(pool, element, None, None, index, support, true, None)?;
+        load_element(pool, element, None, None, index, support, Vectors::All, None)?;
         let q = Some(pool.value_datum(element));
         for (i, hc) in neighbors.iter_mut().enumerate() {
             let mut d = 0.0f64;
-            load_element(pool, hc.element, Some(&mut d), q, index, support, true, None)?;
+            load_element(pool, hc.element, Some(&mut d), q, index, support, Vectors::All, None)?;
             hc.distance = d as f32;
             // Prune element if being deleted: idx = its slot (C LoadElementsForInsert).
             if pool.get(hc.element).heaptids_len == 0 {
@@ -691,16 +613,15 @@ fn update_graph_on_disk(
         return Ok(());
     }
 
-    let insert_page = get_insert_page(index)?;
     let mut new_insert_page = INVALID_BLOCK;
     add_element_on_disk(
         index,
         pool,
         element,
         m,
-        insert_page,
         &mut new_insert_page,
         building,
+        !building && support.kind.uses_free_space_map(),
         op_mcx,
     )?;
     if new_insert_page != INVALID_BLOCK {
