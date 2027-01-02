@@ -173,12 +173,13 @@ fn keep(k: Kept) {
     }
 }
 
-/// The statement without its constants, its tables (one text names others under another search path) and the settings a
-/// comparison of plans reads.
-fn key(parse: &Query<'_>, query_string: &str, cursor_options: i32) -> u64 {
+/// The statement without its constants, its database and tables (one text names others under another search path) and the
+/// settings a comparison of plans reads.
+pub(crate) fn key(parse: &Query<'_>, query_string: &str, cursor_options: i32) -> u64 {
     use crate::gucs::*;
     let mut h = std::hash::DefaultHasher::new();
-    (found::key(parse, query_string), cursor_options).hash(&mut h);
+    let database = init_small::globals::MyDatabaseId();
+    (found::key(parse, query_string), cursor_options, database).hash(&mut h);
     for rte in parse.rtable.iter().filter_map(|n| n.as_range_tbl_entry()) {
         rte.relid.hash(&mut h);
     }

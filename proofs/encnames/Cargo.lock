@@ -7816,6 +7816,7 @@ dependencies = [
  "pg_locale_seams",
  "pg_prng",
  "pg_qsort",
+ "pgsync",
  "pgvector_hnsw",
  "planner_seams",
  "postgres_seams",

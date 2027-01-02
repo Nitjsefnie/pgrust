@@ -1,14 +1,15 @@
-//! How the search among other plans (`again`) ended for a query.
+//! How the search among other plans (`again`) ended for a query, for every session: a service that connects for each
+//! request would search each time. An outcome only says which plan to try first.
 
-use core::cell::Cell;
 use core::hash::{Hash, Hasher};
 
 use gravity_entry_seams::Fit;
 use types_nodes::parsenodes::Query;
 
-/// Uses of one search.
-const USES: u8 = 32;
-const PLACES: usize = 64;
+/// Uses of a first search; they double each time one ends the same.
+const USES: u16 = 32;
+const MOST_USES: u16 = 4096;
+const PLACES: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Found {
@@ -16,11 +17,14 @@ struct Found {
     fit: Fit,
     cost: f64,
     set: Option<u8>,
-    uses: u8,
+    left: u16,
+    uses: u16,
 }
 
-thread_local! {
-    static FOUND: [Cell<Option<Found>>; PLACES] = const { [const { Cell::new(None) }; PLACES] };
+static FOUND: pgsync::Mutex<[Option<Found>; PLACES]> = pgsync::Mutex::new([None; PLACES]);
+
+fn all() -> pgsync::MutexGuard<'static, [Option<Found>; PLACES]> {
+    FOUND.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The query's text without its constants: a client that writes them into the text sends one query many times.
@@ -74,40 +78,34 @@ fn place(key: u64) -> usize {
 }
 
 /// The place in `SETTINGS`; `Some(None)`: no plan was better.
-pub(super) fn recall(key: u64, fit: Fit, cost: f64) -> Option<Option<usize>> {
-    FOUND.with(|all| {
-        let at = &all[place(key)];
-        let f = at.get().filter(|f| {
-            f.key == key
-                && f.fit == fit
-                && f.uses < USES
-                && cost <= f.cost * 2.0
-                && f.cost <= cost * 2.0
-        })?;
-        at.set(Some(Found {
-            uses: f.uses + 1,
-            ..f
-        }));
-        Some(f.set.map(usize::from))
-    })
+pub(crate) fn recall(key: u64, fit: Fit, cost: f64) -> Option<Option<usize>> {
+    let mut all = all();
+    let f = all[place(key)].as_mut().filter(|f| {
+        f.key == key && f.fit == fit && f.left > 0 && cost <= f.cost * 2.0 && f.cost <= cost * 2.0
+    })?;
+    f.left -= 1;
+    Some(f.set.map(usize::from))
 }
 
-pub(super) fn keep(key: u64, fit: Fit, cost: f64, set: Option<usize>) {
+pub(crate) fn keep(key: u64, fit: Fit, cost: f64, set: Option<usize>) {
     let set = set.and_then(|s| u8::try_from(s).ok());
-    FOUND.with(|all| {
-        all[place(key)].set(Some(Found {
-            key,
-            fit,
-            cost,
-            set,
-            uses: 0,
-        }))
+    let place = &mut all()[place(key)];
+    let uses = place
+        .filter(|f| f.key == key && f.fit == fit && f.set == set)
+        .map_or(USES, |f| (f.uses * 2).min(MOST_USES));
+    *place = Some(Found {
+        key,
+        fit,
+        cost,
+        set,
+        left: uses,
+        uses,
     });
 }
 
 #[cfg(test)]
 pub(crate) fn forget() {
-    FOUND.with(|all| all.iter().for_each(|f| f.set(None)));
+    *all() = [None; PLACES];
 }
 
 #[cfg(test)]

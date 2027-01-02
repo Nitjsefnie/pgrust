@@ -130,7 +130,7 @@ fn repeats_volatile(n: Node<'_>, inner: bool) -> PgResult<bool> {
 #[cold]
 #[inline(never)]
 fn again<'mcx>(mcx: Mcx<'mcx>, q: &Query<'mcx>, first: PlannedStmt<'mcx>, fit: Fit, query_string: &str, cursor_options: i32, bound_params: ParamListHandle) -> PgResult<PlannedStmt<'mcx>> {
-    let key = found::key(q, query_string);
+    let key = crate::one_form::key(q, query_string, cursor_options);
     let under = |set| under(mcx, q, set, query_string, cursor_options, bound_params);
     let repeated = repeats(&first)?;
     if let Some(set) = found::recall(key, fit, cost(&first)) {

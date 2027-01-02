@@ -153,3 +153,32 @@ fn a_refused_plan_is_planned_again() {
     hash("on");
     REFUSES.set(0);
 }
+
+/// A session that has not planned the query yet takes over how another's search ended.
+#[test]
+fn a_search_serves_every_session() {
+    use crate::replan::found;
+    let _guc = super::GUC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let from_another = |key, fit, cost| {
+        std::thread::spawn(move || found::recall(key, fit, cost))
+            .join()
+            .unwrap()
+    };
+    found::keep(7, Fit::Refused, 10.0, None);
+    found::keep(8, Fit::Refused, 10.0, Some(3));
+    assert_eq!(from_another(7, Fit::Refused, 10.0), Some(None));
+    assert_eq!(from_another(8, Fit::Refused, 12.0), Some(Some(3)));
+    assert_eq!(from_another(8, Fit::Unrechecked, 10.0), None);
+    assert_eq!(from_another(8, Fit::Refused, 30.0), None);
+    // searched again after its uses, twice as many each time the end is the same
+    let uses = || {
+        (0..)
+            .take_while(|_| found::recall(9, Fit::Refused, 1.0).is_some())
+            .count()
+    };
+    for (set, n) in [(None, 32), (None, 64), (Some(1), 32)] {
+        found::keep(9, Fit::Refused, 1.0, set);
+        assert_eq!(uses(), n);
+    }
+    found::forget();
+}
