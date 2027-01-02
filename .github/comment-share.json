@@ -1827,6 +1827,10 @@
     1053,
     4233
   ],
+  "crates/backend/access/common/reloptions/src/missing_am.rs": [
+    372,
+    1744
+  ],
   "crates/backend/access/common/syncscan/src/lib.rs": [
     1420,
     5527
@@ -2118,6 +2122,10 @@
   "crates/backend/access/index/amapi/src/lib.rs": [
     3878,
     15545
+  ],
+  "crates/backend/access/index/amapi/src/missing.rs": [
+    371,
+    1240
   ],
   "crates/backend/access/index/genam_seams/src/lib.rs": [
     815,
@@ -10079,6 +10087,10 @@
     12545,
     41473
   ],
+  "crates/gravity/decompose/src/ops/agg/key_sort.rs": [
+    839,
+    4027
+  ],
   "crates/gravity/decompose/src/ops/agg/keys.rs": [
     10185,
     25391
@@ -15344,8 +15356,12 @@
     3187
   ],
   "crates/gravity/lowerv4/src/frame/program.rs": [
-    21160,
-    61943
+    20268,
+    59789
+  ],
+  "crates/gravity/lowerv4/src/frame/program/order.rs": [
+    1278,
+    3778
   ],
   "crates/gravity/lowerv4/src/frame/publish.rs": [
     1388,
