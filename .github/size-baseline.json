@@ -1514,7 +1514,7 @@
     "crates/gravity/lowerv4/src/ops/hashjoin/spill/pair.rs": 517,
     "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw.rs": 581,
     "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw/load.rs": 641,
-    "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw/region.rs": 551,
+    "crates/gravity/lowerv4/src/ops/hashjoin/spill/raw/region.rs": 547,
     "crates/gravity/lowerv4/src/ops/lockrows/lower.rs": 1446,
     "crates/gravity/lowerv4/src/ops/lockrows/marks.rs": 504,
     "crates/gravity/lowerv4/src/ops/lockrows/plan.rs": 1414,
