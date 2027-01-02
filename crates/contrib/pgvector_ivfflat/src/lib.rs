@@ -1,6 +1,5 @@
 //! pgvector 0.8.7's access method ivfflat (ivfutils.c, ivfinsert.c, ivfscan.c, ivfvacuum.c): lists of rows around
-//! centers. The build is the crate pgvector_ivfflat_build. What both access methods of the extension do alike (support
-//! functions, pages, the clean-up of a vacuum) is in pgvector_hnsw.
+//! centers. The build is the crate pgvector_ivfflat_build; what hnsw does alike is in pgvector_hnsw.
 
 pub mod insert;
 pub mod page;
@@ -51,7 +50,6 @@ pub fn ivfflatvalidate(_opclassoid: types_core::Oid) -> PgResult<bool> {
     Ok(true)
 }
 
-/// The dimensions a column may have to be indexed.
 pub fn max_dimensions(kind: Kind) -> i32 {
     match kind {
         Kind::Vector => HNSW_MAX_DIM,

@@ -557,10 +557,7 @@ fn put_options(buf: &mut Buf<'_>, o: &Option<RdOptions>) {
             put_i32(buf, o.m);
             put_i32(buf, o.ef_construction);
         }
-        Some(RdOptions::Ivfflat(o)) => {
-            put_u8(buf, 12);
-            put_i32(buf, o.lists);
-        }
+        Some(RdOptions::Ivfflat(o)) => { put_u8(buf, 12); put_i32(buf, o.lists) }
         Some(RdOptions::Bloom(o)) => {
             put_u8(buf, 11);
             put_i32(buf, o.bloom_length);
@@ -680,10 +677,7 @@ fn parse_options(rd: &mut Rd<'_>) -> Option<Option<RdOptions>> {
             },
         }))),
         7 => Some(Some(RdOptions::SpGist(SpGistOptions { fillfactor: rd.i32()? }))),
-        8 => Some(Some(RdOptions::Brin(BrinOptions {
-            pages_per_range: rd.i32()?,
-            autosummarize: rd.boolean()?,
-        }))),
+        8 => Some(Some(RdOptions::Brin(BrinOptions { pages_per_range: rd.i32()?, autosummarize: rd.boolean()? }))),
         // 9: retired (a deleted AM's options).
         10 => Some(Some(RdOptions::Hnsw(types_rel::reloptions::HnswOptions {
             m: rd.i32()?,

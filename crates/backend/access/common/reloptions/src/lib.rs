@@ -12,6 +12,8 @@ mod tests;
 mod attver;
 pub use attver::{attribute_version, with_attribute_version};
 mod local;
+mod pgvector;
+use pgvector::{hnswoptions, ivfflatoptions};
 pub use local::{build_local_reloptions, LocalOptDef, LocalRelopts};
 
 use core::fmt::Write;
@@ -30,7 +32,7 @@ use ::types_nodes::parsenodes::DefElem;
 use ::types_nodes::NodeList;
 use ::types_rel::{
     AutoVacOpts, BTOptions, BrinOptions, GinOptions, GistOptBufferingMode, GistOptions,
-    HashOptions, HnswOptions, IvfflatOptions, RdOptions, SpGistOptions, StdRdOptIndexCleanup, StdRdOptions,
+    HashOptions, RdOptions, SpGistOptions, StdRdOptIndexCleanup, StdRdOptions,
     ViewOptCheckOption,
     ViewOptions, LOCKMODE, RELKIND_INDEX, RELKIND_MATVIEW, RELKIND_PARTITIONED_INDEX,
     RELKIND_PARTITIONED_TABLE, RELKIND_RELATION, RELKIND_TOASTVALUE, RELKIND_VIEW,
@@ -1524,37 +1526,6 @@ fn brinoptions<'mcx>(
         }
     }
     Ok(Some(RdOptions::Brin(out)))
-}
-
-// hnswoptions (pgvector hnsw.c).
-fn hnswoptions<'mcx>(
-    mcx: Mcx<'mcx>,
-    options: Option<&[u8]>,
-    validate: bool,
-) -> PgResult<Option<RdOptions>> {
-    let values = parseRelOptions(mcx, options, validate, RELOPT_KIND_HNSW)?;
-    if values.is_empty() {
-        return Ok(None);
-    }
-    let mut out = HnswOptions { m: 16, ef_construction: 64 };
-    for v in values.iter() {
-        match v.def.name {
-            "m" => out.m = v.int_val(),
-            "ef_construction" => out.ef_construction = v.int_val(),
-            other => {
-                if validate {
-                    panic!("reloption \"{other}\" not found in parse table");
-                }
-            }
-        }
-    }
-    Ok(Some(RdOptions::Hnsw(out)))
-}
-
-// ivfflatoptions (pgvector ivfflat.c): "lists" is the one there is.
-fn ivfflatoptions(mcx: Mcx<'_>, options: Option<&[u8]>, validate: bool) -> PgResult<Option<RdOptions>> {
-    let values = parseRelOptions(mcx, options, validate, RELOPT_KIND_IVFFLAT)?;
-    Ok(values.first().map(|lists| RdOptions::Ivfflat(IvfflatOptions { lists: lists.int_val() })))
 }
 
 // bloptions (contrib/bloom blutils.c): parse, then convert the signature

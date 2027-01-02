@@ -12,10 +12,10 @@ fn find(name: &str) -> GucSetting {
 /// pg_prewarm, PL/pgSQL, pg_trgm and pgcrypto register theirs when their library loads, as PostgreSQL does, so they are
 /// not in the tables. Only a change to that side edits these.
 const PG_BOOL: usize = 121;
-const PG_INT: usize = 150;
+const PG_INT: usize = 152;
 const PG_REAL: usize = 27;
 const PG_STRING: usize = 79;
-const PG_ENUM: usize = 44;
+const PG_ENUM: usize = 45;
 
 /// pgrust-only GUCs outside the `pgrust.` and `jwt_validator.` namespaces.
 const PGRUST_UNPREFIXED: &[&str] = &[

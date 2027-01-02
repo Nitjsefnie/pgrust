@@ -7,6 +7,7 @@
 
 pub mod insert;
 pub mod layout;
+mod pages;
 pub mod scan;
 pub mod utils;
 pub mod vacuum;

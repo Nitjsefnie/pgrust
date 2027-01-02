@@ -37,8 +37,7 @@ pub enum IndexAmKind {
     Gist,
     Spgist,
     Brin,
-    Hnsw,
-    Ivfflat,
+    Hnsw, Ivfflat,
     Bloom,
     #[cfg(feature = "mock")]
     Mock,
@@ -170,12 +169,10 @@ impl IndexAmKind {
     pub const fn amsupport(self) -> i32 {
         match self {
             IndexAmKind::Btree => 6,
-            IndexAmKind::Hash => 3,
-            IndexAmKind::Gin => 7,
+            IndexAmKind::Hash | IndexAmKind::Hnsw => 3,
+            IndexAmKind::Gin | IndexAmKind::Spgist => 7,
             IndexAmKind::Gist => 12,
-            IndexAmKind::Spgist => 7,
             IndexAmKind::Brin => 15,
-            IndexAmKind::Hnsw => 3,
             IndexAmKind::Ivfflat => 5,
             IndexAmKind::Bloom => 2,
             #[cfg(feature = "mock")]
@@ -187,9 +184,8 @@ impl IndexAmKind {
         match self {
             IndexAmKind::Btree => 5,
             IndexAmKind::Hash => 3,
-            IndexAmKind::Gin => 7,
+            IndexAmKind::Gin | IndexAmKind::Spgist => 7,
             IndexAmKind::Gist => 10,
-            IndexAmKind::Spgist => 7,
             IndexAmKind::Brin => 5,
             IndexAmKind::Hnsw | IndexAmKind::Ivfflat => 0,
             IndexAmKind::Bloom => 2,
@@ -363,7 +359,6 @@ pub enum IndexScanOpaque<'mcx> {
     Spgist(PgBox<'mcx, ::types_spgist::state::SpGistScanOpaqueData<'mcx>>),
     Brin(PgBox<'mcx, ::types_brin::BrinOpaque<'mcx>>),
     Hnsw(PgBox<'mcx, ::types_hnsw::HnswScanOpaqueData<'mcx>>),
-    /// The scan's state belongs to pgvector_ivfflat alone.
     Ivfflat(Box<dyn core::any::Any>),
     Bloom(PgBox<'mcx, ::types_bloom::BloomScanOpaqueData>),
     #[cfg(feature = "mock")]

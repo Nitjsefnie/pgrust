@@ -27,7 +27,7 @@ const PACK_RELATIVE_RELOCS_X86_64: bool = false;
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    for sub in ["contrib", "pl", "bin/initdb/share"] {
+    for sub in ["contrib", "pl", "bin/initdb/share", "../third_party/pgvector"] {
         let dir = manifest_dir.join("../../..").join(sub).canonicalize().unwrap();
         println!("cargo:rerun-if-changed={}", dir.display());
     }
@@ -118,7 +118,7 @@ fn stage_share(manifest_dir: &Path, share: &Path, test_modules: bool) {
     // initdb's share inputs stage into share/ itself (crates/bin/initdb/share).
     stage_tree(&crates_dir.join("bin/initdb/share"), share);
 
-    for sub in ["contrib", "pl"] {
+    for sub in ["contrib", "pl", "../third_party"] {
         stage_contrib(&crates_dir.join(sub), &staged, &staged_tsdata, test_modules);
     }
 }

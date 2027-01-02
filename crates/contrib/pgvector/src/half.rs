@@ -67,7 +67,6 @@ mod tests {
         assert_eq!(half_to_f32(0x7BFF), 65504.0);
     }
 
-    // Between two neighbours the middle goes to the even one, and its own neighbours to the nearer.
     #[test]
     fn the_middle_goes_to_the_even_neighbour() {
         for h in 0..0x7BFFu16 {

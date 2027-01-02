@@ -1,4 +1,4 @@
-//! A sort of a few columns by the first, over values alone.
+//! A sort of a few columns by the first.
 
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -10,7 +10,6 @@ use types_error::PgResult;
 
 pub struct RowSort {
     sort: Tuplesort,
-    // Holds the sort's row description: dropped after it.
     _context: PinnedContext,
 }
 
@@ -18,7 +17,7 @@ impl RowSort {
     /// `less` is the operator of the first column's order, `memory` in KiB.
     pub fn begin(columns: &[(&str, Oid)], less: Oid, memory: i32) -> PgResult<RowSort> {
         let context = PinnedContext::new(MemoryContext::new("ivfflat sort"));
-        // SAFETY: only the description inside the sort keeps the handle, and the sort is dropped before the context.
+        // SAFETY: the sort alone keeps the handle, and is dropped before the context.
         let mut row =
             tupdesc::CreateTemplateTupleDesc(unsafe { context.handle() }, columns.len() as i32)?;
         for (i, (name, of)) in columns.iter().enumerate() {

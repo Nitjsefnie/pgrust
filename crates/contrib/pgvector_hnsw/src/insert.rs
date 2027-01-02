@@ -740,10 +740,9 @@ fn update_graph_on_disk(
     Ok(())
 }
 
-// HnswInitElement's level draw.
+// HnswInitElement's level draw; the cast holds ln(0) at the largest integer.
 pub fn random_level(ml: f64, max_level: i32) -> u8 {
     let r = pg_prng::global_prng(|p| p.next_f64());
-    // ln(0) has no level of its own: the cast holds it at the largest integer, and the cap below at the highest level.
     let mut level = (-(r.ln()) * ml) as i32;
     if level > max_level {
         level = max_level;

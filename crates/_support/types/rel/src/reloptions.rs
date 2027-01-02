@@ -494,9 +494,6 @@ impl RdOptions {
 
     #[inline]
     pub fn ivfflat(&self) -> Option<&IvfflatOptions> {
-        match self {
-            RdOptions::Ivfflat(o) => Some(o),
-            _ => None,
-        }
+        if let RdOptions::Ivfflat(o) = self { Some(o) } else { None }
     }
 }

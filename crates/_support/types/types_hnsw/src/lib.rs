@@ -52,8 +52,7 @@ pub fn hnsw_get_ml(m: i32) -> f64 {
     1.0 / (m as f64).ln()
 }
 
-/// The type an index of extension vector holds: what C keeps in a table of functions per operator class
-/// (HnswTypeInfo, IvfflatTypeInfo). The functions are in `pgvector::kind`.
+/// The indexed type (C: HnswTypeInfo, IvfflatTypeInfo; its functions: `pgvector::kind`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Vector = 0,
@@ -62,8 +61,7 @@ pub enum Kind {
     Sparsevec = 3,
 }
 
-// Resolved support procs (C HnswSupport): distance (proc 1), optional norm
-// (proc 2), index collation.
+// C HnswSupport.
 #[derive(Clone)]
 pub struct HnswSupport {
     pub procinfo: FmgrInfo,

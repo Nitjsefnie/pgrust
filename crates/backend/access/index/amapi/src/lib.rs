@@ -60,12 +60,10 @@ fn builtin_index_am(amhandler: Oid) -> Option<IndexAmKind> {
 // extension AMs (LANGUAGE c) map by the handler proc's C symbol; a LANGUAGE
 // internal proc dispatches by its prosrc (fmgr.c:236-247 fmgr_lookupByName),
 // so `CREATE FUNCTION f(internal) RETURNS index_am_handler AS 'bthandler'
-// LANGUAGE internal` IS bthandler. Catalog access is fine here — bootstrap
+// LANGUAGE internal` IS bthandler. Catalog access is fine here: bootstrap
 // only reaches the builtin arms. Anything else is the backstop behind the
-// CREATE ACCESS METHOD fence (amcmds.rs refuses handlers that cannot
-// dispatch with a clean 0A000): only a catalog written outside that fence
-// (allow_system_table_mods, restore) reaches it, and it raises what C raises
-// (no-dlopen carve, docs/design/carve-ratifications.md §2).
+// CREATE ACCESS METHOD fence (amcmds.rs): only a catalog written outside it
+// (allow_system_table_mods, restore) gets there, and it raises what C raises.
 fn resolve_extension_handler(amhandler: Oid) -> PgResult<IndexAmKind> {
     let Some(name) = syscache_seams::pg_proc_proname::call(amhandler)? else {
         return Err(proc_lookup_failed(amhandler));

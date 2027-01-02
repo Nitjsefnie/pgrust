@@ -344,8 +344,7 @@ pub static pgrust_pgrc_merge_scan: GucBoolVar = GucSlot::new("pgrust_pgrc_merge_
 pub static pgrust_pgrc_merge_skip_hash_group: GucBoolVar = GucSlot::new("pgrust_pgrc_merge_skip_hash_group");
 // pgrust-only: pgrust.jsonb_path_stats (no C symbol) - per-path jsonb statistics.
 pub static pgrust_jsonb_path_stats: GucBoolVar = GucSlot::new("pgrust_jsonb_path_stats");
-// pgrust-only: pgrust.gravity_admit (no C symbol) - `graph` (the default)
-// admits from the plan's graph, `shape` turns that off.
+// pgrust-only: pgrust.gravity_admit (no C symbol) - `graph` (the default) admits from the plan's graph, `shape` turns that off.
 pub static pgrust_gravity_admit: GucEnumVar = GucSlot::new("pgrust_gravity_admit");
 pub static pgrust_gravity_lowerer: GucEnumVar = GucSlot::new("pgrust_gravity_lowerer");
 pub static pgrust_gravity_lowerings: GucIntVar = GucSlot::new("pgrust_gravity_lowerings");
@@ -381,16 +380,14 @@ pub static pgrust_condition_cache_size: GucIntVar = GucSlot::new("pgrust_conditi
 // in version()'s banner (consts::VERSION_STRING_*). Default postgres_first so first-number parsers read the PostgreSQL
 // compatibility version; `server_version` is unaffected.
 pub static pgrust_version_string_style: GucEnumVar = GucSlot::new("pgrust_version_string_style");
-// pgrust-only (env-to-guc train, no C symbol): pgrust.runtime is the M0 master
-// switch for the runtime pool (PGC_POSTMASTER); pgrust.mem_autotune gates the
-// boot-time memory auto-tune (PGC_POSTMASTER).
+// pgrust-only (env-to-guc train, no C symbol): pgrust.runtime is the M0 master switch for the runtime pool and
+// pgrust.mem_autotune gates the boot-time memory auto-tune (both PGC_POSTMASTER).
 pub static pgrust_runtime: GucBoolVar = GucSlot::new("pgrust_runtime");
 pub static pgrust_mem_autotune: GucBoolVar = GucSlot::new("pgrust_mem_autotune");
 pub static pgrust_runtime_vacuum_pool: GucBoolVar = GucSlot::new("pgrust_runtime_vacuum_pool");
-// pgrust-only (regression, no C symbol): the memory watchdog family —
-// master switch, breach context-dump fan-out, sampler cadence (ms), base
-// warn threshold (percent of limit), absolute limit (MB, 0 = cgroup auto),
-// and the developer per-query context hog for the standing e2e.
+// pgrust-only (regression, no C symbol): the memory watchdog family: master switch, breach context-dump fan-out,
+// sampler cadence (ms), base warn threshold (percent of limit), absolute limit (MB, 0 = cgroup auto), and the
+// developer per-query context hog for the standing e2e.
 pub static pgrust_memory_watchdog: GucBoolVar = GucSlot::new("pgrust_memory_watchdog");
 pub static pgrust_memory_watchdog_dump: GucBoolVar = GucSlot::new("pgrust_memory_watchdog_dump");
 pub static pgrust_memory_revoke: GucBoolVar = GucSlot::new("pgrust_memory_revoke");

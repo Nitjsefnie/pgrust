@@ -1351,19 +1351,7 @@ pub fn index_build<'mcx>(
         if !smgr::smgrexists(key, ForkNumber::INIT_FORKNUM)? {
             smgr::smgrcreate(key, ForkNumber::INIT_FORKNUM, false)?;
             catalog_storage::log_smgrcreate(&key.locator, ForkNumber::INIT_FORKNUM)?;
-            match am_kind {
-                types_relscan::IndexAmKind::Btree => nbtsort::btbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Hash => hashsort::hashbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Gin => ginbuild::ginbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Gist => gistbuild::gistbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Spgist => spgist_build::spgbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Brin => brin_build::brinbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Hnsw => pgvector_hnsw_build::hnswbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Ivfflat => pgvector_ivfflat_build::ivfflatbuildempty(indexRelation)?,
-                types_relscan::IndexAmKind::Bloom => bloom_build::blbuildempty(indexRelation)?,
-                #[allow(unreachable_patterns)]
-                _ => unreachable!("IndexAmKind match is exhaustive (relscan/src/lib.rs:31); every supported AM has ambuildempty ported"),
-            }
+            build_empty::build_empty(am_kind, indexRelation)?;
         }
     }
 
@@ -1657,6 +1645,7 @@ fn index_expression_input_type(
 }
 
 pub use drop::{index_drop, IndexGetRelation};
+mod build_empty;
 mod drop;
 pub use concurrent::{
     index_concurrently_build, index_concurrently_create_copy, index_concurrently_set_dead,

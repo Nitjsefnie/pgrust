@@ -29,7 +29,6 @@ pub struct Meta {
     pub lists: u16,
 }
 
-/// Where the meta data stands in its page.
 pub const META: Range<usize> = PAGE_CONTENTS_OFF..PAGE_CONTENTS_OFF + 12;
 
 impl Meta {
@@ -68,13 +67,11 @@ pub fn corrupt(index: &Relation<'_>, what: &str) -> Box<PgError> {
         .into()
 }
 
-/// The page of a buffer the caller has locked.
 pub fn page_of(buf: Buffer) -> PageRef<'static> {
     // SAFETY: pinned and locked by the caller, who ends every use before the lock.
     unsafe { PageRef::from_raw(bufmgr_seams::buffer_get_page::call(buf)) }
 }
 
-/// Where item `offno` stands in its page.
 fn item_range(page: &PageRef<'_>, offno: u16) -> Range<usize> {
     let (p, len) = page.item_raw(page.item_id(offno));
     let start = p as usize - page.as_ptr() as usize;
@@ -97,7 +94,6 @@ impl<'r, 'mcx> Chain<'r, 'mcx> {
         }
     }
 
-    /// The next walk begins.
     pub fn restart(&mut self) {
         self.steps = 0;
     }
@@ -134,9 +130,7 @@ impl<'r, 'mcx> Chain<'r, 'mcx> {
     }
 }
 
-/// One item of the list pages.
 pub struct List<'a> {
-    /// The item's own place.
     pub at: (BlockNumber, u16),
     pub start_page: BlockNumber,
     pub insert_page: BlockNumber,
@@ -144,7 +138,6 @@ pub struct List<'a> {
 }
 
 impl<'a> List<'a> {
-    /// Bytes of an item before its center.
     pub const HEADER: usize = 8;
 
     fn from_item(at: (BlockNumber, u16), item: &'a [u8]) -> Option<List<'a>> {
@@ -167,7 +160,7 @@ impl<'a> List<'a> {
     }
 }
 
-/// Shows `visit` every list of the index in turn; the page is locked for reading while it looks.
+/// Shows `visit` every list in turn, its page locked for reading.
 pub fn visit_lists(
     index: &Relation<'_>,
     mut visit: impl FnMut(List<'_>) -> PgResult<()>,
@@ -188,8 +181,7 @@ pub fn visit_lists(
     Ok(())
 }
 
-/// The row an item of a list's pages stands for and its value, whole: the value lies in the page and may have a short
-/// header or be compressed.
+/// The row of an item and its value, which lies in the page and may have a short header or be compressed.
 pub fn row(
     index: &Relation<'_>,
     page: &PageRef<'_>,
@@ -204,7 +196,7 @@ pub fn row(
         let whole = len >= 16
             && !nbtree::itup::index_tuple_has_nulls(item)
             && *value != 1
-            // The smallest value is a bit: a header of one byte, its length and one byte more.
+            // The smallest value is a bit.
             && (6..=len - 8).contains(&types_tuple::varatt::varsize_any(value));
         if !whole {
             return Err(corrupt(index, "has a damaged row"));
@@ -270,7 +262,6 @@ pub fn set_built_pages(
     UnlockReleaseBuffer(buf)
 }
 
-/// Adds an item behind the others of a page that has room for it.
 pub fn add_item(index: &Relation<'_>, page: &mut [u8; BLCKSZ], item: &[u8]) -> PgResult<u16> {
     // SAFETY: the whole page, borrowed for writing.
     let mut page = unsafe { types_storage::bufpage::PageMut::from_raw(NonNull::from(page).cast()) };

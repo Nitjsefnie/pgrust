@@ -158,8 +158,7 @@ pub fn get_relation_info<'mcx>(
             let am_is_gist = am_kind == types_relscan::IndexAmKind::Gist;
             let am_is_brin = am_kind == types_relscan::IndexAmKind::Brin;
             let am_is_spgist = am_kind == types_relscan::IndexAmKind::Spgist;
-            let am_is_pgvector =
-                matches!(am_kind, types_relscan::IndexAmKind::Hnsw | types_relscan::IndexAmKind::Ivfflat);
+            let am_is_pgvector = matches!(am_kind, types_relscan::IndexAmKind::Hnsw | types_relscan::IndexAmKind::Ivfflat);
             let am_is_bloom = am_kind == types_relscan::IndexAmKind::Bloom;
             let ncolumns = ind.indnatts as i32;
             let nkeycolumns = ind.indnkeyatts as i32;

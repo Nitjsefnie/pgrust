@@ -31,6 +31,9 @@ fn staged_share_carries_c_share_files() {
         "extension/intagg.control".to_string(),
         "extension/intagg--1.1.sql".to_string(),
         "extension/intagg--1.0--1.1.sql".to_string(),
+        "extension/vector.control".to_string(),
+        "extension/vector--0.8.7.sql".to_string(),
+        "extension/vector--0.8.5--0.8.6.sql".to_string(),
     ];
     // src/backend/snowball/stopwords, installed into tsearch_data by C.
     for lang in [

@@ -91,8 +91,9 @@ Other ported or derived code
 - pgvector 0.8.7 (https://github.com/pgvector/pgvector), PostgreSQL
   License: the types, their functions and the access methods hnsw and
   ivfflat are ported to Rust in crates/contrib/pgvector and the
-  crates/contrib/pgvector_* beside it; the extension scripts and
-  regression SQL are copied. License: crates/contrib/pgvector/LICENSE.
+  crates/contrib/pgvector_* beside it; the extension scripts
+  (third_party/pgvector) and regression SQL are copied. License:
+  crates/contrib/pgvector/LICENSE.
 - pg_cron 1.6 (https://github.com/citusdata/pg_cron), Copyright (c) 2015,
   Citus Data, PostgreSQL-style license: ported to Rust in
   crates/contrib/pg_cron; the extension scripts and regression files are

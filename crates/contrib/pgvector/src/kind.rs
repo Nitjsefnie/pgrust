@@ -11,7 +11,7 @@ use crate::vec::{Elem, Half, VecView};
 
 pub use types_hnsw::Kind;
 
-/// The support functions: where C hands out the address of a table of functions, this is the type's number.
+/// Where C hands out a table of functions, this is the type's number.
 pub fn fc_support<const KIND: i32>(
     _f: Option<&mut FmgrInfo>,
     _fcinfo: &mut Fcinfo,
@@ -19,7 +19,6 @@ pub fn fc_support<const KIND: i32>(
     Ok(Datum::from_i32(KIND))
 }
 
-/// The kind that support function `proc` of an index names; 0 is no function.
 pub fn of_proc(proc: types_core::Oid) -> PgResult<Kind> {
     if proc == 0 {
         return Ok(Kind::Vector);
@@ -32,7 +31,6 @@ pub fn of_proc(proc: types_core::Oid) -> PgResult<Kind> {
         .ok_or_else(|| PgError::error("unknown type of an index of extension vector").into())
 }
 
-/// The length-1 image of a value's 4-byte-header image.
 pub fn normalize<'m>(kind: Kind, mcx: Mcx<'m>, img: &[u8]) -> PgResult<PgVec<'m, u8>> {
     let payload = &img[4..];
     match kind {
@@ -43,7 +41,6 @@ pub fn normalize<'m>(kind: Kind, mcx: Mcx<'m>, img: &[u8]) -> PgResult<PgVec<'m,
     }
 }
 
-/// The dimensions of a value's 4-byte-header image.
 pub fn dim(kind: Kind, img: &[u8]) -> PgResult<i32> {
     let payload = &img[4..];
     Ok(match kind {
@@ -58,8 +55,7 @@ pub fn dim(kind: Kind, img: &[u8]) -> PgResult<i32> {
     })
 }
 
-/// Bytes of a value of `dim` dimensions with its 4-byte header (itemSize of IvfflatTypeInfo). Ivfflat's kinds alone: a
-/// sparse vector has no such size.
+/// Bytes of a value of `dim` dimensions with its header (itemSize): not for a sparse vector.
 pub fn item_size(kind: Kind, dim: usize) -> usize {
     match kind {
         Kind::Vector => 8 + 4 * dim,
@@ -69,7 +65,7 @@ pub fn item_size(kind: Kind, dim: usize) -> usize {
     }
 }
 
-/// Adds the elements of a value to `sums`, one for each dimension (sumCenter of IvfflatTypeInfo).
+/// sumCenter of IvfflatTypeInfo.
 pub fn add_to(kind: Kind, img: &[u8], sums: &mut [f32]) -> PgResult<()> {
     fn add(sums: &mut [f32], x: impl Iterator<Item = f32>) {
         for (sum, x) in sums.iter_mut().zip(x) {
@@ -133,7 +129,7 @@ pub fn flat<'m>(mcx: Mcx<'m>, value: Datum) -> PgResult<PgVec<'m, u8>> {
     detoast::detoast_attr(mcx, raw)
 }
 
-/// HnswCheckDim and IvfflatCheckDim: a value has the dimensions of the index it meets.
+/// HnswCheckDim and IvfflatCheckDim.
 pub fn check_dim(kind: Kind, expected: i32, img: &[u8]) -> PgResult<()> {
     let dim = dim(kind, img)?;
     if dim != expected {

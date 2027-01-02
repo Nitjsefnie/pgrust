@@ -244,17 +244,6 @@ pub static server_message_level_options: &[config_enum_entry] = &[
     config_enum_entry { name: "panic", val: PANIC, hidden: false },
 ];
 
-pub static hnsw_iterative_scan_options: &[config_enum_entry] = &[
-    config_enum_entry { name: "off", val: 0, hidden: false },
-    config_enum_entry { name: "relaxed_order", val: 1, hidden: false },
-    config_enum_entry { name: "strict_order", val: 2, hidden: false },
-];
-
-pub static ivfflat_iterative_scan_options: &[config_enum_entry] = &[
-    config_enum_entry { name: "off", val: 0, hidden: false },
-    config_enum_entry { name: "relaxed_order", val: 1, hidden: false },
-];
-
 pub static intervalstyle_options: &[config_enum_entry] = &[
     config_enum_entry { name: "postgres", val: INTSTYLE_POSTGRES, hidden: false },
     config_enum_entry { name: "postgres_verbose", val: INTSTYLE_POSTGRES_VERBOSE, hidden: false },
@@ -1414,8 +1403,8 @@ pub static ConfigureNamesEnum: &[GucEnumSetting] = &[
     // default until the worker flip letter; check_io_method refuses unported
     // methods cleanly (owner: aio_core).
     GucEnumSetting { name: "io_method", context: PGC_POSTMASTER, group: RESOURCES_IO, short_desc: Some("Selects the method for executing asynchronous I/O."), long_desc: None, flags: 0, variable: &vars::io_method, boot_val: GucDefaultValue::Enum(IOMETHOD_SYNC), options: GucEnumOptions::External(&option_sets::io_method_options), check_hook: Some(&hooks::check_io_method), assign_hook: Some(&hooks::assign_io_method), show_hook: None },
-    GucEnumSetting { name: "hnsw.iterative_scan", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Sets the mode for iterative scans"), long_desc: None, flags: 0, variable: &vars::hnsw_iterative_scan, boot_val: GucDefaultValue::Enum(0), options: GucEnumOptions::Inline(hnsw_iterative_scan_options), check_hook: None, assign_hook: None, show_hook: None },
-    GucEnumSetting { name: "ivfflat.iterative_scan", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Sets the mode for iterative scans"), long_desc: None, flags: 0, variable: &vars::ivfflat_iterative_scan, boot_val: GucDefaultValue::Enum(0), options: GucEnumOptions::Inline(ivfflat_iterative_scan_options), check_hook: None, assign_hook: None, show_hook: None },
+    GucEnumSetting { name: "hnsw.iterative_scan", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Sets the mode for iterative scans"), long_desc: None, flags: 0, variable: &vars::hnsw_iterative_scan, boot_val: GucDefaultValue::Enum(0), options: GucEnumOptions::Inline(option_sets::hnsw_iterative_scan_options), check_hook: None, assign_hook: None, show_hook: None },
+    GucEnumSetting { name: "ivfflat.iterative_scan", context: PGC_USERSET, group: CUSTOM_OPTIONS, short_desc: Some("Sets the mode for iterative scans"), long_desc: None, flags: 0, variable: &vars::ivfflat_iterative_scan, boot_val: GucDefaultValue::Enum(0), options: GucEnumOptions::Inline(option_sets::ivfflat_iterative_scan_options), check_hook: None, assign_hook: None, show_hook: None },
 ];
 
 #[cfg(test)]

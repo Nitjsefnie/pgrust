@@ -25,18 +25,12 @@ const INT2_BTREE_OPS_OID: Oid = 1979;
 const BRIN_AM_OID: Oid = 3580;
 const SPGIST_AM_OID: Oid = 4000;
 const GIST_AM_OID: Oid = 783;
-const BTNProcs: usize = 6;
-const GISTNProcs: usize = 12;
-const SPGISTNProcs: usize = 7;
-// BRIN_LAST_OPTIONAL_PROCNUM (brin_internal.h).
-const BRINNProcs: usize = 15;
-const MAX_AM_PROCS: usize = BRINNProcs;
+// BRIN_LAST_OPTIONAL_PROCNUM (brin_internal.h), the most of any access method.
+const MAX_AM_PROCS: usize = 15;
 // BTORDER_PROC == HASHSTANDARD_PROC == 1: slot 0 is the preloaded proc for
 // btree and hash.
 const BTORDER_PROC: usize = 1;
-const HASHNProcs: usize = 3;
 const GIN_AM_OID: Oid = 2742;
-const GINNProcs: usize = 7;
 
 const Anum_pg_amproc_amprocfamily: i32 = 2;
 const Anum_pg_amproc_amproclefttype: i32 = 3;
@@ -146,23 +140,7 @@ pub(crate) fn relation_init_index_access_info(
         return Err(bogus_pg_index());
     }
 
-    // amroutine->amsupport per handler.
-    let amsupport = match am_kind {
-        types_relscan::IndexAmKind::Btree => BTNProcs,
-        types_relscan::IndexAmKind::Hash => HASHNProcs,
-        types_relscan::IndexAmKind::Gin => GINNProcs,
-        types_relscan::IndexAmKind::Gist => GISTNProcs,
-        types_relscan::IndexAmKind::Spgist => SPGISTNProcs,
-        types_relscan::IndexAmKind::Brin => BRINNProcs,
-        // pgvector hnsw: distance, norm, type-info.
-        types_relscan::IndexAmKind::Hnsw => 3,
-        // pgvector ivfflat: distance, norm, both of k-means, type-info.
-        types_relscan::IndexAmKind::Ivfflat => 5,
-        // contrib/bloom: hash proc + options proc (BLOOM_NPROC).
-        types_relscan::IndexAmKind::Bloom => 2,
-        #[allow(unreachable_patterns)]
-        other => panic!("relcache_build: index AM kind {other:?} for index {relid} unported"),
-    };
+    let amsupport = am_kind.amsupport() as usize;
     let mut opfamily: PgVec<'static, Oid> = mcx::vec_with_capacity_in(mcx, nkey)?;
     let mut opcintype: PgVec<'static, Oid> = mcx::vec_with_capacity_in(mcx, nkey)?;
     let mut supportinfo: Vec<Option<types_fmgr::FmgrInfo>> = ::mcx::std_vec_with_capacity("utils", nkey)?;
